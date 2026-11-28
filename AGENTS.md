@@ -4,8 +4,10 @@ A small self-hosted team chat (the name is short for "team chat") built for a
 handful of people working with coding agents. People use rooms, threads, direct
 messages and file uploads in a browser or an installed web app; agents are
 members that post progress, ask a person a question and wait for the answer,
-through an MCP server and an HTTP API the chat serves itself. Built with Elixir
-and Phoenix LiveView on SQLite. "Done" for v1 is every row marked v1 in
+through an MCP server and an HTTP API the chat serves itself. A person can
+also start an agent working from chat: a small connector on their own machine
+launches the session. Built with Elixir and Phoenix LiveView on SQLite; the
+connector alone is Go. "Done" for v1 is every row marked v1 in
 `docs/PLAN.md` §3 passing `scripts/accept.sh` on Linux and macOS.
 
 ## Status
@@ -35,6 +37,15 @@ bash scripts/accept.sh   # the acceptance; passes once M0 lands (needs the gener
 - Agents are members, not a bolt-on. Anything a person can read or post in a
   room, an agent with access to that room can too, through the same context
   functions the LiveViews call.
+- Each agent belongs to the person who added it. Its owner revokes it, and only
+  its owner can ask it to start work unless they allow others by name.
+- The connector starts programs on someone's machine, so chat supplies text and
+  nothing else. Folder and command come from the connector's local config. Never
+  take a command, path, flag or environment value from a message, and never
+  interpolate message text into a shell string: pass it as one argument or on
+  standard input.
+- The connector is the only Go in the repo (`connector/`). It talks to techat
+  through the HTTP API only and makes outbound connections only.
 - An agent never holds a connection open waiting for a person. It asks, gets a
   question id back, and checks for the answer.
 - SQLite is the only database. Uploaded files live on local disk under the data

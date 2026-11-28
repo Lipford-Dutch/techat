@@ -9,7 +9,9 @@ in `docs/RESEARCH.md`, which says what was checked and what was not.
 A self-hosted chat for a handful of people who build software together and work
 with coding agents. People talk in rooms, threads and direct messages and share
 files. An agent is a member of a room like anyone else: it posts what it is doing,
-asks a named person a question, and picks up the answer when it arrives. The chat
+asks a named person a question, and picks up the answer when it arrives. A person
+can also start an agent working by messaging it: a small connector on that person's
+own machine picks the request up and launches the session there. The chat
 serves its own MCP endpoint and HTTP API, so an agent needs nothing installed to
 join, only an address and a token.
 
@@ -49,13 +51,17 @@ If neither reason mattered, the right answer would be to install Campfire.
 | 6 | Direct messages, one-to-one and small groups | v1 | M3 | |
 | 7 | Threads: replies grouped under a message, with their own unread state | v1 | M4 | An agent's question and its answer live in one thread |
 | 8 | File and image uploads to local disk, with image previews and a size limit | v1 | M5 | |
-| 9 | Agents as members: an agent account with a token, added to rooms by a person, shown as an agent wherever it appears | v1 | M6 | |
+| 9 | Agents as members: each person adds and revokes their own agents; an agent shows whose it is ("Claude · Keith") and is added to rooms by its owner | v1 | M6 | |
+| 9a | An agent's posts can carry a short label for what it is working on, so several sessions of one agent can be told apart | v1 | M6 | |
 | 10 | HTTP API for agents and scripts: post, read a room, read a thread | v1 | M6 | |
 | 11 | Ask and answer: an agent asks a named person a question, gets an id, and later fetches the answer; the person sees it flagged as waiting on them | v1 | M6 | No connection is held open while waiting |
 | 12 | MCP endpoint served by the chat: list rooms, read, post, ask, check for an answer | v1 | M7 | Streamable HTTP with the agent's token |
-| 13 | Installed web app and push notifications for mentions, direct messages and questions waiting on you | v1 | M8 | Web Push with the install's own keys |
-| 14 | Search across messages you can see | v1 | M9 | SQLite FTS5 |
-| 15 | Docker image, compose file, tunnel and reverse-proxy notes, backup and restore | v1 | M10 | |
+| 12a | Mentions for agents: a running agent can fetch messages that mention it since it last looked, so a person can redirect it mid-task | v1 | M8 | |
+| 12b | Work requests: mention an agent that is not running, or use "ask to start", and the request is queued for that agent's connector, with its state shown in the thread (queued, started, finished, failed, cancelled) | v1 | M8 | |
+| 12c | Connector: a small program on a person's own machine that takes work requests for their agents and launches the agent session locally, in the folder and with the command its own config names | v1 | M9 | Outbound connections only; chat supplies text, never a command or a path |
+| 13 | Installed web app and push notifications for mentions, direct messages, questions waiting on you and work that finished or failed | v1 | M10 | Web Push with the install's own keys |
+| 14 | Search across messages you can see | v1 | M11 | SQLite FTS5 |
+| 15 | Docker image, compose file, Cloudflare Tunnel guide, backup and restore | v1 | M12 | Written and tested against the first real host: Docker on a Mac Studio behind a tunnel |
 | 16 | Emoji reactions | Later | | |
 | 17 | Email notifications when someone has been away | Later | | Needs the owner's SMTP |
 | 18 | Incoming webhooks in the shape other tools already send | Later | | The HTTP API covers scripts in v1 |
@@ -76,6 +82,7 @@ binaries Phoenix ships with, so there is no Node toolchain.
 lib/techat/accounts/      people and agents, sessions, invites, tokens
 lib/techat/chat/          rooms, memberships, messages, threads, unread state
 lib/techat/questions/     ask and answer between agents and people
+lib/techat/work/          work requests and the connector queue
 lib/techat/uploads/       files on local disk
 lib/techat/search/        FTS5 index and queries
 lib/techat/push/          Web Push subscriptions and sending
@@ -83,6 +90,7 @@ lib/techat_web/live/      LiveViews for rooms, threads, direct messages, setting
 lib/techat_web/api/       HTTP API controllers for agents
 lib/techat_web/mcp/       the MCP endpoint
 test/                     contexts, LiveViews, API, MCP
+connector/                the connector, a separate small Go program (see below)
 ```
 
 Rules:
@@ -99,6 +107,26 @@ Rules:
 - Clients must survive a dropped connection. Proxies and tunnels close idle
   WebSockets, so the socket keeps a heartbeat and a reconnecting client catches
   up from the database.
+
+### The connector
+
+The connector runs on each person's own computer, beside their agent tools, so it
+must install as one file with no runtime. It is therefore a small Go program in
+`connector/`, not part of the Phoenix app: it talks to techat only through the
+HTTP API, with bounded long-polling, and makes outbound connections only, so it
+works from behind any home network.
+
+Rules it enforces, because it starts programs on someone's machine:
+- Chat supplies text and nothing else. Which folder a room maps to and which
+  command starts a session come from the connector's local config file. No
+  command, path, flag or environment value is ever taken from a message.
+- By default only an agent's owner can ask it to start work. The owner can allow
+  named other members, per agent.
+- A room with no mapping in the local config starts nothing and says so in the
+  thread.
+- The connector reports that a session started and how it ended. The agent posts
+  its own progress through MCP; the connector never relays a session's output.
+- A limit on sessions running at once, and a cancel that stops the session.
 
 ### Dependencies and why
 
@@ -117,6 +145,12 @@ Phoenix 1.8.17, LiveView 1.2.15.
 
 - **Member**: a person or an agent. People sign in with a password; agents hold
   tokens. Both have a display name and appear in rooms the same way, marked by kind.
+  An agent has an owner, the person who added it, and an allow-list of other
+  members who may ask it to start work.
+- **Work request**: a message asking an agent to start work: the agent, the
+  requester, the room and thread, the text, a status (`queued`, `started`,
+  `finished`, `failed`, `cancelled`) and how the session ended.
+- **Connector**: a person's connector token and when it last checked in.
 - **Room**: open, private or direct. A direct room is a room with a fixed member
   list and no name.
 - **Membership**: member, room, and the last message that member has read.
@@ -141,16 +175,25 @@ POST /api/rooms/:room/messages          post; optional thread parent
 GET  /api/messages/:id/thread           a message and its replies
 POST /api/rooms/:room/questions         ask a named person; returns a question id
 GET  /api/questions/:id                 status and, once given, the answer
+GET  /api/mentions                      messages mentioning this agent since a cursor
+GET  /api/connector/work                next work request for this person's agents; waits a bounded time
+POST /api/connector/work/:id/started    the session began
+POST /api/connector/work/:id/finished   the session ended, with its exit status
+GET  /api/connector/work/:id            lets the connector see a cancel
 POST /mcp                               MCP over streamable HTTP
 GET  /healthz
 ```
 
+The connector endpoints take a connector token, which belongs to a person and can
+only see work for that person's agents.
+
 MCP tools: `list_rooms`, `read_room`, `read_thread`, `post_message`,
-`ask_question`, `check_answer`. `check_answer` may wait a short, bounded time for
+`ask_question`, `check_answer`, `check_mentions`. `check_answer` may wait a short, bounded time for
 an answer and then returns "still waiting"; it never blocks without limit.
 
 Mix tasks for the owner: `mix techat.owner` (first owner on a headless install),
 `mix techat.agent add|list|revoke`, `mix techat.backup`, `mix techat.restore`.
+The connector: `techat-connector init`, `run`, `check` and `version`.
 Configuration is by environment variables; `TECHAT_DATA` sets where the database
 and uploads live.
 
@@ -169,12 +212,14 @@ worktree. `Depends on` tells the orchestrator which milestones can run in parall
 | M5 | Uploads | M2 | §3 row 8 |
 | M6 | Agents as members, HTTP API, ask and answer | M4 | §3 rows 9–11 |
 | M7 | MCP endpoint | M6 | §3 row 12 |
-| M8 | Installed web app and push notifications | M3, M6 | §3 row 13 |
-| M9 | Search | M2 | §3 row 14 |
-| M10 | Docker, deployment notes, backup and restore | all of the above | §3 row 15 |
+| M8 | Mentions for agents and work requests | M6, M7 | §3 rows 12a–12b |
+| M9 | The connector | M8 | §3 row 12c |
+| M10 | Installed web app and push notifications | M3, M8 | §3 row 13 |
+| M11 | Search | M2 | §3 row 14 |
+| M12 | Docker on the Mac Studio behind a tunnel, backup and restore | all of the above | §3 row 15 |
 
-M3, M4, M5 and M9 can run side by side once M2 lands. Each milestone is a GitHub
-issue: M0 is #1 through M10 is #11.
+M3, M4, M5 and M11 can run side by side once M2 lands; M10 beside M9. Each
+milestone is a GitHub issue: M0 is #1 through M12 is #13.
 
 ## 8. Acceptance
 
@@ -182,7 +227,8 @@ issue: M0 is #1 through M10 is #11.
 warnings as errors, the test suite), then the live checks a unit test cannot
 express: it starts the app on a scratch port with a scratch data folder, signs in,
 posts through the HTTP API with an agent token and reads the message back, asks a
-question and answers it, and confirms a request with no token or a token for
+question and answers it, queues a work request and has a connector with a harmless
+test command pick it up and report it finished, and confirms a request with no token or a token for
 another room is refused. LiveView behaviour is covered by LiveView tests; two
 clients in one room are simulated in tests, not by hand.
 
@@ -204,6 +250,13 @@ Made by Keith on 2026-11-28:
 6a. **Home: the Lipford-Dutch organisation**, moved from Keith's personal account
    on 2026-11-28.
 5. **Name: techat**, short for team chat.
+5a. **Copyright holder: Lipford-Dutch.**
+5b. **Each person owns their agents.** You add and revoke your own; an agent shows
+   whose it is and its questions go to its owner unless it names someone else.
+5c. **Work can be launched from chat in v1.** Messaging an agent that is not
+   running starts a session on its owner's machine through a connector.
+5d. **First real host: Keith's Mac Studio**, in Docker behind a Cloudflare Tunnel,
+   the way his other self-hosted apps run.
 
 Mine, open to challenge:
 
@@ -211,13 +264,19 @@ Mine, open to challenge:
    agent on any machine joins with an address and a token.
 7. **Waiting is polling.** An agent asks, then checks back. Nothing holds a
    connection open for minutes while a person thinks.
+7a. **The connector is a small Go program**, not Elixir, because it must install on
+   anyone's machine as one file. It is the only non-Elixir code in the repo.
+7b. **Chat never carries a command.** The connector's local config decides what
+   runs and where; a message contributes text only. Only the owner can start
+   their agent unless they allow others by name.
+7c. **An agent's posts carry a work label**, so two sessions of the same agent in
+   different projects can be told apart in one room.
 
 Still open:
 
 8. **Visibility.** The repo is private until Keith says to publish it. Lipford-Dutch
    members have write access by the organisation's default.
-9. **Where it runs for the first real test** with a second person: which machine
-   and which address.
+9. **The address** for the first real test: which subdomain.
 
 ## 10. Process
 
