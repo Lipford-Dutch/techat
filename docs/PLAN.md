@@ -197,7 +197,12 @@ Made by Keith on 2026-11-28:
    existing small chats.
 3. **v1 also includes** direct messages, threads, file and image uploads, and
    phone notifications through an installed web app.
-4. **Licence: MIT.**
+4. **Licence: under review.** Scaffolded as MIT. On 2026-11-28 Keith said he wants a
+   licence that keeps the source free to use, fork and modify while reserving paid
+   hosting and commercial resale. The `LICENSE` file changes once he picks one; do
+   not publish the repo or accept outside contributions before then.
+6a. **Home: the Lipford-Dutch organisation**, moved from Keith's personal account
+   on 2026-11-28.
 5. **Name: techat**, short for team chat.
 
 Mine, open to challenge:
@@ -209,7 +214,8 @@ Mine, open to challenge:
 
 Still open:
 
-8. **Visibility.** The repo is private until Keith says to publish it.
+8. **Visibility.** The repo is private until Keith says to publish it. Lipford-Dutch
+   members have write access by the organisation's default.
 9. **Where it runs for the first real test** with a second person: which machine
    and which address.
 
