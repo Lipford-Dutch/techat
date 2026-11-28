@@ -10,4 +10,4 @@ Slack for a handful of people building things together.
 
 ## License
 
-Being decided. The `LICENSE` file is a placeholder until then.
+MIT
