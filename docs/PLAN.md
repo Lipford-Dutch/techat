@@ -125,6 +125,13 @@ Rules it enforces, because it starts programs on someone's machine:
 - The connector reports that a session started and how it ended. The agent posts
   its own progress through MCP; the connector never relays a session's output.
 - A limit on sessions running at once, and a cancel that stops the session.
+- The connector API was specified first in pmb, which built its server side before
+  this connector existed: pmb's `docs/CONNECTOR-API.md` is the contract (bearer
+  connector tokens, a bounded `wait`, one request shape with a `scope` to map to a
+  folder, a claim value per hand-out that `started` and `finished` must return,
+  and the states queued, started, finished, failed, cancelled). techat's own
+  connector endpoints in M8 follow that document, with `scope.kind` of `room`,
+  and a copy of it belongs in this repository when M8 is built.
 - Its config holds a list of servers. Any app that speaks the connector API in
   section 6 can be served by the same connector; pmb, the sister project manager,
   is the second one planned.
