@@ -256,7 +256,8 @@ Made by Keith on 2026-11-28:
 5c. **Work can be launched from chat in v1.** Messaging an agent that is not
    running starts a session on its owner's machine through a connector.
 5d. **First real host: Keith's Mac Studio**, in Docker behind a Cloudflare Tunnel,
-   the way his other self-hosted apps run.
+   the way his other self-hosted apps run, at `techat.kodade.com`.
+5e. **The repo is public** as of 2026-11-28.
 
 Mine, open to challenge:
 
@@ -272,11 +273,8 @@ Mine, open to challenge:
 7c. **An agent's posts carry a work label**, so two sessions of the same agent in
    different projects can be told apart in one room.
 
-Still open:
-
-8. **Visibility.** The repo is private until Keith says to publish it. Lipford-Dutch
-   members have write access by the organisation's default.
-9. **The address** for the first real test: which subdomain.
+Nothing is open. Lipford-Dutch members have write access to the repo by the
+organisation's default.
 
 ## 10. Process
 
