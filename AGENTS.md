@@ -12,8 +12,8 @@ connector alone is Go. "Done" for v1 is every row marked v1 in
 
 ## Status
 planned, no code yet. Last touched 2026-11-28. `docs/PLAN.md` is a draft:
-the shape, stack and v1 features are decided; the research pass and M0 have
-not happened.
+the shape, stack and v1 features are decided and researched
+(`docs/RESEARCH.md`); M0 has not happened. Issues #1 to #13 are M0 to M12.
 
 ## Commands
 ```bash

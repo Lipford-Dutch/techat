@@ -23,5 +23,8 @@ echo "== live checks"
 # M6: post and read through the API with an agent token; ask and answer a
 #     question; a missing token or a token for another room is refused.
 # M7: the MCP endpoint lists its tools to a client with a valid token.
+# M8: a work request goes from queued to finished through the connector API.
+# M9: go vet and go test in connector/; the built connector takes a queued
+#     request to finished with a harmless test command.
 
 echo "accept: ok"
