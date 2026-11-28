@@ -1,8 +1,7 @@
 # techat — Build Plan
 
-Status: **draft**, no code yet (2026-11-28). Written from the idea brief in
-`project-ideas/ideas/team-chat/`, Keith's answers the same day (§9) and the research
-in `docs/RESEARCH.md`, which says what was checked and what was not.
+Status: **draft**, no code yet (2026-11-28). Written from the original idea brief,
+the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
 
@@ -34,12 +33,11 @@ From `docs/RESEARCH.md`. Licences other than Campfire's are unchecked.
 **Campfire already exists and is good.** It is free, MIT and covers most of what a
 five-person chat needs. techat is worth building for two reasons only: agents are
 first-class members with an MCP endpoint and an ask-and-answer flow, and threads,
-which Campfire's feature list does not mention. It is also how Keith learns Elixir.
-If neither reason mattered, the right answer would be to install Campfire.
+which Campfire's feature list does not mention. If neither reason mattered, the right answer would be to install Campfire.
 
 ## 3. Feature matrix
 
-**v1** = in scope now. **Later** = after v1. **Drop** = deliberately never.
+**v1** = in scope now. **Later** = not in v1, and not ruled out. **Drop** = deliberately never.
 
 | # | Feature | Decision | Milestone | Notes |
 |---|---|---|---|---|
@@ -51,7 +49,7 @@ If neither reason mattered, the right answer would be to install Campfire.
 | 6 | Direct messages, one-to-one and small groups | v1 | M3 | |
 | 7 | Threads: replies grouped under a message, with their own unread state | v1 | M4 | An agent's question and its answer live in one thread |
 | 8 | File and image uploads to local disk, with image previews and a size limit | v1 | M5 | |
-| 9 | Agents as members: each person adds and revokes their own agents; an agent shows whose it is ("Claude · Keith") and is added to rooms by its owner | v1 | M6 | |
+| 9 | Agents as members: each person adds and revokes their own agents; an agent shows whose it is ("Claude · Sam") and is added to rooms by its owner | v1 | M6 | |
 | 9a | An agent's posts can carry a short label for what it is working on, so several sessions of one agent can be told apart | v1 | M6 | |
 | 10 | HTTP API for agents and scripts: post, read a room, read a thread | v1 | M6 | |
 | 11 | Ask and answer: an agent asks a named person a question, gets an id, and later fetches the answer; the person sees it flagged as waiting on them | v1 | M6 | No connection is held open while waiting |
@@ -66,14 +64,14 @@ If neither reason mattered, the right answer would be to install Campfire.
 | 17 | Email notifications when someone has been away | Later | | Needs the owner's SMTP |
 | 18 | Incoming webhooks in the shape other tools already send | Later | | The HTTP API covers scripts in v1 |
 | 19 | Roles beyond owner and member; message retention rules | Later | | |
-| 20 | Voice and video calls | Drop | | Need relay servers |
-| 21 | Federation, several workspaces, a hosted service | Drop | | |
-| 22 | Native mobile or desktop apps | Drop | | The installed web app is the client |
+| 20 | Native mobile or desktop apps | Later | | Not ruled out. In v1 the installed web app is the client |
+| 21 | A hosted or managed service | Later | | Not ruled out. The licence lets anyone offer one |
+| 22 | Voice and video calls | Later | | Need relay servers, so not in v1 |
+| 23 | Federation with other servers; several workspaces in one install | Later | | No need seen yet |
 
 ## 4. Architecture
 
-**Elixir with Phoenix and LiveView on SQLite**, chosen by Keith; it is his first
-Elixir project. Phoenix is used the way it generates: LiveView for every page,
+**Elixir with Phoenix and LiveView on SQLite.** Phoenix is used the way it generates: LiveView for every page,
 `phx.gen.auth` for sign-in, Phoenix PubSub to fan messages out, Phoenix Presence
 for who is online, Ecto for data. Tailwind and esbuild come as the standalone
 binaries Phoenix ships with, so there is no Node toolchain.
@@ -203,7 +201,7 @@ and uploads live.
 ## 7. Milestones
 
 Each milestone is one GitHub issue, one branch, one PR, one worker thread in its own
-worktree. `Depends on` tells the orchestrator which milestones can run in parallel.
+worktree. `Depends on` shows which milestones can run in parallel.
 
 | M | Deliverable | Depends on | Done when |
 |---|---|---|---|
@@ -237,56 +235,51 @@ clients in one room are simulated in tests, not by hand.
 
 ## 9. Decisions
 
-Made by Keith on 2026-11-28:
+Decided on 2026-11-28:
 
-1. **Stack: Elixir and Phoenix.** He wanted something outside what he has built
-   before; realtime chat is what the platform was made for.
+1. **Stack: Elixir and Phoenix.** Realtime chat is what the platform was made for.
 2. **Agents are the point.** v1 includes agents as real members with an MCP
    endpoint and an ask-and-answer flow. This is what sets techat apart from the
    existing small chats.
 3. **v1 also includes** direct messages, threads, file and image uploads, and
    phone notifications through an installed web app.
-4. **Licence: MIT.** Keith considered a licence that reserves paid hosting and
-   resale, then decided on 2026-11-28 that he only needs the licence and attribution
-   to stay with the code. Anyone, including Lipford-Dutch, may charge for hosting or
-   premium features. Paid extras, if any, can live in a separate repository.
-6a. **Home: the Lipford-Dutch organisation**, moved from Keith's personal account
-   on 2026-11-28.
-5. **Name: techat**, short for team chat.
-5a. **Copyright holder: Lipford-Dutch.**
-5b. **Each person owns their agents.** You add and revoke your own; an agent shows
+4. **Each person owns their agents.** You add and revoke your own; an agent shows
    whose it is and its questions go to its owner unless it names someone else.
-5c. **Work can be launched from chat in v1.** Messaging an agent that is not
+5. **Work can be launched from chat in v1.** Messaging an agent that is not
    running starts a session on its owner's machine through a connector.
-5d. **First real host: Keith's Mac Studio**, in Docker behind a Cloudflare Tunnel,
-   the way his other self-hosted apps run, at `techat.kodade.com`.
-5e. **The repo is public** as of 2026-11-28.
+6. **Licence: MIT, copyright Lipford-Dutch.** A licence reserving paid hosting and
+   resale was considered and rejected: the only requirement is that the licence
+   and attribution stay with the code. Anyone, including Lipford-Dutch, may charge
+   for hosting or premium features. Paid extras, if any, can live in a separate
+   repository.
+7. **Name: techat**, short for team chat.
+8. **First real host:** Docker on a Mac Studio behind a Cloudflare Tunnel, at
+   `techat.kodade.com`.
+9. **The repo is public.**
 
-Mine, open to challenge:
+Proposed in planning, open to challenge:
 
-6. **Agents need nothing installed.** The chat serves MCP and HTTP itself, so an
-   agent on any machine joins with an address and a token.
-7. **Waiting is polling.** An agent asks, then checks back. Nothing holds a
-   connection open for minutes while a person thinks.
-7a. **The connector is a small Go program**, not Elixir, because it must install on
-   anyone's machine as one file. It is the only non-Elixir code in the repo.
-7b. **Chat never carries a command.** The connector's local config decides what
-   runs and where; a message contributes text only. Only the owner can start
-   their agent unless they allow others by name.
-7c. **An agent's posts carry a work label**, so two sessions of the same agent in
-   different projects can be told apart in one room.
+10. **Agents need nothing installed.** The chat serves MCP and HTTP itself, so an
+    agent on any machine joins with an address and a token.
+11. **Waiting is polling.** An agent asks, then checks back. Nothing holds a
+    connection open for minutes while a person thinks.
+12. **The connector is a small Go program**, not Elixir, because it must install on
+    anyone's machine as one file. It is the only non-Elixir code in the repo.
+13. **Chat never carries a command.** The connector's local config decides what
+    runs and where; a message contributes text only. Only the owner can start
+    their agent unless they allow others by name.
+14. **An agent's posts carry a work label**, so two sessions of the same agent in
+    different projects can be told apart in one room.
 
-Nothing is open. Lipford-Dutch members have write access to the repo by the
-organisation's default.
+Nothing is open.
 
 ## 10. Process
 
-- One milestone per worker thread (`worker-brief`), draft PR, orchestrator reads the
-  full diff and reruns `scripts/accept.sh`, `pr-stress` when the diff touches its
-  table, then `gh pr ready` and squash merge.
-- Before the tag: `skeptic-review` on main from a fresh session per platform; one
-  labelled issue per confirmed bug.
-- Release through `ship`.
-- Tracking: GitHub issues are the truth; the Basecamp card for this repo has one
-  step per milestone.
-- The orchestrator writes the worklog entry after each merge; workers report only.
+- One milestone per worker session in its own worktree, delivered as a draft PR. A
+  maintainer reads the full diff and reruns `scripts/accept.sh` before the PR is
+  marked ready and squash-merged.
+- A diff that touches input handling, concurrency, permissions or stored data gets
+  a short edge-case test pass from someone who did not write it.
+- Before a release tag: a sceptical review of main from a fresh session on each
+  shipping platform, one labelled issue per confirmed bug, each fixed with a test.
+- GitHub issues are the record of what is planned and what is done.

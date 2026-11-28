@@ -22,12 +22,10 @@ bash scripts/accept.sh   # the acceptance; passes once M0 lands (needs the gener
 
 ## Pointers
 - `docs/PLAN.md` — goal, feature matrix, architecture, contract, milestones, decisions.
-- Origin of the idea: `~/Projects/project-ideas/ideas/team-chat/`.
-- Session logs: `~/Projects/worklog/projects/techat.md` (not in this repo).
+- `docs/RESEARCH.md` — background, with a list of what was and was not checked.
 
 ## Conventions & Gotchas
-- This is Keith's first Elixir project. Prefer what Phoenix generates and the
-  plain OTP way over a cleverer structure, and say why in `docs/PLAN.md` §4
+- Prefer what Phoenix generates and the plain OTP way over a cleverer structure, and say why in `docs/PLAN.md` §4
   before adding a dependency. Explain an Elixir idiom in the PR when you use
   one a newcomer would not guess.
 - Elixir and Erlang are not installed system-wide. M0 pins them with mise; use
@@ -50,12 +48,14 @@ bash scripts/accept.sh   # the acceptance; passes once M0 lands (needs the gener
   question id back, and checks for the answer.
 - SQLite is the only database. Uploaded files live on local disk under the data
   folder.
-- Stands alone: it must install and run without any other repo of Keith's.
+- Stands alone: it must install and run without any other project.
 - One milestone = one issue = one branch = one PR = one worker thread in its own worktree.
-- Commits: `<type>: <description>`, author @ContractorKeith only.
+- Commits: `<type>: <description>`. The author is the person who ran the
+  session; no tool credits and no co-author trailers.
 
-## Out of Scope
-- Voice and video calls: they need relay servers.
-- Federation with other chat servers, several workspaces in one install, a
-  hosted service.
-- Native mobile or desktop apps. The installed web app is the client.
+## Not in v1
+None of these is ruled out for good; each is simply not part of the first version.
+- Native mobile or desktop apps. In v1 the installed web app is the client.
+- A hosted or managed service.
+- Voice and video calls, which need relay servers.
+- Federation with other chat servers; several workspaces in one install.
