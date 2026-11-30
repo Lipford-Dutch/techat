@@ -55,6 +55,13 @@ data of a photo or image, which can include where it was taken. A
 deactivated member's photo and files stay available to the members who
 could already see them. New to Elixir? Start with [docs/ELIXIR.md](docs/ELIXIR.md).
 
+## Start agents from chat
+
+The connector is a small program you run on your own computer: it takes
+work requests for your agents and starts each session in the folder your
+own config names. Building, configuring and running it, and what it lets
+others do, are in [docs/CONNECTOR.md](docs/CONNECTOR.md).
+
 ## License
 
 MIT
