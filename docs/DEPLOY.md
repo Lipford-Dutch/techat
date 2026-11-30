@@ -1,0 +1,529 @@
+# Deploying techat
+
+This guide takes techat from nothing to a chat your team reaches at its own
+HTTPS address, on one machine you control: a Linux server, or a Mac. Every
+step is a command in a terminal, so you can do all of it over `ssh` with no
+one at the machine's screen.
+
+The guide uses `chat.example.com` as the public address. Put your own name
+wherever you see it.
+
+1. [Run it with Docker](#1-run-it-with-docker)
+2. [Reach it through a Cloudflare Tunnel](#2-reach-it-through-a-cloudflare-tunnel)
+3. [Or reach it through a reverse proxy](#3-or-reach-it-through-a-reverse-proxy)
+4. [Update, and roll back](#4-update-and-roll-back)
+5. [Back up on a schedule, and practise a restore](#5-back-up-on-a-schedule-and-practise-a-restore)
+6. [First test with your team](#6-first-test-with-your-team)
+
+Every setting is listed in [Configuration](CONFIG.md).
+
+## What you get
+
+- One container running techat, with everything it stores in one Docker
+  volume (the database, uploaded files, its generated key and its push
+  keys).
+- techat listening on the machine's own loopback address only
+  (`127.0.0.1:4000`). Nothing outside the machine can reach that port; your
+  team comes in through a Cloudflare Tunnel (section 2) or a reverse proxy
+  (section 3), which ends HTTPS.
+- `techatctl`, inside the container, for the owner's account, agents,
+  backups and restores.
+
+The machine needs no inbound port open to the internet. It does need to
+make outbound HTTPS connections (port 443): to Cloudflare for the tunnel,
+and to the browsers' push services (Google, Apple, Mozilla) to deliver
+notifications. Notifications also need techat on its HTTPS address:
+browsers allow them, and the installed app, only on `https` pages (or
+`localhost`).
+
+## 1. Run it with Docker
+
+### Install Docker
+
+**Linux.** Install Docker Engine and the Compose plugin from your
+distribution or from Docker's own packages, then let your user run it and
+make it start at boot:
+
+```bash
+sudo usermod -aG docker "$USER"     # then log out and back in
+sudo systemctl enable --now docker
+docker compose version              # needs Compose v2
+```
+
+**Mac.** Docker on a Mac runs inside a small Linux virtual machine. Over
+`ssh`, with no one signed in at the screen, use Colima, which needs no
+desktop session (Docker Desktop also works, but it starts only when someone
+signs in at the screen):
+
+```bash
+brew install colima docker docker-compose
+mkdir -p ~/.docker/cli-plugins
+ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
+colima start --cpu 2 --memory 2 --disk 20
+brew services start colima          # start it again after a reboot
+docker compose version
+```
+
+On Apple silicon the image runs natively (it is built for `linux/arm64` as
+well as `linux/amd64`).
+
+### Get techat
+
+Clone the repository and pick the version to run. A tag is a released
+version; `main` is the newest code.
+
+```bash
+git clone https://github.com/Lipford-Dutch/techat.git
+cd techat
+git checkout v1.0.0                 # or stay on main
+```
+
+### Start it
+
+```bash
+docker compose up -d --build
+docker compose ps                   # wait for "healthy", about 30 seconds
+curl http://127.0.0.1:4000/healthz  # prints: ok
+```
+
+`--build` builds the image from the code you checked out, which takes a few
+minutes the first time. (Once released images are published, you can run
+one instead of building: see [section 4](#4-update-and-roll-back).)
+
+That is a working install on this machine. Its data is in the Docker volume
+`techat_data`, which survives `docker compose down` and rebuilds (only
+`docker compose down -v` deletes it). The container restarts by itself if
+it stops and when Docker starts after a reboot.
+
+### Create the owner
+
+The owner is the first account; the owner invites everyone else. On a
+machine with no browser, create it from the terminal. The password is read
+from standard input, so it never shows in your shell history:
+
+```bash
+read -rs PASSWORD                   # type the password (12 characters or more), then Enter
+printf '%s\n' "$PASSWORD" | docker compose exec -T techat techatctl owner --name "Sam" --email sam@example.com
+unset PASSWORD
+```
+
+It prints `Created the owner Sam <sam@example.com>.` You can also skip
+this step and create the owner on the first page techat shows in a browser.
+
+To try it from your own computer before setting up the tunnel, forward the
+port over `ssh` and open `http://localhost:4000`:
+
+```bash
+ssh -L 4000:127.0.0.1:4000 you@the-server
+```
+
+### Settings
+
+Settings go in a file named `.env` beside `compose.yml`. Start from the
+example:
+
+```bash
+cp .env.example .env
+```
+
+Nothing in it is needed for a first try on this machine. Sections 2 and 3
+say which lines to set. After changing `.env`, apply it with
+`docker compose up -d`.
+
+### techatctl
+
+Every operator task runs inside the container, with
+`docker compose exec techat techatctl ...` (add `-T` when you pipe into or
+out of it):
+
+| Command | What it does |
+|---|---|
+| `techatctl owner --name NAME --email EMAIL` | Creates the first owner; the password on standard input |
+| `techatctl agent add --owner EMAIL --name NAME` | Adds an agent for that person and prints its token, once |
+| `techatctl agent list` | Every agent: id, name, owner, active or revoked |
+| `techatctl agent revoke ID` | Revokes an agent |
+| `techatctl search rebuild` | Rebuilds the search index |
+| `techatctl push-keys [--rotate]` | Prints the push public key; `--rotate` makes a new pair and removes every device, so each person turns notifications on again |
+| `techatctl backup FILE` | Backs up everything; `-` writes to standard output |
+| `techatctl restore FILE [--force]` | Restores a backup; `-` reads standard input. Stop techat first |
+| `techatctl migrate` | Runs the database migrations (techat also runs them at each start) |
+| `techatctl help` | Lists the commands |
+
+Each exits 0 when it worked, 1 with one sentence on standard error when it
+failed, and 2 with the usage on standard error when the command or its
+arguments were wrong, so a script can tell them apart.
+
+## 2. Reach it through a Cloudflare Tunnel
+
+A Cloudflare Tunnel gives techat a public HTTPS address without opening a
+port on your router: a small program, `cloudflared`, runs beside techat and
+connects out to Cloudflare. You need a Cloudflare account (the free plan is
+enough) with your domain, here `example.com`, on it.
+
+### Create the tunnel
+
+1. In the Cloudflare dashboard, open **Zero Trust**, then **Networks** →
+   **Tunnels**, and choose **Create a tunnel**.
+2. Choose **Cloudflared** as the connector type, and name the tunnel
+   `techat`.
+3. On the install page, choose **Docker**. The command shown ends with
+   `--token` and a long value: copy that value only. It is the tunnel's
+   token. Do not run the command; compose runs `cloudflared` for you.
+4. Under **Public hostnames**, add one:
+   - **Subdomain** `chat`, **Domain** `example.com`
+   - **Service** type `HTTP`, URL `techat:4000`
+
+   `techat` is the name of the techat service on the compose network, and
+   `HTTP` is right: HTTPS ends at Cloudflare, and the tunnel itself is
+   encrypted.
+
+### Switch on the cloudflared service
+
+On the server, in the `techat` folder, add to `.env`:
+
+```bash
+PHX_HOST=chat.example.com
+TECHAT_TRUSTED_PROXIES=10.47.53.0/24
+TUNNEL_TOKEN=the-token-you-copied
+```
+
+`TECHAT_TRUSTED_PROXIES` is the range of the compose network that
+`cloudflared` connects from, so techat believes the client address and the
+`https` that `cloudflared` reports, and nobody else's.
+
+Then, in `compose.yml`, remove the leading `# ` from each line of the
+`cloudflared` service (from `# cloudflared:` to its last
+`#     - techat`), and start it:
+
+```bash
+docker compose up -d
+docker compose logs cloudflared     # "Registered tunnel connection" four times
+curl -sS -o /dev/null -w '%{http_code}\n' https://chat.example.com/healthz   # from anywhere: 200
+```
+
+### The Cloudflare settings that matter
+
+In the dashboard for `example.com`:
+
+- **Network → WebSockets: On.** It is on by default. techat's pages stay
+  connected over a WebSocket; with it off, pages fall back to slower
+  long-polling.
+- **SSL/TLS → Edge Certificates → Always Use HTTPS: On**, so `http://`
+  links go to `https://`. techat itself never redirects.
+- **Agents and connectors must not meet a browser check.** Cloudflare's
+  browser checks answer a script with a challenge page, so an agent or a
+  connector gets a 403 instead of techat. Add one rule under **Security →
+  WAF → Custom rules → Create rule**:
+  - **Rule name** `techat agents and connectors`
+  - **Expression** (choose **Edit expression**):
+
+    ```
+    (http.host eq "chat.example.com" and (starts_with(http.request.uri.path, "/api/") or http.request.uri.path eq "/mcp"))
+    ```
+
+  - **Action** `Skip`, with **All Super Bot Fight Mode Rules** and, under
+    **More components to skip**, **Browser Integrity Check** and
+    **Security Level** ticked.
+  - Place it first, and **Deploy**.
+
+  `/api/` covers the HTTP API and the connector's routes
+  (`/api/connector/...`); `/mcp` is the MCP endpoint.
+- **Security → Bots → Bot Fight Mode: Off.** On the free plan, Bot Fight
+  Mode cannot be skipped by a rule, and it challenges agents and
+  connectors. (On a paid plan, Super Bot Fight Mode can stay on: the rule
+  above skips it.)
+- **Do not put Cloudflare Access in front of `/api/` or `/mcp`.** Agents
+  authenticate with their own tokens and cannot pass an Access login.
+- **Under Attack Mode** challenges every request; turn it on only for
+  pages, never for the paths above.
+
+### Timeouts
+
+A page keeps its connection open by sending a heartbeat every 30 seconds,
+and Cloudflare closes a WebSocket only after 100 seconds of silence, so
+open pages stay connected. An agent waiting for an answer or a connector
+waiting for work holds a request open for at most 25 seconds, well under
+Cloudflare's 100-second limit. There is nothing to change.
+
+## 3. Or reach it through a reverse proxy
+
+Use this instead of section 2 when the server has a public address of its
+own and you run a web server on it that ends HTTPS. The proxy runs on the
+host and reaches techat on `127.0.0.1:4000`. Docker passes those
+connections in from the compose network's gateway address, so trust that
+network's range in `.env`:
+
+```bash
+PHX_HOST=chat.example.com
+TECHAT_TRUSTED_PROXIES=10.47.53.0/24
+```
+
+Then `docker compose up -d`. The proxy must pass WebSocket upgrades, send
+`X-Forwarded-For` and `X-Forwarded-Proto`, and wait longer than the
+heartbeat (30 seconds) and the longest request (25 seconds) before closing
+an idle connection.
+
+### Caddy
+
+Caddy gets and renews the certificate itself, passes WebSockets, sends the
+forwarded headers and sets no idle limit on proxied connections, so this is
+the whole site:
+
+```
+chat.example.com {
+	reverse_proxy 127.0.0.1:4000
+}
+```
+
+### nginx
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 80;
+    server_name chat.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name chat.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/chat.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/chat.example.com/privkey.pem;
+
+    # Files people attach (25 MB each by default) travel over the WebSocket
+    # in small pieces; this bounds the plain requests.
+    client_max_body_size 30m;
+
+    location / {
+        proxy_pass http://127.0.0.1:4000;
+        proxy_http_version 1.1;
+
+        # WebSockets: the live connection of every page.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # nginx closes a connection after 60 seconds without data by
+        # default. Longer than the 30-second heartbeat is enough; 120
+        # leaves room.
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+
+        # Answers to long waits arrive at once, not when a buffer fills.
+        proxy_buffering off;
+    }
+}
+```
+
+Check from anywhere: `curl https://chat.example.com/healthz` prints `ok`.
+
+**Other proxies and load balancers** need the same four things: WebSocket
+upgrades on, the two forwarded headers, an idle timeout above 30 seconds
+(raise it if it is 60 seconds or less, as on many load balancers), and a
+request timeout above 25 seconds.
+
+## 4. Update, and roll back
+
+Back up before every update. Updating runs the new version's database
+migrations, and an older version cannot read a database a newer one has
+changed, so the way back is the backup you took just before.
+
+```bash
+cd techat
+umask 077                           # backups hold secrets: readable by you only
+mkdir -p backups
+docker compose exec -T techat techatctl backup - > backups/before-update.tar.gz
+```
+
+It prints what it saved, for example `Backed up 6 members, 4 rooms, 312
+messages and 9 uploads to standard output.`
+
+### Update
+
+From a clone, check out the new version and rebuild:
+
+```bash
+git fetch --tags
+git checkout v1.1.0
+docker compose up -d --build
+docker compose ps                   # "healthy" again
+```
+
+The old container keeps serving until the new image is built, then is
+replaced; the migrations run as the new one starts.
+
+With released images, set the version in `.env` and pull it instead of
+building:
+
+```bash
+echo 'TECHAT_IMAGE=ghcr.io/lipford-dutch/techat:v1.1.0' >> .env
+docker compose pull techat
+docker compose up -d
+```
+
+### Roll back
+
+Go back to the old version and restore the backup taken before the update.
+The restore replaces everything written since that backup.
+
+```bash
+git checkout v1.0.0                 # or set the old TECHAT_IMAGE in .env
+docker compose build techat         # skip with released images: docker compose pull techat
+docker compose stop techat
+docker compose run --rm -T techat techatctl restore - --force < backups/before-update.tar.gz
+docker compose up -d
+```
+
+`restore` keeps what it replaced in `/data/before-restore-<time>/` inside
+the volume. Once you are happy, remove those folders:
+
+```bash
+docker compose exec techat sh -c 'ls -d /data/before-restore-*'
+docker compose exec techat sh -c 'rm -rf /data/before-restore-*'
+```
+
+## 5. Back up on a schedule, and practise a restore
+
+### What a backup is
+
+`techatctl backup` writes one `.tar.gz` file holding a consistent copy of
+the database, made while techat keeps running, every uploaded file, the
+push keys and the generated key, with a manifest of counts and checksums. It
+never holds the upload temp folder. **It holds the install's secrets**:
+keep backups where only you can read them, and copy them off the machine.
+
+Never back up by copying the volume's files while techat runs: a copy of a
+database being written can be broken.
+
+### Every night
+
+As the user who runs Docker, open the crontab with `crontab -e` and add
+(with your own path to the `techat` folder):
+
+```
+15 3 * * * cd /home/you/techat && umask 077 && mkdir -p backups && docker compose exec -T techat techatctl backup - > backups/techat-$(date +\%F).tar.gz 2>> backups/backup.log && find backups -name 'techat-*.tar.gz' -mtime +14 -delete
+```
+
+That keeps two weeks of nightly backups, readable by you only. Copy the
+`backups` folder to another machine as well (for example with `rsync` from
+there); a backup on the same disk does not survive the disk.
+
+On a Mac, macOS keeps cron out of the Documents, Desktop and Downloads
+folders; keep the `techat` folder elsewhere in your home folder, or give
+`/usr/sbin/cron` Full Disk Access (System Settings → Privacy & Security).
+
+### Restore drill
+
+Practise restoring a backup into a second, throwaway install on the same
+machine, on another port, so the real one is never touched:
+
+```bash
+cd techat
+export COMPOSE_PROJECT_NAME=techat-drill PHX_HOST=localhost TECHAT_PORT=4100 TECHAT_SUBNET=10.47.54.0/24 TECHAT_TRUSTED_PROXIES=
+latest="$(ls -t backups/techat-*.tar.gz | head -n 1)"
+docker compose run --rm -T techat techatctl restore - < "$latest"
+docker compose up -d techat
+docker compose ps                   # wait for "healthy"
+curl http://127.0.0.1:4100/healthz  # ok
+```
+
+It prints what it restored, for example `Restored 6 members, 4 rooms, 312
+messages and 9 uploads from a backup made by techat v1.0.0 at ...`. Open
+`http://localhost:4100` (through `ssh -L 4100:127.0.0.1:4100` from your
+computer), sign in with your usual account and check that recent messages
+and files are there. Then remove the drill and everything it made:
+
+```bash
+docker compose down -v
+unset COMPOSE_PROJECT_NAME PHX_HOST TECHAT_PORT TECHAT_SUBNET TECHAT_TRUSTED_PROXIES
+```
+
+### Restore for real
+
+To put a backup back on the real install (after a broken disk, on a new
+machine, or to undo a mistake):
+
+```bash
+cd techat
+docker compose stop techat
+docker compose run --rm -T techat techatctl restore - --force < backups/techat-2026-12-01.tar.gz
+docker compose up -d
+```
+
+`restore` checks the whole file, and brings an older techat's database up
+to date, before changing anything in the data folder; if any step fails,
+the data folder is left exactly as it was. It refuses a file whose
+checksums do not match, that holds a link or a path outside the data
+folder, whose database is damaged or not techat's, or that was made by a
+newer techat. It refuses while techat is running (stop it first) and
+refuses to replace existing data without `--force`. What it replaces is
+moved to `/data/before-restore-<time>/`, never deleted. Restored files are
+readable by the techat user only.
+
+A file deleted in chat while a backup ran may be listed in the backup as
+missing (the backup says how many); its message shows the file as gone,
+as it would have a moment later anyway. A backup or restore that was killed
+leaves a working folder (`/data/.backup-…` or `/data/.restore-…`); the next
+backup, restore or start of techat removes it and says so.
+
+On a new machine, set up sections 1 and 2 first (without creating the
+owner), then restore with `--force`: the empty install's database is
+replaced by the backup's, owner and all.
+
+## 6. First test with your team
+
+Work through this list once everything above is in place. It needs two
+people, each with a phone and a computer.
+
+1. **The owner.** Sign in at `https://chat.example.com` as the owner (from
+   section 1).
+2. **An invite.** On **Members**, make an invite link and send it to the
+   second person. They open it, choose their name and password, and land in
+   `general`.
+3. **A room per shared project.** Create one room for each project you work
+   on together, and add both people.
+4. **Each person's agent.** Each person opens **Agents**, adds an agent
+   (for example "Claude"), copies its token, adds it to their project rooms,
+   and connects their coding agent to `https://chat.example.com/mcp` with
+   that token ([Connect an agent](CONNECT-AN-AGENT.md)). Have the agent post
+   to a room: its message shows the agent badge and whose agent it is.
+5. **A question.** Have one agent ask its person a question. The person
+   sees it waiting under **Questions**, answers in the thread, and the agent
+   picks the answer up.
+6. **Notifications on both phones.** Each person opens techat on their
+   phone, adds it to the home screen (Share → Add to Home Screen on an
+   iPhone; Install app on Android), opens it from there, signs in, and on
+   **Notifications** chooses **Turn on notifications for this device**
+   ([Notifications](NOTIFICATIONS.md)). Then mention each other: the
+   notification arrives with the app closed. No notification? The install
+   must be on its `https` address, and the server must reach the push
+   services on outbound port 443.
+7. **Each person's connector.** Each person installs the connector on the
+   computer where their agent works, and makes a connector token on their
+   profile ([The connector](CONNECTOR.md)). `techat-connector check` shows
+   the server answering.
+8. **Start an agent from chat, on another machine.** One person, on a
+   computer that is not the server, runs `techat-connector run` with a room
+   mapped to a project folder. In that room, they write a message mentioning
+   their agent and choose **Ask to start**. The thread shows the request
+   start, the agent posts its progress there, and the request shows it
+   finished.
+9. **An idle page.** Leave a room open on a computer for ten minutes
+   without touching it, then post to it from the other person's phone: the
+   message appears without reloading.
+10. **A backup and a drill.** Take a backup (section 5) and run the restore
+    drill once, so the first real restore is not the first restore.
+
+If an agent or a connector gets a 403 through the tunnel, check the
+Cloudflare rule in section 2. If a page keeps reconnecting, check
+WebSockets in section 2 or the proxy's timeouts in section 3.

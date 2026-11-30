@@ -1,6 +1,7 @@
 defmodule TechatWeb.RemoteIp do
   @moduledoc """
-  Finds the client's address behind a reverse proxy or tunnel.
+  Finds the client's address, and whether it used HTTPS, behind a reverse
+  proxy or tunnel.
 
   `TECHAT_TRUSTED_PROXIES` lists the proxies (addresses or CIDR ranges,
   comma-separated; empty by default). Only when a request comes straight
@@ -8,6 +9,11 @@ defmodule TechatWeb.RemoteIp do
   that is not itself a trusted proxy becomes `conn.remote_ip`. Entries to its
   left were written by the client and could be anything, so they never win.
   Unset, the header is ignored. A malformed header leaves the address alone.
+
+  From a trusted proxy, `X-Forwarded-Proto: https` also marks the request
+  as HTTPS (`conn.scheme`), so its cookies are `Secure`. From anyone else
+  the header is ignored. Nothing here redirects, so a tunnel that speaks
+  plain HTTP to the app can never cause a redirect loop.
   """
   @behaviour Plug
 
@@ -18,8 +24,28 @@ defmodule TechatWeb.RemoteIp do
 
   @impl true
   def call(conn, _opts) do
+    trusted = trusted()
     forwarded = Plug.Conn.get_req_header(conn, "x-forwarded-for")
-    %{conn | remote_ip: client_ip(conn.remote_ip, forwarded, trusted())}
+    conn = forwarded_proto(conn, trusted?(conn.remote_ip, trusted))
+    %{conn | remote_ip: client_ip(conn.remote_ip, forwarded, trusted)}
+  end
+
+  # The scheme the client used, as the proxy reports it. Only a trusted
+  # proxy's word counts, and only its last value (the one it wrote).
+  defp forwarded_proto(conn, false), do: conn
+
+  defp forwarded_proto(conn, true) do
+    proto =
+      conn
+      |> Plug.Conn.get_req_header("x-forwarded-proto")
+      |> Enum.flat_map(&String.split(&1, ","))
+      |> List.last()
+
+    case proto && String.downcase(String.trim(proto)) do
+      "https" -> %{conn | scheme: :https, port: 443}
+      "http" -> %{conn | scheme: :http}
+      _ -> conn
+    end
   end
 
   @doc "The client address, given the peer, the X-Forwarded-For headers and the trusted ranges."

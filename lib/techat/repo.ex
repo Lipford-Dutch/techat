@@ -4,13 +4,15 @@ defmodule Techat.Repo do
     adapter: Ecto.Adapters.SQLite3
 
   @doc """
-  Points the repo at the database file in the data folder (see `Techat.Data`).
+  Points the repo at the database file in the data folder (see `Techat.Data`),
+  unless a `:database` is given when it starts: a second, unnamed repo on
+  another file, as backup and restore use (`Techat.Backup.Database`).
   When the repo starts on a new database, one connection switches it to WAL
   before the pool opens.
   """
   @impl true
   def init(context, config) do
-    path = Techat.Data.database_path!()
+    path = config[:database] || Techat.Data.database_path!()
     if context == :supervisor, do: prepare_new_database(path)
     {:ok, Keyword.put(config, :database, path)}
   end

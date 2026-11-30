@@ -2,7 +2,7 @@
 
 A connector is a small program on a person's own machine that starts their
 agents when someone asks them to work. techat serves this API; the
-connector in `connector/` (M9) speaks it. Cairn (formerly pmb), the sister
+connector in `connector/` (M9) speaks it. Cairn, the sister
 project manager, serves the same API, so one connector serves both apps.
 
 **What differs from Cairn's copy of this contract**, and nothing else:

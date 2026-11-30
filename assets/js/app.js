@@ -30,7 +30,10 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 // the viewer's zone; the newest message the page already holds, so a room
 // that reconnects is sent what it missed and nothing twice; and whether the
 // window has focus, so a room opened in the background is not marked read.
+// The Phoenix socket also calls this, with no element, for its own connect
+// parameters: then only the CSRF token, which the session needs.
 const connectParams = el => {
+  if (!el) return {_csrf_token: csrfToken}
   const ids = Array.from(el.querySelectorAll("#messages [data-message-id]"), m => Number(m.dataset.messageId))
   return {
     _csrf_token: csrfToken,

@@ -1,0 +1,534 @@
+defmodule Techat.BackupTest do
+  # Each test works on its own data folder with its own database file (a
+  # second repo, `Techat.Backup.Database.with_repo/2`), never the sandbox,
+  # since a backup reads the file as another connection would.
+  use ExUnit.Case
+
+  alias Techat.Backup
+  alias Techat.Backup.{Archive, Database, Staging}
+  alias Techat.Repo
+
+  setup do
+    root =
+      Path.join(System.tmp_dir!(), "techat-backup-test-#{System.unique_integer([:positive])}")
+
+    dir = Path.join(root, "data")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(root) end)
+    %{root: root, dir: dir, db: Path.join(dir, "techat.db")}
+  end
+
+  # A migrated data folder with an owner, a room, `count` messages and one
+  # uploaded file with its row, written as plain rows (the context's
+  # preloads run in other processes, which would not see this second repo).
+  # Returns the owner's id, the room's id and the file's stored name.
+  defp seed(%{dir: dir, db: db}, count \\ 3) do
+    {:ok, _, _} = Database.migrate(db)
+
+    {owner, room} =
+      Database.with_repo(db, fn _ ->
+        now = now()
+
+        %{rows: [[owner]]} =
+          Repo.query!(
+            "INSERT INTO members (name, email, role, hashed_password, inserted_at, updated_at) " <>
+              "VALUES ('Olive', 'olive@example.com', 'owner', 'x', ?1, ?1) RETURNING id",
+            [now]
+          )
+
+        %{rows: [[room]]} =
+          Repo.query!(
+            "INSERT INTO rooms (name, slug, kind, inserted_at, updated_at) " <>
+              "VALUES ('Plans', 'plans', 'open', ?1, ?1) RETURNING id",
+            [now]
+          )
+
+        for n <- 1..count, do: post(owner, room, "before #{n}")
+        {owner, room}
+      end)
+
+    name = "ab/cd/" <> String.duplicate("ab", 16)
+    upload(ctx_dir: dir, db: db, owner: owner, name: name, bytes: "the uploaded bytes")
+    File.write!(Path.join(dir, "secret_key_base"), "a secret")
+    File.write!(Path.join(dir, "push_keys.json"), ~s({"public_key": "p", "private_key": "k"}))
+    File.mkdir_p!(Path.join(dir, "tmp"))
+    File.write!(Path.join([dir, "tmp", "half-uploaded"]), "never backed up")
+    {owner, room, name}
+  end
+
+  defp now, do: DateTime.utc_now() |> DateTime.to_iso8601()
+
+  # An upload's row and its file, as `Techat.Uploads` stores them.
+  defp upload(ctx_dir: dir, db: db, owner: owner, name: name, bytes: bytes) do
+    Database.with_repo(db, fn _ -> upload_row(owner, name) end)
+    write_upload(dir, name, bytes)
+  end
+
+  defp upload_row(owner, name) do
+    Repo.query!(
+      "INSERT INTO uploads (stored_name, original_name, content_type, size, kind, uploader_id, inserted_at, updated_at) " <>
+        "VALUES (?1, 'file.txt', 'text/plain', 1, 'attachment', ?2, ?3, ?3)",
+      [name, owner, now()]
+    )
+  end
+
+  defp write_upload(dir, name, bytes) do
+    path = Path.join([dir, "uploads", name])
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, bytes)
+  end
+
+  defp post(owner, room, body) do
+    Repo.query!(
+      "INSERT INTO messages (room_id, author_id, body, body_html, inserted_at, updated_at) " <>
+        "VALUES (?1, ?2, ?3, ?3, ?4, ?4)",
+      [room, owner, body, now()]
+    )
+  end
+
+  defp bodies(db) do
+    Database.with_repo(db, fn _ ->
+      Repo.query!("SELECT body FROM messages ORDER BY id").rows |> List.flatten()
+    end)
+  end
+
+  defp mode(path), do: Bitwise.band(File.lstat!(path).mode, 0o7777)
+
+  # Every path under `dir` with its type, mode and checksum: what must not
+  # change when a restore is refused.
+  defp listing(dir) do
+    Path.wildcard(Path.join(dir, "**"), match_dot: true)
+    |> Enum.sort()
+    |> Enum.map(fn path ->
+      stat = File.lstat!(path)
+      sum = if stat.type == :regular, do: Techat.Backup.Manifest.sha256(path)
+      {Path.relative_to(path, dir), stat.type, mode(path), sum}
+    end)
+  end
+
+  test "backs up, changes data, restores and finds the earlier data, uploads included", ctx do
+    {owner, room, name} = seed(ctx)
+    archive = Path.join(ctx.root, "backup.tar.gz")
+
+    assert {:ok, %{manifest: manifest, swept: []}} = Backup.create(ctx.dir, archive)
+    assert %{"members" => 1, "messages" => 3, "rooms" => 2, "uploads" => 1} = manifest["counts"]
+    assert manifest["missing"] == []
+    assert manifest["schema_version"] == Database.latest_migration()
+    assert mode(archive) == 0o600
+    {:ok, entries} = Archive.entries(archive)
+
+    assert Enum.sort(entries) ==
+             Enum.sort([
+               "manifest.json",
+               "techat.db",
+               "uploads/" <> name,
+               "secret_key_base",
+               "push_keys.json"
+             ])
+
+    # Change everything after the backup.
+    Database.with_repo(ctx.db, fn _ -> post(owner, room, "after") end)
+    File.write!(Path.join([ctx.dir, "uploads", name]), "changed bytes")
+
+    assert {:error, reason} = Backup.restore(archive, ctx.dir)
+    assert reason =~ "already holds data; pass --force"
+    assert "after" in bodies(ctx.db)
+
+    assert {:ok, summary} = Backup.restore(archive, ctx.dir, force: true)
+    assert bodies(ctx.db) == ["before 1", "before 2", "before 3"]
+    assert File.read!(Path.join([ctx.dir, "uploads", name])) == "the uploaded bytes"
+    assert File.read!(Path.join(ctx.dir, "secret_key_base")) == "a secret"
+    assert File.read!(Path.join(ctx.dir, "push_keys.json")) =~ "private_key"
+
+    for name <- ~w(techat.db secret_key_base push_keys.json),
+        do: assert(mode(Path.join(ctx.dir, name)) == 0o600)
+
+    # What it replaced is kept, not deleted, privately; no staging is left.
+    assert summary.kept =~ "before-restore-"
+    assert mode(summary.kept) == 0o700
+    assert File.read!(Path.join([summary.kept, "uploads", name])) == "changed bytes"
+    assert "after" in bodies(Path.join(summary.kept, "techat.db"))
+    assert Path.wildcard(Path.join(ctx.dir, ".restore-*"), match_dot: true) == []
+  end
+
+  test "restores into an empty folder without --force and keeps nothing", ctx do
+    seed(ctx)
+    archive = Path.join(ctx.root, "backup.tar.gz")
+    {:ok, _} = Backup.create(ctx.dir, archive)
+    empty = Path.join(ctx.root, "empty")
+
+    assert {:ok, %{kept: nil, migrations_run: 0}} = Backup.restore(archive, empty)
+    assert bodies(Path.join(empty, "techat.db")) == ["before 1", "before 2", "before 3"]
+  end
+
+  test "refuses to overwrite an existing backup file", ctx do
+    seed(ctx)
+    archive = Path.join(ctx.root, "backup.tar.gz")
+    File.write!(archive, "mine")
+    assert {:error, reason} = Backup.create(ctx.dir, archive)
+    assert reason =~ "already exists"
+    assert File.read!(archive) == "mine"
+  end
+
+  test "while a backup is written, everything it makes is private and in the data folder", ctx do
+    seed(ctx)
+    archive = Path.join(ctx.root, "backup.tar.gz")
+    parent = self()
+
+    hook = fn staging ->
+      send(parent, {:staging, staging, mode(staging), mode(Path.join(staging, "techat.db"))})
+    end
+
+    assert {:ok, _} = Backup.create(ctx.dir, archive, after_snapshot: hook)
+    assert_received {:staging, staging, 0o700, 0o600}
+    assert Path.dirname(staging) == ctx.dir
+    assert Path.basename(staging) =~ ~r/\A\.backup-[0-9a-f]{16}\z/
+    # Removed when it ends; nothing left in the system's temp folder.
+    refute File.exists?(staging)
+    assert Path.wildcard(Path.join(ctx.root, ".*"), match_dot: true) == []
+  end
+
+  test "a staging folder left by a killed run is removed by the next run, which says so", ctx do
+    seed(ctx)
+    # A killed run leaves its folder and its lock file, which nobody holds.
+    stale = Path.join(ctx.dir, ".restore-0123456789abcdef")
+    File.mkdir_p!(stale)
+    File.write!(Path.join(stale, ".lock"), "")
+    File.write!(Path.join(stale, "techat.db"), "half a copy")
+    # Not ours: never touched.
+    File.mkdir_p!(Path.join(ctx.dir, ".restore-mine"))
+
+    assert {:ok, %{swept: [".restore-0123456789abcdef"]}} =
+             Backup.create(ctx.dir, Path.join(ctx.root, "b.tar.gz"))
+
+    refute File.exists?(stale)
+    assert File.dir?(Path.join(ctx.dir, ".restore-mine"))
+
+    assert Staging.swept_message([".restore-0123456789abcdef"]) ==
+             "Removed 1 working folder left by an interrupted backup or restore (.restore-0123456789abcdef)."
+
+    # One in use (its lock held) is left alone.
+    {:ok, live} = Staging.open(ctx.dir, :backup)
+    assert Staging.sweep(ctx.dir) == []
+    assert File.dir?(live.path)
+    Staging.close(live)
+  end
+
+  test "refuses while a server is using the data folder, and again once it stops", ctx do
+    seed(ctx)
+    archive = Path.join(ctx.root, "backup.tar.gz")
+    {:ok, _} = Backup.create(ctx.dir, archive)
+    refute Techat.ServingLock.held?(ctx.dir)
+
+    lock = start_supervised!({Techat.ServingLock, dir: ctx.dir})
+    assert Techat.ServingLock.held?(ctx.dir)
+    assert {:error, reason} = Backup.restore(archive, ctx.dir, force: true)
+    assert reason =~ "techat is running on #{ctx.dir}; stop it first"
+
+    # A second server on the same folder is refused too.
+    assert {:error, _} = start_supervised({Techat.ServingLock, dir: ctx.dir}, id: :second)
+
+    # The lock goes when the server stops. (When its operating system
+    # process ends, however it ends, the system drops the lock itself;
+    # scripts/docker-check.sh restores after stopping the container.)
+    assert is_pid(lock)
+    stop_supervised!(Techat.ServingLock)
+    refute Techat.ServingLock.held?(ctx.dir)
+    assert {:ok, _} = Backup.restore(archive, ctx.dir, force: true)
+  end
+
+  describe "a damaged or crafted archive is refused and the data folder does not change" do
+    setup ctx do
+      seed(ctx)
+      archive = Path.join(ctx.root, "backup.tar.gz")
+      {:ok, _} = Backup.create(ctx.dir, archive)
+      unpacked = Path.join(ctx.root, "unpacked")
+      File.mkdir_p!(unpacked)
+      :ok = Archive.unpack(archive, unpacked)
+      %{unpacked: unpacked}
+    end
+
+    # Writes a tar.gz of `entries` ({name_in_archive, path_on_disk}).
+    defp craft(ctx, entries) do
+      path = Path.join(ctx.root, "crafted-#{System.unique_integer([:positive])}.tar.gz")
+      {:ok, tar} = :erl_tar.open(String.to_charlist(path), [:write, :compressed])
+
+      for {name, source} <- entries,
+          do: :ok = :erl_tar.add(tar, String.to_charlist(source), String.to_charlist(name), [])
+
+      :ok = :erl_tar.close(tar)
+      path
+    end
+
+    # Every file of the real backup, from the unpacked copy.
+    defp whole(ctx) do
+      for path <- Path.wildcard(Path.join(ctx.unpacked, "**"), match_dot: true),
+          File.regular?(path),
+          do: {Path.relative_to(path, ctx.unpacked), path}
+    end
+
+    defp base(ctx) do
+      [
+        {"manifest.json", Path.join(ctx.unpacked, "manifest.json")},
+        {"techat.db", Path.join(ctx.unpacked, "techat.db")}
+      ]
+    end
+
+    # A manifest that matches the given files, as a forger would write.
+    defp with_manifest(ctx, files) do
+      manifest = Techat.Backup.Manifest.build(files, %{}, 0)
+      path = Path.join(ctx.root, "forged-#{System.unique_integer([:positive])}.json")
+      File.write!(path, Jason.encode!(manifest))
+      [{"manifest.json", path} | files]
+    end
+
+    defp refused(ctx, archive, pattern) do
+      before = listing(ctx.dir)
+      assert {:error, reason} = Backup.restore(archive, ctx.dir, force: true)
+      assert reason =~ pattern
+      assert listing(ctx.dir) == before
+      refute File.exists?(Path.join(ctx.root, "evil"))
+    end
+
+    test "a path outside the data folder", ctx do
+      evil = Path.join(ctx.root, "x")
+      File.write!(evil, "x")
+      refused(ctx, craft(ctx, base(ctx) ++ [{"../evil", evil}]), "outside the data folder")
+      refused(ctx, craft(ctx, base(ctx) ++ [{"uploads/../../evil", evil}]), "outside")
+    end
+
+    test "a symlink", ctx do
+      link = Path.join(ctx.root, "link")
+      File.ln_s!("/etc/passwd", link)
+      refused(ctx, craft(ctx, base(ctx) ++ [{"secret_key_base", link}]), "a link")
+    end
+
+    test "a file it never holds", ctx do
+      other = Path.join(ctx.root, "other")
+      File.write!(other, "x")
+      refused(ctx, craft(ctx, base(ctx) ++ [{"config.exs", other}]), "never does")
+    end
+
+    test "a file that fails its checksum", ctx do
+      [name] = Path.wildcard(Path.join(ctx.unpacked, "uploads/*/*/*"))
+      File.write!(name, "tampered bytes")
+      refused(ctx, craft(ctx, whole(ctx)), "does not match its checksum")
+    end
+
+    test "a file missing from the manifest", ctx do
+      refused(ctx, craft(ctx, base(ctx)), "do not match its manifest")
+    end
+
+    test "something that is not a backup", ctx do
+      junk = Path.join(ctx.root, "junk.tar.gz")
+      File.write!(junk, "not a tar file")
+      refused(ctx, junk, "not a techat backup")
+    end
+
+    test "a damaged database, even with a manifest that matches it", ctx do
+      db = Path.join(ctx.root, "damaged.db")
+      good = File.read!(Path.join(ctx.unpacked, "techat.db"))
+      # Keep the header, wreck the pages after it.
+      File.write!(db, binary_part(good, 0, 100) <> :binary.copy(<<0xFF>>, byte_size(good) - 100))
+      refused(ctx, craft(ctx, with_manifest(ctx, [{"techat.db", db}])), "damaged")
+
+      File.write!(db, "not a database at all")
+      refused(ctx, craft(ctx, with_manifest(ctx, [{"techat.db", db}])), "damaged")
+    end
+
+    test "a database that is not techat's", ctx do
+      other = Path.join(ctx.root, "other.db")
+      {:ok, conn} = Exqlite.Sqlite3.open(other)
+
+      :ok =
+        Exqlite.Sqlite3.execute(conn, "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)")
+
+      Exqlite.Sqlite3.close(conn)
+      refused(ctx, craft(ctx, with_manifest(ctx, [{"techat.db", other}])), "not one techat made")
+
+      # A migrations table, but with a version this techat never had.
+      :ok =
+        then(Exqlite.Sqlite3.open(other), fn {:ok, c} ->
+          :ok = Exqlite.Sqlite3.execute(c, "CREATE TABLE schema_migrations (version INTEGER)")
+
+          :ok =
+            Exqlite.Sqlite3.execute(c, "INSERT INTO schema_migrations VALUES (20200101000000)")
+
+          Exqlite.Sqlite3.close(c)
+        end)
+
+      refused(ctx, craft(ctx, with_manifest(ctx, [{"techat.db", other}])), "not one techat made")
+    end
+
+    test "odd mode bits in the archive never reach the data folder", ctx do
+      odd = Path.join(ctx.root, "setuid")
+      File.cp!(Path.join(ctx.unpacked, "secret_key_base"), odd)
+      File.chmod!(odd, 0o6777)
+
+      entries =
+        Enum.map(whole(ctx), fn
+          {"secret_key_base", _} -> {"secret_key_base", odd}
+          entry -> entry
+        end)
+
+      empty = Path.join(ctx.root, "fresh")
+      assert {:ok, _} = Backup.restore(craft(ctx, entries), empty)
+
+      for path <- Path.wildcard(Path.join(empty, "**"), match_dot: true) do
+        if File.dir?(path),
+          do: assert(mode(path) in [0o700, 0o755], path),
+          else: assert(mode(path) == 0o600, path)
+      end
+
+      assert mode(Path.join(empty, "uploads")) == 0o700
+    end
+  end
+
+  test "a backup taken while messages are posted restores to an intact database", ctx do
+    {owner, room, _name} = seed(ctx, 1)
+    archive = Path.join(ctx.root, "backup.tar.gz")
+    parent = self()
+
+    Database.with_repo(ctx.db, fn pid ->
+      poster =
+        Task.async(fn ->
+          Repo.put_dynamic_repo(pid)
+          post_until_told(owner, room, parent, 0)
+        end)
+
+      # Wait until posting is under way, then back up mid-stream.
+      assert_receive {:posted, 20}, 10_000
+      assert {:ok, %{manifest: manifest}} = Backup.create(ctx.dir, archive)
+      send(poster.pid, :stop)
+      posted = Task.await(poster, 30_000)
+      assert manifest["counts"]["messages"] > 20
+      assert manifest["counts"]["messages"] <= posted + 1
+    end)
+
+    restored = Path.join(ctx.root, "restored")
+    assert {:ok, _} = Backup.restore(archive, restored)
+    db = Path.join(restored, "techat.db")
+    assert Database.intact?(db)
+
+    assert Database.with_repo(db, fn _ -> Repo.query!("PRAGMA integrity_check").rows end) == [
+             ["ok"]
+           ]
+  end
+
+  defp post_until_told(owner, room, parent, n) do
+    receive do
+      :stop -> n
+    after
+      0 ->
+        post(owner, room, "loop #{n}")
+        if n == 20, do: send(parent, {:posted, 20})
+        post_until_told(owner, room, parent, n + 1)
+    end
+  end
+
+  test "a backup taken while uploads are deleted holds a row for every file it has", ctx do
+    {owner, _room, _} = seed(ctx, 1)
+
+    names =
+      for n <- 1..200 do
+        hex = :crypto.hash(:md5, "file #{n}") |> Base.encode16(case: :lower)
+        name = "#{binary_part(hex, 0, 2)}/#{binary_part(hex, 2, 2)}/#{hex}"
+        upload(ctx_dir: ctx.dir, db: ctx.db, owner: owner, name: name, bytes: "file #{n}")
+        name
+      end
+
+    # Deletes as the app does: the row commits, then the file goes. The
+    # backup's database copy is taken between the two for some of them.
+    deleted = fn ->
+      Database.with_repo(ctx.db, fn _ ->
+        for name <- names do
+          Repo.query!("DELETE FROM uploads WHERE stored_name = ?1", [name])
+          File.rm!(Path.join([ctx.dir, "uploads", name]))
+        end
+      end)
+    end
+
+    archive = Path.join(ctx.root, "backup.tar.gz")
+    hook = fn _ -> Task.await(Task.async(deleted), 30_000) end
+    assert {:ok, %{manifest: manifest}} = Backup.create(ctx.dir, archive, after_snapshot: hook)
+
+    # Every file was gone by the time files were copied, so every row the
+    # copy holds (but the first) is listed as missing, and no file came
+    # without a row.
+    assert length(manifest["missing"]) == 200
+
+    restored = Path.join(ctx.root, "restored")
+    assert {:ok, _} = Backup.restore(archive, restored)
+
+    rows =
+      Database.with_repo(Path.join(restored, "techat.db"), fn _ ->
+        Repo.query!("SELECT stored_name FROM uploads").rows |> List.flatten()
+      end)
+
+    files =
+      Path.wildcard(Path.join(restored, "uploads/*/*/*"))
+      |> Enum.map(&Path.relative_to(&1, Path.join(restored, "uploads")))
+
+    for row <- rows, do: assert(row in files or "uploads/#{row}" in manifest["missing"])
+    for file <- files, do: assert(file in rows)
+  end
+
+  test "a file whose row is gone from the database copy is not backed up", ctx do
+    {owner, _room, name} = seed(ctx, 1)
+    write_upload(ctx.dir, "cd/ef/" <> String.duplicate("cd", 16), "an orphan")
+    archive = Path.join(ctx.root, "backup.tar.gz")
+
+    {:ok, entries} =
+      with({:ok, _} <- Backup.create(ctx.dir, archive), do: Archive.entries(archive))
+
+    assert ("uploads/" <> name) in entries
+    refute Enum.any?(entries, &String.starts_with?(&1, "uploads/cd/"))
+    _ = owner
+  end
+
+  test "a backup made by an older version restores into this one, migrated", ctx do
+    [oldest | _] = migrations = Enum.sort(Database.migrations())
+    assert length(migrations) > 2
+
+    Database.with_repo(ctx.db, fn pid ->
+      Ecto.Migrator.run(Repo, :up, to: oldest, dynamic_repo: pid, log: false)
+    end)
+
+    assert Database.schema_version(ctx.db) == oldest
+    archive = Path.join(ctx.root, "old.tar.gz")
+
+    assert {:ok, %{manifest: %{"schema_version" => ^oldest}}} =
+             Backup.create(ctx.dir, archive)
+
+    restored = Path.join(ctx.root, "restored")
+    assert {:ok, %{migrations_run: ran}} = Backup.restore(archive, restored)
+    assert ran == length(migrations) - 1
+
+    assert Database.schema_version(Path.join(restored, "techat.db")) ==
+             Database.latest_migration()
+  end
+
+  test "a backup from a newer techat is refused", ctx do
+    seed(ctx)
+
+    Database.with_repo(ctx.db, fn _ ->
+      Repo.query!("INSERT INTO schema_migrations (version) VALUES (99991231000000)")
+    end)
+
+    archive = Path.join(ctx.root, "newer.tar.gz")
+    {:ok, _} = Backup.create(ctx.dir, archive)
+    target = Path.join(ctx.root, "target")
+    assert {:error, reason} = Backup.restore(archive, target)
+    assert reason =~ "newer version of techat"
+  end
+
+  test "an empty search index is rebuilt after a restore", ctx do
+    seed(ctx)
+    Database.with_repo(ctx.db, fn _ -> Repo.query!("DELETE FROM messages_fts") end)
+    archive = Path.join(ctx.root, "backup.tar.gz")
+    {:ok, _} = Backup.create(ctx.dir, archive)
+
+    restored = Path.join(ctx.root, "restored")
+    assert {:ok, %{messages_indexed: 3}} = Backup.restore(archive, restored)
+  end
+end

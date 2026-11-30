@@ -1,0 +1,16 @@
+#!/bin/sh
+# techatctl: the operator's commands in a release, with no Mix installed.
+# `techatctl help` lists them; each runs Techat.Release.main/1 through
+# `bin/techat eval`. Arguments are passed as arguments, never pasted into
+# the expression, so nothing typed here is run as code.
+#
+# `backup -` writes the archive to standard output and `restore -` reads it
+# from standard input, for `docker compose exec -T` from the host. Exit
+# status: 0 done, 1 failed (one sentence on standard error), 2 usage.
+set -eu
+
+here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
+# A command never starts the web server, even in the server's container.
+unset PHX_SERVER
+
+exec "$here/techat" eval 'Techat.Release.main()' "$@"

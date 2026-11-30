@@ -4,6 +4,7 @@ defmodule TechatWeb.Router do
   import TechatWeb.MemberAuth
   import TechatWeb.Api.AgentAuth
   import TechatWeb.Api.ConnectorAuth
+  import TechatWeb.SecurityHeaders, only: [content_security_policy: 2]
 
   pipeline :browser do
     plug :accepts, ["html"]
@@ -12,6 +13,7 @@ defmodule TechatWeb.Router do
     plug :put_root_layout, html: {TechatWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+    plug :content_security_policy
     plug :no_store
     plug :redirect_to_setup_if_needed
     plug :fetch_current_scope_for_member

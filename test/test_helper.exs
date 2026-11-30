@@ -12,3 +12,7 @@ ExUnit.after_suite(fn _results ->
     File.rm_rf(Path.expand(default))
   end
 end)
+
+# Backup tests run the migrations on their own database files, which loads
+# each migration module again; that is expected, not a mistake to warn about.
+Code.put_compiler_option(:ignore_module_conflict, true)

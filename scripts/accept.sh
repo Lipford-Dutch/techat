@@ -95,6 +95,17 @@ export MIX_ENV=test TECHAT_DATA="$scratch/data"
 mkdir -p "$TECHAT_DATA"
 
 echo "== gate"
+
+# M12: the Docker image is built with the Erlang and Elixir mise.toml pins.
+# The Dockerfile states them once, as ARGs; this fails when they drift.
+mise_erlang="$(sed -n 's/^erlang *= *"\(.*\)"$/\1/p' mise.toml)"
+mise_elixir="$(sed -n 's/^elixir *= *"\(.*\)"$/\1/p' mise.toml)"
+docker_erlang="$(sed -n 's/^ARG OTP_VERSION=//p' Dockerfile)"
+docker_elixir="$(sed -n 's/^ARG ELIXIR_VERSION=//p' Dockerfile)"
+[ -n "$mise_erlang" ] && [ "$docker_erlang" = "$mise_erlang" ] ||
+  fail "the Dockerfile's OTP_VERSION ($docker_erlang) is not mise.toml's erlang ($mise_erlang)"
+[ -n "$mise_elixir" ] && [ "$docker_elixir-otp-${mise_erlang%%.*}" = "$mise_elixir" ] ||
+  fail "the Dockerfile's ELIXIR_VERSION ($docker_elixir) on OTP ${mise_erlang%%.*} is not mise.toml's elixir ($mise_elixir)"
 mix deps.get --only test
 mix format --check-formatted
 mix compile --warnings-as-errors
@@ -816,5 +827,72 @@ assert got == want, "standard input was %r, want %r" % (got, want)' "$m9/request
   work_field "$unmapped" reason | grep -qi 'no folder' || fail "the unmapped room's request did not end with the no-folder reason"
   stop_app
 fi
+
+# M12: on its own scratch install with an owner, a photo and a message,
+# while the server runs: `mix techat.backup` writes a backup readable by its
+# owner only, holding the manifest, the database, the photo and the secret
+# but not the upload temp folder. `mix techat.restore` refuses while the
+# server runs; once it stops, it restores, keeping what it replaced; the
+# message posted after the backup is gone, the earlier one and the photo
+# are back. (Refusals of overwrites and of damaged archives are in
+# test/techat/backup_test.exs; scripts/docker-check.sh does all of this
+# again through the Docker image and techatctl.) Few mix runs, for time.
+m12_data="$scratch/m12-data"
+m12_env() { MIX_ENV=dev TECHAT_DATA="$m12_data" "$@"; }
+# m12_run CODE: Elixir with the app started as a command starts it.
+m12_run() { m12_env mix run --no-start -e "Techat.Release.start(); $1"; }
+mkdir -p "$m12_data"
+printf 'a secret' >"$m12_data/secret_key_base"
+# post BODY: a message in general from the owner, through the context.
+m12_post='
+  alias Techat.{Chat, Repo}
+  alias Techat.Accounts.{Member, Scope}
+  scope = Scope.for_member(Repo.get_by!(Member, email: "owner@example.com"))
+  {:ok, room} = Chat.get_room(scope, "general")
+  {:ok, _} = Chat.create_message(scope, room, %{"body" => System.fetch_env!("M12_BODY")})
+'
+M12_BODY="Written before the backup" M12_PASSWORD="$owner_password" m12_env mix run --no-start -e '
+  Techat.Release.migrate()
+  Techat.Release.start()
+  {:ok, _} = Techat.Release.create_owner("Backup Owner", "owner@example.com", System.fetch_env!("M12_PASSWORD"))
+  owner = Techat.Repo.get_by!(Techat.Accounts.Member, email: "owner@example.com")
+  path = Path.join(Techat.Data.dir!(), "photo.png")
+  File.write!(path, <<0x89, "PNG\r\n", 0x1A, "\n", 13::32, "IHDR", 8::32, 8::32, 8, 6, 0, 0, 0, 0::32, 0::32, "IEND", 0xAE, 0x42, 0x60, 0x82>>)
+  {:ok, _} = Techat.Uploads.set_photo(Techat.Accounts.Scope.for_member(owner), owner.id, %{path: path, name: "me.png"})
+  File.rm!(path)
+'"$m12_post" >/dev/null 2>&1 || fail "could not make the owner, a message and a photo for the M12 checks"
+photo_file="$(cd "$m12_data" && ls uploads/*/*/*)"
+
+port="$(free_port)"
+base="http://127.0.0.1:$port"
+start_app "$m12_data" "$port" "$scratch/m12-server.log"
+wait_for_http "$base/healthz" 120 "$scratch/m12-server.log"
+mkdir -p "$m12_data/tmp" && printf 'half' >"$m12_data/tmp/pending-file"
+
+backup="$scratch/m12-backup.tar.gz"
+m12_env mix techat.backup "$backup" >"$scratch/m12.out" 2>&1 || fail "mix techat.backup failed: $(cat "$scratch/m12.out")"
+grep -q '^Backed up 1 member, 1 room, 1 message and 1 upload to ' "$scratch/m12.out" ||
+  fail "mix techat.backup said: $(cat "$scratch/m12.out")"
+[ "$(ls -l "$backup" | cut -c1-10)" = "-rw-------" ] || fail "the backup is readable by others"
+tar -tzf "$backup" >"$scratch/m12.list" || fail "the backup is not a .tar.gz"
+for want in manifest.json techat.db "$photo_file" secret_key_base; do
+  grep -qx -- "$want" "$scratch/m12.list" || fail "the backup lacks $want"
+done
+grep -q '^tmp/' "$scratch/m12.list" && fail "the backup holds the upload temp folder"
+
+M12_BODY="Written after the backup" m12_run "$m12_post" >/dev/null 2>&1 || fail "could not post after the backup"
+m12_env mix techat.restore "$backup" --force >"$scratch/m12.out" 2>&1 && fail "restore ran while the server was serving"
+grep -q 'techat is running' "$scratch/m12.out" || fail "restore while serving said: $(cat "$scratch/m12.out")"
+stop_app
+m12_env mix techat.restore "$backup" --force >"$scratch/m12.out" 2>&1 || fail "mix techat.restore failed: $(cat "$scratch/m12.out")"
+grep -q '^Restored 1 member, 1 room, 1 message and 1 upload' "$scratch/m12.out" ||
+  fail "mix techat.restore said: $(cat "$scratch/m12.out")"
+kept="$(sed -n 's/^What it replaced is in \(.*\)\.$/\1/p' "$scratch/m12.out")"
+[ -n "$kept" ] && [ -f "$kept/techat.db" ] || fail "restore kept no copy of what it replaced"
+m12_run 'IO.puts(Techat.Repo.query!("SELECT body FROM messages ORDER BY id").rows |> List.flatten() |> Enum.join("|"))' 2>/dev/null |
+  tail -n 1 >"$scratch/m12.bodies"
+[ "$(cat "$scratch/m12.bodies")" = "Written before the backup" ] ||
+  fail "after the restore the messages are: $(cat "$scratch/m12.bodies")"
+[ -f "$m12_data/$photo_file" ] || fail "the photo is not back after the restore"
 
 echo "accept: ok"

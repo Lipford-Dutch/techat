@@ -44,3 +44,5 @@ npm-debug.log
 
 # The local data folder (database, uploads) when TECHAT_DATA is not set in dev
 /data/
+.env
+/backups/

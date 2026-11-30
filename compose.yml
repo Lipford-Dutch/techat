@@ -1,0 +1,58 @@
+# techat on one machine. Works as it is on this machine's own address:
+#
+#   docker compose up -d --build      # then open http://localhost:4000
+#
+# Settings go in a .env file beside this one (see .env.example), never in
+# this file. docs/DEPLOY.md is the full guide, and docs/CONFIG.md lists every
+# setting.
+name: techat
+
+services:
+  techat:
+    image: ${TECHAT_IMAGE:-ghcr.io/lipford-dutch/techat:latest}
+    build: .
+    restart: unless-stopped
+    environment:
+      PORT: ${TECHAT_PORT:-4000}
+      PHX_HOST: ${PHX_HOST:-localhost}
+      PHX_SCHEME: ${PHX_SCHEME:-}
+      TECHAT_TRUSTED_PROXIES: ${TECHAT_TRUSTED_PROXIES:-}
+      TECHAT_ALLOWED_ORIGINS: ${TECHAT_ALLOWED_ORIGINS:-}
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:-}
+      TECHAT_MAX_UPLOAD_MB: ${TECHAT_MAX_UPLOAD_MB:-25}
+      TECHAT_MAX_PHOTO_MB: ${TECHAT_MAX_PHOTO_MB:-5}
+      TECHAT_MAX_UPLOAD_MB_PER_HOUR: ${TECHAT_MAX_UPLOAD_MB_PER_HOUR:-500}
+    # On this machine's loopback only: other machines reach techat through
+    # the tunnel or reverse proxy, never this port.
+    ports:
+      - "127.0.0.1:${TECHAT_PORT:-4000}:${TECHAT_PORT:-4000}"
+    volumes:
+      - data:/data
+    networks:
+      - techat
+
+  # A Cloudflare Tunnel (docs/DEPLOY.md, section 2). To switch it on, put
+  # TUNNEL_TOKEN in .env and remove the leading "# " from these lines.
+  # cloudflared:
+  #   image: cloudflare/cloudflared:2026.11.2
+  #   command: tunnel --no-autoupdate run
+  #   restart: unless-stopped
+  #   environment:
+  #     TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
+  #   depends_on:
+  #     techat:
+  #       condition: service_healthy
+  #   networks:
+  #     - techat
+
+volumes:
+  data:
+
+# A network of its own with a fixed range, so TECHAT_TRUSTED_PROXIES can name
+# the tunnel or a proxy container in it. Change the range only if it clashes
+# with a network this machine already uses.
+networks:
+  techat:
+    ipam:
+      config:
+        - subnet: ${TECHAT_SUBNET:-10.47.53.0/24}

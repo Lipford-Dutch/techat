@@ -1,0 +1,6 @@
+#!/bin/sh
+# Starts techat with its web server on (PHX_SERVER). Migrations run at start.
+set -eu
+
+cd -P -- "$(dirname -- "$0")"
+PHX_SERVER=true exec ./techat start

@@ -1,0 +1,129 @@
+defmodule Techat.RuntimeConfigTest do
+  # config/runtime.exs as a production release reads it: each setting in
+  # docs/CONFIG.md, with a value that cannot work, stops the start with a
+  # sentence naming the variable. Changes the environment, so not async.
+  use ExUnit.Case
+
+  @vars ~w(TECHAT_DATA SECRET_KEY_BASE PHX_HOST PHX_SCHEME PORT PHX_SERVER POOL_SIZE
+           TECHAT_TRUSTED_PROXIES TECHAT_ALLOWED_ORIGINS TECHAT_MAX_UPLOAD_MB
+           TECHAT_MAX_PHOTO_MB TECHAT_MAX_UPLOAD_MB_PER_HOUR)
+  @secret String.duplicate("s", 64)
+
+  setup do
+    saved = Map.new(@vars, &{&1, System.get_env(&1)})
+
+    data =
+      Path.join(System.tmp_dir!(), "techat-runtime-test-#{System.unique_integer([:positive])}")
+
+    on_exit(fn ->
+      for {name, value} <- saved,
+          do: if(value, do: System.put_env(name, value), else: System.delete_env(name))
+
+      File.rm_rf!(data)
+    end)
+
+    %{data: data}
+  end
+
+  # The production config for these variables (all others unset).
+  defp read(env) do
+    for name <- @vars, do: System.delete_env(name)
+    for {name, value} <- env, do: System.put_env(name, value)
+    Config.Reader.read!(Path.expand("../../config/runtime.exs", __DIR__), env: :prod)
+  end
+
+  defp base(ctx), do: %{"TECHAT_DATA" => ctx.data, "SECRET_KEY_BASE" => @secret}
+
+  defp endpoint(config), do: config[:techat][TechatWeb.Endpoint]
+
+  test "the defaults: http on localhost:4000, no Secure cookies", ctx do
+    config = read(base(ctx))
+    assert endpoint(config)[:url] == [host: "localhost", port: 4000, scheme: "http"]
+    assert endpoint(config)[:check_origin] == ["http://localhost:4000"]
+    assert config[:techat][:secure_cookies] == false
+  end
+
+  test "a public name means https on 443, Secure cookies and HSTS", ctx do
+    config = read(Map.put(base(ctx), "PHX_HOST", "chat.example.com"))
+    assert endpoint(config)[:url] == [host: "chat.example.com", port: 443, scheme: "https"]
+    assert endpoint(config)[:check_origin] == ["https://chat.example.com"]
+    assert config[:techat][:secure_cookies] and config[:techat][:hsts]
+  end
+
+  # Each bad value: the variable, the value, and the start refused.
+  @bad [
+    {"PHX_HOST", "https://chat.example.com"},
+    {"PHX_HOST", "chat.example.com:8443"},
+    {"PHX_HOST", "chat.example.com/techat"},
+    {"PHX_HOST", "chat example.com"},
+    {"PHX_SCHEME", "ftp"},
+    {"PORT", "http"},
+    {"PORT", "0"},
+    {"PORT", "70000"},
+    {"POOL_SIZE", "lots"},
+    {"TECHAT_TRUSTED_PROXIES", "10.0.0.0/33"},
+    {"TECHAT_TRUSTED_PROXIES", "cloudflared"},
+    {"TECHAT_ALLOWED_ORIGINS", "chat2.example.com"},
+    {"TECHAT_ALLOWED_ORIGINS", "https://chat2.example.com/path"},
+    {"SECRET_KEY_BASE", "too-short"},
+    {"TECHAT_MAX_UPLOAD_MB", "-1"},
+    {"TECHAT_MAX_PHOTO_MB", "five"},
+    {"TECHAT_MAX_UPLOAD_MB_PER_HOUR", "0"},
+    {"TECHAT_DATA", " "}
+  ]
+
+  for {name, value} <- @bad do
+    test "#{name}=#{inspect(value)} stops the start and says why", ctx do
+      error =
+        assert_raise RuntimeError, fn ->
+          read(Map.put(base(ctx), unquote(name), unquote(value)))
+        end
+
+      assert error.message =~ unquote(name)
+      assert error.message =~ "for example"
+    end
+  end
+
+  test "good values for each are taken", ctx do
+    config =
+      read(
+        Map.merge(base(ctx), %{
+          "PHX_HOST" => "chat.example.com",
+          "PORT" => "8080",
+          "POOL_SIZE" => "3",
+          "TECHAT_TRUSTED_PROXIES" => "10.47.53.0/24, 127.0.0.1, ::1",
+          "TECHAT_ALLOWED_ORIGINS" => "https://chat2.example.com",
+          "TECHAT_MAX_UPLOAD_MB" => "50"
+        })
+      )
+
+    assert endpoint(config)[:http][:port] == 8080
+
+    assert endpoint(config)[:check_origin] == [
+             "https://chat.example.com",
+             "https://chat2.example.com"
+           ]
+
+    assert config[:techat][Techat.Repo][:pool_size] == 3
+    assert config[:techat][Techat.Uploads][:max_upload_mb] == 50
+  end
+
+  test "the secret: made once by the server, 0600, kept; a command makes none", ctx do
+    env = %{"TECHAT_DATA" => ctx.data}
+    command = read(env)
+    refute File.exists?(Path.join(ctx.data, "secret_key_base"))
+    assert byte_size(endpoint(command)[:secret_key_base]) >= 64
+
+    first = read(Map.put(env, "PHX_SERVER", "true"))
+    path = Path.join(ctx.data, "secret_key_base")
+    assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
+    again = read(Map.put(env, "PHX_SERVER", "true"))
+    assert endpoint(first)[:secret_key_base] == endpoint(again)[:secret_key_base]
+
+    # Given, it is used and nothing is written.
+    File.rm!(path)
+    given = read(Map.merge(env, %{"PHX_SERVER" => "true", "SECRET_KEY_BASE" => @secret}))
+    assert endpoint(given)[:secret_key_base] == @secret
+    refute File.exists?(path)
+  end
+end

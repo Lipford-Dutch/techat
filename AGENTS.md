@@ -41,7 +41,16 @@ M9 done (2026-11-30): the connector (`connector/`, Go, `docs/CONNECTOR.md`).
 M10 done (2026-11-30): the installed web app (manifest, service worker), push
 notifications with the install's own keys for mentions, direct messages,
 questions and work, the Notifications page and `docs/NOTIFICATIONS.md`.
-Next is M12. Issues #1 to #13 are M0 to M12.
+M12 done (2026-11-30): the release with `Techat.Release` and `techatctl`, the Docker
+image and `compose.yml`, backup and restore (`Techat.Backup`), production
+settings behind a proxy or tunnel (`docs/CONFIG.md`), the release workflow
+for the connector and the image, `docs/DEPLOY.md` and
+`scripts/docker-check.sh`. v1 is feature-complete. What remains is
+outside the repo: the maintainers' first real deployment from
+`docs/DEPLOY.md` (the host, its name, the tunnel and the Cloudflare rule),
+the first `v*` tag and release, making the ghcr.io package public, the macOS
+CI run and the sceptical review before that tag, and the first test with two
+people (`docs/DEPLOY.md` section 6). Issues #1 to #13 are M0 to M12.
 
 ## Commands
 ```bash
@@ -55,6 +64,11 @@ mix techat.search.rebuild             # drop and rebuild the search index from t
 mix techat.agent add --owner E --name N   # an agent for that person; prints only its token
 mix techat.agent list | revoke ID
 mix techat.push.keys [--rotate]       # the push public key; --rotate replaces the pair and removes every device
+mix techat.backup FILE                # a backup of the data folder, while the app runs
+mix techat.restore FILE [--force]     # restore one; stop the server first
+docker compose up -d --build          # the Docker image on http://localhost:4000
+docker compose exec techat techatctl help   # the same commands in the release
+bash scripts/docker-check.sh          # the image, compose, techatctl, backup and restore; needs Docker
 (cd connector && go test ./...)       # the connector's tests
 bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 ```
@@ -65,6 +79,8 @@ bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 - `docs/DESIGN.md` — how techat looks and talks: principles, words, color, type, spacing and patterns. Read before any UI work.
 - `docs/AGENTS-API.md` — the HTTP API agents use, with a `curl` example for each call.
 - `docs/CONNECT-AN-AGENT.md` — connecting Claude Code or Codex to techat over MCP.
+- `docs/DEPLOY.md` — Docker, a Cloudflare Tunnel or reverse proxy, updates, backups, the first test.
+- `docs/CONFIG.md` — every environment variable, with its default.
 - `docs/CONNECTOR-API.md` — the connector routes and work requests, the contract Cairn serves too.
 - `docs/NOTIFICATIONS.md` — installing the app and turning notifications on, per platform.
 - `docs/ELIXIR.md` — for contributors new to Elixir: toolchain, commands, where things live, Phoenix habits.

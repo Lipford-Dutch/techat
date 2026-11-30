@@ -5,42 +5,60 @@ defmodule Techat.Application do
 
   use Application
 
+  require Logger
+
+  # Not started for a command run beside a running server
+  # (`Techat.Release`), which must not sweep, checkpoint or take its port.
+  @server_only [
+    Techat.Uploads.Sweeper,
+    Techat.Work.Sweeper,
+    Techat.Checkpointer,
+    TechatWeb.Endpoint
+  ]
+
   @impl true
   def start(_type, _args) do
     TechatWeb.RemoteIp.configure(Application.get_env(:techat, :trusted_proxies))
-    # Files left mid-upload by the last run are of no use now.
-    Techat.Uploads.Storage.reset_pending!()
-    # The install's own push keys, made on the first start.
-    Techat.Push.Keys.ensure!()
+    tool? = Application.get_env(:techat, :tool, false)
+    # The install's own push keys, made on the first start (a command
+    # leaves that to the server, or makes them when it needs them).
+    if not tool?, do: Techat.Push.Keys.ensure!()
 
-    children = [
-      TechatWeb.Telemetry,
-      Techat.Repo,
-      {Ecto.Migrator,
-       repos: Application.fetch_env!(:techat, :ecto_repos), skip: skip_migrations?()},
-      {DNSCluster, query: Application.get_env(:techat, :dns_cluster_query) || :ignore},
-      {Phoenix.PubSub, name: Techat.PubSub},
-      # Who is here; needs PubSub, so it starts after it.
-      TechatWeb.Presence,
-      Techat.Accounts.SignInLimiter,
-      Techat.Chat.PostLimiter,
-      Techat.Chat.ActionLimiter,
-      Techat.Accounts.AgentLimiter,
-      Techat.Uploads.UploadLimiter,
-      Techat.Uploads.ByteLimiter,
-      Techat.Uploads.Sweeper,
-      Techat.Search.SearchLimiter,
-      Techat.Work.ConnectorLimiter,
-      Techat.Work.Sweeper,
-      Techat.Push.Throttle,
-      # Sends run here; the outbox keeps at most 50 at once.
-      {Task.Supervisor, name: Techat.Push.Tasks, max_children: 100},
-      Techat.Push.Outbox,
-      Techat.Push.Dispatch,
-      Techat.Checkpointer,
-      # Start to serve requests, typically the last entry
-      TechatWeb.Endpoint
-    ]
+    children =
+      serving_lock(not tool? and Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint)) ++
+        [
+          TechatWeb.Telemetry,
+          Techat.Repo,
+          {Ecto.Migrator,
+           repos: Application.fetch_env!(:techat, :ecto_repos), skip: skip_migrations?()},
+          {DNSCluster, query: Application.get_env(:techat, :dns_cluster_query) || :ignore},
+          {Phoenix.PubSub, name: Techat.PubSub},
+          # Who is here; needs PubSub, so it starts after it.
+          TechatWeb.Presence,
+          Techat.Accounts.SignInLimiter,
+          Techat.Chat.PostLimiter,
+          Techat.Chat.ActionLimiter,
+          Techat.Accounts.AgentLimiter,
+          Techat.Uploads.UploadLimiter,
+          Techat.Uploads.ByteLimiter,
+          Techat.Uploads.Sweeper,
+          Techat.Search.SearchLimiter,
+          Techat.Work.ConnectorLimiter,
+          Techat.Work.Sweeper,
+          Techat.Push.Throttle,
+          # Sends run here; the outbox keeps at most 50 at once.
+          {Task.Supervisor, name: Techat.Push.Tasks, max_children: 100},
+          Techat.Push.Outbox,
+          Techat.Push.Dispatch,
+          Techat.Checkpointer,
+          # Start to serve requests, typically the last entry
+          TechatWeb.Endpoint
+        ]
+
+    children =
+      if tool?,
+        do: Enum.reject(children, &(child_module(&1) in @server_only)),
+        else: children
 
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options
@@ -55,6 +73,33 @@ defmodule Techat.Application do
     TechatWeb.Endpoint.config_change(changed, removed)
     :ok
   end
+
+  # A server takes the data folder first: no other server may use it, and
+  # files left mid-upload by its last run are of no use now. Anything else
+  # (tests, `mix run`, a command) only makes sure the upload folder exists.
+  defp serving_lock(true) do
+    [
+      {Techat.ServingLock, name: Techat.ServingLock, on_lock: &on_lock/0}
+    ]
+  end
+
+  defp serving_lock(false) do
+    File.mkdir_p!(Techat.Uploads.Storage.pending_dir())
+    []
+  end
+
+  # What the last run left behind: files half uploaded, and the working
+  # folder of a backup or restore that was killed.
+  defp on_lock do
+    Techat.Uploads.Storage.reset_pending!()
+
+    if message =
+         Techat.Backup.Staging.swept_message(Techat.Backup.Staging.sweep(Techat.Data.dir!())),
+       do: Logger.warning(message)
+  end
+
+  defp child_module({module, _opts}), do: module
+  defp child_module(module), do: module
 
   defp skip_migrations?() do
     # By default, sqlite migrations are run when using a release

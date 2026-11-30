@@ -47,6 +47,8 @@ lib/techat/work/          now: work requests, the allow-list, connector tokens, 
                           the time limits and their sweeper (M8)
 lib/techat/uploads/       now: files on disk, what a file is from its bytes, photos, the sweeper
 lib/techat/search/        now: the FTS5 index, the plain-text and query rules, the search limiter
+lib/techat/backup/        now: backup and restore: the archive, its manifest, the database copy (M12)
+lib/techat/release.ex     now: the operator's commands, for the release (techatctl) and the mix tasks
 lib/techat/push/          now: devices and settings, the keys, VAPID, the RFC 8291 encryption, the
                           endpoint check, the sender, the throttle and who is told what (M10)
 lib/techat_web/           now: router, endpoint, layouts, MemberAuth (sessions in the browser),
@@ -60,8 +62,8 @@ lib/techat_web/components/ now: function components; the room page's parts each 
 lib/techat_web/live/      now: LiveViews (setup, sign in, invite, reset, home, profile, members,
                           a room, browse rooms, new room, mentions, new direct message, search)
 lib/techat_web/controllers/ now: sign in and out, /healthz, serving stored files, and error pages
-lib/mix/tasks/            now: our own mix tasks (mix techat.owner, techat.agent, techat.search.rebuild,
-                          techat.push.keys)
+lib/mix/tasks/            now: our own mix tasks (techat.owner, techat.agent, techat.search.rebuild,
+                          techat.push.keys, techat.backup, techat.restore), each a thin wrapper over Techat.Release
 priv/service_worker/      now: sw.js, the service worker, served at /sw.js (M10)
 lib/techat_web/api/       now: the HTTP API for agents: plugs, controllers, JSON shapes
 lib/techat_web/mcp/       now: the MCP endpoint: a module plug (Origin), the controller, the
@@ -73,6 +75,8 @@ priv/repo/migrations/     now: database migrations (create with mix ecto.gen.mig
 config/                   now: per-environment settings; runtime.exs reads env variables
 test/                     now: tests for contexts, LiveViews and controllers
 connector/                the connector, a separate Go program (M9)
+rel/overlays/bin/         now: scripts copied into the release: server, migrate, techatctl, healthcheck
+Dockerfile, compose.yml   now: the image and the plain Docker install (docs/DEPLOY.md)
 ```
 
 ## Processes, PubSub and LiveView, in plain words
@@ -270,6 +274,33 @@ connector/                the connector, a separate Go program (M9)
   `Techat.Work.Timeouts.sweep/1`, catching an error so one bad sweep does
   not stop the next. Tests call `sweep/1` directly with a time in the
   future instead of waiting.
+
+## Releases and techatctl (M12)
+
+`mix release` (with `MIX_ENV=prod`, as the `Dockerfile` runs it) packs the
+compiled app, its dependencies and the Erlang runtime into
+`_build/prod/rel/techat/`, which runs without Elixir or Mix installed.
+`bin/techat start` starts it; `bin/server` (from `rel/overlays/bin/`) sets
+`PHX_SERVER=true` first so the web server runs. `config/runtime.exs` is read
+at every start, which is why everything that comes from the environment
+lives there and not in `config/prod.exs`, which is fixed when the release is
+built.
+
+Mix tasks do not exist in a release, so each operator command is a function
+in `Techat.Release`, and the mix task only parses its arguments and prints
+what the function returns. In the release, `bin/techat eval EXPR args...`
+starts a bare Erlang system (no app running), evaluates the expression, and
+exits; `bin/techatctl` uses it as `bin/techat eval 'Techat.Release.main()'
+owner --name ...`, and `main/1` reads the words with `System.argv/0`. A
+command that needs the database calls `Techat.Release.start/0`, which starts
+the app with `:tool` set in its environment; `Techat.Application` then leaves
+out the web server and the timers (see `@server_only` there).
+
+`Techat.Backup.Database.with_repo/2` shows one more Ecto idea: a *dynamic
+repo*. `Techat.Repo.start_link(name: nil, database: path)` starts a second
+pool on another file, and `Techat.Repo.put_dynamic_repo(pid)` makes
+`Techat.Repo` calls in the current process (only) use it, so a restore can
+migrate the restored file with the ordinary migration code.
 
 ## The socket's heartbeat
 
