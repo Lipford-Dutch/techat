@@ -33,7 +33,10 @@ defmodule Techat.Application do
       Techat.Work.ConnectorLimiter,
       Techat.Work.Sweeper,
       Techat.Push.Throttle,
-      {Task.Supervisor, name: Techat.Push.Tasks, max_children: 50},
+      # Sends run here; the outbox keeps at most 50 at once.
+      {Task.Supervisor, name: Techat.Push.Tasks, max_children: 100},
+      Techat.Push.Outbox,
+      Techat.Push.Dispatch,
       Techat.Checkpointer,
       # Start to serve requests, typically the last entry
       TechatWeb.Endpoint

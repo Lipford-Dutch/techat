@@ -54,7 +54,7 @@ defmodule Techat.Push.StandardsTest do
     end
 
     test "the same inputs encrypt to exactly the RFC's message" do
-      body =
+      {:ok, body} =
         Encryption.encrypt(@plaintext, @ua_public, @auth,
           key_pair: {@as_public, @as_private},
           salt: @salt

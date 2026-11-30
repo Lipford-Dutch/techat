@@ -5,8 +5,10 @@ defmodule Techat.Push do
   turns them on per device on the Notifications page; four kinds are sent
   (a mention, a direct message, a question waiting on you, work that ended),
   each switchable. The chat calls one function per event, after the event
-  is saved and broadcast; what follows happens in a task, so a slow or dead
-  push service never delays or fails the action (`Techat.Push.Dispatch`).
+  is saved and broadcast; what follows happens in other processes, so a
+  slow or dead push service never delays or fails the action: deciding in
+  `Techat.Push.Dispatch`, sending, fairly per person, in
+  `Techat.Push.Outbox`.
   """
 
   alias Techat.Chat.{Message, Room}
@@ -17,7 +19,9 @@ defmodule Techat.Push do
 
   @doc "A message was saved: notify those it mentions, asks or was sent to directly."
   def message_created(%Room{} = room, %Message{} = message) do
-    Dispatch.start(message.author_id, fn -> Notifications.for_message(room, message) end)
+    if Notifications.anyone?(room, message),
+      do: Dispatch.start(message.author_id, fn -> Notifications.for_message(room, message) end),
+      else: Dispatch.nothing()
   end
 
   @doc "A work request ended: notify whoever asked, and the agent's owner when it failed."

@@ -16,6 +16,16 @@ defmodule Techat.Push.Notifications do
   alias Techat.Chat.{Membership, Message, Room}
   alias Techat.Work.Request
 
+  @doc """
+  False when a message can notify nobody: not in a direct message, not a
+  question, mentioning no one. Answered from the message alone, so such a
+  message costs nothing more.
+  """
+  def anyone?(%Room{kind: "direct"}, _message), do: true
+  def anyone?(_room, %Message{question: %{status: "waiting"}}), do: true
+  def anyone?(_room, %Message{mention_ids: [_ | _]}), do: true
+  def anyone?(_room, _message), do: false
+
   @doc "The targets of a new message: a question, a direct message, mentions."
   def for_message(%Room{} = room, %Message{} = message) do
     author = message.author

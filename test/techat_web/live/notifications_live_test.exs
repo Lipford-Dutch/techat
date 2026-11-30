@@ -25,6 +25,7 @@ defmodule TechatWeb.NotificationsLiveTest do
 
     on_exit(fn -> Application.put_env(:techat, Techat.Push, previous) end)
     Throttle.reset()
+    Techat.Push.Holds.reset()
 
     _owner = owner_fixture(%{"name" => "Olive"})
     sam = member_fixture(%{"name" => "Sam"})
@@ -39,9 +40,19 @@ defmodule TechatWeb.NotificationsLiveTest do
     }
   end
 
+  # Waits for what an event came to. A target queued for sending is waited
+  # for too and reads `{:sent, statuses}`, one per device.
   defp done do
     assert_receive {:push_done, outcome}, 5_000
-    outcome
+
+    Enum.map(outcome, fn
+      {id, kind, {:queued, conversation}} ->
+        assert_receive {:push_sent, ^id, ^conversation, statuses}, 5_000
+        {id, kind, {:sent, statuses}}
+
+      other ->
+        other
+    end)
   end
 
   defp device_hook(view), do: element(view, "#this-device")
@@ -107,7 +118,7 @@ defmodule TechatWeb.NotificationsLiveTest do
 
     view |> element("#send-test") |> render_click()
     assert render(view) =~ "A test notification is on its way"
-    assert [{_, {:sent, [201]}}] = done()
+    assert [{_, :test, {:sent, [201]}}] = done()
     assert_receive {:push_request, request}
     assert FakePush.open(request, browser)["title"] == "techat"
 
@@ -123,6 +134,21 @@ defmodule TechatWeb.NotificationsLiveTest do
     assert_push_event(view, "push:unsubscribe", %{})
     assert Push.list_devices(scope(sam)) == []
     assert has_element?(view, "#no-devices")
+  end
+
+  test "a subscription made with keys replaced since the page loaded says to reload",
+       %{sam_conn: conn, push: push} do
+    {:ok, view, _html} = live(conn, ~p"/settings/notifications")
+    params = FakePush.subscription_params(FakePush.browser(), push.url <> "/push/stale")
+    {other, _} = :crypto.generate_key(:ecdh, :prime256v1)
+
+    render_hook(device_hook(view), "subscribe", %{
+      params
+      | "key" => Base.url_encode64(other, padding: false)
+    })
+
+    assert_reply(view, %{ok: false})
+    assert has_element?(view, "#device-error", "Reload the page and turn notifications on again.")
   end
 
   test "a refused subscription says why and replies not ok", %{sam_conn: conn, push: push} do

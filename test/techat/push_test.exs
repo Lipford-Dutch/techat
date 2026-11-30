@@ -15,6 +15,7 @@ defmodule Techat.PushTest do
     put_push_config([])
     on_exit(fn -> Application.put_env(:techat, Techat.Push, previous) end)
     Throttle.reset()
+    Techat.Push.Holds.reset()
 
     owner = owner_fixture(%{name: "Olive"})
     sam = member_fixture(%{name: "Sam"})
@@ -32,9 +33,19 @@ defmodule Techat.PushTest do
   end
 
   # Waits for the task an event started and answers its outcome.
+  # Waits for what an event came to. A target queued for sending is waited
+  # for too and reads `{:sent, statuses}`, one per device.
   defp done do
     assert_receive {:push_done, outcome}, 5_000
-    outcome
+
+    Enum.map(outcome, fn
+      {id, kind, {:queued, conversation}} ->
+        assert_receive {:push_sent, ^id, ^conversation, statuses}, 5_000
+        {id, kind, {:sent, statuses}}
+
+      other ->
+        other
+    end)
   end
 
   defp post(member, room, body) do
@@ -556,6 +567,64 @@ defmodule Techat.PushTest do
       assert Repo.get!(Subscription, device.id).failures == 1
     end
 
+    test "the special-purpose ranges are refused; ordinary global addresses pass" do
+      for ip <- [
+            {192, 88, 99, 1},
+            {0x2002, 0x0808, 0x0808, 0, 0, 0, 0, 1},
+            {0x2001, 0, 0x4136, 0xE378, 0x8000, 0x63BF, 0x3FFF, 0xFDD2},
+            {0x2001, 2, 0, 0, 0, 0, 0, 1},
+            {0x2001, 0x10, 0, 0, 0, 0, 0, 1},
+            {0x2001, 0x20, 0, 0, 0, 0, 0, 1},
+            {0x2001, 0x1FF, 0, 0, 0, 0, 0, 1},
+            {0x3FFF, 0, 0, 0, 0, 0, 0, 1},
+            {0x100, 0, 0, 0, 0, 0, 0, 1},
+            {0x64, 0xFF9B, 1, 0, 0, 0, 0, 1},
+            {198, 51, 100, 7},
+            {203, 0, 113, 7},
+            {192, 0, 2, 7},
+            {0, 0, 0, 0, 0, 0, 0x0808, 0x0808}
+          ] do
+        refute Endpoint.public?(ip), inspect(ip)
+      end
+
+      for ip <- [
+            {8, 8, 8, 8},
+            {0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111},
+            {0x2001, 0x4860, 0, 0, 0, 0, 0, 0x8888},
+            {0, 0, 0, 0, 0, 0xFFFF, 0x0808, 0x0808}
+          ] do
+        assert Endpoint.public?(ip), inspect(ip)
+      end
+
+      put_push_config(allow_loopback: false)
+      browser = FakePush.browser()
+
+      for endpoint <- [
+            "https://[2002:808:808::1]/x",
+            "https://[2001:0:4136:e378::1]/x",
+            "https://192.88.99.1/x"
+          ] do
+        assert {:error, :private_address} =
+                 Push.subscribe(
+                   scope(member_fixture()),
+                   FakePush.subscription_params(browser, endpoint)
+                 )
+      end
+    end
+
+    test "an origin is lower case, with an IPv6 host in brackets" do
+      assert Endpoint.origin("https://[2001:DB8::1]:8443/p/1") == "https://[2001:db8::1]:8443"
+      assert Endpoint.origin("https://[2606:4700::1111]/p/1") == "https://[2606:4700::1111]"
+      assert Endpoint.origin("HTTPS://Push.Example.NET/p/1") == "https://push.example.net"
+      assert Endpoint.origin("https://push.example.net:443/p") == "https://push.example.net"
+
+      assert Techat.Push.Vapid.audience("https://[2001:DB8::1]:8443/x") ==
+               "https://[2001:db8::1]:8443"
+
+      assert Endpoint.authority("https", "2606:4700::1111", 443) == "[2606:4700::1111]"
+      assert Endpoint.authority("http", "127.0.0.1", 4000) == "127.0.0.1:4000"
+    end
+
     test "public and private addresses" do
       for ip <- [{8, 8, 8, 8}, {1, 1, 1, 1}, {0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111}] do
         assert Endpoint.public?(ip), inspect(ip)
@@ -605,7 +674,7 @@ defmodule Techat.PushTest do
       assert Repo.get!(Subscription, device.id).name == "Test phone"
 
       assert :ok = Push.send_test(scope(sam), device.id)
-      assert [{_, {:sent, [201]}}] = done()
+      assert [{_, :test, {:sent, [201]}}] = done()
     end
 
     test "at most ten devices a person", %{lee: lee, push: push} do
@@ -644,6 +713,158 @@ defmodule Techat.PushTest do
     end
   end
 
+  describe "fair sending" do
+    test "one person's hanging push service delays no one else, and nothing is dropped",
+         %{owner: owner, sam: sam, lee: lee, general: general, push: push} do
+      put_push_config(response_ms: 300, send_timeout_ms: 2_000)
+
+      for _ <- 1..10,
+          do: FakePush.subscribe(push, lee, "/push/lee-#{System.unique_integer([:positive])}")
+
+      FakePush.subscribe(push, sam, "/push/sam")
+
+      # Lee's push service takes every request and answers after a minute.
+      FakePush.respond(push, fn
+        %{path: "/push/lee-" <> _} -> receive do: (:never -> 201), after: (60_000 -> 201)
+        _ -> 201
+      end)
+
+      # 60 threads, so each mention of Lee is its own conversation and
+      # none is held back by the 30-second rule.
+      put_push_config(enabled: false)
+      parents = for n <- 1..60, do: post(owner, general, "Topic #{n}")
+      put_push_config(response_ms: 300, send_timeout_ms: 2_000)
+
+      for parent <- parents do
+        {:ok, _} =
+          Chat.create_message(scope(owner), general, %{
+            "body" => "@Lee look",
+            "parent_id" => parent.id
+          })
+      end
+
+      {:ok, dm} = Chat.start_direct(scope(owner), [sam.id])
+      {micros, _} = :timer.tc(fn -> post(owner, dm, "For Sam only") end)
+      assert micros < 1_000_000
+
+      # Sam's direct message arrives promptly.
+      assert_receive {:push_request, %{path: "/push/sam"}}, 3_000
+
+      outcomes = for _ <- 1..61, do: assert_receive({:push_done, o}, 10_000) && o
+      results = List.flatten(outcomes)
+      assert length(results) == 61
+      assert Enum.all?(results, &match?({_, _, {:queued, _}}, &1))
+      assert Techat.Push.Outbox.stats().dropped == 0
+
+      # Lee's ten devices each timed out once and are on hold: the later
+      # jobs skip them instead of waiting again.
+      for _ <- 1..10, do: assert_receive({:push_request, %{path: "/push/lee-" <> _}}, 5_000)
+      lee_id = lee.id
+      sent = for _ <- 1..60, do: assert_receive({:push_sent, ^lee_id, _, s}, 10_000) && s
+      assert Enum.count(List.flatten(sent), &(&1 == {:error, :timeout})) == 10
+      assert Enum.count(List.flatten(sent), &(&1 == :on_hold)) == 590
+      refute_received {:push_request, %{path: "/push/lee-" <> _}}
+    end
+
+    test "a hold doubles from five minutes to an hour, and a success clears it" do
+      t0 = 1_000_000_000
+      assert Techat.Push.Holds.hold(-1, t0) == 300
+      assert Techat.Push.Holds.held?(-1, t0 + 299_000)
+      refute Techat.Push.Holds.held?(-1, t0 + 300_000)
+
+      assert Enum.map(1..5, fn _ -> Techat.Push.Holds.hold(-1, t0) end) == [
+               600,
+               1200,
+               2400,
+               3600,
+               3600
+             ]
+
+      Techat.Push.Holds.clear(-1)
+      refute Techat.Push.Holds.held?(-1, t0)
+      assert Techat.Push.Holds.hold(-1, t0) == 300
+    end
+
+    test "a message with no one to notify is never handed over", %{sam: sam, general: general} do
+      refute Techat.Push.Notifications.anyone?(general, post(sam, general, "No one named"))
+      assert done() == []
+      assert Techat.Push.Outbox.stats().running == 0
+    end
+
+    test "dropped notifications are logged once a minute with their number" do
+      Techat.Push.Outbox.dropped(3)
+      Techat.Push.Outbox.dropped(4)
+
+      log =
+        capture_log(fn ->
+          send(Techat.Push.Outbox, :report)
+          Techat.Push.Outbox.stats()
+        end)
+
+      assert log =~ "7 notifications were dropped in the last minute"
+      assert Techat.Push.Outbox.stats().dropped == 0
+    end
+  end
+
+  describe "one device's trouble" do
+    test "a device whose key is not a point is removed; the person's other devices still get it",
+         %{sam: sam, lee: lee, general: general, push: push} do
+      {good, _} = FakePush.subscribe(push, lee)
+
+      bad =
+        Repo.insert!(%Subscription{
+          member_id: lee.id,
+          endpoint: push.url <> "/push/bad-key",
+          p256dh: <<4, 0::512>>,
+          auth: :crypto.strong_rand_bytes(16),
+          name: "Broken"
+        })
+
+      post(sam, general, "@Lee hi")
+      assert [{_, :mentions, {:sent, statuses}}] = done()
+      assert Enum.sort_by(statuses, &is_integer/1) == [{:error, :invalid_keys}, 201]
+      assert_receive {:push_request, %{path: "/push/" <> _}}
+      refute Repo.get(Subscription, bad.id)
+      assert Repo.get(Subscription, good.id)
+    end
+
+    test "an exception in the client is that device's failure alone",
+         %{sam: sam, lee: lee, general: general, push: push} do
+      put_push_config(resolver: fn _host -> raise "resolver broke" end)
+      {good, _} = FakePush.subscribe(push, lee)
+      browser = FakePush.browser()
+
+      odd =
+        Repo.insert!(%Subscription{
+          member_id: lee.id,
+          endpoint: "https://broken.example/x",
+          p256dh: browser.public,
+          auth: browser.auth,
+          name: "Odd"
+        })
+
+      capture_log(fn ->
+        post(sam, general, "@Lee hi")
+        assert [{_, :mentions, {:sent, statuses}}] = done()
+        assert Enum.sort_by(statuses, &is_integer/1) == [{:error, :crashed}, 201]
+      end)
+
+      assert Repo.get!(Subscription, odd.id).failures == 1
+      assert Repo.get!(Subscription, good.id).failures == 0
+    end
+  end
+
+  describe "a page loaded before the keys were replaced" do
+    test "its subscription is refused", %{lee: lee, push: push} do
+      params = FakePush.subscription_params(FakePush.browser(), push.url <> "/push/old")
+      {other, _} = :crypto.generate_key(:ecdh, :prime256v1)
+      stale = Map.put(params, "key", Base.url_encode64(other, padding: false))
+      assert Push.subscribe(scope(lee), stale) == {:error, :stale_key}
+      assert Push.subscribe(scope(lee), Map.delete(params, "key")) == {:error, :stale_key}
+      assert {:ok, _} = Push.subscribe(scope(lee), params)
+    end
+  end
+
   describe "keys" do
     test "the key file is 0600, survives a restart unchanged, and never shows its private key" do
       keys = Keys.ensure!()
@@ -678,9 +899,27 @@ defmodule Techat.PushTest do
       refute log =~ Base.encode64(keys.private_key)
     end
 
+    test "encryption refuses what one record cannot hold; the app's payloads stay far below" do
+      browser = FakePush.browser()
+      max = Encryption.max_plaintext()
+      assert max == 4_079
+
+      assert {:ok, body} =
+               Encryption.encrypt(:binary.copy("a", max), browser.public, browser.auth)
+
+      assert {:ok, _} = Encryption.decrypt(body, browser.private, browser.public, browser.auth)
+
+      assert Encryption.encrypt(:binary.copy("a", max + 1), browser.public, browser.auth) ==
+               {:error, :too_large}
+
+      assert Encryption.encrypt("x", <<4, 0::512>>, browser.auth) == {:error, :invalid_key}
+      assert Encryption.encrypt("x", browser.public, "short") == {:error, :invalid_key}
+      assert Payload.max_bytes() == 3_000
+    end
+
     test "encrypting and decrypting agree, and a wrong key cannot read it" do
       browser = FakePush.browser()
-      body = Encryption.encrypt(~s({"title":"hi"}), browser.public, browser.auth)
+      {:ok, body} = Encryption.encrypt(~s({"title":"hi"}), browser.public, browser.auth)
 
       assert {:ok, ~s({"title":"hi"})} =
                Encryption.decrypt(body, browser.private, browser.public, browser.auth)
