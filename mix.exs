@@ -11,7 +11,8 @@ defmodule Techat.MixProject do
       aliases: aliases(),
       deps: deps(),
       compilers: [:phoenix_live_view] ++ Mix.compilers(),
-      listeners: [Phoenix.CodeReloader]
+      listeners: [Phoenix.CodeReloader],
+      releases: releases()
     ]
   end
 
@@ -29,6 +30,13 @@ defmodule Techat.MixProject do
     [
       preferred_envs: [precommit: :test]
     ]
+  end
+
+  # `mix release` (MIX_ENV=prod), as the Dockerfile builds it: start scripts
+  # for Linux and macOS only, and the scripts in rel/overlays/bin beside
+  # them (server, migrate, techatctl, healthcheck).
+  defp releases do
+    [techat: [include_executables_for: [:unix]]]
   end
 
   # Specifies which paths to compile per environment.

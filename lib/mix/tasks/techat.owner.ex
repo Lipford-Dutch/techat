@@ -8,7 +8,7 @@ defmodule Mix.Tasks.Techat.Owner do
       printf '%s\\n' "$PASSWORD" | mix techat.owner --name "Sam" --email sam@example.com
 
   Exits 1 without changing anything when an owner already exists or the
-  details are not valid.
+  details are not valid. In a release: `techatctl owner` (`Techat.Release`).
   """
   use Mix.Task
 
@@ -20,12 +20,8 @@ defmodule Mix.Tasks.Techat.Owner do
       Mix.raise("Usage: mix techat.owner --name NAME --email EMAIL (password on standard input)")
     end
 
-    # Only this task's own line goes to the terminal. The app's start is
-    # silent: in dev it would log about the file watcher, which this task
-    # does not use. A start that fails still raises.
-    Logger.configure(level: :none)
-    Mix.Task.run("app.start")
-    Logger.configure(level: :warning)
+    Mix.Task.run("app.config")
+    Techat.Release.start()
 
     password =
       case IO.read(:stdio, :line) do
@@ -36,23 +32,7 @@ defmodule Mix.Tasks.Techat.Owner do
           Mix.raise("Give the password on standard input.")
       end
 
-    attrs = %{"name" => opts[:name], "email" => opts[:email], "password" => password}
-
-    case Techat.Accounts.create_first_owner(attrs) do
-      {:ok, owner} ->
-        Mix.shell().info("Created the owner #{owner.name} <#{owner.email}>.")
-
-      {:error, :already_set_up} ->
-        Mix.raise("An owner already exists, so nothing was changed.")
-
-      {:error, changeset} ->
-        Mix.raise("The owner was not created: #{errors(changeset)}")
-    end
-  end
-
-  defp errors(changeset) do
-    changeset
-    |> Ecto.Changeset.traverse_errors(fn {message, _opts} -> message end)
-    |> Enum.map_join(" ", fn {field, messages} -> "#{field}: #{Enum.join(messages, " ")}" end)
+    Techat.Release.create_owner(opts[:name], opts[:email], password)
+    |> Mix.Tasks.Techat.Agent.finish()
   end
 end

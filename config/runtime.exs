@@ -66,72 +66,106 @@ if config_env() == :dev do
 end
 
 if config_env() == :prod do
+  # Every variable read here is listed, with its default, in docs/CONFIG.md.
+
   # The database file lives in the folder TECHAT_DATA names (see Techat.Data),
   # which prod requires; fail at boot rather than on the first query.
-  System.get_env("TECHAT_DATA") ||
-    raise """
-    environment variable TECHAT_DATA is missing.
-    Set it to the folder that holds techat's database and uploads, for example /var/lib/techat
-    """
+  data_dir =
+    System.get_env("TECHAT_DATA") ||
+      raise """
+      environment variable TECHAT_DATA is missing.
+      Set it to the folder that holds techat's database and uploads, for example /var/lib/techat
+      """
 
   config :techat, Techat.Repo, pool_size: String.to_integer(System.get_env("POOL_SIZE") || "5")
 
-  # The secret key base is used to sign/encrypt cookies and other secrets.
-  # A default value is used in config/dev.exs and config/test.exs but you
-  # want to use a different value for prod and you most likely don't want
-  # to check this value into version control, so we use an environment
-  # variable instead.
+  # The key that signs cookies. From SECRET_KEY_BASE when it is set (and
+  # then nothing is written); otherwise made once, on the first start, and
+  # kept in the data folder readable by its owner only, so an install needs
+  # no secret pasted in. Written to a temporary name and renamed, so a
+  # half-written file is never read as the key.
   secret_key_base =
-    System.get_env("SECRET_KEY_BASE") ||
-      raise """
-      environment variable SECRET_KEY_BASE is missing.
-      You can generate one by calling: mix phx.gen.secret
-      """
+    case System.get_env("SECRET_KEY_BASE", "") do
+      "" ->
+        path = Path.join(Path.expand(data_dir), "secret_key_base")
 
-  host = System.get_env("PHX_HOST") || "example.com"
+        case File.read(path) do
+          {:ok, secret} ->
+            String.trim(secret)
+
+          {:error, :enoent} ->
+            File.mkdir_p!(Path.dirname(path))
+            secret = Base.encode64(:crypto.strong_rand_bytes(48))
+            temp = path <> ".tmp-" <> Base.encode16(:crypto.strong_rand_bytes(4))
+            File.write!(temp, "", [:exclusive])
+            File.chmod!(temp, 0o600)
+            File.write!(temp, secret)
+            File.rename!(temp, path)
+            secret
+
+          {:error, reason} ->
+            raise "#{path} cannot be read (#{reason}); it holds the key that signs cookies."
+        end
+
+      secret ->
+        secret
+    end
+
+  if byte_size(secret_key_base) < 64 do
+    raise "SECRET_KEY_BASE must be at least 64 characters; make one with: openssl rand -base64 48"
+  end
+
+  # The public address. PHX_HOST is the name people type; the scheme is
+  # https unless the host is this machine itself (or PHX_SCHEME says
+  # otherwise). Behind a proxy or tunnel that ends HTTPS the address is
+  # https on port 443, whatever port the app itself listens on.
+  host = System.get_env("PHX_HOST", "localhost")
+  port = String.to_integer(System.get_env("PORT", "4000"))
+
+  scheme =
+    case System.get_env("PHX_SCHEME", "") do
+      "" -> if host in ["localhost", "127.0.0.1", "::1"], do: "http", else: "https"
+      value when value in ["http", "https"] -> value
+      value -> raise "PHX_SCHEME must be http or https, not #{inspect(value)}"
+    end
+
+  public_port = if scheme == "https", do: 443, else: port
+  https? = scheme == "https"
+
+  # The live socket accepts pages from the public address only, plus any
+  # listed in TECHAT_ALLOWED_ORIGINS (full origins, comma-separated).
+  extra_origins =
+    System.get_env("TECHAT_ALLOWED_ORIGINS", "")
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(fn origin ->
+      case URI.new(origin) do
+        {:ok, %URI{scheme: s, host: h, path: p}}
+        when s in ["http", "https"] and is_binary(h) and p in [nil, ""] ->
+          origin
+
+        _ ->
+          raise "TECHAT_ALLOWED_ORIGINS has #{inspect(origin)}, which is not an origin like https://chat.example.com"
+      end
+    end)
+
+  own_origin = if https?, do: "https://#{host}", else: "http://#{host}:#{port}"
 
   config :techat, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
+  # Cookies are Secure and HSTS is sent when the public address is https.
+  # There is no redirect to https: the proxy or tunnel does that, and a
+  # redirect here would loop behind one that speaks plain HTTP to the app.
+  config :techat, secure_cookies: https?, hsts: https?
+
   config :techat, TechatWeb.Endpoint,
-    url: [host: host, port: 443, scheme: "https"],
+    url: [host: host, port: public_port, scheme: scheme],
+    check_origin: [own_origin | extra_origins],
     http: [
-      # Enable IPv6 and bind on all interfaces.
-      # Set it to  {0, 0, 0, 0, 0, 0, 0, 1} for local network only access.
-      # See the documentation on https://bandit.hexdocs.pm/Bandit.html#t:options/0
-      # for details about using IPv6 vs IPv4 and loopback vs public addresses.
+      # Enable IPv6 and bind on all interfaces: in a container, the port is
+      # published on loopback only (see compose.yml).
       ip: {0, 0, 0, 0, 0, 0, 0, 0}
     ],
     secret_key_base: secret_key_base
-
-  # ## SSL Support
-  #
-  # To get SSL working, you will need to add the `https` key
-  # to your endpoint configuration:
-  #
-  #     config :techat, TechatWeb.Endpoint,
-  #       https: [
-  #         ...,
-  #         port: 443,
-  #         cipher_suite: :strong,
-  #         keyfile: System.get_env("SOME_APP_SSL_KEY_PATH"),
-  #         certfile: System.get_env("SOME_APP_SSL_CERT_PATH")
-  #       ]
-  #
-  # The `cipher_suite` is set to `:strong` to support only the
-  # latest and more secure SSL ciphers. This means old browsers
-  # and clients may not be supported. You can set it to
-  # `:compatible` for wider support.
-  #
-  # `:keyfile` and `:certfile` expect an absolute path to the key
-  # and cert in disk or a relative path inside priv, for example
-  # "priv/ssl/server.key". For all supported SSL configuration
-  # options, see https://plug.hexdocs.pm/Plug.SSL.html#configure/1
-  #
-  # We also recommend setting `force_ssl` in your config/prod.exs,
-  # ensuring no data is ever sent via http, always redirecting to https:
-  #
-  #     config :techat, TechatWeb.Endpoint,
-  #       force_ssl: [hsts: true]
-  #
-  # Check `Plug.SSL` for all available options in `force_ssl`.
 end

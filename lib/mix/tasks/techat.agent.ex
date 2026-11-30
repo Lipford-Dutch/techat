@@ -13,14 +13,12 @@ defmodule Mix.Tasks.Techat.Agent do
   never shown again. `list` prints one line per agent: id, name, owner's
   email and `active` or `revoked`, separated by tabs. `revoke` acts as the
   install's owner, who may revoke any agent. Anything refused exits 1 with
-  the reason on standard error and nothing on standard output.
+  the reason on standard error and nothing on standard output. In a
+  release: `techatctl agent` (`Techat.Release`).
   """
   use Mix.Task
 
-  import Ecto.Query, only: [from: 2]
-
-  alias Techat.Repo
-  alias Techat.Accounts.{Agents, Member, Scope}
+  alias Techat.Release
 
   @impl Mix.Task
   def run(["add" | args]) do
@@ -30,40 +28,18 @@ defmodule Mix.Tasks.Techat.Agent do
       Mix.raise("Usage: mix techat.agent add --owner EMAIL --name NAME")
     end
 
-    start()
-
-    owner =
-      Repo.one(
-        from(m in Member,
-          where: m.email == ^opts[:owner] and m.kind == "person" and is_nil(m.deactivated_at)
-        )
-      ) || Mix.raise("No active person signs in with #{opts[:owner]}, so no agent was added.")
-
-    case Agents.add_agent(Scope.for_member(owner), %{"name" => opts[:name]}) do
-      {:ok, _agent, token} -> Mix.shell().info(token)
-      {:error, %Ecto.Changeset{} = cs} -> Mix.raise("The agent was not added: #{errors(cs)}")
-      {:error, _} -> Mix.raise("The agent was not added.")
-    end
+    Mix.Task.run("app.config")
+    Release.add_agent(opts[:owner], opts[:name]) |> finish()
   end
 
   def run(["list"]) do
-    start()
-    scope = Scope.for_member(install_owner())
-
-    for agent <- Agents.list_agents(scope) ++ Agents.list_other_agents(scope) do
-      status = if agent.deactivated_at, do: "revoked", else: "active"
-      owner = if agent.owner, do: agent.owner.email, else: "-"
-      Mix.shell().info(Enum.join([agent.id, agent.name, owner, status], "\t"))
-    end
+    Mix.Task.run("app.config")
+    Release.list_agents() |> finish()
   end
 
   def run(["revoke", id]) do
-    start()
-
-    case Agents.revoke_agent(Scope.for_member(install_owner()), id) do
-      {:ok, agent} -> Mix.shell().info("Revoked #{agent.name} (#{agent.id}).")
-      {:error, _} -> Mix.raise("No agent has the id #{id}, so nothing was revoked.")
-    end
+    Mix.Task.run("app.config")
+    Release.revoke_agent(id) |> finish()
   end
 
   def run(_args) do
@@ -75,27 +51,9 @@ defmodule Mix.Tasks.Techat.Agent do
     """)
   end
 
-  # The app starts silently: only this task's own lines reach standard
-  # output (see `mix techat.owner`). A start that fails still raises.
-  defp start do
-    Logger.configure(level: :none)
-    Mix.Task.run("app.start")
-    Logger.configure(level: :warning)
-  end
-
-  defp install_owner do
-    Repo.one(
-      from(m in Member,
-        where: m.role == "owner" and is_nil(m.deactivated_at),
-        order_by: [asc: m.id],
-        limit: 1
-      )
-    ) || Mix.raise("This install has no active owner yet. Run mix techat.owner first.")
-  end
-
-  defp errors(changeset) do
-    changeset
-    |> Ecto.Changeset.traverse_errors(fn {message, _opts} -> message end)
-    |> Enum.map_join(" ", fn {field, messages} -> "#{field}: #{Enum.join(messages, " ")}" end)
-  end
+  @doc false
+  # Prints a `Techat.Release` answer, or raises with its reason (exit 1).
+  def finish({:ok, ""}), do: :ok
+  def finish({:ok, text}), do: Mix.shell().info(text)
+  def finish({:error, reason}), do: Mix.raise(reason)
 end

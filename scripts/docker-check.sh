@@ -1,0 +1,247 @@
+#!/usr/bin/env bash
+# The Docker check: builds the image, runs it with compose.yml as an
+# operator would, and goes through what docs/DEPLOY.md promises. Separate
+# from scripts/accept.sh, which never needs Docker. CI runs it on Ubuntu.
+#
+#   bash scripts/docker-check.sh
+#
+# Everything it makes (a compose project, its container, volume, network
+# and image, plus one extra volume and container) has a name of its own and
+# is removed at the end, pass or fail. Bash 3.2 compatible.
+set -eu
+
+cd "$(dirname "$0")/.."
+
+for tool in docker curl python3; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "docker-check: needs $tool" >&2; exit 1; }
+done
+
+run_id="$$-$(date +%s)"
+project="techat-check-$run_id"
+image="techat-check:$run_id"
+spare_volume="techat-check-spare-$run_id"
+spare_container="techat-check-spare-$run_id"
+scratch="$(mktemp -d)"
+port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+base="http://127.0.0.1:$port"
+jar="$scratch/cookies"
+password="docker-check-password"
+
+# A network range of its own, so the check never clashes with a techat
+# already running on this machine.
+export TECHAT_IMAGE="$image" TECHAT_PORT="$port"
+export TECHAT_SUBNET="172.31.$((100 + $$ % 100)).0/24"
+export PHX_HOST=localhost TECHAT_TRUSTED_PROXIES=""
+
+compose() { docker compose -p "$project" -f compose.yml "$@"; }
+
+cleanup() {
+  compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+  docker rm -f "$spare_container" >/dev/null 2>&1 || true
+  docker volume rm -f "$spare_volume" >/dev/null 2>&1 || true
+  docker image rm -f "$image" >/dev/null 2>&1 || true
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+
+fail() {
+  echo "docker-check: FAIL: $1" >&2
+  compose logs --no-color --tail 50 techat >&2 2>/dev/null || true
+  exit 1
+}
+
+step() { echo "== $1"; }
+
+# wait_healthy CONTAINER: waits for the image's own HEALTHCHECK to pass.
+wait_healthy() {
+  tries=0
+  while [ "$(docker inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" != "healthy" ]; do
+    tries=$((tries + 1))
+    [ "$tries" -le 90 ] || fail "$1 did not become healthy in 90s"
+    sleep 1
+  done
+}
+
+# ctl ARGS...: techatctl inside the running container.
+ctl() { compose exec -T techat techatctl "$@"; }
+# elixir CODE: runs Elixir in the running container, the app started without its server.
+elixir() { compose exec -T techat techat eval "Techat.Release.start(); $1"; }
+# visit ARGS...: one request with the cookie jar; prints the status.
+visit() { curl -sS -o "$scratch/page.html" -w '%{http_code}' -b "$jar" -c "$jar" "$@"; }
+# api ARGS...: one request with the agent's token; prints the status.
+api() { curl -sS -o "$scratch/api.json" -w '%{http_code}' -H "Authorization: Bearer $token" "$@"; }
+
+sign_in() {
+  rm -f "$jar"
+  csrf="$(curl -sS -b "$jar" -c "$jar" "$base/sign-in" | sed -n 's/.*name="csrf-token" content="\([^"]*\)".*/\1/p' | head -n 1)"
+  [ -n "$csrf" ] || fail "the sign-in page had no CSRF token"
+  visit -X POST --data-urlencode "_csrf_token=$csrf" --data-urlencode "member[email]=owner@example.com" \
+    --data-urlencode "member[password]=$password" "$base/sign-in" >/dev/null
+  [ "$(visit "$base/rooms/general")" = "200" ] || fail "signing in did not open the room"
+}
+
+step "build the image"
+compose build --quiet techat
+size="$(docker image inspect -f '{{.Size}}' "$image")"
+echo "image $image: $((size / 1000000)) MB"
+
+step "start it with compose on port $port"
+compose up -d --quiet-pull techat
+container="$(compose ps -q techat)"
+wait_healthy "$container"
+[ "$(curl -fsS "$base/healthz")" = "ok" ] || fail "/healthz did not answer ok"
+
+step "the container runs as an unprivileged user, its port on loopback only"
+uid="$(compose exec -T techat id -u)"
+[ "$uid" != "0" ] || fail "the container runs as root"
+[ "$uid" = "10001" ] || fail "the container's user is $uid, not 10001"
+published="$(docker port "$container" "$port/tcp")"
+[ "$published" = "127.0.0.1:$port" ] || fail "the port is published on $published, not loopback only"
+docker run --rm --entrypoint sh "$image" -c 'test ! -e /app/.git && ! command -v gcc && ! command -v git && ! command -v mix' >/dev/null ||
+  fail "the image holds .git, a compiler, git or mix"
+[ "$(compose exec -T techat stat -c '%U' /app/bin/techat)" = "root" ] || fail "the app's user owns the code"
+
+step "the secret is made once, kept in the data folder (0600), and kept across restarts"
+[ "$(compose exec -T techat stat -c '%a %U' /data/secret_key_base)" = "600 techat" ] ||
+  fail "the generated secret is not 0600 and the app's own"
+secret_before="$(compose exec -T techat sha256sum /data/secret_key_base)"
+
+step "techatctl: the owner, an agent, the search index"
+printf '%s\n' "$password" | ctl owner --name "Check Owner" --email owner@example.com >"$scratch/owner.out" ||
+  fail "techatctl owner failed: $(cat "$scratch/owner.out")"
+grep -q '^Created the owner Check Owner' "$scratch/owner.out" || fail "techatctl owner said: $(cat "$scratch/owner.out")"
+printf '%s\n' "$password" | ctl owner --name "Second" --email second@example.com >/dev/null 2>&1 &&
+  fail "a second techatctl owner did not exit 1"
+token="$(ctl agent add --owner owner@example.com --name "Check Agent")"
+case "$token" in tca_*) ;; *) fail "techatctl agent add did not print a token" ;; esac
+ctl agent list | grep -q "	Check Agent	owner@example.com	active" || fail "techatctl agent list did not list the agent"
+ctl search rebuild | grep -q '^Indexed 0 messages' || fail "techatctl search rebuild failed"
+ctl help | grep -q 'backup FILE' || fail "techatctl help did not list the commands"
+
+# The agent joins general, and the owner sets a photo: a real upload,
+# stored and served by the app, made through the same context the page uses.
+photo_id="$(elixir '
+  alias Techat.Repo
+  alias Techat.Accounts.{Agents, Member, Scope}
+  owner = Repo.get_by!(Member, email: "owner@example.com")
+  scope = Scope.for_member(owner)
+  agent = Repo.get_by!(Member, name: "Check Agent", kind: "agent")
+  {:ok, _} = Agents.add_to_room(scope, agent.id, Repo.get_by!(Techat.Chat.Room, slug: "general").id)
+  png = <<0x89, "PNG\r\n", 0x1A, "\n", 13::32, "IHDR", 64::32, 64::32, 8, 6, 0, 0, 0, 0::32, 0::32, "IEND", 0xAE, 0x42, 0x60, 0x82>>
+  File.write!("/data/check-photo.png", png)
+  {:ok, member} = Techat.Uploads.set_photo(scope, owner.id, %{path: "/data/check-photo.png", name: "me.png"})
+  File.rm!("/data/check-photo.png")
+  IO.puts(member.photo_id)
+' | tail -n 1)"
+case "$photo_id" in '' | *[!0-9]*) fail "could not set a photo: $photo_id" ;; esac
+
+step "sign in with curl; post and read through the API with the agent's token"
+sign_in
+[ "$(visit "$base/photos/$photo_id")" = "200" ] || fail "the photo was not served"
+cp "$scratch/page.html" "$scratch/photo-before"
+[ "$(api -H 'Content-Type: application/json' -d '{"body": "Written before the backup", "work_label": "check"}' \
+  "$base/api/rooms/general/messages")" = "201" ] || fail "posting through the API did not answer 201"
+[ "$(api "$base/api/rooms/general/messages")" = "200" ] || fail "reading through the API did not answer 200"
+grep -q '"body":"Written before the backup"' "$scratch/api.json" || fail "the message did not read back"
+
+step "back up while it runs, to standard output"
+compose exec -T techat techatctl backup - >"$scratch/backup.tar.gz" 2>"$scratch/backup.err" ||
+  fail "techatctl backup failed: $(cat "$scratch/backup.err")"
+grep -q '^Backed up 2 members, 1 room, 1 message and 1 upload' "$scratch/backup.err" ||
+  fail "techatctl backup said: $(cat "$scratch/backup.err")"
+tar -tzf "$scratch/backup.tar.gz" >"$scratch/backup.list" || fail "the backup is not a .tar.gz"
+grep -q '^manifest.json$' "$scratch/backup.list" && grep -q '^techat.db$' "$scratch/backup.list" &&
+  grep -q '^uploads/' "$scratch/backup.list" && grep -q '^secret_key_base$' "$scratch/backup.list" ||
+  fail "the backup lacks the manifest, the database, the uploads or the secret"
+grep -q '^tmp/' "$scratch/backup.list" && fail "the backup holds the upload temp folder"
+ctl backup /data/kept.tar.gz >/dev/null || fail "techatctl backup FILE failed"
+[ "$(compose exec -T techat stat -c '%a' /data/kept.tar.gz)" = "600" ] || fail "a backup file is readable by others"
+
+step "change the data"
+[ "$(api -H 'Content-Type: application/json' -d '{"body": "Written after the backup"}' \
+  "$base/api/rooms/general/messages")" = "201" ] || fail "posting after the backup failed"
+elixir '
+  alias Techat.Repo
+  alias Techat.Accounts.{Member, Scope}
+  owner = Repo.get_by!(Member, email: "owner@example.com")
+  {:ok, _} = Techat.Uploads.remove_photo(Scope.for_member(owner), owner.id)
+' >/dev/null
+[ "$(visit "$base/photos/$photo_id")" = "404" ] || fail "the removed photo was still served"
+
+step "restore refuses while the app serves, then restores once it is stopped"
+if compose exec -T techat techatctl restore - --force <"$scratch/backup.tar.gz" >"$scratch/restore.out" 2>&1; then
+  fail "restore ran while the app was serving"
+fi
+grep -q 'techat is running' "$scratch/restore.out" || fail "restore while serving said: $(cat "$scratch/restore.out")"
+compose stop techat >/dev/null
+compose run --rm -T --no-deps techat techatctl restore - <"$scratch/backup.tar.gz" >"$scratch/restore.out" 2>&1 &&
+  fail "restore over existing data ran without --force"
+grep -q 'pass --force' "$scratch/restore.out" || fail "restore without --force said: $(cat "$scratch/restore.out")"
+compose run --rm -T --no-deps techat techatctl restore - --force <"$scratch/backup.tar.gz" >"$scratch/restore.out" 2>&1 ||
+  fail "restore failed: $(cat "$scratch/restore.out")"
+grep -q '^Restored 2 members, 1 room, 1 message and 1 upload' "$scratch/restore.out" ||
+  fail "restore said: $(cat "$scratch/restore.out")"
+grep -q 'What it replaced is in /data/before-restore-' "$scratch/restore.out" || fail "restore kept no copy of what it replaced"
+compose start techat >/dev/null
+wait_healthy "$container"
+
+step "the earlier data is back, the uploaded file included; the secret is unchanged"
+[ "$(compose exec -T techat sha256sum /data/secret_key_base)" = "$secret_before" ] || fail "the secret changed"
+[ "$(api "$base/api/rooms/general/messages")" = "200" ] || fail "reading after the restore did not answer 200"
+grep -q '"body":"Written before the backup"' "$scratch/api.json" || fail "the earlier message is not back"
+grep -q 'Written after the backup' "$scratch/api.json" && fail "the later message survived the restore"
+sign_in
+[ "$(visit "$base/photos/$photo_id")" = "200" ] || fail "the photo is not back"
+cmp -s "$scratch/page.html" "$scratch/photo-before" || fail "the photo came back with other bytes"
+
+step "behind a proxy that ends HTTPS (PHX_HOST=chat.example.com, the network trusted)"
+PHX_HOST=chat.example.com TECHAT_TRUSTED_PROXIES="$TECHAT_SUBNET" compose up -d techat >/dev/null 2>&1
+container="$(compose ps -q techat)"
+wait_healthy "$container"
+curl -sS -D "$scratch/headers" -o /dev/null -w '%{http_code}' -H 'Host: chat.example.com' \
+  -H 'X-Forwarded-Proto: https' "$base/sign-in" >"$scratch/status"
+[ "$(cat "$scratch/status")" = "200" ] || fail "behind the proxy /sign-in answered $(cat "$scratch/status"), not 200"
+grep -qi '^set-cookie: _techat_key=.*; secure' "$scratch/headers" || fail "the session cookie is not Secure"
+grep -qi '^set-cookie: _techat_key=.*; HttpOnly' "$scratch/headers" || fail "the session cookie is not HttpOnly"
+grep -qi '^set-cookie: _techat_key=.*; SameSite=Lax' "$scratch/headers" || fail "the session cookie is not SameSite=Lax"
+grep -qi '^strict-transport-security: max-age=' "$scratch/headers" || fail "no HSTS header"
+grep -qi "^content-security-policy: default-src 'self'" "$scratch/headers" || fail "no Content-Security-Policy"
+# A tunnel that speaks plain HTTP and sends no forwarded header: still no redirect.
+[ "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: chat.example.com' "$base/sign-in")" = "200" ] ||
+  fail "plain HTTP behind the tunnel did not answer 200 (a redirect would loop)"
+[ "$(curl -sS -o /dev/null -w '%{http_code}' "$base/dev/dashboard")" = "404" ] || fail "the LiveDashboard is in the release"
+
+# socket ORIGIN: the status of a WebSocket handshake to the live socket.
+socket() {
+  curl -sS -o /dev/null -w '%{http_code}' --http1.1 --max-time 3 -H 'Host: chat.example.com' \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H "Origin: $1" \
+    "$base/live/websocket?vsn=2.0.0" 2>/dev/null || true
+}
+[ "$(socket https://chat.example.com)" = "101" ] || fail "the live socket refused the public origin"
+[ "$(socket https://evil.example.org)" = "403" ] || fail "the live socket accepted another origin"
+
+step "a release on an older database migrates it; SECRET_KEY_BASE set means no secret file"
+docker volume create "$spare_volume" >/dev/null
+given_secret="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+docker run --rm -e SECRET_KEY_BASE="$given_secret" -v "$spare_volume:/data" "$image" techat eval '
+  Application.ensure_loaded(:techat)
+  {:ok, _, _} = Ecto.Migrator.with_repo(Techat.Repo, &Ecto.Migrator.run(&1, :up, to: 20261130093842, log: false))
+' >/dev/null || fail "could not make an older database"
+docker run -d --name "$spare_container" -e SECRET_KEY_BASE="$given_secret" -v "$spare_volume:/data" "$image" >/dev/null
+wait_healthy "$spare_container"
+docker exec "$spare_container" techat eval '
+  Application.ensure_loaded(:techat)
+  {:ok, latest, _} = Ecto.Migrator.with_repo(Techat.Repo, fn repo ->
+    Ecto.Adapters.SQL.query!(repo, "SELECT max(version) FROM schema_migrations").rows
+  end)
+  IO.puts(inspect(latest))
+' >"$scratch/latest" || fail "could not read the migrated database"
+want="$(ls priv/repo/migrations | sed -n 's/^\([0-9]*\)_.*/\1/p' | sort | tail -n 1)"
+[ "$(cat "$scratch/latest")" = "[[$want]]" ] || fail "the older database was migrated to $(cat "$scratch/latest"), not $want"
+docker exec "$spare_container" test -e /data/secret_key_base && fail "a secret file was written though SECRET_KEY_BASE was set"
+
+step "clean up"
+cleanup
+trap - EXIT
+echo "docker-check: ok"
