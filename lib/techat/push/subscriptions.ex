@@ -58,12 +58,16 @@ defmodule Techat.Push.Subscriptions do
   `{:ok, subscription}`, or `{:error, reason}`: `:invalid` for a malformed
   subscription, `:private_address` or `:unresolved` for an endpoint that is
   not a push service techat will call, `:too_many` past
-  #{@max_per_person} devices, `:too_fast` past the per-member limit.
+  #{@max_per_person} devices, `:too_fast` past the per-member limit, and
+  `:stale_key` when `"key"`, the public key the browser subscribed with,
+  is not the install's key now (the page was loaded before the keys were
+  replaced, so every push to it would fail).
   """
   def subscribe(%Scope{member: %Member{kind: "person", id: me}} = scope, attrs)
       when is_map(attrs) do
     with true <- Techat.Chat.Access.active?(scope) || {:error, :not_found},
          {:ok, endpoint, p256dh, auth} <- parse(attrs),
+         true <- attrs["key"] == Techat.Push.public_key() || {:error, :stale_key},
          {:ok, _} <- Endpoint.check(endpoint),
          :ok <- Techat.Chat.ActionLimiter.hit(:push, me) do
       name = suggested_name(attrs["name"])
@@ -152,6 +156,10 @@ defmodule Techat.Push.Subscriptions do
     {count, _} = Repo.delete_all(Subscription)
     count
   end
+
+  @doc false
+  # True when the member has a device.
+  def any?(member_id), do: Repo.exists?(from(s in Subscription, where: s.member_id == ^member_id))
 
   @doc false
   # Every device of one member, for sending.

@@ -77,7 +77,8 @@ defmodule Techat.FakePush do
         "p256dh" => Base.url_encode64(browser.public, padding: false),
         "auth" => Base.url_encode64(browser.auth, padding: false)
       },
-      "name" => name
+      "name" => name,
+      "key" => Techat.Push.public_key()
     }
   end
 

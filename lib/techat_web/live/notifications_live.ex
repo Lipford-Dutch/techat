@@ -199,6 +199,10 @@ defmodule TechatWeb.NotificationsLive do
         return Uint8Array.from(atob(base64), c => c.charCodeAt(0))
       }
 
+      // Bytes as URL-safe Base64 without padding, as the server writes keys.
+      const keyText = buffer => btoa(String.fromCharCode(...new Uint8Array(buffer)))
+        .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+
       // A name for this browser, which the member can change: "Firefox on Android".
       const deviceName = () => {
         const ua = navigator.userAgent
@@ -264,7 +268,11 @@ defmodule TechatWeb.NotificationsLive do
               applicationServerKey: keyBytes(this.el.dataset.key),
             })
             const json = subscription.toJSON()
-            this.pushEvent("subscribe", {endpoint: json.endpoint, keys: json.keys, name: deviceName()},
+            // The key this subscription was made with, so the server can
+            // refuse one made before its keys were replaced.
+            const key = subscription.options?.applicationServerKey
+              ? keyText(subscription.options.applicationServerKey) : this.el.dataset.key
+            this.pushEvent("subscribe", {endpoint: json.endpoint, keys: json.keys, name: deviceName(), key: key},
               reply => {
                 if (!reply.ok) subscription.unsubscribe()
                 this.report()
@@ -485,6 +493,10 @@ defmodule TechatWeb.NotificationsLive do
   defp refusal(:too_many),
     do:
       "You have #{Push.max_devices()} devices with notifications on. Remove one under Your devices, then try again."
+
+  defp refusal(:stale_key),
+    do:
+      "techat's notification keys changed after this page was loaded. Reload the page and turn notifications on again."
 
   defp refusal(:too_fast), do: "You are doing that too often. Wait a minute and try again."
   defp refusal(:not_found), do: "That device is not one of yours."
