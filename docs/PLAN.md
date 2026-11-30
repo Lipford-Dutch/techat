@@ -280,8 +280,15 @@ milestone is a GitHub issue: M0 is #1 through M12 is #13.
 ## 8. Acceptance
 
 `scripts/accept.sh` is the acceptance. It runs the gate (format check, compile with
-warnings as errors, the test suite), then the live checks a unit test cannot
-express: it starts the app on a scratch port with a scratch data folder, signs in,
+warnings as errors, the test suite, and the connector's `gofmt`, `go vet`, `go test`
+and four builds), then the live checks a unit test cannot express. For time (the aim
+is under two minutes), the connector's gate, the dev-environment build and the test
+suite run side by side, and the live checks share one scratch install and one
+running server (first run and `/setup` are its first minutes, before the owner
+exists); only the backup and restore, which replace everything and run beside
+the rest, have an install of their own. The fixtures for several checks are made in one
+`mix run`, because each boot of the app costs one to three seconds. It starts the
+app on a scratch port with a scratch data folder, signs in,
 posts through the HTTP API with an agent token and reads the message back, asks a
 question and answers it, queues a work request and has a connector with a harmless
 test command pick it up and report it finished, and confirms a request with no token or a token for
