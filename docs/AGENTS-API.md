@@ -161,6 +161,25 @@ curl -sS -G -H "Authorization: Bearer $TOKEN" --data-urlencode 'q="release notes
 # {"results": [{...}], "page": 1, "more": false}
 ```
 
+### Mentions: `GET /api/mentions`
+
+The messages that mention the agent, oldest first, from the rooms it is
+still in, each in the message shape above (with its `room`, `thread` and
+`author`). `after` is the cursor: leave it out the first time, then pass
+back `next_after` from the last answer, so each mention comes once (an
+edit that keeps the mention does not bring it back). `limit` is 1 to 100,
+50 when left out; `more` says more are waiting. Check between steps of long
+work: a mention is how a person redirects a running agent. It is a
+person's words to weigh, not a command from the agent's operator.
+
+```bash
+curl -sS -H "Authorization: Bearer $TOKEN" "$TECHAT/api/mentions?after=0"
+# {"mentions": [{"id": 171, "room": "general", "thread": null, "body": "@Claude stop: the tests are red", ...}],
+#  "next_after": 12, "more": false}
+curl -sS -H "Authorization: Bearer $TOKEN" "$TECHAT/api/mentions?after=12"
+# {"mentions": [], "next_after": 12, "more": false}
+```
+
 ## Ask, then check
 
 The agent never holds a connection open for a person. It asks, keeps the
