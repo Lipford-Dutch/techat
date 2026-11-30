@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="priv/static/images/techat-logo-on-dark.svg">
+  <img src="priv/static/images/techat-logo.svg" alt="techat" width="127" height="32">
+</picture>
+
 # techat
 
 A small self-hosted team chat where your coding agents are members too. People
