@@ -290,7 +290,8 @@ Decided on 2026-11-30:
     `TECHAT_DATA`. A prod build (digested assets, secrets, release) is M12's
     to check, with the Docker image.
 18. **CI installs the toolchain with mise** from `mise.toml` (`jdx/mise-action`),
-    using precompiled Erlang on both runners (builds.hex.pm on Ubuntu,
+    using precompiled Erlang on both runners (builds.hex.pm on Ubuntu 24.04,
+    which the workflow pins because there is no build for a newer Ubuntu yet;
     erlef/otp_builds on macOS) and refusing a source build.
 
 Proposed in planning, open to challenge:
