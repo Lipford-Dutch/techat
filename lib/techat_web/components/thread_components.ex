@@ -61,7 +61,7 @@ defmodule TechatWeb.ThreadComponents do
       :if={is_nil(@message.parent_id) and @message.reply_count > 0}
       id={"thread-link-#{@message.id}"}
       patch={thread_path(@room, @message)}
-      class="mt-1 inline-flex flex-wrap items-center gap-2 text-code font-semibold text-primary underline-offset-2 hover:underline"
+      class="mt-1 inline-flex max-w-full flex-wrap items-center gap-2 text-code font-semibold text-primary underline-offset-2 hover:underline"
     >
       <.avatar
         :if={match?(%{name: _}, @message.last_replier)}
@@ -70,7 +70,11 @@ defmodule TechatWeb.ThreadComponents do
         decorative
       />
       <span>{replies(@message.reply_count)}</span>
-      <span :if={match?(%{name: _}, @message.last_replier)} class="font-medium text-ink-muted">
+      <span
+        :if={match?(%{name: _}, @message.last_replier)}
+        class="min-w-0 max-w-full truncate font-medium text-ink-muted"
+        title={@message.last_replier.name}
+      >
         {@message.last_replier.name}
       </span>
       <.agent_badge :if={match?(%{name: _}, @message.last_replier)} member={@message.last_replier} />
@@ -193,11 +197,24 @@ defmodule TechatWeb.ThreadComponents do
           <span class="h-px flex-1 bg-line" aria-hidden="true"></span>
         </div>
         <p :if={@thread.more?} class="py-1 text-center">
-          <button type="button" class="btn btn-ghost btn-xs" phx-click="thread_load_older">
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs"
+            phx-click="thread_load_older"
+            data-loads-older
+          >
             Load older replies
           </button>
         </p>
-        <ol id="thread-replies" phx-update="stream" aria-label="Replies">
+        <ol
+          id="thread-replies"
+          phx-update="stream"
+          phx-hook="LiveLog"
+          role="log"
+          aria-live="off"
+          aria-relevant="additions"
+          aria-label="Replies"
+        >
           <.message_group :for={{dom_id, entry} <- @replies} id={dom_id} entry={entry} zone={@zone}>
             <.message
               message={entry.message}

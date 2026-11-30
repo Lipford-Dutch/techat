@@ -52,7 +52,7 @@ defmodule TechatWeb.QuestionsLive do
         <li
           :for={q <- @questions}
           id={"question-#{q.id}"}
-          class="grid gap-2 rounded-md bg-waiting-tint p-3"
+          class="grid grid-cols-1 gap-2 rounded-md bg-waiting-tint p-3"
         >
           <p class="inline-flex items-center gap-1 text-meta font-semibold text-warning">
             <.icon name="hero-question-mark-circle" class="size-3.5" /> Waiting on you
@@ -60,7 +60,12 @@ defmodule TechatWeb.QuestionsLive do
           <div class="flex flex-wrap items-baseline gap-x-2">
             <.member_name member={q.message.author} class="text-author font-semibold" />
             <.work_label :if={q.message.work_label} label={q.message.work_label} />
-            <span class="text-meta font-medium text-ink-muted">in {q.room.name}</span>
+            <span
+              class="min-w-0 max-w-full truncate text-meta font-medium text-ink-muted"
+              title={q.room.name}
+            >
+              in {q.room.name}
+            </span>
             <time
               datetime={Times.iso(q.inserted_at)}
               title={Times.full(q.inserted_at, @zone)}

@@ -208,7 +208,10 @@ defmodule TechatWeb.SearchLive do
                 entry={result.entry}
                 zone={@zone}
               >
-                <p class="text-meta font-medium text-ink-muted">
+                <p
+                  class="truncate text-meta font-medium text-ink-muted"
+                  title={result.room_label}
+                >
                   in {result.room_label}<span :if={result.message.parent_id}> · replied to a thread</span>
                 </p>
                 <p class="message-body whitespace-pre-wrap break-words text-body">

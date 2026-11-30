@@ -33,7 +33,7 @@ defmodule TechatWeb.NewDirectLive do
         Nobody else is here yet. Invite someone first.
       </p>
       <form :if={@choices != []} id="new-direct-form" phx-submit="start" class="space-y-4">
-        <fieldset class="space-y-2">
+        <fieldset class="min-w-0 space-y-2">
           <legend class="text-body font-semibold">
             Who is in it (up to {Chat.direct_max_members() - 1} people besides you)
           </legend>
@@ -52,7 +52,9 @@ defmodule TechatWeb.NewDirectLive do
               member={member}
               status={TechatWeb.PresenceHook.status(@presence, member.id)}
             />
-            <span class="min-w-0 flex-1 truncate text-body">{member.name}</span>
+            <span class="min-w-0 flex-1 truncate text-body" title={member.name}>
+              {member.name}
+            </span>
           </label>
         </fieldset>
         <p :if={@error} id="new-direct-error" class="text-meta font-medium text-error" role="alert">

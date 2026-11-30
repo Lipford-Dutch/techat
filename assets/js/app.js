@@ -45,10 +45,44 @@ const connectParams = el => {
     last_read_id: el.querySelector("#message-scroller")?.dataset.lastRead ?? null,
   }
 }
+// The message lists of a room and a thread are logs (role="log") that a
+// screen reader reads out as messages arrive, but not the history: the page
+// renders them quiet (aria-live="off") and they speak ("polite") a moment
+// after they settle. Loading older messages or replies (a button marked
+// data-loads-older, or the room's scroll near the top), a reconnect and the
+// first render quiet them again until the new rows are in. `this.js()`
+// keeps the attribute across the server's patches.
+const QUIET_MS = 1000
+const LiveLog = {
+  mounted() {
+    this.quietUntilSettled()
+    this.onOlder = () => this.quietUntilSettled()
+    this.el.addEventListener("techat:loading-older", this.onOlder)
+    this.onClick = e => { if (e.target.closest?.("[data-loads-older]")) this.quietUntilSettled() }
+    document.addEventListener("click", this.onClick, true)
+  },
+  updated() { if (this.quiet) this.quietUntilSettled() },
+  disconnected() { this.quietUntilSettled() },
+  reconnected() { this.quietUntilSettled() },
+  destroyed() {
+    clearTimeout(this.timer)
+    document.removeEventListener("click", this.onClick, true)
+  },
+  quietUntilSettled() {
+    this.quiet = true
+    this.js().setAttribute(this.el, "aria-live", "off")
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => {
+      this.quiet = false
+      this.js().setAttribute(this.el, "aria-live", "polite")
+    }, QUIET_MS)
+  },
+}
+
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: connectParams,
-  hooks: {...colocatedHooks},
+  hooks: {...colocatedHooks, LiveLog},
 })
 
 // Show progress bar on live navigation and form submits
@@ -79,6 +113,45 @@ phxSocket.onClose(async event => {
     // The server is not answering; LiveView's reload will try later.
   }
   checkingSession = false
+})
+
+// A socket refused again and again while the server answers: most often
+// the page was opened at an address the install does not accept (say
+// http://127.0.0.1:4000 when it expects http://other-name:4000). After a
+// few failed tries, if this page's origin is not the one the server names
+// and the server answers /healthz, "Connection lost" says where to open it.
+// Only a LiveView that joins counts as a working socket: a refused long
+// poll opens and then errors, again and again.
+const ORIGIN_HINT_AFTER = 3
+let socketFailures = 0
+const originHint = () => document.getElementById("origin-hint")
+const liveConnected = () => document.querySelector("[data-phx-main].phx-connected") !== null
+phxSocket.onOpen(() => setTimeout(() => {
+  if (!liveConnected()) return
+  socketFailures = 0
+  originHint()?.setAttribute("hidden", "")
+}, 1000))
+phxSocket.onError(async () => {
+  if (liveConnected()) return
+  socketFailures += 1
+  const hint = originHint()
+  if (!hint) return
+  const {scheme, host, port} = hint.dataset
+  const defaultPort = {http: "80", https: "443"}[scheme]
+  const expected = `${scheme}://${host}${port === defaultPort ? "" : `:${port}`}`
+  if (socketFailures < ORIGIN_HINT_AFTER || !hint.hidden || expected === window.location.origin) return
+  try {
+    const response = await fetch("/healthz", {cache: "no-store"})
+    if (!response.ok) return
+  } catch (_error) {
+    return // the server is not answering: the plain notice is right
+  }
+  const link = document.getElementById("origin-hint-link")
+  if (link) {
+    link.href = expected + window.location.pathname + window.location.search
+    link.textContent = expected
+  }
+  hint.removeAttribute("hidden")
 })
 
 // connect if there are any LiveViews on the page

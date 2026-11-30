@@ -127,7 +127,10 @@ defmodule TechatWeb.Layouts do
           </ul>
 
           <section aria-labelledby="rooms-heading">
-            <h2 id="rooms-heading" class="px-2 text-meta font-medium text-ink-muted">Rooms</h2>
+            <%!-- Labels, not headings: the sidebar comes first in the page, and
+                  its parts must not come before the page's own h1 when a
+                  screen reader lists the headings. The sections are named by them. --%>
+            <p id="rooms-heading" class="px-2 text-meta font-medium text-ink-muted">Rooms</p>
             <.room_list rooms={@rooms} current_room_id={@current_room_id} counts={@sidebar.counts}>
               <:badge :let={room}>
                 <.unread_badge
@@ -152,9 +155,9 @@ defmodule TechatWeb.Layouts do
           </section>
 
           <section aria-labelledby="direct-heading">
-            <h2 id="direct-heading" class="px-2 text-meta font-medium text-ink-muted">
+            <p id="direct-heading" class="px-2 text-meta font-medium text-ink-muted">
               Direct messages
-            </h2>
+            </p>
             <.direct_list
               direct={@sidebar.direct}
               counts={@sidebar.counts}
@@ -418,6 +421,19 @@ defmodule TechatWeb.Layouts do
       >
         Trying to reconnect. If this lasts, check your connection.
         <.icon name="hero-arrow-path" class="ml-1 size-3 motion-safe:animate-spin" />
+        <%!-- The expected address in parts, so no page holds an absolute URL;
+              app.js puts it together when the hint shows. --%>
+        <span
+          id="origin-hint"
+          class="block mt-1"
+          data-scheme={TechatWeb.Endpoint.struct_url().scheme}
+          data-host={TechatWeb.Origins.public_host()}
+          data-port={TechatWeb.Endpoint.struct_url().port}
+          hidden
+        >
+          This page may have been opened at an address this install does not expect.
+          Open it at <a id="origin-hint-link" class="link" href="/"></a>.
+        </span>
       </.flash>
 
       <.flash
