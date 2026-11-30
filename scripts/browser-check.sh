@@ -57,13 +57,21 @@ export MIX_ENV=dev TECHAT_DATA="$data"
 
 # Everything the dev server needs, from a clean clone: dependencies, the
 # code, Tailwind and esbuild with the built assets, and the scratch database.
+# Their output goes to a log, shown only when a step fails.
+build() {
+  if ! "$@" >>"$scratch/build.log" 2>&1; then
+    echo "browser-check: \`$*\` failed; its log ends:" >&2
+    tail -n 60 "$scratch/build.log" >&2
+    exit 1
+  fi
+}
 echo "browser-check: fetching and building (MIX_ENV=dev)"
-mix deps.get >/dev/null
-mix compile >/dev/null
-mix assets.setup >/dev/null
-mix assets.build >/dev/null
-mix ecto.create --quiet
-mix ecto.migrate --quiet
+build mix deps.get
+build mix compile
+build mix assets.setup
+build mix assets.build
+build mix ecto.create --quiet
+build mix ecto.migrate --quiet
 
 # Lets the dev server send notifications to the check's stand-in push
 # service on loopback (config/dev.exs; nothing else reads it).
