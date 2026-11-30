@@ -5,12 +5,14 @@ defmodule TechatWeb.Mcp.Schema do
   named `string` and `integer` properties, `required`, `maxLength`,
   `minimum`, `maximum` and no other properties. A failure is a sentence
   that tells the agent what to send instead.
+
+  An integer with no `maximum` is an id. Ids are read by
+  `Techat.Accounts.parse_id/1`, the app's one id parser, so a JSON number
+  or its digits as text both work, and anything outside 1 to 2^63 - 1 is
+  refused here rather than reaching the database.
   """
 
-  # The largest id SQLite stores, and so the largest whole number taken.
-  @int_max 999_999_999_999_999_999
-
-  @doc "`{:ok, args}` when `args` fits `schema`, or `{:error, message}`."
+  @doc "`{:ok, args}` (ids as integers) when `args` fits `schema`, or `{:error, message}`."
   def validate(schema, args) when is_map(args) do
     props = schema["properties"]
 
@@ -18,7 +20,7 @@ defmodule TechatWeb.Mcp.Schema do
          :ok <- required(schema["required"] || [], args) do
       Enum.reduce_while(args, {:ok, %{}}, fn {key, value}, {:ok, acc} ->
         case check(key, props[key], value) do
-          :ok -> {:cont, {:ok, Map.put(acc, key, value)}}
+          {:ok, value} -> {:cont, {:ok, Map.put(acc, key, value)}}
           {:error, _} = error -> {:halt, error}
         end
       end)
@@ -47,7 +49,7 @@ defmodule TechatWeb.Mcp.Schema do
   end
 
   # null is the same as leaving an optional argument out.
-  defp check(_key, _prop, nil), do: :ok
+  defp check(_key, _prop, nil), do: {:ok, nil}
 
   defp check(key, %{"type" => "string"} = prop, value) when is_binary(value) do
     cond do
@@ -58,29 +60,48 @@ defmodule TechatWeb.Mcp.Schema do
         {:error, "#{key} is too long: at most #{prop["maxLength"]} characters."}
 
       true ->
-        :ok
+        {:ok, value}
+    end
+  end
+
+  # An id: a whole number or its digits, through the one id parser.
+  defp check(key, %{"type" => "integer"} = prop, value)
+       when not is_map_key(prop, "maximum") and (is_integer(value) or is_binary(value)) do
+    case Techat.Accounts.parse_id(value) do
+      {:ok, id} ->
+        {:ok, id}
+
+      _ ->
+        {:error,
+         String.trim("#{key} must be an id: a whole number from 1 to 2^63 - 1. #{hint(key)}")}
     end
   end
 
   defp check(key, %{"type" => "integer"} = prop, value) when is_integer(value) do
-    low = prop["minimum"] || 1
-    high = prop["maximum"] || @int_max
+    low = prop["minimum"] || 0
+    high = prop["maximum"]
 
     if value >= low and value <= high,
-      do: :ok,
+      do: {:ok, value},
       else: {:error, "#{key} must be a whole number from #{low} to #{high}."}
   end
 
-  # `to` takes a member id or a name.
-  defp check(key, %{"type" => ["integer", "string"]}, value)
-       when (is_integer(value) and value > 0 and value <= @int_max) or is_binary(value),
-       do: check(key, %{"type" => "string", "maxLength" => 80}, to_string(value))
+  # `to` takes a member id (a number) or a name (text).
+  defp check(key, %{"type" => ["integer", "string"]}, value) when is_integer(value) do
+    case Techat.Accounts.parse_id(value) do
+      {:ok, id} -> {:ok, id}
+      _ -> {:error, "#{key} must be a member id from 1 to 2^63 - 1, or a name as text."}
+    end
+  end
+
+  defp check(key, %{"type" => ["integer", "string"]}, value) when is_binary(value),
+    do: check(key, %{"type" => "string", "maxLength" => 80}, value)
 
   defp check(key, %{"type" => type}, _value),
     do: {:error, String.trim("#{key} has the wrong type: send #{type_name(type)}. #{hint(key)}")}
 
   defp type_name("string"), do: "a string"
-  defp type_name("integer"), do: "a whole number (not in quotes)"
+  defp type_name("integer"), do: "a whole number"
   defp type_name(["integer", "string"]), do: "a member id or a name"
 
   defp hint("room"), do: "Send the room's slug, like \"general\" (list_rooms gives them)."

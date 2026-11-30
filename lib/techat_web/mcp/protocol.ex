@@ -14,6 +14,8 @@ defmodule TechatWeb.Mcp.Protocol do
   or `nil` for an accepted notification.
   """
 
+  require Logger
+
   alias TechatWeb.Mcp.Tools
 
   @modern "2026-07-28"
@@ -27,6 +29,7 @@ defmodule TechatWeb.Mcp.Protocol do
   @invalid_request -32600
   @method_not_found -32601
   @invalid_params -32602
+  @internal_error -32603
   @header_mismatch -32020
   @unsupported_version -32022
 
@@ -48,7 +51,7 @@ defmodule TechatWeb.Mcp.Protocol do
   @doc "A response with no id, for a refusal before the message was read."
   def refusal(status, message), do: {status, error(nil, @invalid_request, message)}
 
-  @doc "Whether the message calls a tool that writes, for the token's limits."
+  @doc "Whether the message calls a tool that writes, for the agent's limits."
   def write?(%{"method" => "tools/call", "params" => %{"name" => name}}), do: Tools.write?(name)
   def write?(_message), do: false
 
@@ -233,7 +236,15 @@ defmodule TechatWeb.Mcp.Protocol do
          error(id, @invalid_params, "Unknown tool: #{tool_name(name)}")}
 
       true ->
-        case Tools.call(scope, name, args) do
+        case call_tool(scope, name, args) do
+          :crashed ->
+            {500,
+             error(
+               id,
+               @internal_error,
+               "Internal error. The call was not completed; try again later."
+             )}
+
           {:ok, text, structured} ->
             ok(id, era, %{
               "content" => [%{"type" => "text", "text" => text}],
@@ -254,6 +265,19 @@ defmodule TechatWeb.Mcp.Protocol do
     do:
       {status(era, @method_not_found),
        error(id, @method_not_found, "Method not found: #{tool_name(method)}")}
+
+  # A tool that raises answers a JSON-RPC internal error with no detail;
+  # the detail goes to the server's log, without the arguments.
+  defp call_tool(scope, name, args) do
+    Tools.call(scope, name, args)
+  rescue
+    exception ->
+      Logger.error(
+        "MCP tool #{name} raised: " <> Exception.format(:error, exception, __STACKTRACE__)
+      )
+
+      :crashed
+  end
 
   ## Responses
 

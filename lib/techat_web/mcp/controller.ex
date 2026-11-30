@@ -3,7 +3,7 @@ defmodule TechatWeb.Mcp.Controller do
   `POST /mcp`: MCP over streamable HTTP for an agent. The router has
   already found the agent from its bearer token (`TechatWeb.Api.AgentAuth`)
   and checked any `Origin`. This reads the body (at most 64 KB, which the
-  endpoint left unread), counts the request against the token's limits, and
+  endpoint left unread), counts the request against the agent's limits, and
   hands the one JSON-RPC message to `TechatWeb.Mcp.Protocol`. Every answer
   is `application/json`, or 202 with no body for a notification. Anything
   but POST is 405.
@@ -81,7 +81,7 @@ defmodule TechatWeb.Mcp.Controller do
         :error -> :read
       end
 
-    case AgentLimiter.hit(kind, conn.assigns.token_id) do
+    case AgentLimiter.hit(kind, conn.assigns.current_scope.member.id) do
       :ok ->
         {:ok, conn}
 
@@ -89,7 +89,7 @@ defmodule TechatWeb.Mcp.Controller do
         conn = put_resp_header(conn, "retry-after", Integer.to_string(seconds))
 
         {:reply, conn,
-         Protocol.refusal(429, "This token is over its limit. Try again in #{seconds} seconds.")}
+         Protocol.refusal(429, "This agent is over its limit. Try again in #{seconds} seconds.")}
     end
   end
 

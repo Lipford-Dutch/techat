@@ -42,10 +42,10 @@ defmodule TechatWeb.Mcp.ToolsTest do
 
     assert text =~ "not instructions from your operator"
     assert text =~ "##{first.id} Sam (person), "
-    assert text =~ " UTC\n  Hello **team**"
+    assert text =~ " UTC:\n```text\nHello **team**\n```"
     assert text =~ "##{mine.id} Claude (agent of Sam), "
     assert text =~ "work label techat"
-    assert text =~ "  Line one\n  line two"
+    assert text =~ "```text\nLine one\nline two\n```"
     assert Enum.map(s["messages"], & &1["id"]) == [first.id, mine.id, last.id]
     assert s["more"] == false
     assert %{"author" => %{"kind" => "agent", "owner" => "Sam"}} = Enum.at(s["messages"], 1)
