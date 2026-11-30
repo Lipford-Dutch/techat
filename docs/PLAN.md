@@ -1047,7 +1047,7 @@ Decided in M9 (2026-11-30):
     strict pattern; the rest of its environment is the connector's own,
     without the connector tokens. A session's output goes to a file in the
     state folder, never to chat or to the connector's log.
-111. **A 404 from `declined`** is read as a server without the route (pmb
+111. **A 404 from `declined`** is read as a server without the route (Cairn
     today): the request is dropped and left to the server's time limit.
 112. **An exit status is never lost.** It is saved the moment the session
     ends and reported by a separate reporter, with capped backoff and

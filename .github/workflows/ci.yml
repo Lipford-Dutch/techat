@@ -36,7 +36,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Installs and caches the Erlang and Elixir versions pinned in mise.toml.
+      # Installs and caches the Erlang, Elixir and Go versions pinned in
+      # mise.toml (Go builds and tests the connector in scripts/accept.sh).
       - uses: jdx/mise-action@v5
 
       - uses: actions/cache@v6

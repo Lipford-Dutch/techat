@@ -43,7 +43,7 @@ type Server struct {
 	*httptest.Server
 	Token string
 
-	// DeclineRoute makes POST .../declined exist (techat); off, it is 404 (pmb).
+	// DeclineRoute makes POST .../declined exist (techat); off, it is 404 (Cairn).
 	DeclineRoute atomic.Bool
 	// Down makes every request fail at the connection.
 	Down atomic.Bool
@@ -65,6 +65,7 @@ type Server struct {
 	// AlwaysHandOut, set to an id, makes every take hand that request out
 	// again with a new claim, whatever its state.
 	AlwaysHandOut atomic.Int64
+	revoked       atomic.Bool
 	// Takes counts GET /api/connector/work that reached the handler.
 	Takes atomic.Int64
 	// Attempts counts every connection that reached the server, down or not.
@@ -104,6 +105,15 @@ func (s *Server) Cancel(id int64) {
 		it.Status = "cancelled"
 		it.HandedOut = false
 	}
+}
+
+// Revoke revokes the token: every later request, and any take waiting now,
+// is answered 401 at once.
+func (s *Server) Revoke() {
+	s.revoked.Store(true)
+	s.mu.Lock()
+	s.signal()
+	s.mu.Unlock()
 }
 
 // ForceStarted puts a request in the started state with claim, as if a
@@ -219,7 +229,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}()
 	w = rec
 
-	if r.Header.Get("Authorization") != "Bearer "+s.Token {
+	if r.Header.Get("Authorization") != "Bearer "+s.Token || s.revoked.Load() {
 		writeJSON(w, 401, map[string]any{"error": "unauthorized"})
 		return
 	}
@@ -297,6 +307,10 @@ func (s *Server) take(w http.ResponseWriter, r *http.Request) {
 		}
 		ch := s.changed
 		s.mu.Unlock()
+		if s.revoked.Load() {
+			writeJSON(w, 401, map[string]any{"error": "unauthorized"})
+			return
+		}
 		left := time.Until(deadline)
 		if left <= 0 {
 			break

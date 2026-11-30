@@ -442,7 +442,7 @@ func (v *validator) scope(p string, rs rawScope) Scope {
 			sc.ID = fmt.Sprint(*rs.ID)
 		}
 	default:
-		v.add(p+".kind", "kind must be \"room\" (techat) or \"project\" (pmb)")
+		v.add(p+".kind", "kind must be \"room\" (techat) or \"project\" (Cairn)")
 	}
 	if rs.Folder == "" {
 		v.add(p+".folder", "folder is missing; give the full path of the folder to work in")

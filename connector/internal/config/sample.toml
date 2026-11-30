@@ -57,13 +57,13 @@ token_file = "~/.config/techat-connector/techat.token"
     slug = "website"
     folder = "~/src/website"
 
-# A second app that speaks the same connector API, such as pmb, where a scope
+# A second app that speaks the same connector API, such as Cairn, where a scope
 # is a project by its number:
 #
 # [[servers]]
-# name = "pmb"
+# name = "cairn"
 # url = "https://pm.example.com"
-# token_env = "PMB_CONNECTOR_TOKEN"
+# token_env = "CAIRN_CONNECTOR_TOKEN"
 #
 #   [[servers.agents]]
 #   name = "Claude"

@@ -696,15 +696,14 @@ grep -qF -- "${ctoken#tcc_}" "$scratch/m8-server.log" && fail "the connector tok
 
 # M9: the built connector, pointed at a scratch techat with a config whose
 # command is a harmless script that saves its standard input and environment,
-# takes a queued request to finished: the file holds the text and the
-# variables; a request for a room with no folder ends failed with the
-# no-folder reason. It needs M8's connector routes and two fixture helpers
-# from M8's block (m8_connector_token DATA EMAIL prints a new connector token
-# for that person; m8_queue_work DATA ROOM_SLUG AGENT TEXT queues a work
-# request, making the room and the owner's agent if missing, and prints its
-# id). Until then it is skipped.
+# passes `check` and takes a queued request to finished: standard input holds
+# exactly the request's text (the message as typed, a blank line, the link
+# to its thread), the environment the expected variables and no token; a
+# request for a room with no folder ends failed with the no-folder reason;
+# the connector's log holds no token. It uses the M8 fixtures above, and
+# explains itself on a tree without connector routes.
 if ! grep -q '/api/connector' lib/techat_web/router.ex || ! type m8_queue_work >/dev/null 2>&1; then
-  echo "accept: skipped the M9 live check: this techat has no connector routes yet (M8)"
+  echo "accept: skipped the M9 live check: this techat has no connector routes or M8 fixtures"
 else
   m9_data="$scratch/m9-data"
   m9="$scratch/m9"
@@ -716,17 +715,21 @@ else
     m9_env mix techat.owner --name "Connector Owner" --email owner@example.com >/dev/null ||
     fail "mix techat.owner did not create the owner for the M9 checks"
 
+  # The port is chosen first so the link the request's text ends with,
+  # made by the fixture's own endpoint, names the server it is read from.
+  port="$(free_port)"
+  base="http://localhost:$port"
   m9_text='Accept check: it'"'"'s "quoted"; $(touch pwned) `touch pwned` && echo done'
-  queued="$(m8_queue_work "$m9_data" mapped-room "Accept Agent" "$m9_text")"
-  unmapped="$(m8_queue_work "$m9_data" unmapped-room "Accept Agent" "for a room with no folder")"
+  queued="$(PORT="$port" m8_queue_work "$m9_data" mapped-room "Accept Agent" "$m9_text")" ||
+    fail "m8_queue_work could not queue the M9 request"
+  unmapped="$(PORT="$port" m8_queue_work "$m9_data" unmapped-room "Accept Agent" "for a room with no folder")" ||
+    fail "m8_queue_work could not queue the unmapped request"
   m8_connector_token "$m9_data" owner@example.com >"$m9/token"
   chmod 600 "$m9/token"
 
   printf '#!/bin/sh\ncat >"%s/stdin"\nenv >"%s/env"\n' "$m9" "$m9" >"$m9/session.sh"
   chmod 700 "$m9/session.sh"
 
-  port="$(free_port)"
-  base="http://127.0.0.1:$port"
   {
     printf 'state_dir = "%s/state"\n\n[[servers]]\nname = "techat"\n' "$m9"
     printf 'url = "%s"\ntoken_file = "%s/token"\n\n' "$base" "$m9"
@@ -741,10 +744,15 @@ else
   "$connector_bin" run --config "$m9/config.toml" 2>"$m9/connector.log" &
   connector_pid=$!
 
-  # work_field ID FIELD: one field of a request, read with the connector token.
+  # work_field ID FIELD: one field of a request (nested with dots), read
+  # with the connector token.
   work_field() {
     curl -fsS -H "Authorization: Bearer $(cat "$m9/token")" "$base/api/connector/work/$1" |
-      python3 -c 'import json,sys; v=json.load(sys.stdin).get(sys.argv[1]); print("" if v is None else v)' "$2"
+      python3 -c 'import json, sys
+v = json.load(sys.stdin)
+for k in sys.argv[1].split("."):
+    v = v.get(k) if isinstance(v, dict) else None
+print("" if v is None else v)' "$2"
   }
   waited=0
   until [ "$(work_field "$queued" status)" = "finished" ] && [ "$(work_field "$unmapped" status)" = "failed" ]; do
@@ -754,7 +762,14 @@ else
   done
   stop_connector
 
-  [ "$(cat "$m9/stdin")" = "$m9_text" ] || fail "the session did not get the request's text on standard input"
+  curl -fsS -H "Authorization: Bearer $(cat "$m9/token")" "$base/api/connector/work/$queued" >"$m9/request.json"
+  M9_TEXT="$m9_text" python3 -c 'import json, os, sys
+w = json.load(open(sys.argv[1]))
+want = os.environ["M9_TEXT"] + "\n\n" + w["source"]["url"]
+assert w["text"] == want, "the request text is not the message, a blank line and its link: %r" % w["text"]
+got = open(sys.argv[2], encoding="utf-8").read()
+assert got == want, "standard input was %r, want %r" % (got, want)' "$m9/request.json" "$m9/stdin" ||
+    fail "the session did not get exactly the request's text on standard input"
   if ls "$m9/work"/pwned* >/dev/null 2>&1; then fail "the request's text ran a command"; fi
   for want in "TECHAT_URL=$base" "TECHAT_ROOM=mapped-room" "TECHAT_WORK_ID=$queued"; do
     grep -qx "$want" "$m9/env" || fail "the session's environment lacks $want"

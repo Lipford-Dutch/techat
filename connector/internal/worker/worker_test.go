@@ -218,7 +218,7 @@ func TestDeclineWithoutTheRouteDropsTheRequest(t *testing.T) {
 	h := newHarness(t)
 	f := newFake(t, testToken)
 	f.DeclineRoute.Store(false)
-	h.start(h.config(h.serverTOML("pmb", f, testToken, h.agentTOML("Claude", []string{h.recorder("")}, ""))), fastOptions())
+	h.start(h.config(h.serverTOML("cairn", f, testToken, h.agentTOML("Claude", []string{h.recorder("")}, ""))), fastOptions())
 
 	w := room("Claude", "text for another room", f)
 	w.Scope = fakeapi.Room(4, "other")
@@ -397,6 +397,38 @@ func TestUnauthorizedStopsOnlyThatServer(t *testing.T) {
 	}
 	if strings.Contains(h.log.String(), "RevokedTokenNeverLogged") {
 		t.Error("the log holds the refused token")
+	}
+}
+
+// A token revoked while a take waits ends that take with 401: the connector
+// stops that server at once, names the token source and keeps the others.
+func TestRevokedDuringATakeStopsOnlyThatServer(t *testing.T) {
+	h := newHarness(t)
+	good, revoked := newFake(t, testToken), newFake(t, "tcc_SoonRevokedToken")
+	opts := fastOptions()
+	opts.Wait = 25 // the take is still waiting when the token is revoked
+	cmd := []string{h.recorder("")}
+	h.start(h.config(
+		h.serverTOML("good", good, testToken, h.agentTOML("Claude", cmd, "")),
+		h.serverTOML("revoked", revoked, "tcc_SoonRevokedToken", h.agentTOML("Claude", cmd, "")),
+	), opts)
+
+	if !revoked.WaitFor(5*time.Second, func() bool { return revoked.Takes.Load() == 1 }) {
+		t.Fatal("no take is waiting")
+	}
+	began := time.Now()
+	revoked.Revoke()
+	if !revoked.WaitFor(5*time.Second, func() bool {
+		return strings.Contains(h.log.String(), "server=revoked work=- the server refused the connector token from token_file "+filepath.Join(h.dir, "revoked.token"))
+	}) {
+		t.Fatalf("the refusal was not logged with its token source:\n%s", h.log)
+	}
+	if d := time.Since(began); d > 2*time.Second {
+		t.Errorf("the waiting take took %s to end", d)
+	}
+	h.waitStatus(good, h.add(good, room("Claude", "the other server still works", good)), "finished")
+	if n := revoked.Takes.Load(); n != 1 {
+		t.Errorf("the revoked server was asked %d times, want 1", n)
 	}
 }
 

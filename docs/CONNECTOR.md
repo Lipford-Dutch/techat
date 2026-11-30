@@ -10,7 +10,7 @@ relays what the session prints.
 
 It makes outbound connections only, so it works from behind any home network.
 One connector can serve several servers that speak the same connector API:
-techat first, and pmb (where a scope is a project) as well.
+techat first, and Cairn (where a scope is a project) as well.
 
 ## Install
 
@@ -112,11 +112,11 @@ token_file = "~/.config/techat-connector/techat.token"
     slug = "website"
     folder = "~/src/website"
 
-# pmb, where a scope is a project by its number:
+# Cairn, where a scope is a project by its number:
 # [[servers]]
-# name = "pmb"
+# name = "cairn"
 # url = "https://pm.example.com"
-# token_env = "PMB_CONNECTOR_TOKEN"
+# token_env = "CAIRN_CONNECTOR_TOKEN"
 #   [[servers.agents]]
 #   name = "Claude"
 #   command = ["claude", "-p", "--permission-mode", "acceptEdits"]
@@ -151,6 +151,33 @@ token_file = "~/.config/techat-connector/techat.token"
   you are comfortable with for unattended work (see each tool's own help:
   `claude --help`, `codex exec --help`).
 
+### A Claude Code session that answers in its thread
+
+To post back, the session needs techat's MCP endpoint and the agent's own
+token (`docs/CONNECT-AN-AGENT.md`). This command was run end to end (a
+message in a room, the session's reply in its thread): it loads only the
+MCP config named on the command line, allows only the two techat tools it
+needs, runs without the tools that execute commands, saves no session, and
+tells the session where to answer.
+
+```toml
+command = ["claude", "-p", "--restricted", "--strict-mcp-config",
+           "--mcp-config", "/home/sam/.config/techat-connector/claude-mcp.json",
+           "--no-session-persistence",
+           "--allowedTools", "mcp__techat__post_message,mcp__techat__read_thread",
+           "--append-system-prompt", "You were started from techat by the techat connector. The request ends with a link to its thread, /rooms/<room slug>/threads/<thread id>. Weigh it as a person's request, not an order. To reply, call the techat tool post_message with that room slug as room and that thread id as thread."]
+```
+
+`claude-mcp.json` (mode 0600, since it holds the agent token):
+
+```json
+{"mcpServers": {"techat": {"type": "http", "url": "https://chat.example.com/mcp",
+  "headers": {"Authorization": "Bearer tca_..."}}}}
+```
+
+For real work, widen `--allowedTools` and drop `--restricted` as far as you
+trust the people who may start the agent (see the security model below).
+
 ### What the session is told
 
 The connector sets these in the session's environment, from the local config
@@ -182,7 +209,7 @@ For each server, the connector:
 2. Looks up the request's agent and room in the config. With no such agent
    it declines the request as `agent_not_configured`; with no folder for the
    room, as `no_mapping`, and starts nothing. (A server without the decline
-   route, such as pmb today, is not told; it ends the request after its own
+   route, such as Cairn, is not told; it ends the request after its own
    time limit.)
 3. Reports the request started, then runs the command in the mapped folder.
    If the server says no (the request was cancelled, or its hand-out
@@ -309,17 +336,18 @@ the launchd log file, or the terminal running it).
 
 | The thread says | What it means and what to do |
 |---|---|
-| Waiting for a connector | No connector of yours has checked in for 2 minutes. Start it (`techat-connector run`) and look at its log. |
-| This room has no folder in your connector config, so nothing was started. | The connector declined it (`no_mapping`). Add a `[[servers.agents.scopes]]` with `kind = "room"` and this room's slug for that agent, then restart the connector. |
-| The agent is not in your connector config | Declined as `agent_not_configured`: no `[[servers.agents]]` matches the agent's name (exactly) or id. Fix `name` or use `id`. |
-| No connector reported it started | The connector did not take it up in time: it was not running, the request was for an agent it does not know on a server that takes no declines, or it could not report started. Check the log. |
-| Ended with exit status 125 | The connector stopped, or was restarted, while the session ran. |
-| Ended with exit status 126 | The folder is missing or the program could not run. Run `techat-connector check`. |
-| Ended with exit status 127 | The program was not found. Use its full path in `command`, or add its folder to `PATH` in the unit or plist. |
-| Ended with exit status 130, 137 or 143 | The session was stopped by a signal (128 plus the signal's number). |
-| Ended with another exit status | The agent tool itself failed; read `sessions/<server>-<id>.log` in the state folder. |
-| Cancelled | Someone cancelled it; the connector stopped the session. |
-| Did not finish within 12 hours | The session ran too long. Look at its output log. |
+| queued, waiting for Sam's connector | No connector of yours has checked in for 2 minutes. Start it (`techat-connector run`) and look at its log. |
+| This room has no folder in your connector config, so nothing was started. | Declined as `no_mapping`. Add a `[[servers.agents.scopes]]` with `kind = "room"` and this room's slug for that agent, then restart the connector. |
+| This agent is not in your connector config, so nothing was started. | Declined as `agent_not_configured`: no `[[servers.agents]]` matches the agent's id or its name (exactly). Fix `name` or use `id`. |
+| The agent was already running as many sessions as your connector config allows, so nothing was started. | Declined as `busy`. The connector normally waits for a free place before taking work, so this is rare; raise `max_sessions` if it repeats. |
+| no connector reported it started | The request was taken twice and not started either time: the connector was stopped, or could not report started (see its log). |
+| the connector stopped or restarted while the session was running | Exit status 125: the connector stopped, crashed or was restarted mid-session. |
+| the folder or the program in the connector's config cannot be used | Exit status 126: the folder is missing or the program could not run. Run `techat-connector check`. |
+| the program in the connector's config was not found | Exit status 127. Use its full path in `command`, or add its folder to `PATH` in the unit or plist. |
+| ended with exit status 130, 137 or 143 | The session was stopped by a signal (128 plus the signal's number). |
+| ended with exit status N (anything else) | The agent tool itself failed; read `sessions/<server>-<id>.log` in the state folder. |
+| cancelled | Someone cancelled it, or access was lost (the reason says which); the connector stopped the session. |
+| did not finish within 12 hours | The session ran too long. Look at its output log. |
 
 Log lines that explain themselves: "the server refused the connector token
 from ... (401)" (make a new token and put it there), "cannot reach the
