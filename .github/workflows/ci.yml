@@ -23,8 +23,10 @@ jobs:
       fail-fast: false
       matrix:
         # Ubuntu is pinned: precompiled Erlang exists for 24.04 and not yet
-        # for the release ubuntu-latest points at.
-        os: [ubuntu-24.04, macos-latest]
+        # for the release ubuntu-latest points at. Pull requests run on
+        # Ubuntu only; macOS runs when the workflow is started by hand
+        # (`gh workflow run CI --ref <branch>`), once before a release.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04", "macos-latest"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
