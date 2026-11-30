@@ -196,8 +196,10 @@ if config_env() == :prod do
   public_port = if scheme == "https", do: 443, else: port
   https? = scheme == "https"
 
-  # The live socket accepts pages from the public address only, plus any
-  # listed in TECHAT_ALLOWED_ORIGINS (full origins, comma-separated).
+  # The live socket and /mcp accept pages from the public address only (and,
+  # when that is this machine, its other loopback spellings), plus any
+  # listed in TECHAT_ALLOWED_ORIGINS (full origins, comma-separated):
+  # scheme, host and port must all match (TechatWeb.Origins).
   extra_origins =
     System.get_env("TECHAT_ALLOWED_ORIGINS", "")
     |> String.split(",", trim: true)
@@ -215,16 +217,14 @@ if config_env() == :prod do
       end
     end)
 
-  own_origin = if https?, do: "https://#{host}", else: "http://#{host}:#{port}"
-
   # Cookies are Secure and HSTS is sent when the public address is https.
   # There is no redirect to https: the proxy or tunnel does that, and a
   # redirect here would loop behind one that speaks plain HTTP to the app.
-  config :techat, secure_cookies: https?, hsts: https?
+  config :techat, secure_cookies: https?, hsts: https?, allowed_origins: extra_origins
 
   config :techat, TechatWeb.Endpoint,
     url: [host: host, port: public_port, scheme: scheme],
-    check_origin: [own_origin | extra_origins],
+    check_origin: {TechatWeb.Origins, :allowed?, []},
     http: [
       # Enable IPv6 and bind on all interfaces: in a container, the port is
       # published on loopback only (see compose.yml).

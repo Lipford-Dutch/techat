@@ -97,6 +97,22 @@ container="$(compose ps -q techat)"
 wait_healthy "$container"
 [ "$(curl -fsS "$base/healthz")" = "ok" ] || fail "/healthz did not answer ok"
 
+# socket ORIGIN [HOST]: the status of a WebSocket handshake to the live socket.
+socket() {
+  curl -sS -o /dev/null -w '%{http_code}' --http1.1 --max-time 3 -H "Host: ${2:-127.0.0.1:$port}" \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H "Origin: $1" \
+    "$base/live/websocket?vsn=2.0.0" 2>/dev/null || true
+}
+
+step "on localhost, the live socket takes the loopback spellings on its port, and nothing else"
+for origin in "http://localhost:$port" "http://127.0.0.1:$port" "http://[::1]:$port"; do
+  [ "$(socket "$origin")" = "101" ] || fail "the live socket refused $origin"
+done
+for origin in "http://127.0.0.1:$((port + 1))" "https://127.0.0.1:$port" "http://evil.example"; do
+  [ "$(socket "$origin")" = "403" ] || fail "the live socket accepted $origin"
+done
+
 step "the container runs as an unprivileged user, its port on loopback only"
 uid="$(compose exec -T techat id -u)"
 [ "$uid" != "0" ] || fail "the container runs as root"
@@ -256,15 +272,10 @@ grep -i '^content-security-policy:' "$scratch/headers" | grep -q "manifest-src '
   fail "plain HTTP behind the tunnel did not answer 200 (a redirect would loop)"
 [ "$(curl -sS -o /dev/null -w '%{http_code}' "$base/dev/dashboard")" = "404" ] || fail "the LiveDashboard is in the release"
 
-# socket ORIGIN: the status of a WebSocket handshake to the live socket.
-socket() {
-  curl -sS -o /dev/null -w '%{http_code}' --http1.1 --max-time 3 -H 'Host: chat.example.com' \
-    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
-    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H "Origin: $1" \
-    "$base/live/websocket?vsn=2.0.0" 2>/dev/null || true
-}
-[ "$(socket https://chat.example.com)" = "101" ] || fail "the live socket refused the public origin"
-[ "$(socket https://evil.example.org)" = "403" ] || fail "the live socket accepted another origin"
+[ "$(socket https://chat.example.com chat.example.com)" = "101" ] || fail "the live socket refused the public origin"
+[ "$(socket https://evil.example.org chat.example.com)" = "403" ] || fail "the live socket accepted another origin"
+[ "$(socket "http://127.0.0.1:$port" chat.example.com)" = "403" ] ||
+  fail "on a public name the live socket accepted a loopback origin"
 
 step "a setting that cannot work stops the start, naming the variable"
 st=0

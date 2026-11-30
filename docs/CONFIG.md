@@ -15,10 +15,10 @@ Docker image runs. A development checkout (`mix phx.server`) uses
 
 | Variable | Default | What it does |
 |---|---|---|
-| `PHX_HOST` | `localhost` | The bare host name people type to reach techat, for example `chat.example.com`: no `https://`, no port and no path (any of those stops the start). Every link techat writes (invites, reset links, the links in the API and for connectors) is built from it, never from the request, and the live connection accepts pages from this address only. |
+| `PHX_HOST` | `localhost` | The bare host name people type to reach techat, for example `chat.example.com`: no `https://`, no port and no path (any of those stops the start). Every link techat writes (invites, reset links, the links in the API and for connectors) is built from it, never from the request, and the live connection and `/mcp` accept pages from this address only: the same scheme, host and port. When it is this machine (`localhost`, `127.0.0.1` or `::1`), the other two spellings on the same port are accepted too, so `http://127.0.0.1:4000` works on an install at `http://localhost:4000`. |
 | `PHX_SCHEME` | `https`, or `http` when `PHX_HOST` is `localhost`, `127.0.0.1` or `::1` | Whether the public address is `https` or `http`. Leave it unset unless you serve plain `http` on a name other than this machine's own, which is not recommended. |
 | `PORT` | `4000` | The port techat listens on, from 1 to 65535. In Docker it is also the port published on the host's loopback (`TECHAT_PORT` in `.env` sets both). |
-| `TECHAT_ALLOWED_ORIGINS` | empty | More origins whose pages may open the live connection, comma-separated, each written in full: `https://chat2.example.com`. Only needed when the same install answers on a second name. |
+| `TECHAT_ALLOWED_ORIGINS` | empty | More origins whose pages may open the live connection and use `/mcp`, comma-separated, each written in full: `https://chat2.example.com`. Only needed when the same install answers on a second name. |
 
 When the public address is `https`:
 

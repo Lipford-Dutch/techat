@@ -250,5 +250,26 @@ defmodule TechatWeb.Mcp.LifecycleTest do
       own = "http://" <> TechatWeb.Endpoint.host() <> ":4000"
       assert %{"result" => _} = rpc!(mcp_raw(token, body, [{"origin", own}]), 200)
     end
+
+    test "the Origin's scheme and port count too, with the socket's loopback spellings",
+         %{token: token} do
+      body = Jason.encode!(%{"jsonrpc" => "2.0", "id" => 1, "method" => "tools/list"})
+
+      # The test endpoint's public address is http://localhost:4000.
+      for origin <- ["http://localhost:4000", "http://127.0.0.1:4000", "http://[::1]:4000"] do
+        assert %{"result" => _} = rpc!(mcp_raw(token, body, [{"origin", origin}]), 200)
+      end
+
+      for origin <- [
+            "http://localhost:4001",
+            "https://localhost:4000",
+            "http://localhost",
+            "http://127.0.0.1:9999",
+            "http://10.0.0.1:4000"
+          ] do
+        assert %{"error" => %{"code" => -32600}} =
+                 rpc!(mcp_raw(token, body, [{"origin", origin}]), 403)
+      end
+    end
   end
 end

@@ -39,14 +39,58 @@ defmodule Techat.RuntimeConfigTest do
   test "the defaults: http on localhost:4000, no Secure cookies", ctx do
     config = read(base(ctx))
     assert endpoint(config)[:url] == [host: "localhost", port: 4000, scheme: "http"]
-    assert endpoint(config)[:check_origin] == ["http://localhost:4000"]
+    assert endpoint(config)[:check_origin] == {TechatWeb.Origins, :allowed?, []}
+    assert config[:techat][:allowed_origins] == []
     assert config[:techat][:secure_cookies] == false
+  end
+
+  # The origin rule (TechatWeb.Origins) against the address this config makes.
+  defp origin_ok?(config, origin) do
+    url = endpoint(config)[:url]
+    public = %URI{scheme: url[:scheme], host: url[:host], port: url[:port]}
+    TechatWeb.Origins.allowed?(origin, public, config[:techat][:allowed_origins])
+  end
+
+  test "on localhost, the socket also takes the loopback spellings on the same port, and only those",
+       ctx do
+    config = read(base(ctx))
+
+    for origin <- ["http://localhost:4000", "http://127.0.0.1:4000", "http://[::1]:4000"],
+        do: assert(origin_ok?(config, origin), origin)
+
+    for origin <- [
+          "http://127.0.0.1:4001",
+          "https://127.0.0.1:4000",
+          "http://127.0.0.2:4000",
+          "http://[::2]:4000",
+          "http://localhost.evil.example:4000",
+          "http://evil.example",
+          "http://127.0.0.1",
+          "null"
+        ],
+        do: refute(origin_ok?(config, origin), origin)
+  end
+
+  test "on a public name, loopback addresses are refused", ctx do
+    config = read(Map.put(base(ctx), "PHX_HOST", "chat.example.com"))
+    assert origin_ok?(config, "https://chat.example.com")
+    assert origin_ok?(config, "https://CHAT.example.com:443")
+
+    for origin <- [
+          "http://127.0.0.1:4000",
+          "http://localhost:4000",
+          "http://[::1]:4000",
+          "http://chat.example.com",
+          "https://chat.example.com:8443",
+          "https://evil.example"
+        ],
+        do: refute(origin_ok?(config, origin), origin)
   end
 
   test "a public name means https on 443, Secure cookies and HSTS", ctx do
     config = read(Map.put(base(ctx), "PHX_HOST", "chat.example.com"))
     assert endpoint(config)[:url] == [host: "chat.example.com", port: 443, scheme: "https"]
-    assert endpoint(config)[:check_origin] == ["https://chat.example.com"]
+    assert endpoint(config)[:check_origin] == {TechatWeb.Origins, :allowed?, []}
     assert config[:techat][:secure_cookies] and config[:techat][:hsts]
   end
 
@@ -99,10 +143,9 @@ defmodule Techat.RuntimeConfigTest do
 
     assert endpoint(config)[:http][:port] == 8080
 
-    assert endpoint(config)[:check_origin] == [
-             "https://chat.example.com",
-             "https://chat2.example.com"
-           ]
+    assert config[:techat][:allowed_origins] == ["https://chat2.example.com"]
+    assert origin_ok?(config, "https://chat2.example.com")
+    refute origin_ok?(config, "http://chat2.example.com")
 
     assert config[:techat][Techat.Repo][:pool_size] == 3
     assert config[:techat][Techat.Uploads][:max_upload_mb] == 50
