@@ -17,6 +17,16 @@ defmodule TechatWeb.ProfileLiveTest do
     assert html =~ "Enter a name."
   end
 
+  test "a hand-made event with a wrong shape leaves the page alive", %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/profile")
+
+    render_hook(view, "save_name", %{"x" => "1"})
+    html = render_hook(view, "save_name", %{"member" => %{"name" => %{"a" => "b"}}})
+    assert html =~ "Enter a name."
+    render_hook(view, "save_password", %{"password" => ["x"]})
+    assert Process.alive?(view.pid)
+  end
+
   test "a wrong current password changes nothing and says so", %{conn: conn, member: member} do
     {:ok, view, _} = live(conn, ~p"/profile")
 

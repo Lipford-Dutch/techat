@@ -66,6 +66,32 @@ defmodule TechatWeb.MemberSessionControllerTest do
     refute get_session(conn, :member_token)
   end
 
+  test "a deactivated account with the right password gets the generic message",
+       %{conn: conn, member: member} do
+    owner = Techat.Repo.get_by!(Techat.Accounts.Member, role: "owner")
+
+    {:ok, _} =
+      Techat.Accounts.Admin.deactivate_member(Techat.Accounts.Scope.for_member(owner), member.id)
+
+    conn = sign_in(conn, "sam@example.com", valid_member_password())
+    assert Phoenix.Flash.get(conn.assigns.flash, :error) == @invalid
+  end
+
+  test "behind a trusted proxy, limits use the forwarded client address", %{conn: conn} do
+    TechatWeb.RemoteIp.configure("127.0.0.1")
+    on_exit(fn -> TechatWeb.RemoteIp.configure("") end)
+
+    attacker = put_req_header(conn, "x-forwarded-for", "203.0.113.66")
+    for _ <- 1..11, do: sign_in(attacker, "sam@example.com", "not the password")
+
+    member =
+      conn
+      |> put_req_header("x-forwarded-for", "198.51.100.7")
+      |> sign_in("sam@example.com", valid_member_password())
+
+    assert redirected_to(member) == "/"
+  end
+
   test "malformed sign-in input answers 400, never 500", %{conn: conn} do
     assert_error_sent 400, fn -> post(conn, ~p"/sign-in", %{}) end
     assert_error_sent 400, fn -> post(conn, ~p"/sign-in", %{"member" => "x"}) end

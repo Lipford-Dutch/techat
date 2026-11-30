@@ -311,11 +311,15 @@ Decided in M1 (2026-11-30):
     the database and marked used at most once a day; the cookie is signed,
     HttpOnly, SameSite=Lax and also lasts 30 days. There is no separate
     "remember me" cookie.
-22. **Sign-in is limited per email (10) and per address (50) in 15-minute
-    windows**, counted in ETS by `Techat.Accounts.SignInLimiter`. Counts reset
-    on restart. Behind a tunnel or proxy every request comes from the proxy's
-    address, so the per-email limit is the one that holds; M12 decides
-    whether to trust a forwarded address.
+22. **Sign-in counts failures only** (M1, revised in review), in ETS by
+    `Techat.Accounts.SignInLimiter`: 10 per email from one address and 50 per
+    address, in 15-minute windows. A success clears that email's count from
+    that address. There is no count per email alone, so nobody can lock a
+    member out from somewhere else. The email is keyed by a SHA-256 hash, an
+    email over 160 bytes is refused before it becomes a key, and the table has
+    a row cap (100,000) past which new keys are refused as rate limited.
+    A deactivated account with the right password gets the same answer as a
+    wrong password. Counts reset on restart.
 23. **The owner's pages answer 404 to anyone else**, and the context
     functions under them answer `{:error, :not_found}`, so a member learns
     nothing about what exists. The owner cannot deactivate themselves.
@@ -323,6 +327,18 @@ Decided in M1 (2026-11-30):
     picked from the member's id (`docs/DESIGN.md` §6).
 25. **Times on the members page are UTC** for now; showing each person's
     local time arrives with messages in M2.
+26. **The client's address behind a proxy** comes from `X-Forwarded-For`
+    only when the request arrives from an address in `TECHAT_TRUSTED_PROXIES`
+    (addresses or CIDR ranges, comma-separated, empty by default; no
+    "private networks" preset). The right-most entry that is not itself a
+    trusted proxy wins; a malformed header is ignored. `TechatWeb.RemoteIp`
+    does this in a few lines rather than adding a dependency. A proxy left
+    out of the list makes every client share its address, and the
+    per-address limit then applies to everyone together.
+27. **A display name must stay readable:** bidi embeddings, overrides,
+    isolates and direction marks are refused; zero-width characters are
+    trimmed from the ends but kept inside (emoji and some scripts need the
+    joiners); at least one letter, digit or symbol must remain.
 
 Proposed in planning, open to challenge:
 

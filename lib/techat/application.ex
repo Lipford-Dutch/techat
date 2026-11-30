@@ -7,6 +7,8 @@ defmodule Techat.Application do
 
   @impl true
   def start(_type, _args) do
+    TechatWeb.RemoteIp.configure(Application.get_env(:techat, :trusted_proxies))
+
     children = [
       TechatWeb.Telemetry,
       Techat.Repo,

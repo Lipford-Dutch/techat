@@ -23,7 +23,12 @@ mix phx.server
 Then open http://localhost:4000 and create the owner. On a server with no
 browser at hand, `printf '%s\n' "$PASSWORD" | mix techat.owner --name "Sam"
 --email sam@example.com` does the same. The database lives in `data/`, or in the folder
-`TECHAT_DATA` names. New to Elixir? Start with [docs/ELIXIR.md](docs/ELIXIR.md).
+`TECHAT_DATA` names.
+
+Behind a reverse proxy or tunnel, set `TECHAT_TRUSTED_PROXIES` to the proxy's
+address or range (comma-separated, for example `127.0.0.1,172.18.0.0/16`) so
+sign-in limits see each client's own address from `X-Forwarded-For`. Unset,
+that header is ignored. New to Elixir? Start with [docs/ELIXIR.md](docs/ELIXIR.md).
 
 ## License
 

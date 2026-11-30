@@ -5,6 +5,8 @@ defmodule TechatWeb.ResetPasswordLive do
   """
   use TechatWeb, :live_view
 
+  alias TechatWeb.FormParams
+
   alias Techat.Accounts
 
   @impl true
@@ -55,7 +57,9 @@ defmodule TechatWeb.ResetPasswordLive do
   end
 
   @impl true
-  def handle_event("validate", %{"member" => params}, socket) do
+  def handle_event("validate", params, socket) do
+    params = FormParams.fields(params, "member")
+
     changeset =
       socket.assigns.member
       |> Techat.Accounts.Scope.for_member()
@@ -65,7 +69,9 @@ defmodule TechatWeb.ResetPasswordLive do
     {:noreply, assign(socket, form: to_form(changeset, as: "member"))}
   end
 
-  def handle_event("save", %{"member" => params}, socket) do
+  def handle_event("save", params, socket) do
+    params = FormParams.fields(params, "member")
+
     case Accounts.reset_password(socket.assigns.token, params) do
       {:ok, _member} ->
         {:noreply, assign(socket, trigger_submit: true)}
@@ -77,4 +83,7 @@ defmodule TechatWeb.ResetPasswordLive do
         {:noreply, assign(socket, form: to_form(changeset, as: "member"))}
     end
   end
+
+  # A hand-made event with an unknown name or a wrong shape changes nothing.
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
 end

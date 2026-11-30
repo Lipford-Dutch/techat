@@ -84,6 +84,16 @@ defmodule TechatWeb.MembersLiveTest do
       assert Accounts.get_member_by_reset_token(token).id == member.id
     end
 
+    test "a hand-made event with a wrong shape leaves the page alive", %{conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/members")
+
+      render_hook(view, "deactivate", %{})
+      render_hook(view, "deactivate", %{"id" => %{"x" => "1"}})
+      render_hook(view, "no_such_event", %{"x" => [1]})
+      assert Process.alive?(view.pid)
+      assert has_element?(view, "#members")
+    end
+
     test "has no deactivate button for themselves", %{conn: conn, owner: owner} do
       {:ok, view, _} = live(conn, ~p"/members")
       refute has_element?(view, "#member-#{owner.id} button")

@@ -68,6 +68,20 @@ defmodule Techat.Accounts.AdminTest do
     assert {:error, :not_found} = Admin.list_members(scope)
   end
 
+  test "a reset link made before a deactivation does not work after reactivation",
+       %{scope: scope} do
+    member = member_fixture()
+    {:ok, token} = Admin.create_reset_token(scope, member.id)
+
+    {:ok, _} = Admin.deactivate_member(scope, member.id)
+    {:ok, _} = Admin.reactivate_member(scope, member.id)
+
+    assert Accounts.get_member_by_reset_token(token) == nil
+
+    assert {:error, :invalid_link} =
+             Accounts.reset_password(token, %{"password" => "a brand new password"})
+  end
+
   test "a reset link replaces earlier ones for that member", %{scope: scope} do
     member = member_fixture()
     {:ok, first} = Admin.create_reset_token(scope, member.id)

@@ -43,6 +43,8 @@ defmodule TechatWeb.Endpoint do
     param_key: "request_logger",
     cookie_key: "request_logger"
 
+  # Before anything that reads the client's address (the sign-in limit).
+  plug TechatWeb.RemoteIp
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 

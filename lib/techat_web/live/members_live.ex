@@ -232,6 +232,9 @@ defmodule TechatWeb.MembersLive do
     end
   end
 
+  # A hand-made event with an unknown name or a wrong shape changes nothing.
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
   defp error_message(:last_owner),
     do: "That is the last active owner, so they stay active."
 

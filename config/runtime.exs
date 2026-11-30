@@ -23,6 +23,10 @@ end
 config :techat, TechatWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+# The reverse proxies or tunnel in front of techat, whose X-Forwarded-For
+# header names the client (see TechatWeb.RemoteIp). Empty: the header is ignored.
+config :techat, :trusted_proxies, System.get_env("TECHAT_TRUSTED_PROXIES", "")
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :techat, TechatWeb.Endpoint,

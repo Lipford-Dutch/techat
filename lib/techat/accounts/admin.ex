@@ -76,8 +76,12 @@ defmodule Techat.Accounts.Admin do
           # see the same database.
           with true <- owner?(scope) || {:error, :not_found} do
             case Repo.update_all(query, set: [deactivated_at: now, updated_at: now]) do
-              {1, _} -> {:ok, Accounts.end_sessions(member.id)}
-              {0, _} -> if active?(member.id), do: {:error, :last_owner}, else: {:ok, []}
+              {1, _} ->
+                delete_reset_tokens(member.id)
+                {:ok, Accounts.end_sessions(member.id)}
+
+              {0, _} ->
+                if active?(member.id), do: {:error, :last_owner}, else: {:ok, []}
             end
           end
         end)
@@ -109,16 +113,18 @@ defmodule Techat.Accounts.Admin do
       {encoded, record} = MemberToken.build_reset_token(member)
 
       Repo.transact(fn ->
-        Repo.delete_all(
-          from(t in MemberToken,
-            where: t.member_id == ^member.id and t.context == "reset_password"
-          )
-        )
-
+        delete_reset_tokens(member.id)
         Repo.insert!(record)
         {:ok, encoded}
       end)
     end
+  end
+
+  # A reset link made before a deactivation must not work after a reactivation.
+  defp delete_reset_tokens(member_id) do
+    Repo.delete_all(
+      from(t in MemberToken, where: t.member_id == ^member_id and t.context == "reset_password")
+    )
   end
 
   defp active?(id),

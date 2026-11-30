@@ -2,6 +2,8 @@ defmodule TechatWeb.ProfileLive do
   @moduledoc "A member's own profile: their name and their password."
   use TechatWeb, :live_view
 
+  alias TechatWeb.FormParams
+
   alias Techat.Accounts
 
   @impl true
@@ -65,12 +67,14 @@ defmodule TechatWeb.ProfileLive do
   end
 
   @impl true
-  def handle_event("validate_name", %{"member" => params}, socket) do
+  def handle_event("validate_name", params, socket) do
+    params = FormParams.fields(params, "member")
     changeset = Accounts.change_name(socket.assigns.current_scope, params)
     {:noreply, assign(socket, name_form: to_form(changeset, action: :validate))}
   end
 
-  def handle_event("save_name", %{"member" => params}, socket) do
+  def handle_event("save_name", params, socket) do
+    params = FormParams.fields(params, "member")
     scope = socket.assigns.current_scope
 
     case Accounts.update_name(scope, params) do
@@ -87,7 +91,8 @@ defmodule TechatWeb.ProfileLive do
     end
   end
 
-  def handle_event("save_password", %{"password" => params}, socket) do
+  def handle_event("save_password", params, socket) do
+    params = FormParams.fields(params, "password")
     %{current_scope: scope, session_token: token} = socket.assigns
 
     case Accounts.update_password(scope, token, params) do
@@ -102,4 +107,7 @@ defmodule TechatWeb.ProfileLive do
         {:noreply, assign(socket, password_form: to_form(changeset, as: "password"))}
     end
   end
+
+  # A hand-made event with an unknown name or a wrong shape changes nothing.
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
 end

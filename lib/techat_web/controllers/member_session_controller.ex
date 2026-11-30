@@ -19,9 +19,6 @@ defmodule TechatWeb.MemberSessionController do
       {:error, :rate_limited} ->
         failed(conn, email, "Too many sign-in attempts. Wait 15 minutes and try again.")
 
-      {:error, :deactivated} ->
-        failed(conn, email, "This account is deactivated. Ask the owner to reactivate it.")
-
       {:error, :invalid} ->
         failed(conn, email, @invalid)
     end

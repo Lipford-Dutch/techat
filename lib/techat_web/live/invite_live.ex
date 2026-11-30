@@ -5,6 +5,8 @@ defmodule TechatWeb.InviteLive do
   """
   use TechatWeb, :live_view
 
+  alias TechatWeb.FormParams
+
   alias Techat.Accounts
   alias Techat.Accounts.Invites
 
@@ -53,18 +55,24 @@ defmodule TechatWeb.InviteLive do
   end
 
   @impl true
-  def handle_event("validate", %{"member" => params}, socket) do
+  def handle_event("validate", params, socket) do
+    params = FormParams.fields(params, "member")
     changeset = Accounts.change_registration(params)
     {:noreply, assign_form(socket, Map.put(changeset, :action, :validate))}
   end
 
-  def handle_event("save", %{"member" => params}, socket) do
+  def handle_event("save", params, socket) do
+    params = FormParams.fields(params, "member")
+
     case Invites.accept_invite(socket.assigns.token, params) do
       {:ok, _member} -> {:noreply, assign(socket, trigger_submit: true)}
       {:error, :invalid_invite} -> {:noreply, assign(socket, valid?: false)}
       {:error, changeset} -> {:noreply, assign_form(socket, changeset)}
     end
   end
+
+  # A hand-made event with an unknown name or a wrong shape changes nothing.
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   defp assign_form(socket, changeset), do: assign(socket, form: to_form(changeset, as: "member"))
 end

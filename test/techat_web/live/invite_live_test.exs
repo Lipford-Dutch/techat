@@ -34,6 +34,17 @@ defmodule TechatWeb.InviteLiveTest do
     assert html_response(get(recycle(conn), ~p"/"), 200) =~ "New Person"
   end
 
+  test "a hand-made save with a wrong shape keeps the page alive", %{conn: conn, token: token} do
+    {:ok, view, _} = live(conn, ~p"/invite?token=#{token}")
+
+    html =
+      render_hook(view, "save", %{"member" => %{"name" => ["a"], "email" => %{"x" => "y"}}})
+
+    assert html =~ "Enter a name."
+    assert Process.alive?(view.pid)
+    assert Repo.aggregate(Member, :count) == 1
+  end
+
   test "a used link shows a plain message", %{conn: conn, token: token} do
     {:ok, _} = Invites.accept_invite(token, valid_member_attributes())
 

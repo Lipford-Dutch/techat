@@ -2,7 +2,7 @@ defmodule Techat.AccountsTest do
   use Techat.DataCase
 
   alias Techat.Accounts
-  alias Techat.Accounts.{Member, MemberToken, Scope}
+  alias Techat.Accounts.{Member, MemberToken, Scope, SignInLimiter}
   alias Techat.Accounts.Admin
 
   describe "first run" do
@@ -84,22 +84,77 @@ defmodule Techat.AccountsTest do
       assert unknown / known > 0.5 and unknown / known < 2
     end
 
-    test "a deactivated member cannot sign in", %{member: member} do
+    test "a deactivated member with the right password gets the generic answer", %{member: member} do
       Repo.update_all(from(m in Member, where: m.id == ^member.id),
         set: [deactivated_at: DateTime.utc_now(:second)]
       )
 
-      assert {:error, :deactivated} =
+      assert {:error, :invalid} =
                Accounts.sign_in("sam@example.com", valid_member_password(), "127.0.0.1")
     end
 
-    test "is limited per email, from any address" do
-      for i <- 1..10 do
-        assert {:error, :invalid} = Accounts.sign_in("sam@example.com", "nope", "10.0.0.#{i}")
+    test "a deactivated account takes as long as a wrong password" do
+      Application.put_env(:pbkdf2_elixir, :rounds, 50_000)
+      on_exit(fn -> Application.put_env(:pbkdf2_elixir, :rounds, 1) end)
+      member = member_fixture(%{"email" => "gone@example.com"})
+      member_fixture(%{"email" => "here@example.com"})
+
+      Repo.update_all(from(m in Member, where: m.id == ^member.id),
+        set: [deactivated_at: DateTime.utc_now(:second)]
+      )
+
+      {gone, _} =
+        :timer.tc(fn ->
+          Accounts.sign_in("gone@example.com", valid_member_password(), "1.1.2.1")
+        end)
+
+      {wrong, _} = :timer.tc(fn -> Accounts.sign_in("here@example.com", "wrong", "1.1.2.2") end)
+      assert gone / wrong > 0.5 and gone / wrong < 2
+    end
+
+    test "failures for one email from one address are limited there only" do
+      for _ <- 1..11 do
+        assert {:error, _} = Accounts.sign_in("sam@example.com", "nope", "10.0.0.1")
       end
 
       assert {:error, :rate_limited} =
-               Accounts.sign_in("SAM@example.com", valid_member_password(), "10.0.1.1")
+               Accounts.sign_in("sam@example.com", valid_member_password(), "10.0.0.1")
+
+      # A stranger's guesses do not lock the member out from their own address.
+      assert {:ok, _} = Accounts.sign_in("SAM@example.com", valid_member_password(), "10.0.0.2")
+    end
+
+    test "only failures count, and a success clears that email's count from that address" do
+      for _ <- 1..9, do: Accounts.sign_in("sam@example.com", "nope", "10.0.0.3")
+      assert {:ok, _} = Accounts.sign_in("sam@example.com", valid_member_password(), "10.0.0.3")
+
+      for _ <- 1..9, do: Accounts.sign_in("sam@example.com", "nope", "10.0.0.3")
+      assert {:ok, _} = Accounts.sign_in("sam@example.com", valid_member_password(), "10.0.0.3")
+
+      for _ <- 1..20 do
+        assert {:ok, _} = Accounts.sign_in("sam@example.com", valid_member_password(), "10.0.0.4")
+      end
+    end
+
+    test "a huge email is refused at once and stores no large term" do
+      huge = String.duplicate("a", 900_000) <> "@example.com"
+      assert {:error, :invalid} = Accounts.sign_in(huge, "x", "10.0.0.5")
+
+      assert SignInLimiter.size() > 0
+
+      for row <- :ets.tab2list(SignInLimiter) do
+        assert :erlang.external_size(row) < 200
+      end
+    end
+
+    test "the limiter table cannot pass its cap" do
+      Application.put_env(:techat, SignInLimiter, max_rows: 5)
+      on_exit(fn -> Application.delete_env(:techat, SignInLimiter) end)
+
+      results = for i <- 1..20, do: Accounts.sign_in("x#{i}@example.com", "nope", "10.1.0.#{i}")
+
+      assert SignInLimiter.size() <= 5
+      assert {:error, :rate_limited} in results
     end
 
     test "is limited per address, across emails" do
@@ -161,6 +216,36 @@ defmodule Techat.AccountsTest do
 
       assert {:error, changeset} = Accounts.update_name(scope, %{"name" => " "})
       assert "Enter a name." in errors_on(changeset).name
+    end
+
+    test "a name cannot hide or reorder text", %{scope: scope} do
+      assert {:error, cs} = Accounts.update_name(scope, %{"name" => "\u200B\u200B"})
+      assert "Enter a name." in errors_on(cs).name
+
+      assert {:error, cs} = Accounts.update_name(scope, %{"name" => "\u202Eowner5 ecnalab"})
+      assert "Remove the invisible direction marks." in errors_on(cs).name
+
+      for mark <- ["\u202A", "\u2066", "\u2069", "\u200E", "\u200F", "\u061C"] do
+        assert {:error, _} = Accounts.update_name(scope, %{"name" => "Sam#{mark}x"})
+      end
+
+      assert {:error, cs} = Accounts.update_name(scope, %{"name" => "\u200D\u200C"})
+      assert errors_on(cs).name != []
+
+      assert {:error, cs} = Accounts.update_name(scope, %{"name" => "..."})
+      assert "Use at least one letter, digit or emoji." in errors_on(cs).name
+    end
+
+    test "zero-width characters are trimmed at the ends and kept inside", %{scope: scope} do
+      assert {:ok, %{name: "Sam"}} =
+               Accounts.update_name(scope, %{"name" => "\uFEFF\u200BSam\u200D\u200C"})
+
+      family = "👨\u200D👩\u200D👧"
+      assert {:ok, %{name: ^family}} = Accounts.update_name(scope, %{"name" => family})
+
+      for name <- ["عبد\u200Cالله", "می\u200Cخواهم"] do
+        assert {:ok, %{name: ^name}} = Accounts.update_name(scope, %{"name" => name})
+      end
     end
 
     test "a new password needs the current one", %{scope: scope} do

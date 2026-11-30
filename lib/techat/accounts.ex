@@ -38,21 +38,36 @@ defmodule Techat.Accounts do
   ## Sign-in
 
   @doc """
-  Checks an email and password. Every attempt counts toward the limits per
-  email and per address. A wrong email and a wrong password give the same
-  answer and take the same time.
+  Checks an email and password from `address`. Only failures count: ten per
+  email from one address and fifty per address in 15 minutes; a success
+  clears that email's count from that address. A wrong email, a wrong
+  password and a deactivated account give the same answer, `:invalid`, and
+  take the same time.
   """
-  def sign_in(email, password, address) when is_binary(email) and is_binary(password) do
-    email = String.trim(email)
+  def sign_in(email, password, address)
+      when is_binary(email) and is_binary(password) and is_binary(address) do
+    address_key = SignInLimiter.address_key(address)
 
-    with :ok <- SignInLimiter.hit([{:email, String.downcase(email)}, {:address, address}]) do
-      member = if valid_lookup?(email), do: Repo.get_by(Member, email: email, kind: "person")
-      password = if byte_size(password) <= 200, do: password
+    if valid_lookup?(email) do
+      pair_key = SignInLimiter.pair_key(email, address)
 
-      cond do
-        not Member.valid_password?(member, password) -> {:error, :invalid}
-        not Member.active?(member) -> {:error, :deactivated}
-        true -> {:ok, member}
+      with :ok <- SignInLimiter.check([pair_key, address_key]) do
+        member = Repo.get_by(Member, email: String.trim(email), kind: "person")
+        password = if byte_size(password) <= 200, do: password
+
+        if Member.valid_password?(member, password) and Member.active?(member) do
+          SignInLimiter.clear(pair_key)
+          {:ok, member}
+        else
+          SignInLimiter.fail([pair_key, address_key])
+          {:error, :invalid}
+        end
+      end
+    else
+      # Too long or not text: no account can have it. Only the address counts.
+      with :ok <- SignInLimiter.check([address_key]) do
+        SignInLimiter.fail([address_key])
+        {:error, :invalid}
       end
     end
   end
