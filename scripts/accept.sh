@@ -485,7 +485,8 @@ grep -qF -- "$secret" "$scratch/m6-server.log" && fail "the agent token reached 
 # M7: on its own scratch install with an owner and an agent in general:
 # curl speaks MCP to POST /mcp with the agent's token, as a client would:
 # initialize (answered with a protocol version), the initialized
-# notification (202), then tools/list, which names all seven tools; the same
+# notification (202), then tools/list, which names all eight tools (M8
+# added check_mentions); the same
 # request without a token is a JSON 401; a foreign Origin is a 403; GET is a
 # 405; and the token is not in the server's log.
 m7_data="$scratch/m7-data"
@@ -530,8 +531,8 @@ grep -q '"protocolVersion":"2025-11-25"' "$scratch/mcp.json" || fail "initialize
   fail "tools/list did not answer 200"
 tools="$(python3 -c 'import json, sys
 print(" ".join(t["name"] for t in json.load(open(sys.argv[1]))["result"]["tools"]))' "$scratch/mcp.json")"
-[ "$tools" = "list_rooms read_room read_thread post_message ask_question check_answer search" ] ||
-  fail "tools/list did not name the seven tools: $tools"
+[ "$tools" = "list_rooms read_room read_thread post_message ask_question check_answer search check_mentions" ] ||
+  fail "tools/list did not name the eight tools: $tools"
 [ "$(mcp '{"jsonrpc": "2.0", "id": 3, "method": "tools/list"}' -H 'MCP-Protocol-Version: 2025-11-25')" = "401" ] &&
   grep -q '"code":"unauthorized"' "$scratch/mcp.json" || fail "tools/list without a token was not a JSON 401"
 [ "$(mcp '{"jsonrpc": "2.0", "id": 4, "method": "tools/list"}' -H "$auth" -H 'Origin: https://evil.example')" = "403" ] ||
@@ -540,7 +541,132 @@ print(" ".join(t["name"] for t in json.load(open(sys.argv[1]))["result"]["tools"
 stop_app
 grep -qF -- "${mcp_token#tca_}" "$scratch/m7-server.log" && fail "the agent token reached the server log"
 
-# M8: a work request goes from queued to finished through the connector API.
+# M8 fixtures, for this block and the connector's (M9), each run against a
+# scratch install with mix run while the app's logging is silenced, so
+# standard output carries only the value asked for.
+#
+# m8_connector_token DATA EMAIL: prints a new connector token for that person.
+m8_connector_token() {
+  m8_out="$(mktemp "$scratch/m8-out.XXXXXX")"
+  MIX_ENV=dev TECHAT_DATA="$1" M8_EMAIL="$2" M8_OUT="$m8_out" mix run --no-start -e '
+    Logger.configure(level: :none)
+    {:ok, _} = Application.ensure_all_started(:techat)
+    alias Techat.Repo
+    alias Techat.Accounts.{Member, Scope}
+    person = Repo.get_by!(Member, email: System.fetch_env!("M8_EMAIL"), kind: "person")
+    {:ok, _c, token} = Techat.Work.add_connector(Scope.for_member(person), %{"name" => "Accept connector"})
+    File.write!(System.fetch_env!("M8_OUT"), token)
+  ' >/dev/null 2>&1 || {
+    rm -f "$m8_out"
+    return 1
+  }
+  cat "$m8_out"
+  rm -f "$m8_out"
+}
+
+# m8_queue_work DATA ROOM_SLUG AGENT TEXT: as the install's owner, makes the
+# open room and the owner's agent of that name if missing, puts the agent in
+# the room, posts TEXT there and asks the agent to start work on it through
+# the context; prints the work request's id.
+m8_queue_work() {
+  m8_out="$(mktemp "$scratch/m8-out.XXXXXX")"
+  MIX_ENV=dev TECHAT_DATA="$1" M8_ROOM="$2" M8_AGENT="$3" M8_TEXT="$4" M8_OUT="$m8_out" mix run --no-start -e '
+    Logger.configure(level: :none)
+    {:ok, _} = Application.ensure_all_started(:techat)
+    import Ecto.Query
+    alias Techat.{Chat, Repo, Work}
+    alias Techat.Accounts.{Agents, Member, Scope}
+    owner = Repo.one!(from(m in Member, where: m.role == "owner" and m.kind == "person", limit: 1))
+    scope = Scope.for_member(owner)
+    slug = System.fetch_env!("M8_ROOM")
+    room =
+      case Chat.get_room(scope, slug) do
+        {:ok, room} -> room
+        _ -> {:ok, room} = Chat.create_room(scope, %{"name" => slug, "kind" => "open"}); room
+      end
+    ^slug = room.slug
+    name = System.fetch_env!("M8_AGENT")
+    agent =
+      Repo.get_by(Member, name: name, kind: "agent", owner_id: owner.id) ||
+        elem(Agents.add_agent(scope, %{"name" => name}), 1)
+    {:ok, _} = Agents.add_to_room(scope, agent.id, room.id)
+    {:ok, message} = Chat.create_message(scope, room, %{"body" => System.fetch_env!("M8_TEXT")})
+    {:ok, request} = Work.ask_to_start(scope, message.id, agent.id)
+    File.write!(System.fetch_env!("M8_OUT"), Integer.to_string(request.id))
+  ' >/dev/null 2>&1 || {
+    rm -f "$m8_out"
+    return 1
+  }
+  cat "$m8_out"
+  rm -f "$m8_out"
+}
+
+# M8: on its own scratch install with an owner, an agent in a room and a
+# connector token: a work request queued through the context is taken with
+# curl (with its claim), reported started, read, reported finished with exit
+# status 0 and reads finished; a second take answers 204; request 0 answers
+# 401 without a token and 404 with one; an agent token on the connector
+# route answers 401; the connector token is not in the server's log.
+m8_data="$scratch/m8-data"
+m8_env() { MIX_ENV=dev TECHAT_DATA="$m8_data" "$@"; }
+m8_env mix ecto.create --quiet
+m8_env mix ecto.migrate --quiet
+printf '%s\n' "$owner_password" |
+  m8_env mix techat.owner --name "Work Owner" --email owner@example.com >/dev/null ||
+  fail "mix techat.owner did not create the owner for the M8 checks"
+work_id="$(m8_queue_work "$m8_data" work-room "Accept Agent" "Accept check: run the tests")" ||
+  fail "m8_queue_work could not queue a work request"
+case "$work_id" in
+  '' | *[!0-9]*) fail "m8_queue_work did not print a request id: $work_id" ;;
+esac
+ctoken="$(m8_connector_token "$m8_data" owner@example.com)" || fail "m8_connector_token could not make a token"
+case "$ctoken" in
+  tcc_*) [ "${#ctoken}" = "47" ] || fail "the connector token is not 47 characters" ;;
+  *) fail "m8_connector_token did not print a connector token" ;;
+esac
+m8_env mix techat.agent add --owner owner@example.com --name "Token Agent" >"$scratch/m8-agent.out" ||
+  fail "mix techat.agent add failed for the M8 checks"
+m8_agent_token="$(cat "$scratch/m8-agent.out")"
+
+port="$(free_port)"
+base="http://127.0.0.1:$port"
+start_app "$m8_data" "$port" "$scratch/m8-server.log"
+wait_for_http "$base/healthz" 120 "$scratch/m8-server.log"
+
+# connector ARGS...: one request with the connector token; the body goes to
+# $scratch/api.json and the status is printed.
+connector() { curl -sS -o "$scratch/api.json" -w '%{http_code}' -H "Authorization: Bearer $ctoken" "$@"; }
+
+[ "$(connector "$base/api/connector/work?wait=0")" = "200" ] || fail "taking the request did not answer 200"
+[ "$(json_field id)" = "$work_id" ] || fail "the take did not hand out the queued request"
+[ "$(json_field status)" = "queued" ] || fail "a taken request was not queued"
+[ "$(json_field handed_out)" = "True" ] || fail "a taken request was not handed out"
+[ "$(json_field scope.slug)" = "work-room" ] || fail "the request's scope is not its room"
+json_field text | grep -q '^Accept check: run the tests$' || fail "the request's text is not the message"
+claim="$(json_field claim)"
+[ -n "$claim" ] || fail "the take carried no claim"
+[ "$(connector -H 'Content-Type: application/json' -d "{\"claim\": \"$claim\"}" "$base/api/connector/work/$work_id/started")" = "200" ] ||
+  fail "reporting started did not answer 200: $(cat "$scratch/api.json")"
+[ "$(json_field status)" = "started" ] || fail "the request was not started"
+[ "$(connector "$base/api/connector/work/$work_id")" = "200" ] || fail "reading the request did not answer 200"
+[ "$(json_field status)" = "started" ] || fail "the request did not read started"
+grep -q '"claim"' "$scratch/api.json" && fail "reading the request sent its claim"
+[ "$(connector -H 'Content-Type: application/json' -d "{\"claim\": \"$claim\", \"exit_status\": 0}" "$base/api/connector/work/$work_id/finished")" = "200" ] ||
+  fail "reporting finished did not answer 200: $(cat "$scratch/api.json")"
+[ "$(connector "$base/api/connector/work/$work_id")" = "200" ] && [ "$(json_field status)" = "finished" ] ||
+  fail "the request did not read finished"
+[ "$(json_field exit_status)" = "0" ] || fail "the request's exit status is not 0"
+[ "$(connector "$base/api/connector/work?wait=0")" = "204" ] || fail "a second take did not answer 204"
+[ "$(curl -sS -o "$scratch/api.json" -w '%{http_code}' "$base/api/connector/work/0")" = "401" ] ||
+  fail "request 0 without a token did not answer 401"
+[ "$(connector "$base/api/connector/work/0")" = "404" ] || fail "request 0 with the token did not answer 404"
+[ "$(curl -sS -o "$scratch/api.json" -w '%{http_code}' -H "Authorization: Bearer $m8_agent_token" "$base/api/connector/work?wait=0")" = "401" ] ||
+  fail "an agent token on the connector route did not answer 401"
+[ "$(curl -sS -o "$scratch/api.json" -w '%{http_code}' -H "Authorization: Bearer $ctoken" "$base/api/rooms")" = "401" ] ||
+  fail "a connector token on an agent route did not answer 401"
+stop_app
+grep -qF -- "${ctoken#tcc_}" "$scratch/m8-server.log" && fail "the connector token reached the server log"
+
 # M9: go vet and go test in connector/; the built connector takes a queued
 #     request to finished with a harmless test command.
 
