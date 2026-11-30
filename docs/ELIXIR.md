@@ -26,7 +26,7 @@ Nothing else is needed: Tailwind and esbuild come as standalone binaries that
 | `mix test` | Runs the test suite (`--include performance` adds the slow search timing test) |
 | `mix format` | Formats the code; CI fails on unformatted code |
 | `iex -S mix` | An interactive shell with the app loaded (`iex -S mix phx.server` also serves it) |
-| `bash scripts/accept.sh` | The acceptance: format check, warnings-as-errors compile, tests, then live checks against a running server |
+| `bash scripts/accept.sh` | The acceptance: format check, warnings-as-errors compile, tests and the connector's gate, with the live checks against a running server beside them |
 | `bash scripts/browser-check.sh` | The real-browser check: Chromium, driven by Playwright through `uvx`, against a server on a scratch install |
 
 The database and, later, uploads live in the folder `TECHAT_DATA` names. In dev

@@ -22,7 +22,7 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/techat-accept.XXXXXX")"
 app_pid=""
 app_log=""
 connector_pid=""
-job_pids=""
+job_pids=" "
 trap 'stop_jobs; stop_connector; stop_app; rm -rf "$scratch"' EXIT
 
 # --- helpers later milestones reuse -----------------------------------------
@@ -49,12 +49,14 @@ start_job() {
   "$@" >"$job_log" 2>&1 &
   job_pid=$!
   set +m
-  job_pids="$job_pids $job_pid"
+  job_pids="$job_pids$job_pid "
 }
 
 # collect_job NAME PID LOG: waits for a background job; a failure shows its
 # whole output and fails the script.
 collect_job() {
+  # Finished jobs leave the list the exit trap stops (a pid may be reused).
+  job_pids="${job_pids/ $2 / }"
   if ! wait "$2"; then
     echo "accept: $1 output:" >&2
     cat "$3" >&2
@@ -68,7 +70,7 @@ stop_jobs() {
     kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   done
-  job_pids=""
+  job_pids=" "
 }
 
 # fail MESSAGE: prints the message and the end of the running server's log,
