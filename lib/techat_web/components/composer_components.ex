@@ -8,7 +8,9 @@ defmodule TechatWeb.ComposerComponents do
   seconds. Plug-in points: `<:beside>` puts something beside the box (the
   attach button), `<:above>` something over it (the files chosen to send),
   and `drop_target` names the upload that files dropped on the composer go
-  to.
+  to. "Ask to start" sits beside Send when the text mentions exactly one
+  agent of the room and the viewer may ask it to start: it sends the
+  message with `intent=start`, which queues a work request.
   """
   use Phoenix.Component
 
@@ -24,6 +26,12 @@ defmodule TechatWeb.ComposerComponents do
 
   attr :search, :boolean, default: false, doc: "ask the server who `@` offers, for a big room"
   attr :drop_target, :string, default: nil, doc: "the ref of the upload dropped files go to"
+
+  attr :startable, :list,
+    default: [],
+    doc:
+      "ids of the agents the viewer may ask to start; \"Ask to start\" shows when the text mentions exactly one of the room's agents and it is one of these"
+
   slot :beside, doc: "controls beside the box"
   slot :above, doc: "something over the box"
 
@@ -51,12 +59,26 @@ defmodule TechatWeb.ComposerComponents do
           data-mention-box="mention-box"
           data-members={JSON.encode!(@members)}
           data-search={to_string(@search)}
+          data-startable={JSON.encode!(@startable)}
+          data-start-button="composer-start"
           aria-autocomplete="list"
           aria-haspopup="listbox"
           aria-expanded="false"
           aria-describedby="composer-help composer-error"
           class="max-h-60 min-h-[2.25rem] flex-1 resize-none bg-transparent px-1 py-1.5 text-body outline-none focus-visible:outline-none"
         >{Phoenix.HTML.Form.normalize_value("textarea", @form[:body].value)}</textarea>
+        <button
+          :if={@startable != []}
+          id="composer-start"
+          type="submit"
+          name="intent"
+          value="start"
+          class="btn btn-sm whitespace-nowrap"
+          hidden
+          phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["hidden"])}
+        >
+          <.icon name="hero-play" class="size-4" /> Ask to start
+        </button>
         <button type="submit" class="btn btn-primary btn-sm btn-square" aria-label="Send">
           <.icon name="hero-paper-airplane" class="size-4" />
         </button>
@@ -89,6 +111,7 @@ defmodule TechatWeb.ComposerComponents do
             this.resize()
             this.typing()
             this.complete()
+            this.updateStart()
           })
           this.el.addEventListener("blur", () => setTimeout(() => this.close(), 150))
           this.el.addEventListener("keydown", e => {
@@ -128,10 +151,42 @@ defmodule TechatWeb.ComposerComponents do
             this.lastTyping = 0
             this.close()
             this.resize()
+            this.updateStart()
           })
           this.resize()
+          this.updateStart()
         },
-        updated() { this.readMembers() },
+        updated() { this.readMembers(); this.updateStart() },
+        // "Ask to start" shows when the text mentions exactly one of the
+        // room's agents and the viewer may ask that one. In a big room the
+        // list is not in the page, so it shows whenever the viewer may ask
+        // some agent; the server checks either way.
+        updateStart() {
+          const button = document.getElementById(this.el.dataset.startButton || "")
+          if (!button) return
+          let startable = []
+          try { startable = JSON.parse(this.el.dataset.startable || "[]") } catch (_) {}
+          let show = false
+          if (this.el.dataset.search === "true") {
+            show = startable.length > 0 && /(?:^|[^\p{L}\p{N}_\/])@/u.test(this.el.value)
+          } else {
+            const text = this.el.value.toLowerCase()
+            const mentioned = this.members.filter(m => m.agent && this.mentions(text, m.name.toLowerCase()))
+            show = mentioned.length === 1 && startable.includes(mentioned[0].id)
+          }
+          button.hidden = !show
+        },
+        mentions(text, name) {
+          let from = 0
+          while (true) {
+            const at = text.indexOf("@" + name, from)
+            if (at < 0) return false
+            const before = at === 0 ? "" : text[at - 1]
+            const after = text.slice(at + 1 + name.length, at + 2 + name.length)
+            if (!/[\p{L}\p{N}_\/]/u.test(before) && !/[\p{L}\p{N}_]/u.test(after)) return true
+            from = at + 1
+          }
+        },
         // Each composer has its own list ("mention-box-list", "thread-mention-box-list").
         listId() { return `${this.el.dataset.mentionBox}-list` },
         readMembers() {

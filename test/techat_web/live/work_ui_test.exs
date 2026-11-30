@@ -1,0 +1,272 @@
+defmodule TechatWeb.WorkUITest do
+  @moduledoc """
+  Work requests on screen: "Ask to start" beside Send and on a message,
+  the refusal for someone not allowed, the status line (live, always with
+  the word), cancel, the Work page, the connectors on the profile and the
+  allow-list on the agent's page.
+  """
+  use TechatWeb.ConnCase
+
+  import Phoenix.LiveViewTest
+
+  alias Techat.{Chat, Repo, Work}
+  alias Techat.Accounts.Scope
+  alias Techat.Work.Request
+
+  defp scope(member), do: Scope.for_member(member)
+
+  setup %{conn: conn} do
+    _owner = owner_fixture(%{"name" => "Olive"})
+    sam = member_fixture(%{"name" => "Sam"})
+    lee = member_fixture(%{"name" => "Lee"})
+    {:ok, general} = Chat.get_room(scope(sam), "general")
+    {agent, _token} = agent_fixture(sam, %{name: "Claude", rooms: [general]})
+
+    %{
+      sam: sam,
+      lee: lee,
+      agent: agent,
+      general: general,
+      sam_conn: sign_in_member(conn, sam),
+      lee_conn: sign_in_member(Phoenix.ConnTest.build_conn(), lee)
+    }
+  end
+
+  describe "asking from the room" do
+    test "the composer offers Ask to start to the owner, which posts and queues",
+         %{sam_conn: conn, agent: agent} do
+      {:ok, view, html} = live(conn, ~p"/rooms/general")
+      assert html =~ ~s(id="composer-start")
+      assert html =~ ~s(data-startable="[#{agent.id}]")
+
+      view
+      |> form("#composer", message: %{body: "@Claude fix the build"})
+      |> render_submit(%{"intent" => "start"})
+
+      assert [%Request{status: "queued"} = r] = Repo.all(Request)
+      assert r.agent_id == agent.id
+      assert has_element?(view, "#work-request-#{r.id}[data-status=queued]", "queued")
+    end
+
+    test "a plain send never starts anything", %{sam_conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      view |> form("#composer", message: %{body: "@Claude fix the build"}) |> render_submit()
+      assert Repo.all(Request) == []
+    end
+
+    test "Ask to start with no agent mentioned keeps the text and says why",
+         %{sam_conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+
+      html =
+        view
+        |> form("#composer", message: %{body: "no agent here"})
+        |> render_submit(%{"intent" => "start"})
+
+      assert html =~ "Mention exactly one agent"
+      assert html =~ "no agent here"
+      assert Repo.all(Request) == []
+    end
+
+    test "the message action opens the chooser and asks", %{sam_conn: conn, sam: sam, general: g} do
+      message = message_fixture(sam, g, "Please look at the flaky test")
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+
+      view
+      |> element("#messages button[phx-value-id='#{message.id}'][title='Ask to start']")
+      |> render_click()
+
+      assert has_element?(view, "#agent-chooser", "Please look at the flaky test")
+      view |> form("#agent-chooser") |> render_submit()
+      refute has_element?(view, "#agent-chooser")
+      assert [%Request{message_id: id}] = Repo.all(Request)
+      assert id == message.id
+    end
+
+    test "someone not allowed is not offered it, and a hand-sent event is refused in words",
+         %{lee_conn: conn, sam: sam, general: g, agent: agent} do
+      message = message_fixture(sam, g, "Hello")
+      {:ok, view, html} = live(conn, ~p"/rooms/general")
+      refute html =~ ~s(id="composer-start")
+      refute html =~ "Ask to start"
+
+      html =
+        render_hook(view, "ask_to_start", %{
+          "message_id" => to_string(message.id),
+          "agent_id" => to_string(agent.id)
+        })
+
+      assert html =~ "Only Sam can start Claude · Sam. Ask Sam to allow you."
+
+      html =
+        render_hook(view, "send", %{"message" => %{"body" => "@Claude go"}, "intent" => "start"})
+
+      assert html =~ "Only Sam can start Claude · Sam. Ask Sam to allow you."
+      assert html =~ "@Claude go"
+      assert Repo.all(Request) == []
+    end
+
+    test "two windows asking at once queue one request", %{sam: sam, general: g, agent: agent} do
+      message = message_fixture(sam, g, "Once only")
+
+      views =
+        for _ <- 1..2 do
+          {:ok, view, _} =
+            live(sign_in_member(Phoenix.ConnTest.build_conn(), sam), ~p"/rooms/general")
+
+          view
+        end
+
+      views
+      |> Enum.map(fn view ->
+        Task.async(fn ->
+          render_hook(view, "ask_to_start", %{
+            "message_id" => to_string(message.id),
+            "agent_id" => to_string(agent.id)
+          })
+        end)
+      end)
+      |> Enum.each(&Task.await/1)
+
+      assert [_one] = Repo.all(Request)
+    end
+
+    test "malformed events do not crash the page", %{sam_conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      render_hook(view, "ask_to_start", %{"message_id" => %{"x" => 1}, "agent_id" => [1]})
+      render_hook(view, "ask_to_start", %{})
+      render_hook(view, "choose_agent", %{"id" => ["1"]})
+      render_hook(view, "cancel_work", %{"id" => %{}})
+      render_hook(view, "cancel_work", %{"id" => "99999999999999999999"})
+      assert render(view) =~ "general"
+    end
+  end
+
+  describe "the status line" do
+    test "updates live for a second client and always carries the word",
+         %{sam_conn: conn, lee_conn: lee_conn, sam: sam, general: g, agent: agent} do
+      request = request_fixture(sam, g, agent, "Do the thing")
+      {:ok, lee_view, _} = live(lee_conn, ~p"/rooms/general")
+      line = "#work-request-#{request.id}"
+
+      assert has_element?(
+               lee_view,
+               "#{line}[data-status=queued].text-warning",
+               "queued, waiting for Sam's connector"
+             )
+
+      # Only whoever asked or the owner may cancel.
+      refute has_element?(lee_view, "#{line} button", "Cancel")
+      {:ok, sam_view, _} = live(conn, ~p"/rooms/general")
+      assert has_element?(sam_view, "#{line} button", "Cancel")
+
+      {connector, _token} = connector_fixture(sam)
+      {:ok, _r, claim} = Work.take(connector, 0)
+
+      assert has_element?(
+               lee_view,
+               "#{line}[data-status=queued]",
+               "Work request for Claude · Sam: queued"
+             )
+
+      refute render(lee_view) =~ "waiting for Sam's connector"
+
+      {:ok, _} = Work.report_started(connector, request.id, claim)
+      assert has_element?(lee_view, "#{line}[data-status=started].text-warning", "started")
+
+      {:ok, _} = Work.report_finished(connector, request.id, claim, 3)
+
+      assert has_element?(
+               lee_view,
+               "#{line}[data-status=failed].text-error",
+               "failed: ended with exit status 3"
+             )
+    end
+
+    test "cancel from the line, and in the thread panel", %{
+      sam_conn: conn,
+      sam: sam,
+      general: g,
+      agent: agent
+    } do
+      request = request_fixture(sam, g, agent)
+      {:ok, view, _} = live(conn, ~p"/rooms/general/threads/#{request.message_id}")
+      assert has_element?(view, "#thread-work-request-#{request.id}", "queued")
+      view |> element("#work-request-#{request.id} button", "Cancel") |> render_click()
+
+      assert has_element?(
+               view,
+               "#work-request-#{request.id}[data-status=cancelled].text-ink-muted"
+             )
+
+      assert has_element?(view, "#thread-work-request-#{request.id}", "cancelled")
+    end
+  end
+
+  describe "the Work page" do
+    test "lists your requests and your agents', newest first, live",
+         %{sam_conn: conn, lee_conn: lee_conn, sam: sam, lee: lee, general: g, agent: agent} do
+      {:ok, view, html} = live(lee_conn, ~p"/work")
+      assert html =~ "No work requests yet"
+
+      {:ok, _} = Work.allow_starter(scope(sam), agent.id, lee.id)
+      request = request_fixture(lee, g, agent, "Lee's request")
+      assert has_element?(view, "#work-#{request.id}", "Lee's request")
+
+      {:ok, sam_view, _} = live(conn, ~p"/work")
+      assert has_element?(sam_view, "#work-#{request.id}", "asked by Lee")
+      sam_view |> element("#work-cancel-#{request.id}") |> render_click()
+      assert has_element?(view, "#work-#{request.id}", "cancelled")
+      assert render_hook(view, "cancel_work", %{"id" => [1]}) =~ "Work"
+    end
+
+    test "is not stored", %{sam_conn: conn} do
+      conn = get(conn, ~p"/work")
+      assert get_resp_header(conn, "cache-control") |> hd() =~ "no-store"
+    end
+  end
+
+  describe "connectors on the profile" do
+    test "make one (shown once), see when it checked in, revoke it", %{sam_conn: conn} do
+      {:ok, view, html} = live(conn, ~p"/profile")
+      assert html =~ "You have no connectors yet."
+
+      html = view |> form("#connector-form", connector: %{name: "Laptop"}) |> render_submit()
+      [token] = Regex.run(~r/value="(tcc_[^"]+)"/, html, capture: :all_but_first)
+      assert html =~ "This is the only time the token is shown."
+      assert {:ok, _} = Work.authenticate_connector(token)
+
+      {:ok, view, html} = live(conn, ~p"/profile")
+      refute html =~ token
+      assert html =~ "Last checked in"
+      [c] = Work.list_connectors(scope(Repo.get_by!(Techat.Accounts.Member, name: "Sam")))
+      view |> element("#connector-#{c.id} button") |> render_click()
+      assert :error = Work.authenticate_connector(token)
+      assert render_hook(view, "revoke_connector", %{"id" => %{}}) =~ "Your connectors"
+    end
+  end
+
+  describe "the allow-list on the agent's page" do
+    test "the owner allows and removes; removing cancels their queued request",
+         %{sam_conn: conn, lee: lee, general: g, agent: agent} do
+      {:ok, view, html} = live(conn, ~p"/agents/#{agent.id}")
+      assert html =~ "Who may ask it to start"
+      view |> form("#add-starter-form", member_id: lee.id) |> render_submit()
+      assert has_element?(view, "#starter-#{lee.id}", "Lee")
+
+      request = request_fixture(lee, g, agent)
+      view |> element("#starter-#{lee.id} button") |> render_click()
+      refute has_element?(view, "#starter-#{lee.id}")
+
+      assert %{status: "cancelled", reason: "whoever asked may no longer start its agent"} =
+               Repo.get!(Request, request.id)
+
+      assert render_hook(view, "allow_starter", %{"member_id" => %{}}) =~ "Claude"
+    end
+
+    test "nobody else sees or changes it", %{lee_conn: conn, lee: lee, agent: agent} do
+      assert_raise TechatWeb.NotFoundError, fn -> live(conn, ~p"/agents/#{agent.id}") end
+      assert {:error, :not_found} = Work.allow_starter(scope(lee), agent.id, lee.id)
+    end
+  end
+end

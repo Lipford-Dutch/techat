@@ -1,16 +1,30 @@
 defmodule TechatWeb.ErrorJSON do
   @moduledoc """
   Errors for JSON requests (`/api`) that reach the endpoint's error
-  rendering, in the API's one error shape (`TechatWeb.Api.Errors`).
+  rendering, in the API's one error shape (`TechatWeb.Api.Errors`), or
+  the connector routes' `{"error": "..."}`.
   """
 
-  def render(template, _assigns) do
+  def render(template, assigns) do
     status = template |> String.split(".") |> hd()
+    message = Phoenix.Controller.status_message_from_template(template)
 
+    case assigns do
+      %{conn: conn} ->
+        if TechatWeb.Api.Errors.connector_path?(conn),
+          do: %{error: message},
+          else: shaped(status, message)
+
+      _ ->
+        shaped(status, message)
+    end
+  end
+
+  defp shaped(status, message) do
     %{
       error: %{
         code: code(status),
-        message: Phoenix.Controller.status_message_from_template(template)
+        message: message
       }
     }
   end

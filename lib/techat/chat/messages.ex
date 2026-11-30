@@ -342,6 +342,7 @@ defmodule Techat.Chat.Messages do
       Events.message(:message_deleted, message)
       Events.activity(message.room_id, :changed, message)
       if message.parent_id, do: Threads.parent_changed(message.parent_id)
+      Techat.Work.recheck(:message_id, message.id)
       {:ok, message}
     end
   end

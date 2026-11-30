@@ -17,6 +17,7 @@ defmodule TechatWeb.ApiCase do
       import Techat.AccountsFixtures
       import Techat.ChatFixtures
       import Techat.UploadsFixtures
+      import Techat.WorkFixtures
       alias Techat.Accounts.Scope
     end
   end

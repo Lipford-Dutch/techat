@@ -9,7 +9,8 @@ defmodule Techat.Chat.Message do
   `reply_count`, `last_reply_at` and `last_replier`, updated with each reply.
 
   An agent's message may carry a `work_label` (what it is working on) and
-  may be a `question` (`Techat.Questions`).
+  may be a `question` (`Techat.Questions`). Any message may carry work
+  requests (`Techat.Work`), shown under it as a status line.
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -27,13 +28,15 @@ defmodule Techat.Chat.Message do
 
   # What every message shown comes with: its author (and an agent's owner),
   # the latest replier of its thread, who it mentions, its files and, for an
-  # agent's question, the question and who was asked.
+  # agent's question, the question and who was asked, and the work
+  # requests made on it (`Techat.Work.Requests.for_messages/1`).
   @shown [
     author: :owner,
     last_replier: :owner,
     uploads: [],
     mentions: :member,
-    question: :asked
+    question: :asked,
+    work_requests: &Techat.Work.Requests.for_messages/1
   ]
 
   schema "messages" do
@@ -56,6 +59,7 @@ defmodule Techat.Chat.Message do
     has_many :mentions, Techat.Chat.Mention
     has_many :uploads, Techat.Uploads.Upload, preload_order: [asc: :id]
     has_one :question, Techat.Questions.Question
+    has_many :work_requests, Techat.Work.Request
 
     timestamps(type: :utc_datetime_usec)
   end

@@ -92,6 +92,8 @@ defmodule Techat.Accounts.Admin do
       with {:ok, {tokens, withdrawn}} <- result do
         Accounts.disconnect(tokens)
         Techat.Questions.announce(withdrawn)
+        # Their requests, and work for their agents, stop.
+        Techat.Work.recheck_all()
         {:ok, Repo.get!(Member, member.id)}
       end
     end

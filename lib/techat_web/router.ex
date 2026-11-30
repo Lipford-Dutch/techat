@@ -3,6 +3,7 @@ defmodule TechatWeb.Router do
 
   import TechatWeb.MemberAuth
   import TechatWeb.Api.AgentAuth
+  import TechatWeb.Api.ConnectorAuth
 
   pipeline :browser do
     plug :accepts, ["html"]
@@ -32,6 +33,14 @@ defmodule TechatWeb.Router do
     plug :rate_limit
   end
 
+  # The connector routes (docs/CONNECTOR-API.md): a person's connector
+  # token, never an agent's, and its own rate limit.
+  pipeline :connector do
+    plug :no_store
+    plug :authenticate_connector
+    plug :rate_limit_connector
+  end
+
   # The MCP endpoint for agents: the same token and 401 as /api, and any
   # Origin must be this app's own. The controller reads the body and counts
   # the request against the token's limits once it knows what it is.
@@ -57,6 +66,7 @@ defmodule TechatWeb.Router do
       live "/agents", AgentsLive, :index
       live "/agents/:id", AgentsLive, :show
       live "/questions", QuestionsLive
+      live "/work", WorkLive
       live "/mentions", MentionsLive
       live "/direct/new", NewDirectLive
       live "/rooms", BrowseRoomsLive
@@ -119,6 +129,17 @@ defmodule TechatWeb.Router do
     get "/questions/:id", QuestionController, :show
     post "/questions/:id/withdraw", QuestionController, :withdraw
     get "/search", SearchController, :index
+    get "/mentions", MentionController, :index
+  end
+
+  scope "/api/connector", TechatWeb.Api do
+    pipe_through :connector
+
+    get "/work", ConnectorController, :take
+    get "/work/:id", ConnectorController, :show
+    post "/work/:id/started", ConnectorController, :started
+    post "/work/:id/finished", ConnectorController, :finished
+    post "/work/:id/declined", ConnectorController, :declined
   end
 
   scope "/mcp", TechatWeb.Mcp do

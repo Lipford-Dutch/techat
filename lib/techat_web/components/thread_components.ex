@@ -167,6 +167,11 @@ defmodule TechatWeb.ThreadComponents do
             <.message message={@thread.parent} viewer_id={@viewer_id} scope="thread">
               <:footer :let={message}>
                 <TechatWeb.UploadComponents.attachments message={message} prefix="thread" />
+                <TechatWeb.WorkComponents.work_status
+                  message={message}
+                  viewer_id={@viewer_id}
+                  dom="thread-"
+                />
               </:footer>
             </.message>
           </.message_group>
@@ -195,6 +200,11 @@ defmodule TechatWeb.ThreadComponents do
             >
               <:footer :let={message}>
                 <TechatWeb.UploadComponents.attachments message={message} prefix="thread" />
+                <TechatWeb.WorkComponents.work_status
+                  message={message}
+                  viewer_id={@viewer_id}
+                  dom="thread-"
+                />
               </:footer>
             </.message>
           </.message_group>
