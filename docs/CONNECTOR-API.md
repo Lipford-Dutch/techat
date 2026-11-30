@@ -9,7 +9,7 @@ project manager, serves the same API, so one connector serves both apps.
 
 | | techat | Cairn |
 |---|---|---|
-| Token prefix | `tcc_` | `pmbc_` |
+| Token prefix | `tcc_` | `cairnc_` |
 | `scope` | a room: `{"kind": "room", "id", "name", "slug"}` | a project: `{"kind": "project", "id", "name"}` |
 | `source` | a message: `{"kind": "message", "id", "thread", "title", "url"}` | a card or to-do |
 | `text` | the message as typed, a blank line, the link to its thread | the item's title, description and link |
