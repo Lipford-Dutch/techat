@@ -75,6 +75,7 @@ defmodule TechatWeb.Router do
       live "/rooms/:slug/threads/:message_id", RoomLive, :thread
       live "/threads", ThreadsLive
       live "/search", SearchLive
+      live "/settings/notifications", NotificationsLive
     end
 
     live_session :owner,
@@ -116,6 +117,9 @@ defmodule TechatWeb.Router do
 
   scope "/", TechatWeb do
     get "/healthz", HealthController, :show
+    # The installed web app; no session, the same for everyone.
+    get "/manifest.webmanifest", AppController, :manifest
+    get "/sw.js", AppController, :service_worker
   end
 
   scope "/api", TechatWeb.Api do
