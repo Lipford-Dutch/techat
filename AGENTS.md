@@ -11,26 +11,34 @@ connector alone is Go. "Done" for v1 is every row marked v1 in
 `docs/PLAN.md` §3 passing `scripts/accept.sh` on Linux and macOS.
 
 ## Status
-planned, no code yet. Last touched 2026-11-30. `docs/PLAN.md` is a draft:
-the shape, stack and v1 features are decided and researched
-(`docs/RESEARCH.md`); M0 has not happened. Issues #1 to #13 are M0 to M12.
+M0 done (2026-11-30): the generated Phoenix app on SQLite, the toolchain pinned
+in `mise.toml`, the starting theme and fonts, CI on Linux and macOS, and a
+passing `scripts/accept.sh`. Next is M1 (accounts). Issues #1 to #13 are M0 to M12.
 
 ## Commands
 ```bash
-bash scripts/accept.sh   # the acceptance; passes once M0 lands (needs the generated Phoenix app)
+mise install             # the pinned Erlang and Elixir
+mix setup                # deps, database, Tailwind and esbuild
+mix phx.server           # http://localhost:4000
+mix test
+mix format
+bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 ```
 
 ## Pointers
 - `docs/PLAN.md` — goal, feature matrix, architecture, contract, milestones, decisions.
 - `docs/RESEARCH.md` — background, with a list of what was and was not checked.
-- `docs/DESIGN.md` — how techat looks and talks: principles, words, color, type, spacing, patterns and the starting theme for M0. Read before any UI work.
+- `docs/DESIGN.md` — how techat looks and talks: principles, words, color, type, spacing and patterns. Read before any UI work.
+- `docs/ELIXIR.md` — for contributors new to Elixir: toolchain, commands, where things live, Phoenix habits.
 
 ## Conventions & Gotchas
 - Prefer what Phoenix generates and the plain OTP way over a cleverer structure, and say why in `docs/PLAN.md` §4
   before adding a dependency. Explain an Elixir idiom in the PR when you use
   one a newcomer would not guess.
-- Elixir and Erlang are not installed system-wide. M0 pins them with mise; use
-  the pinned versions and never a system package.
+- Elixir and Erlang are not installed system-wide. `mise.toml` pins them; use
+  the pinned versions (`mise exec --` or an activated shell) and never a system package.
+- `TECHAT_DATA` names the data folder (database now, uploads later). Ask
+  `Techat.Data` where things live; never hard-code a path.
 - Nothing in the build or at runtime may need a paid service. Push
   notifications use the open Web Push protocol with the install's own keys.
 - Anything a person sees follows `docs/DESIGN.md`. From M0 on, `assets/css/app.css`

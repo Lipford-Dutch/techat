@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  accept:
+    name: accept (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        # Ubuntu is pinned: precompiled Erlang exists for 24.04 and not yet
+        # for the release ubuntu-latest points at.
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # Use the precompiled Erlang from mise.toml's version; never fall back
+      # to a long source build.
+      MISE_ERLANG_COMPILE: "false"
+    steps:
+      - uses: actions/checkout@v7
+
+      # Installs and caches the Erlang and Elixir versions pinned in mise.toml.
+      - uses: jdx/mise-action@v5
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            deps
+            _build
+          key: mix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'mix.lock') }}
+          restore-keys: |
+            mix-${{ runner.os }}-${{ runner.arch }}-
+
+      - run: bash scripts/accept.sh

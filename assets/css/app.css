@@ -1,0 +1,173 @@
+/* See the Tailwind configuration guide for advanced usage
+   https://tailwindcss.com/docs/configuration */
+
+@import "tailwindcss" source(none);
+@import "phoenix-colocated/techat/colocated.css";
+@source "../css";
+@source "../js";
+@source "../../lib/techat_web";
+/* Required for Tailwind to automatically pick up changes in colocated CSS files in dev */
+@source "../../_build/dev/phoenix-colocated/techat/*/";
+
+/* A Tailwind plugin that makes "hero-#{ICON}" classes available.
+   The heroicons installation itself is managed by your mix.exs */
+@plugin "../vendor/heroicons";
+
+/* daisyUI Tailwind Plugin. */
+@plugin "daisyui/packages/bundle/daisyui" {
+  themes: false;
+}
+
+/* techat's two themes, from docs/DESIGN.md. This file is the source of truth
+   for every color value; docs/DESIGN.md holds the names and the rules.
+   brand = primary, agent = secondary, waiting = warning, danger = error,
+   surface-100..300 = base-100..300, ink = base-content. */
+@plugin "daisyui/packages/bundle/daisyui-theme" {
+  name: "dark";
+  default: false;
+  prefersdark: true;
+  color-scheme: "dark";
+  --color-base-100: #18171a;
+  --color-base-200: #211f23;
+  --color-base-300: #2c2a2f;
+  --color-base-content: #eeebe6;
+  --color-primary: #f08a5d;
+  --color-primary-content: #1f0f08;
+  --color-secondary: #8fb3e6;
+  --color-secondary-content: #0f1724;
+  --color-accent: oklch(60% 0.25 292.717);
+  --color-accent-content: oklch(96% 0.016 293.756);
+  --color-neutral: oklch(37% 0.044 257.287);
+  --color-neutral-content: oklch(98% 0.003 247.858);
+  --color-info: oklch(58% 0.158 241.966);
+  --color-info-content: oklch(97% 0.013 236.62);
+  --color-success: #6fcf87;
+  --color-success-content: #0c1f12;
+  --color-warning: #e8b34a;
+  --color-warning-content: #1f1608;
+  --color-error: #f97066;
+  --color-error-content: #2a0b08;
+  --radius-selector: 9999px;
+  --radius-field: 8px;
+  --radius-box: 8px;
+  --size-selector: 0.21875rem;
+  --size-field: 0.21875rem;
+  --border: 1.5px;
+  --depth: 1;
+  --noise: 0;
+}
+
+@plugin "daisyui/packages/bundle/daisyui-theme" {
+  name: "light";
+  default: true;
+  prefersdark: false;
+  color-scheme: "light";
+  --color-base-100: #faf9f7;
+  --color-base-200: #f1efeb;
+  --color-base-300: #e5e2dc;
+  --color-base-content: #1f1d1a;
+  --color-primary: #a33b17;
+  --color-primary-content: #ffffff;
+  --color-secondary: #3a5f8f;
+  --color-secondary-content: #ffffff;
+  --color-accent: oklch(0% 0 0);
+  --color-accent-content: oklch(100% 0 0);
+  --color-neutral: oklch(44% 0.017 285.786);
+  --color-neutral-content: oklch(98% 0 0);
+  --color-info: oklch(62% 0.214 259.815);
+  --color-info-content: oklch(97% 0.014 254.604);
+  --color-success: #2f6b3a;
+  --color-success-content: #ffffff;
+  --color-warning: #8a5a00;
+  --color-warning-content: #ffffff;
+  --color-error: #b42318;
+  --color-error-content: #ffffff;
+  --radius-selector: 9999px;
+  --radius-field: 8px;
+  --radius-box: 8px;
+  --size-selector: 0.21875rem;
+  --size-field: 0.21875rem;
+  --border: 1.5px;
+  --depth: 1;
+  --noise: 0;
+}
+
+/* techat-only tokens, switched with the theme */
+:root, [data-theme="light"] {
+  --tc-line: #ddd9d2; --tc-line-strong: #8b867e; --tc-ink-muted: #5f5a53;
+  --tc-mention-tint: #fbe6dc; --tc-agent-tint: #e3ebf5; --tc-waiting-tint: #fbf0d9;
+}
+[data-theme="dark"] {
+  --tc-line: #35323a; --tc-line-strong: #6f6a75; --tc-ink-muted: #a7a19a;
+  --tc-mention-tint: #3b2018; --tc-agent-tint: #1f2b3b; --tc-waiting-tint: #3a2d10;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --tc-line: #35323a; --tc-line-strong: #6f6a75; --tc-ink-muted: #a7a19a;
+    --tc-mention-tint: #3b2018; --tc-agent-tint: #1f2b3b; --tc-waiting-tint: #3a2d10;
+  }
+}
+
+/* Fonts are served from priv/static/fonts; nothing is fetched from another host. */
+@font-face {
+  font-family: "Source Sans 3";
+  src: url("/fonts/source-sans-3/SourceSans3VF-Upright.woff2") format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono/JetBrainsMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme inline {
+  --color-line: var(--tc-line);
+  --color-line-strong: var(--tc-line-strong);
+  --color-ink-muted: var(--tc-ink-muted);
+  --color-mention-tint: var(--tc-mention-tint);
+  --color-agent-tint: var(--tc-agent-tint);
+  --color-waiting-tint: var(--tc-waiting-tint);
+  --font-sans: "Source Sans 3", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+/* Type styles from docs/DESIGN.md section 4: text-display, text-title,
+   text-author, text-body, text-meta, text-code. Pair with the weight the
+   doc names (font-semibold for display, title and author; font-medium for meta). */
+@theme {
+  --text-display: 28px;
+  --text-display--line-height: 34px;
+  --text-title: 18px;
+  --text-title--line-height: 24px;
+  --text-author: 15px;
+  --text-author--line-height: 22px;
+  --text-body: 15px;
+  --text-body--line-height: 22px;
+  --text-meta: 12px;
+  --text-meta--line-height: 16px;
+  --text-code: 13px;
+  --text-code--line-height: 20px;
+}
+
+/* Focus: a 2px brand ring on every focusable control, never removed. */
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Add variants based on LiveView classes */
+@custom-variant phx-click-loading (.phx-click-loading&, .phx-click-loading &);
+@custom-variant phx-submit-loading (.phx-submit-loading&, .phx-submit-loading &);
+@custom-variant phx-change-loading (.phx-change-loading&, .phx-change-loading &);
+
+/* Use the data attribute for dark mode  */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* Make LiveView wrapper divs transparent for layout */
+[data-phx-session], [data-phx-teleported-src] { display: contents }
+
+/* This file is for your main application CSS */

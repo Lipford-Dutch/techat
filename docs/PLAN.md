@@ -1,6 +1,6 @@
 # techat — Build Plan
 
-Status: **draft**, no code yet (2026-11-28). Written from the original idea brief,
+Status: **M0 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
 the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
@@ -144,8 +144,10 @@ Rules it enforces, because it starts programs on someone's machine:
 
 ### Dependencies and why
 
-To be pinned in M0. Versions are as of 2026-11-28: Elixir 1.20.5 on Erlang/OTP 29,
-Phoenix 1.8.17, LiveView 1.2.15.
+Pinned at M0: Elixir 1.20.5 on Erlang/OTP 29.1.3 in `mise.toml`; Phoenix 1.8.17,
+LiveView 1.2.15 and the rest in `mix.lock`. Tailwind 4.3.3, esbuild 0.25.4 and
+daisyUI 5.5.20 as `config/config.exs` and `mix.exs` name them. Generated with
+`--no-mailer`, so there is no Swoosh: nothing in v1 sends email.
 
 | Package | Why |
 |---|---|
@@ -277,6 +279,20 @@ Decided on 2026-11-30:
     values are proposals until M0 puts them in `assets/css/app.css`, which is
     then the source of truth for values. The document keeps the rules, and is
     brought back in line with the code after M6.
+
+16. **`TECHAT_DATA` is the one data folder** in every environment (M0). Dev
+    defaults to `data/` in the repo, tests to a temp folder per checkout, and
+    prod refuses to start without it. `Techat.Data` holds the path logic and
+    `Techat.Repo.init/2` asks it for the database file, so no config file names
+    a database path.
+17. **The acceptance's live check runs the dev server** (M0): `mix setup` then
+    `mix phx.server`, the path a contributor takes, on a free port with a scratch
+    `TECHAT_DATA`. A prod build (digested assets, secrets, release) is M12's
+    to check, with the Docker image.
+18. **CI installs the toolchain with mise** from `mise.toml` (`jdx/mise-action`),
+    using precompiled Erlang on both runners (builds.hex.pm on Ubuntu 24.04,
+    which the workflow pins because there is no build for a newer Ubuntu yet;
+    erlef/otp_builds on macOS) and refusing a source build.
 
 Proposed in planning, open to challenge:
 
