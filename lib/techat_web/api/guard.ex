@@ -6,7 +6,8 @@ defmodule TechatWeb.Api.Guard do
   production included), is rendered by `TechatWeb.ErrorJSON` in the API's
   error shape and never as an HTML page. It also reads the query string and
   the path once, here: one that is not valid (invalid UTF-8, a malformed
-  percent-escape) answers a JSON 400 before any later plug can trip on it.
+  percent-escape) answers a JSON 400 before any later plug can trip on it,
+  after a 401 when the request's token is missing or wrong for the path.
   Other paths pass untouched.
   """
   @behaviour Plug
@@ -25,14 +26,41 @@ defmodule TechatWeb.Api.Guard do
 
       if decodable_path?(conn),
         do: conn,
-        else: Errors.bad_request(conn, "The address is not valid. Check its percent-escapes.")
+        else: refuse(conn, "The address is not valid. Check its percent-escapes.")
     rescue
       Plug.Conn.InvalidQueryError ->
-        Errors.bad_request(conn, "The query string is not valid. Send UTF-8, percent-escaped.")
+        refuse(conn, "The query string is not valid. Send UTF-8, percent-escaped.")
     end
   end
 
   def call(conn, _opts), do: conn
+
+  # A malformed request is answered as the route would: 401 first when the
+  # token is missing or wrong for that path (a connector token under
+  # `/api/connector`, an agent token elsewhere), then the 400.
+  defp refuse(conn, message) do
+    if token_ok?(conn) do
+      Errors.bad_request(conn, message)
+    else
+      conn
+      |> Plug.Conn.put_resp_header("www-authenticate", ~s(Bearer realm="techat"))
+      |> Errors.send_error(401, "unauthorized", "Send a valid token as Authorization: Bearer.")
+    end
+  end
+
+  defp token_ok?(conn) do
+    with [header] <- Plug.Conn.get_req_header(conn, "authorization"),
+         true <- byte_size(header) <= 100,
+         [scheme, token] <- String.split(header, " ", parts: 2),
+         "bearer" <- String.downcase(scheme) do
+      case conn.path_info do
+        ["api", "connector" | _] -> match?({:ok, _}, Techat.Work.authenticate_connector(token))
+        _ -> match?({:ok, _}, Techat.Accounts.Agents.authenticate(token))
+      end
+    else
+      _ -> false
+    end
+  end
 
   # The router decodes each path segment; one that does not decode would
   # raise there.

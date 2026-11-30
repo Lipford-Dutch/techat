@@ -301,7 +301,9 @@ class, for example `text-title font-semibold`.
   the message's first line in `ink-muted`, the agents as radio buttons,
   each labelled by its agent badge (the first chosen and focused), "Ask
   to start" (`btn-primary`) and "Cancel"; Escape
-  closes it and a refusal shows under it in `danger`. Neither is offered
+  closes it and a refusal shows under it in `danger`. The thread panel has
+  the same: the button beside its Send and the action on the parent and
+  each reply, with the chooser above the panel's composer. Neither is offered
   to someone who may not ask any agent in the room.
 - **Work page (M8):** `/work`, "Work" in the sidebar under "Questions" (a
   play-circle icon). The requests you asked for and those for your

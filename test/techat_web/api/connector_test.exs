@@ -345,6 +345,45 @@ defmodule TechatWeb.Api.ConnectorTest do
       assert System.monotonic_time(:millisecond) - started < 3_000
     end
 
+    test "a connector revoked while its take waits gets 401 at once, and nothing is handed out",
+         %{sam: sam, general: g, agent: agent, connector: c, ctoken: ct} do
+      waiter = Task.async(fn -> take(ct, 20) end)
+      Process.sleep(150)
+      started = System.monotonic_time(:millisecond)
+      :ok = Work.revoke_connector(Scope.for_member(sam), c.id)
+      assert cerror!(Task.await(waiter, 5_000), 401)
+      assert System.monotonic_time(:millisecond) - started < 3_000
+
+      request = request_fixture(sam, g, agent)
+
+      assert %{status: "queued", handed_out_at: nil, hand_outs: 0} =
+               Repo.get!(Request, request.id)
+    end
+
+    test "the hand-out itself re-reads the connector: revoked without a signal, still nothing",
+         %{sam: sam, general: g, agent: agent, connector: c, ctoken: ct} do
+      waiter = Task.async(fn -> take(ct, 20) end)
+      Process.sleep(150)
+      # The row goes with no broadcast; the queued work wakes the waiter.
+      Repo.delete_all(from(x in Techat.Work.Connector, where: x.id == ^c.id))
+      request = request_fixture(sam, g, agent)
+      assert cerror!(Task.await(waiter, 5_000), 401)
+
+      assert %{status: "queued", handed_out_at: nil, hand_outs: 0} =
+               Repo.get!(Request, request.id)
+    end
+
+    test "a person deactivated while their connector waits: 401, nothing handed out",
+         %{owner: owner, sam: sam, general: g, agent: agent, ctoken: ct} do
+      request = request_fixture(sam, g, agent)
+      {:ok, _} = Work.cancel(Scope.for_member(sam), request.id)
+      waiter = Task.async(fn -> take(ct, 20) end)
+      Process.sleep(150)
+      {:ok, _} = Techat.Accounts.Admin.deactivate_member(Scope.for_member(owner), sam.id)
+      assert cerror!(Task.await(waiter, 5_000), 401)
+      assert Repo.aggregate(from(r in Request, where: r.hand_outs > 0), :count) == 0
+    end
+
     test "a wait with nothing to take answers 204 at its limit", %{ctoken: ct} do
       started = System.monotonic_time(:millisecond)
       assert take(ct, 1).status == 204
@@ -416,6 +455,15 @@ defmodule TechatWeb.Api.ConnectorTest do
       assert cerror!(get_api(ct, "/api/connector/work/%FF"), 400)
       # Plug keeps an escape that is not one as text: a JSON 422, not a crash.
       assert cerror!(get_api(ct, "/api/connector/work?wait=%zz"), 422)
+    end
+
+    test "a bad query answers the token first, then a 400, in the contract's shape",
+         %{ctoken: ct} do
+      for path <- ["/api/connector/work?wait=%ff", "/api/connector/work/0?x=%ff"] do
+        assert cerror!(get_api(nil, path), 401)
+        assert cerror!(get_api("tcc_" <> String.duplicate("1", 43), path), 401)
+        assert cerror!(get_api(ct, path), 400)
+      end
     end
 
     test "wait must be a whole number from 0; larger is the limit",

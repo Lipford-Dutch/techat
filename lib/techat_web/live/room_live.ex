@@ -324,7 +324,7 @@ defmodule TechatWeb.RoomLive do
 
       <.typing_line typing={@typing} />
       <.agent_chooser
-        :if={@chooser && @can_post?}
+        :if={@chooser && @chooser.place == :room && @can_post?}
         message={@chooser.message}
         agents={@startable_agents}
         error={@chooser.error}
@@ -369,6 +369,8 @@ defmodule TechatWeb.RoomLive do
           members={mention_choices(@room_members, @current_scope.member.id)}
           search={search_completion?(@room_members)}
           upload={@uploads.reply_files}
+          startable={@startable_agents}
+          chooser={@chooser && @chooser.place != :room && @chooser}
         />
       </:aside>
     </Layouts.app>
@@ -642,11 +644,9 @@ defmodule TechatWeb.RoomLive do
 
   # "Ask to start" on a message opens the chooser of agents above the composer.
   def handle_event("choose_agent", %{"id" => id}, socket) do
-    %{current_scope: scope, room: room} = socket.assigns
-
-    case MessageEvents.message_here(scope, room, id) do
-      {:ok, message} when socket.assigns.startable_agents != [] ->
-        {:noreply, assign(socket, chooser: %{message: message, error: nil})}
+    case message_shown(socket, id) do
+      {:ok, message, place} when socket.assigns.startable_agents != [] ->
+        {:noreply, assign(socket, chooser: %{message: message, place: place, error: nil})}
 
       _ ->
         {:noreply, socket}
@@ -656,9 +656,9 @@ defmodule TechatWeb.RoomLive do
   def handle_event("close_chooser", _params, socket), do: {:noreply, assign(socket, chooser: nil)}
 
   def handle_event("ask_to_start", %{"message_id" => id, "agent_id" => agent_id}, socket) do
-    %{current_scope: scope, room: room} = socket.assigns
+    scope = socket.assigns.current_scope
 
-    with {:ok, message} <- MessageEvents.message_here(scope, room, id),
+    with {:ok, message, _place} <- message_shown(socket, id),
          {:ok, request} <- Techat.Work.ask_to_start(scope, message.id, agent_id) do
       {:noreply,
        socket
@@ -980,6 +980,26 @@ defmodule TechatWeb.RoomLive do
     else
       Chat.unsubscribe_room(room)
       push_navigate(socket, to: ~p"/")
+    end
+  end
+
+  # A message an "Ask to start" event names: one in the room's list, or a
+  # reply in the open thread, through the helper every message event uses.
+  defp message_shown(socket, id) do
+    %{current_scope: scope, room: room} = socket.assigns
+
+    case MessageEvents.message_here(scope, room, id) do
+      {:ok, message} ->
+        {:ok, message, :room}
+
+      _ ->
+        with %{parent: %{id: parent_id}} <- socket.assigns[:thread],
+             {:ok, message} <-
+               MessageEvents.message_here(scope, room, id, {:thread, parent_id}) do
+          {:ok, message, :thread}
+        else
+          _ -> {:error, :not_found}
+        end
     end
   end
 

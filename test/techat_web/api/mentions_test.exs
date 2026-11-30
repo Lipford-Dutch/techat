@@ -55,6 +55,11 @@ defmodule TechatWeb.Api.MentionsTest do
     assert json!(get_api(t, "/api/mentions"), 200)["mentions"] == []
   end
 
+  test "a query that is not valid UTF-8: 401 without a token, then a JSON 400", %{token: t} do
+    assert error!(get_api(nil, "/api/mentions?after=%ff"), 401) == "unauthorized"
+    assert error!(get_api(t, "/api/mentions?after=%ff"), 400) == "bad_request"
+  end
+
   test "a bad cursor or limit is a 400", %{token: t} do
     for q <- ["after=x", "after=-1", "limit=0", "limit=101", "after[]=1"] do
       assert error!(get_api(t, "/api/mentions?#{q}"), 400) == "bad_request"

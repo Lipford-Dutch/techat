@@ -92,8 +92,10 @@ defmodule Techat.Accounts.Admin do
       with {:ok, {tokens, withdrawn}} <- result do
         Accounts.disconnect(tokens)
         Techat.Questions.announce(withdrawn)
-        # Their requests, and work for their agents, stop.
+        # Their requests, and work for their agents, stop; a connector of
+        # theirs waiting for work stops waiting.
         Techat.Work.recheck_all()
+        Techat.Work.Events.connectors_changed(member.id)
         {:ok, Repo.get!(Member, member.id)}
       end
     end

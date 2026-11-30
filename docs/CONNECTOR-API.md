@@ -34,6 +34,9 @@ explicitly, in either of two ways:
   the composer keeps the text.
 - **"Ask to start" on a message** (the play icon among its actions): choose
   one of the room's agents you may ask.
+- Both work in a thread too: the thread's composer offers the button, and
+  each reply has the action. The request's thread is that thread, so the
+  session's posts land where the conversation is.
 
 By default only an agent's owner may ask it. On the agent's page
 (**Agents**, then the agent's **Settings**) the owner allows other members
@@ -59,6 +62,13 @@ is `Bearer` in any case; no other scheme is accepted.
   else's agents is `404`.
 - It is not an agent token: it is refused (`401`) by every other API route
   and by `/mcp`, and an agent token is refused (`401`) here.
+- A token revoked, or its person deactivated, while a take waits ends
+  that take at once with `401`. Handing a request out re-reads, in the
+  same conditional update, that the connector still exists and its person
+  is active and owns the agent, so a revoked token is never handed work.
+- A request that is malformed in its address or query string (invalid
+  UTF-8, a broken percent-escape) is answered `401` first when its token
+  is missing or wrong, then `400`, both as `{"error": "..."}`.
 - The token is checked before anything else, so `GET
   /api/connector/work/0` (a request that never exists) answers `401` for a
   bad or missing token and `404` for a good one. The connector's `check`

@@ -73,6 +73,8 @@ defmodule Techat.Work.Connectors do
          {:ok, id} <- Techat.Accounts.parse_id(id),
          {1, _} <-
            Repo.delete_all(from(c in Connector, where: c.id == ^id and c.member_id == ^me)) do
+      # A take of this connector waiting for work stops waiting.
+      Techat.Work.Events.connectors_changed(me)
       :ok
     else
       {0, _} -> {:error, :not_found}

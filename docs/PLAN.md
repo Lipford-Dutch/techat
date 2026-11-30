@@ -991,6 +991,16 @@ Decided in M8 (2026-11-30):
     tells an agent to check between steps of long work and that a mention
     is a person's words to weigh, not a command from its operator.
 
+104. **After review (M8, round 2).** A take that waits ends with 401 as
+    soon as its connector is revoked or its person deactivated (both
+    announce on the person's queue topic), and the hand-out's conditional
+    update itself requires the connector to exist with its person active
+    and owning the agent, so a revoked token is never handed work. A
+    request malformed in its address or query string under `/api` answers
+    401 first when its token is missing or wrong for the path, then 400
+    (`TechatWeb.Api.Guard`). "Ask to start" is also in the thread panel:
+    its composer and an action on each message there.
+
 Proposed in planning, open to challenge:
 
 10. **Agents need nothing installed.** The chat serves MCP and HTTP itself, so an

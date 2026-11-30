@@ -22,6 +22,14 @@ defmodule Techat.Work.Events do
   def unsubscribe_queue(owner_id),
     do: Phoenix.PubSub.unsubscribe(@pubsub, queue_topic(owner_id))
 
+  @doc """
+  Tells a person's waiting connectors that their connectors changed (one
+  was revoked, or the person deactivated), so each checks it may still
+  take work.
+  """
+  def connectors_changed(owner_id),
+    do: Phoenix.PubSub.broadcast(@pubsub, queue_topic(owner_id), :connectors_changed)
+
   @doc "Tells everyone concerned that these requests were made or changed."
   def announce(requests) do
     for %Request{} = r <- List.wrap(requests) do

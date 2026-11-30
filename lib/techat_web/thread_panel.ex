@@ -138,7 +138,14 @@ defmodule TechatWeb.ThreadPanel do
       "parent_id" => thread.parent.id
     }
 
-    case MessageFiles.send(socket, :reply_files, &Chat.create_message(scope, room, attrs, &1)) do
+    # "Ask to start" sends with `intent=start`: the reply and its work
+    # request are saved together, or neither is.
+    post =
+      if params["intent"] == "start",
+        do: &Techat.Work.post_and_ask(scope, room, attrs, &1),
+        else: &Chat.create_message(scope, room, attrs, &1)
+
+    case MessageFiles.send(socket, :reply_files, post) do
       {:ok, _reply} when not thread.latest? ->
         # This page stops short of the newest reply, so the new one is not on
         # it: open the thread at its latest.
@@ -331,9 +338,12 @@ defmodule TechatWeb.ThreadPanel do
   end
 
   defp refusal(reason) do
-    if MessageFiles.refusal?(reason),
-      do: UploadComponents.refusal(reason),
-      else: plain_refusal(reason)
+    cond do
+      MessageFiles.refusal?(reason) -> UploadComponents.refusal(reason)
+      match?({:not_allowed, _}, reason) -> TechatWeb.WorkComponents.refusal(reason)
+      reason in [:one_agent, :agent_not_in_room] -> TechatWeb.WorkComponents.refusal(reason)
+      true -> plain_refusal(reason)
+    end
   end
 
   defp plain_refusal(:too_fast),

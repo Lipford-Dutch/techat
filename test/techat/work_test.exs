@@ -220,6 +220,33 @@ defmodule Techat.WorkTest do
     end
   end
 
+  describe "an owner leaving a private room" do
+    test "takes the agent out: work there stops, an allowed member is refused, nothing reaches the connector",
+         %{sam: sam, lee: lee, agent: agent} do
+      room = room_fixture(sam, %{name: "Secret", kind: "private"})
+      {:ok, _} = Chat.add_member(scope(sam), room.id, lee.id)
+      {:ok, _} = Agents.add_to_room(scope(sam), agent.id, room.id)
+      {:ok, _} = Work.allow_starter(scope(sam), agent.id, lee.id)
+      queued = request_fixture(lee, room, agent, "Read the secret plan")
+      {connector, _token} = connector_fixture(sam)
+
+      {:ok, _} = Chat.leave_room(scope(sam), room.id)
+      refute agent.id in Enum.map(Chat.list_room_members(scope(lee), room), & &1.id)
+
+      assert %{status: "cancelled", reason: "its agent is no longer in the room"} =
+               Repo.get!(Request, queued.id)
+
+      message = message_fixture(lee, room, "Read it anyway")
+      assert {:error, reason} = Work.ask_to_start(scope(lee), message.id, agent.id)
+
+      assert TechatWeb.WorkComponents.refusal(reason) ==
+               "That agent is not in this room. Its owner can add it."
+
+      assert Work.startable_agents(scope(lee), room) == []
+      assert :none = Work.take(connector, 0)
+    end
+  end
+
   describe "cancelling" do
     test "whoever asked or the owner cancels while queued or started",
          %{sam: sam, lee: lee, owner: owner, general: g, agent: agent} do

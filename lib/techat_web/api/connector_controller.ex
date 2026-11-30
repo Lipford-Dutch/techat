@@ -19,6 +19,7 @@ defmodule TechatWeb.Api.ConnectorController do
       case Work.take(conn.assigns.current_connector, wait) do
         {:ok, request, claim} -> json(conn, ConnectorJSON.work(request, claim))
         :none -> send_resp(conn, 204, "")
+        {:error, :revoked} -> revoked(conn)
       end
     else
       {:error, message} -> unprocessable(conn, message)
@@ -66,6 +67,17 @@ defmodule TechatWeb.Api.ConnectorController do
     else
       {:error, message} -> refuse_or_404(conn, connector, id, message)
     end
+  end
+
+  # The token stopped working while the take waited: as the plug would say.
+  defp revoked(conn) do
+    conn
+    |> put_resp_header("www-authenticate", ~s(Bearer realm="techat"))
+    |> Errors.send_error(
+      401,
+      "unauthorized",
+      "This connector token was revoked, or its person deactivated."
+    )
   end
 
   defp answer(conn, {:ok, request}), do: json(conn, ConnectorJSON.work(request))

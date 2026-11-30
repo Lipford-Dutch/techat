@@ -44,20 +44,24 @@ defmodule Techat.Work.Queue do
   @doc """
   The next queued request for the person's agents, oldest first, handed to
   this caller alone: `{:ok, request, claim}`, or `:none` when none came
-  within `wait` seconds (at most #{@max_wait_seconds}).
+  within `wait` seconds (at most #{@max_wait_seconds}). `{:error,
+  :revoked}` when the connector was revoked or its person deactivated
+  while it waited: nothing is handed out then, and a waiting take ends as
+  soon as that happens.
   """
-  def take(%Connector{member_id: owner_id}, wait) when is_integer(wait) and wait >= 0 do
+  def take(%Connector{member_id: owner_id} = connector, wait)
+      when is_integer(wait) and wait >= 0 do
     wait = min(wait, @max_wait_seconds)
 
     if wait == 0 do
-      next(owner_id)
+      next(connector)
     else
       deadline = System.monotonic_time(:millisecond) + wait * 1000
       Events.subscribe_queue(owner_id)
 
       try do
         # Look after subscribing: work queued in between is not missed.
-        take_until(owner_id, deadline)
+        take_until(connector, deadline)
       after
         Events.unsubscribe_queue(owner_id)
         flush_queued()
@@ -65,14 +69,15 @@ defmodule Techat.Work.Queue do
     end
   end
 
-  defp take_until(owner_id, deadline) do
-    case next(owner_id) do
+  defp take_until(connector, deadline) do
+    case next(connector) do
       :none ->
         left = deadline - System.monotonic_time(:millisecond)
 
         if left > 0 do
           receive do
-            :work_queued -> take_until(owner_id, deadline)
+            :work_queued -> take_until(connector, deadline)
+            :connectors_changed -> take_until(connector, deadline)
           after
             left -> :none
           end
@@ -88,6 +93,7 @@ defmodule Techat.Work.Queue do
   defp flush_queued do
     receive do
       :work_queued -> flush_queued()
+      :connectors_changed -> flush_queued()
     after
       0 -> :ok
     end
@@ -96,26 +102,33 @@ defmodule Techat.Work.Queue do
   # The oldest request not handed out that may still go on; one that must
   # stop is cancelled on the way. Losing a race to another connector moves
   # on to the next.
-  defp next(owner_id) do
-    candidates =
-      from(r in Request,
-        join: a in Member,
-        on: a.id == r.agent_id,
-        where: a.owner_id == ^owner_id,
-        where: r.status == "queued" and is_nil(r.handed_out_at),
-        order_by: [asc: r.id],
-        limit: 10
-      )
-      |> Repo.all()
+  defp next(%Connector{member_id: owner_id} = connector) do
+    if connector_valid?(connector) do
+      candidates =
+        from(r in Request,
+          join: a in Member,
+          on: a.id == r.agent_id,
+          where: a.owner_id == ^owner_id,
+          where: r.status == "queued" and is_nil(r.handed_out_at),
+          order_by: [asc: r.id],
+          limit: 10
+        )
+        |> Repo.all()
 
-    case Enum.find_value(candidates, &hand_out/1) do
-      nil when length(candidates) == 10 -> next(owner_id)
-      nil -> :none
-      found -> found
+      case Enum.find_value(candidates, &hand_out(connector, &1)) do
+        nil when length(candidates) == 10 -> next(connector)
+        nil -> :none
+        found -> found
+      end
+    else
+      {:error, :revoked}
     end
   end
 
-  defp hand_out(request) do
+  # One conditional update hands the request out, and only while, in the
+  # same statement, the connector still exists, its person is active and
+  # still owns the agent.
+  defp hand_out(connector, request) do
     case Rules.stop_reason(request) do
       nil ->
         {claim, digest} = ConnectorToken.build_claim()
@@ -124,16 +137,33 @@ defmodule Techat.Work.Queue do
         {count, _} =
           Repo.update_all(
             from(r in Request,
-              where: r.id == ^request.id and r.status == "queued" and is_nil(r.handed_out_at)
+              as: :request,
+              where: r.id == ^request.id and r.status == "queued" and is_nil(r.handed_out_at),
+              where: exists(valid_connector(connector)),
+              where:
+                exists(
+                  from(a in Member,
+                    where:
+                      a.id == parent_as(:request).agent_id and
+                        a.owner_id == ^connector.member_id
+                  )
+                )
             ),
             set: [handed_out_at: now, claim_hash: digest, updated_at: now],
             inc: [hand_outs: 1]
           )
 
-        if count == 1 do
-          request = load(request.id)
-          Events.announce(request)
-          {:ok, request, claim}
+        cond do
+          count == 1 ->
+            request = load(request.id)
+            Events.announce(request)
+            {:ok, request, claim}
+
+          connector_valid?(connector) ->
+            nil
+
+          true ->
+            {:error, :revoked}
         end
 
       reason ->
@@ -141,6 +171,16 @@ defmodule Techat.Work.Queue do
         nil
     end
   end
+
+  defp valid_connector(%Connector{id: id}) do
+    from(c in Connector,
+      join: m in Member,
+      on: m.id == c.member_id,
+      where: c.id == ^id and m.kind == "person" and is_nil(m.deactivated_at)
+    )
+  end
+
+  defp connector_valid?(connector), do: Repo.exists?(valid_connector(connector))
 
   ## Reports
 

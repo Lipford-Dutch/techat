@@ -145,6 +145,60 @@ defmodule TechatWeb.WorkUITest do
     end
   end
 
+  describe "asking from a thread" do
+    test "the thread composer asks; the request's thread is that thread",
+         %{sam_conn: conn, sam: sam, general: g, agent: agent} do
+      parent = message_fixture(sam, g, "The release")
+      {:ok, view, html} = live(conn, ~p"/rooms/general/threads/#{parent.id}")
+      assert html =~ ~s(id="thread-composer-start")
+
+      view
+      |> form("#thread-composer", reply: %{body: "@Claude cut it"})
+      |> render_submit(%{"intent" => "start"})
+
+      assert [%Request{} = r] = Repo.all(Request)
+      assert r.thread_id == parent.id
+      refute r.message_id == parent.id
+      assert has_element?(view, "#thread-work-request-#{r.id}", "queued")
+    end
+
+    test "a refused thread ask keeps the reply and says why",
+         %{lee_conn: conn, sam: sam, general: g} do
+      parent = message_fixture(sam, g, "The release")
+      {:ok, view, html} = live(conn, ~p"/rooms/general/threads/#{parent.id}")
+      refute html =~ ~s(id="thread-composer-start")
+
+      html =
+        render_hook(view, "thread_send", %{
+          "reply" => %{"body" => "@Claude go"},
+          "intent" => "start"
+        })
+
+      assert html =~ "Only Sam can start Claude · Sam. Ask Sam to allow you."
+      assert Repo.all(Request) == []
+    end
+
+    test "the action on a reply opens the chooser in the panel",
+         %{sam_conn: conn, sam: sam, general: g} do
+      parent = message_fixture(sam, g, "The release")
+
+      {:ok, reply} =
+        Chat.create_message(scope(sam), g, %{"body" => "Tag it", "parent_id" => parent.id})
+
+      {:ok, view, _} = live(conn, ~p"/rooms/general/threads/#{parent.id}")
+
+      view
+      |> element("#thread-replies button[phx-value-id='#{reply.id}'][title='Ask to start']")
+      |> render_click()
+
+      assert has_element?(view, "#thread-panel #agent-chooser", "Tag it")
+      view |> form("#agent-chooser") |> render_submit()
+      assert [%Request{} = r] = Repo.all(Request)
+      assert {r.message_id, r.thread_id} == {reply.id, parent.id}
+      assert has_element?(view, "#thread-work-request-#{r.id}", "queued")
+    end
+  end
+
   describe "the status line" do
     test "updates live for a second client and always carries the word",
          %{sam_conn: conn, lee_conn: lee_conn, sam: sam, general: g, agent: agent} do
