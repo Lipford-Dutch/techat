@@ -27,6 +27,7 @@ defmodule TechatWeb.Router do
   # set the format and read the body), a bearer token, and the token's rate
   # limits. Never a session or a cookie.
   pipeline :api do
+    plug :no_store
     plug :authenticate_agent
     plug :rate_limit
   end

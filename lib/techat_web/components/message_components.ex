@@ -11,6 +11,8 @@ defmodule TechatWeb.MessageComponents do
   In the thread panel `scope="thread"` gives its events and ids a `thread_`
   and `thread-` prefix, so a reply shown in both the room and its thread is
   edited in one place at a time.
+
+  An agent's question shows as the question card (`question/1`).
   """
   use Phoenix.Component
 
@@ -22,6 +24,10 @@ defmodule TechatWeb.MessageComponents do
   attr :editing, :boolean, default: false
   attr :edit_form, :any, default: nil, doc: "the edit form while editing"
   attr :scope, :string, default: nil, doc: ~s(nil for the room, "thread" in the thread panel)
+
+  attr :answer_path, :string,
+    default: nil,
+    doc: "where a question's answer button goes (its thread); nil focuses the thread composer"
 
   slot :action, doc: "extra buttons among the message's actions; receives the message"
   slot :footer, doc: "something under the message; receives the message"
@@ -41,6 +47,13 @@ defmodule TechatWeb.MessageComponents do
           <p class="text-body italic text-ink-muted">This message was removed.</p>
         <% @editing -> %>
           <.edit_form message={@message} form={@edit_form} scope={@scope} />
+        <% question?(@message) -> %>
+          <.question
+            message={@message}
+            viewer_id={@viewer_id}
+            answer_path={@answer_path}
+            dom={"#{dom_prefix(@scope)}question-#{@message.id}"}
+          />
         <% true -> %>
           <div class="message-body text-body break-words">
             {Phoenix.HTML.raw(Techat.Chat.Mentions.html(@message))}
@@ -80,6 +93,91 @@ defmodule TechatWeb.MessageComponents do
     </div>
     """
   end
+
+  @doc """
+  The question card (`docs/DESIGN.md` section 6, `.question` in the
+  component reference). For the person asked, while it waits: on
+  `waiting-tint`, `radius-md`, "Waiting on you" in `waiting` above the
+  question and an "Answer in thread" button. For everyone else: "Waiting on
+  Sam" in `ink-muted` above it, no tint. Answered, it is a plain message
+  with "Answered" in `success`; withdrawn, "Withdrawn" in `ink-muted`. Never
+  a colored stripe, and the state is always a word.
+  """
+  attr :message, :map, required: true
+  attr :viewer_id, :integer, required: true
+  attr :answer_path, :string, default: nil
+  attr :dom, :string, required: true
+
+  def question(assigns) do
+    question = assigns.message.question
+    on_viewer? = question.status == "waiting" and question.asked_id == assigns.viewer_id
+
+    assigns =
+      assign(assigns,
+        q: question,
+        on_viewer?: on_viewer?,
+        label: question_label(question, on_viewer?)
+      )
+
+    ~H"""
+    <div
+      id={@dom}
+      data-question={@q.status}
+      class={[
+        "question grid gap-2",
+        @on_viewer? && "question--on-you mt-1 rounded-md bg-waiting-tint p-3"
+      ]}
+    >
+      <p class={[
+        "question__label inline-flex items-center gap-1 text-meta font-semibold",
+        label_color(@q.status, @on_viewer?)
+      ]}>
+        <.icon name={label_icon(@q.status)} class="size-3.5" />
+        <span class="sr-only">Question:</span>
+        {@label}
+      </p>
+      <div class="message-body text-body break-words">
+        {Phoenix.HTML.raw(Techat.Chat.Mentions.html(@message))}
+      </div>
+      <div :if={@on_viewer?} class="flex gap-2">
+        <.link
+          :if={@answer_path}
+          patch={@answer_path}
+          class="btn btn-sm"
+          id={"#{@dom}-answer"}
+        >
+          Answer in thread
+        </.link>
+        <button
+          :if={!@answer_path}
+          type="button"
+          class="btn btn-sm"
+          id={"#{@dom}-answer"}
+          phx-click={Phoenix.LiveView.JS.focus(to: "#thread-composer-body")}
+        >
+          Answer in thread
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  defp question?(%{question: %Techat.Questions.Question{}}), do: true
+  defp question?(_message), do: false
+
+  defp question_label(%{status: "waiting"}, true), do: "Waiting on you"
+  defp question_label(%{status: "waiting", asked: %{name: name}}, false), do: "Waiting on #{name}"
+  defp question_label(%{status: "waiting"}, false), do: "Waiting"
+  defp question_label(%{status: "answered"}, _), do: "Answered"
+  defp question_label(%{status: "withdrawn"}, _), do: "Withdrawn"
+
+  defp label_color("waiting", true), do: "text-warning"
+  defp label_color("answered", _), do: "text-success"
+  defp label_color(_status, _on_viewer?), do: "text-ink-muted"
+
+  defp label_icon("waiting"), do: "hero-question-mark-circle"
+  defp label_icon("answered"), do: "hero-check-circle"
+  defp label_icon(_), do: "hero-minus-circle"
 
   attr :message, :map, required: true
   attr :form, :any, required: true

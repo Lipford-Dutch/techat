@@ -17,7 +17,11 @@ defmodule TechatWeb.ComposerComponents do
   attr :form, :any, required: true
   attr :room_name, :string, required: true
   attr :error, :string, default: nil, doc: "why the last send failed"
-  attr :members, :list, default: [], doc: "who `@` offers: `%{id, name}` maps"
+
+  attr :members, :list,
+    default: [],
+    doc: "who `@` offers: `%{id, name}` maps, with `agent` (the badge text) for an agent"
+
   attr :search, :boolean, default: false, doc: "ask the server who `@` offers, for a big room"
   attr :drop_target, :string, default: nil, doc: "the ref of the upload dropped files go to"
   slot :beside, doc: "controls beside the box"
@@ -187,6 +191,13 @@ defmodule TechatWeb.ComposerComponents do
             li.setAttribute("aria-selected", i === this.active ? "true" : "false")
             li.className = "cursor-pointer rounded-md px-2 py-1 text-body" + (i === this.active ? " bg-base-300" : "")
             li.textContent = member.name
+            // An agent carries its badge, the same text and look as everywhere else.
+            if (member.agent) {
+              const badge = document.createElement("span")
+              badge.className = "agent-badge ml-1 inline-flex h-5 items-center whitespace-nowrap rounded-sm bg-agent-tint px-1.5 text-meta font-semibold text-secondary"
+              badge.textContent = member.agent
+              li.appendChild(badge)
+            }
             li.addEventListener("mousedown", e => { e.preventDefault(); this.choose(i) })
             return li
           }))

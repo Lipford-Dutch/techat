@@ -39,7 +39,11 @@ defmodule TechatWeb.ApiCase do
       Phoenix.ConnTest.build_conn()
       |> Plug.Conn.put_req_header("accept", "application/json")
 
-    conn = if token, do: Plug.Conn.put_req_header(conn, "authorization", "Bearer " <> token), else: conn
+    conn =
+      if token,
+        do: Plug.Conn.put_req_header(conn, "authorization", "Bearer " <> token),
+        else: conn
+
     Enum.reduce(headers, conn, fn {k, v}, c -> Plug.Conn.put_req_header(c, k, v) end)
   end
 

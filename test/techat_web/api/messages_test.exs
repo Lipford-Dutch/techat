@@ -9,7 +9,9 @@ defmodule TechatWeb.Api.MessagesTest do
   describe "posting and reading" do
     test "posts, then reads the message back as Markdown text with its author",
          %{token: token, sam: sam} do
-      conn = post_message(token, "general", %{"body" => "**Done**, @Sam", "work_label" => "techat"})
+      conn =
+        post_message(token, "general", %{"body" => "**Done**, @Sam", "work_label" => "techat"})
+
       posted = json!(conn, 201)
 
       assert %{
@@ -34,7 +36,11 @@ defmodule TechatWeb.Api.MessagesTest do
                json!(get_api(token, "/api/rooms/general/messages"), 200)
     end
 
-    test "a person's message carries kind person and no owner", %{token: token, sam: sam, general: g} do
+    test "a person's message carries kind person and no owner", %{
+      token: token,
+      sam: sam,
+      general: g
+    } do
       message_fixture(sam, g, "From a person")
 
       assert %{"messages" => [%{"author" => author}]} =
@@ -69,7 +75,15 @@ defmodule TechatWeb.Api.MessagesTest do
     end
 
     test "a limit above 100, below 1 or not a number is 400", %{token: token} do
-      for q <- ["limit=101", "limit=0", "limit=-1", "limit=x", "limit=1.5", "before=x", "after=-3"] do
+      for q <- [
+            "limit=101",
+            "limit=0",
+            "limit=-1",
+            "limit=x",
+            "limit=1.5",
+            "before=x",
+            "after=-3"
+          ] do
         assert error!(get_api(token, "/api/rooms/general/messages?" <> q), 400) == "bad_request"
       end
 
@@ -77,7 +91,12 @@ defmodule TechatWeb.Api.MessagesTest do
                "bad_request"
     end
 
-    test "replies in a thread, follows it, and reads it back", %{token: token, sam: sam, general: g, agent: agent} do
+    test "replies in a thread, follows it, and reads it back", %{
+      token: token,
+      sam: sam,
+      general: g,
+      agent: agent
+    } do
       parent = message_fixture(sam, g, "Parent")
 
       reply =
@@ -167,13 +186,22 @@ defmodule TechatWeb.Api.MessagesTest do
       long = String.duplicate("x", 10_001)
       assert error!(post_message(token, "general", %{"body" => long}), 422) == "invalid_body"
 
-      conn = post_message(token, "general", %{"body" => "x", "work_label" => String.duplicate("l", 41)})
+      conn =
+        post_message(token, "general", %{"body" => "x", "work_label" => String.duplicate("l", 41)})
+
       assert error!(conn, 422) == "invalid_work_label"
     end
 
     test "an archived room refuses posts", %{token: token, sam: sam} do
       room = room_fixture(sam, %{name: "Soon archived"})
-      {:ok, _} = Agents.add_to_room(Scope.for_member(sam), Enum.at(Agents.list_agents(Scope.for_member(sam)), 0).id, room.id)
+
+      {:ok, _} =
+        Agents.add_to_room(
+          Scope.for_member(sam),
+          Enum.at(Agents.list_agents(Scope.for_member(sam)), 0).id,
+          room.id
+        )
+
       {:ok, _} = Chat.archive_room(Scope.for_member(sam), room.id)
       assert error!(post_message(token, room.slug, %{"body" => "x"}), 422) == "archived"
     end
@@ -182,8 +210,12 @@ defmodule TechatWeb.Api.MessagesTest do
   describe "Idempotency-Key" do
     test "the same key twice makes one message", %{token: token, general: g, sam: sam} do
       headers = [{"idempotency-key", "post-1"}]
-      first = json!(post_json(token, "/api/rooms/general/messages", %{"body" => "Once"}, headers), 201)
-      again = json!(post_json(token, "/api/rooms/general/messages", %{"body" => "Once"}, headers), 201)
+
+      first =
+        json!(post_json(token, "/api/rooms/general/messages", %{"body" => "Once"}, headers), 201)
+
+      again =
+        json!(post_json(token, "/api/rooms/general/messages", %{"body" => "Once"}, headers), 201)
 
       assert first["id"] == again["id"]
       {:ok, messages, _} = Chat.list_messages(Scope.for_member(sam), g)
@@ -216,7 +248,11 @@ defmodule TechatWeb.Api.MessagesTest do
       assert json!(conn, 201)["body"] == "Now"
 
       for bad <- ["has space", String.duplicate("k", 201), "é"] do
-        conn = post_json(token, "/api/rooms/general/messages", %{"body" => "x"}, [{"idempotency-key", bad}])
+        conn =
+          post_json(token, "/api/rooms/general/messages", %{"body" => "x"}, [
+            {"idempotency-key", bad}
+          ])
+
         assert error!(conn, 400) == "bad_request"
       end
     end
@@ -225,7 +261,13 @@ defmodule TechatWeb.Api.MessagesTest do
       {_other, other_token} = agent_fixture(sam, rooms: [g])
       headers = [{"idempotency-key", "shared"}]
       a = json!(post_json(token, "/api/rooms/general/messages", %{"body" => "A"}, headers), 201)
-      b = json!(post_json(other_token, "/api/rooms/general/messages", %{"body" => "B"}, headers), 201)
+
+      b =
+        json!(
+          post_json(other_token, "/api/rooms/general/messages", %{"body" => "B"}, headers),
+          201
+        )
+
       assert a["id"] != b["id"]
     end
   end

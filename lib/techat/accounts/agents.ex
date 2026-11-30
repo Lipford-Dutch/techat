@@ -156,7 +156,8 @@ defmodule Techat.Accounts.Agents do
 
       {:ok, withdrawn} =
         Repo.transact(fn ->
-          Repo.update_all(from(a in Member, where: a.id == ^agent.id and is_nil(a.deactivated_at)),
+          Repo.update_all(
+            from(a in Member, where: a.id == ^agent.id and is_nil(a.deactivated_at)),
             set: [deactivated_at: now, updated_at: now]
           )
 

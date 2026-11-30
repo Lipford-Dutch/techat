@@ -56,7 +56,7 @@ defmodule TechatWeb.ThreadsLive do
             <p class="flex flex-wrap items-center gap-x-2 text-meta font-medium text-ink-muted">
               <span>{parent.room.name}</span>
               <span aria-hidden="true">·</span>
-              <span>{parent.author.name}</span>
+              <.member_name member={parent.author} />
               <span :if={unread?} class="badge badge-primary badge-sm">Unread replies</span>
               <span :if={parent.room.archived_at} class="badge badge-ghost badge-sm">archived</span>
             </p>
@@ -64,10 +64,13 @@ defmodule TechatWeb.ThreadsLive do
               navigate={thread_path(parent.room, parent)}
               class={["block truncate text-body hover:underline", unread? && "font-semibold"]}
             >
-              <%= if parent.deleted_at do %>
-                <span class="italic text-ink-muted">This message was removed.</span>
-              <% else %>
-                {String.slice(parent.body, 0, 200)}
+              <%= cond do %>
+                <% parent.deleted_at -> %>
+                  <span class="italic text-ink-muted">This message was removed.</span>
+                <% Techat.Text.visible?(parent.body) -> %>
+                  {String.slice(parent.body, 0, 200)}
+                <% true -> %>
+                  <span class="text-ink-muted">{files_line(parent.uploads)}</span>
               <% end %>
             </.link>
             <p class="text-meta font-medium text-ink-muted">
@@ -122,4 +125,12 @@ defmodule TechatWeb.ThreadsLive do
   @impl true
   def handle_info(:threads_changed, socket), do: {:noreply, load(socket)}
   def handle_info(_message, socket), do: {:noreply, socket}
+
+  # The line for a parent that is files only: their names, in place of text.
+  defp files_line(uploads) when is_list(uploads) and uploads != [] do
+    names = Enum.map_join(uploads, ", ", & &1.original_name)
+    if length(uploads) == 1, do: "File: #{names}", else: "Files: #{names}"
+  end
+
+  defp files_line(_uploads), do: "Files"
 end

@@ -58,7 +58,9 @@ defmodule TechatWeb.Api.QuestionsTest do
     room = room_fixture(sam, %{name: "Small", kind: "private"})
     {:ok, _} = Techat.Accounts.Agents.add_to_room(Scope.for_member(sam), agent.id, room.id)
 
-    conn = post_json(token, "/api/rooms/#{room.slug}/questions", %{"body" => "?", "to" => stranger.id})
+    conn =
+      post_json(token, "/api/rooms/#{room.slug}/questions", %{"body" => "?", "to" => stranger.id})
+
     assert error!(conn, 422) == "not_in_room"
   end
 
@@ -87,6 +89,7 @@ defmodule TechatWeb.Api.QuestionsTest do
 
   test "withdraws its own question; a second withdraw is 422", %{token: token, sam: sam} do
     q = json!(ask(token, %{"body" => "Never mind?"}), 201)
+
     assert json!(post_json(token, "/api/questions/#{q["id"]}/withdraw", %{}), 200)["status"] ==
              "withdrawn"
 
@@ -110,8 +113,13 @@ defmodule TechatWeb.Api.QuestionsTest do
 
   test "the same Idempotency-Key twice asks once", %{token: token, sam: sam} do
     headers = [{"idempotency-key", "ask-1"}]
-    a = json!(post_json(token, "/api/rooms/general/questions", %{"body" => "Once?"}, headers), 201)
-    b = json!(post_json(token, "/api/rooms/general/questions", %{"body" => "Once?"}, headers), 201)
+
+    a =
+      json!(post_json(token, "/api/rooms/general/questions", %{"body" => "Once?"}, headers), 201)
+
+    b =
+      json!(post_json(token, "/api/rooms/general/questions", %{"body" => "Once?"}, headers), 201)
+
     assert a["id"] == b["id"]
     assert Techat.Questions.count_waiting_on_me(Scope.for_member(sam)) == 1
 

@@ -45,9 +45,14 @@ defmodule TechatWeb.Api.Params do
   @doc "`wait`: 0 up to `max` seconds (a larger number is `max`), 0 when missing."
   def wait(params, max) do
     case Map.get(params, "wait") do
-      nil -> {:ok, 0}
-      value when is_binary(value) and byte_size(value) in 1..6 -> digits(value, "wait", &min(&1, max))
-      _ -> {:error, "wait"}
+      nil ->
+        {:ok, 0}
+
+      value when is_binary(value) and byte_size(value) in 1..6 ->
+        digits(value, "wait", &min(&1, max))
+
+      _ ->
+        {:error, "wait"}
     end
   end
 

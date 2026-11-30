@@ -96,5 +96,6 @@ defmodule TechatWeb.Api.JSON do
   defp iso(nil), do: nil
 
   defp iso(%DateTime{} = dt),
-    do: dt |> DateTime.shift_zone!("Etc/UTC") |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+    do:
+      dt |> DateTime.shift_zone!("Etc/UTC") |> DateTime.truncate(:second) |> DateTime.to_iso8601()
 end

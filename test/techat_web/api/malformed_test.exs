@@ -30,13 +30,16 @@ defmodule TechatWeb.Api.MalformedTest do
   @posts ["/api/rooms/general/messages", "/api/rooms/general/questions"]
 
   test "posts with no body, invalid JSON or JSON that is not an object are 400", %{token: token} do
-    for path <- @posts, body <- ["", "{", "{\"body\": }", "[1, 2]", "\"text\"", "null", "\xff\xfe"] do
+    for path <- @posts,
+        body <- ["", "{", "{\"body\": }", "[1, 2]", "\"text\"", "null", "\xff\xfe"] do
       assert assert_4xx(send_raw(token, :post, path, body)) == 400, "#{path} #{inspect(body)}"
     end
 
     # Another content type is not read at all: the body field is missing.
     for path <- @posts do
-      assert assert_4xx(send_raw(token, :post, path, "body=hi", "application/x-www-form-urlencoded")) ==
+      assert assert_4xx(
+               send_raw(token, :post, path, "body=hi", "application/x-www-form-urlencoded")
+             ) ==
                400
     end
   end
@@ -47,12 +50,19 @@ defmodule TechatWeb.Api.MalformedTest do
     for value <- wrong do
       for path <- @posts do
         assert assert_4xx(post_json(token, path, %{"body" => value})) == 400
-        assert assert_4xx(post_json(token, path, %{"body" => "x", "work_label" => value})) in [400, 422]
+
+        assert assert_4xx(post_json(token, path, %{"body" => "x", "work_label" => value})) in [
+                 400,
+                 422
+               ]
       end
 
       unless is_integer(value) do
         assert assert_4xx(
-                 post_json(token, "/api/rooms/general/messages", %{"body" => "x", "thread" => value})
+                 post_json(token, "/api/rooms/general/messages", %{
+                   "body" => "x",
+                   "thread" => value
+                 })
                ) == 400
 
         assert assert_4xx(
@@ -63,7 +73,10 @@ defmodule TechatWeb.Api.MalformedTest do
 
     for bad_id <- ["x", "-1", "0", "1.0", "01", " 1", "99999999999999999999"] do
       assert assert_4xx(
-               post_json(token, "/api/rooms/general/messages", %{"body" => "x", "thread" => bad_id})
+               post_json(token, "/api/rooms/general/messages", %{
+                 "body" => "x",
+                 "thread" => bad_id
+               })
              ) == 400
 
       assert assert_4xx(
@@ -89,7 +102,9 @@ defmodule TechatWeb.Api.MalformedTest do
   test "a null byte anywhere is refused", %{token: token} do
     for path <- @posts do
       assert assert_4xx(post_json(token, path, %{"body" => "a\u0000b"})) == 422
-      assert assert_4xx(post_json(token, path, %{"body" => "a", "work_label" => "a\u0000b"})) == 422
+
+      assert assert_4xx(post_json(token, path, %{"body" => "a", "work_label" => "a\u0000b"})) ==
+               422
     end
 
     assert assert_4xx(get_api(token, "/api/rooms/gen%00eral/messages")) == 404

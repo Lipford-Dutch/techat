@@ -57,7 +57,7 @@ defmodule TechatWeb.MentionsLive do
           class="rounded-md bg-mention-tint px-3 py-2"
         >
           <div class="flex flex-wrap items-baseline gap-x-2">
-            <span class="text-author font-semibold">{message.author.name}</span>
+            <.member_name member={message.author} class="text-author font-semibold" />
             <span class="text-meta font-medium text-ink-muted">
               in {room_label(message.room, @current_scope)}
             </span>

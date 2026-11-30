@@ -160,11 +160,14 @@ defmodule Techat.QuestionsTest do
   describe "waiting for the answer" do
     test "returns as soon as the answer is saved", %{sam: sam, agent: agent, general: g} do
       {:ok, q} = ask(agent, g, %{"body" => "?"})
-      waiter = Task.async(fn -> timed(fn -> Questions.await_question(scope(agent), q.id, 10) end) end)
+
+      waiter =
+        Task.async(fn -> timed(fn -> Questions.await_question(scope(agent), q.id, 10) end) end)
 
       # The waiter is parked in `receive`, holding no database connection: the
       # reply below takes SQLite's write lock while it waits.
       Process.sleep(100)
+
       assert {:current_function, {Techat.Questions, :wait_closed, 2}} =
                Process.info(waiter.pid, :current_function)
 
@@ -185,6 +188,7 @@ defmodule Techat.QuestionsTest do
     test "a closed question returns at once", %{sam: sam, agent: agent, general: g} do
       {:ok, q} = ask(agent, g, %{"body" => "?"})
       {:ok, _} = reply(sam, g, q, "Yes")
+
       {ms, {:ok, %{status: "answered"}}} =
         timed(fn -> Questions.await_question(scope(agent), q.id, 10) end)
 

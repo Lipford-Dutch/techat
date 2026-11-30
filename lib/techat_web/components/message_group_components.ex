@@ -6,11 +6,14 @@ defmodule TechatWeb.MessageGroupComponents do
   time on hover in the avatar's gutter. The message itself goes in the inner
   block. Flat, no bubbles; hover gives `surface-300`. A message that
   mentions the viewer sits on `mention-tint`, and the first unread one has
-  the "New" line above it.
+  the "New" line above it. An agent's message is the same group with the
+  agent ring on the avatar, the agent badge after the name and its work
+  label, if any; a later message from the same agent with another work
+  label starts a new group, so the label always shows.
   """
   use Phoenix.Component
 
-  import TechatWeb.MemberComponents, only: [avatar: 1]
+  import TechatWeb.MemberComponents, only: [avatar: 1, member_name: 1, work_label: 1]
   alias TechatWeb.Times
 
   attr :id, :string, required: true
@@ -74,7 +77,8 @@ defmodule TechatWeb.MessageGroupComponents do
         </div>
         <div class="min-w-0 flex-1">
           <div :if={@entry.head?} class="flex flex-wrap items-baseline gap-x-2">
-            <span class="text-author font-semibold">{@message.author.name}</span>
+            <.member_name member={@message.author} class="text-author font-semibold" />
+            <.work_label :if={@message.work_label} label={@message.work_label} />
             <time datetime={@iso} title={@full} class="text-meta font-medium text-ink-muted">
               {@short}
             </time>

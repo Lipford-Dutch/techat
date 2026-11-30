@@ -43,6 +43,7 @@ defmodule TechatWeb.MessageEntries do
 
   defp starts_group?(message, previous) do
     message.author_id != previous.author_id or
+      Map.get(message, :work_label) != Map.get(previous, :work_label) or
       DateTime.diff(message.inserted_at, previous.inserted_at) > @group_gap_seconds
   end
 end

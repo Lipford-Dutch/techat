@@ -290,6 +290,7 @@ defmodule TechatWeb.RoomLive do
               can_post={@can_post?}
               editing={entry.editing?}
               edit_form={entry.edit_form}
+              answer_path={thread_path(@room, entry.message)}
             >
               <:action :let={message}><.reply_action room={@room} message={message} /></:action>
               <:footer :let={message}>
@@ -454,7 +455,7 @@ defmodule TechatWeb.RoomLive do
               member={member}
               status={TechatWeb.PresenceHook.status(@presence, member.id)}
             />
-            <span class="truncate">{member.name}</span>
+            <.member_name member={member} />
             <span :if={member.id == @viewer_id} class="text-meta font-medium text-ink-muted">
               you
             </span>
@@ -568,7 +569,14 @@ defmodule TechatWeb.RoomLive do
     do: []
 
   defp mention_choices(members, viewer_id) do
-    for m <- members, m.id != viewer_id, do: %{id: m.id, name: m.name}
+    for m <- members, m.id != viewer_id, do: completion(m)
+  end
+
+  # One choice for `@` completion: an agent carries its badge text.
+  defp completion(member) do
+    if TechatWeb.MemberComponents.agent?(member),
+      do: %{id: member.id, name: member.name, agent: TechatWeb.MemberComponents.label(member)},
+      else: %{id: member.id, name: member.name}
   end
 
   ## Messages
@@ -797,7 +805,7 @@ defmodule TechatWeb.RoomLive do
 
     members =
       case Techat.Chat.ActionLimiter.hit(:search, scope.member.id) do
-        :ok -> for m <- Chat.search_room_members(scope, room, q), do: %{id: m.id, name: m.name}
+        :ok -> for m <- Chat.search_room_members(scope, room, q), do: completion(m)
         {:error, _} -> []
       end
 

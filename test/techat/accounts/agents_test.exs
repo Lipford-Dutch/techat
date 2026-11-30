@@ -119,7 +119,11 @@ defmodule Techat.Accounts.AgentsTest do
       assert first
 
       old = DateTime.add(first, -30, :second)
-      Repo.update_all(from(t in MemberToken, where: t.member_id == ^agent.id), set: [used_at: old])
+
+      Repo.update_all(from(t in MemberToken, where: t.member_id == ^agent.id),
+        set: [used_at: old]
+      )
+
       {:ok, _} = Agents.authenticate(token)
       assert used.() == old
 

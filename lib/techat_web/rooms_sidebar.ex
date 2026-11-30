@@ -11,7 +11,9 @@ defmodule TechatWeb.RoomsSidebar do
   total in the page title. Every signed-in page passes `@sidebar_rooms`,
   `@sidebar_threads_unread` and `@sidebar` to `Layouts.app`. A page that
   also needs `:threads_changed` (`/threads`) assigns `threads_listener:
-  true` and gets it too.
+  true` and gets it too. `@sidebar` also holds `questions`, the count of
+  questions waiting on the member, kept live from `:questions_changed`
+  (a page that also needs it assigns `questions_listener: true`).
   """
   import Phoenix.Component, only: [assign: 3, assign: 2]
   import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1]
@@ -28,6 +30,7 @@ defmodule TechatWeb.RoomsSidebar do
      |> assign(:sidebar_threads_unread, Chat.unread_thread_count(scope))
      |> load_rooms()
      |> load_counts()
+     |> load_questions()
      |> attach_hook(:rooms_sidebar, :handle_info, &handle_info/2)
      |> attach_hook(:rooms_sidebar_title, :handle_params, &handle_params/3)}
   end
@@ -72,6 +75,11 @@ defmodule TechatWeb.RoomsSidebar do
     socket
     |> put_counts(Chat.unread_counts(socket.assigns.current_scope))
     |> retitle()
+  end
+
+  defp load_questions(socket) do
+    count = Techat.Questions.count_waiting_on_me(socket.assigns.current_scope)
+    assign(socket, :sidebar, Map.put(socket.assigns.sidebar, :questions, count))
   end
 
   defp put_counts(socket, counts) do
@@ -123,7 +131,13 @@ defmodule TechatWeb.RoomsSidebar do
      socket
      |> assign(:sidebar_threads_unread, Chat.unread_thread_count(socket.assigns.current_scope))
      |> load_rooms()
-     |> load_counts()}
+     |> load_counts()
+     |> load_questions()}
+  end
+
+  defp handle_info(:questions_changed, socket) do
+    socket = load_questions(socket)
+    if socket.assigns[:questions_listener], do: {:cont, socket}, else: {:halt, socket}
   end
 
   defp handle_info(:threads_changed, socket) do

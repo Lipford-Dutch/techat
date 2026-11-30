@@ -39,7 +39,7 @@ defmodule TechatWeb.Layouts do
 
   attr :current_page, :atom,
     default: nil,
-    doc: "a sidebar page on screen (`:mentions`, `:search`)"
+    doc: "a sidebar page on screen (`:mentions`, `:questions`, `:search`)"
 
   attr :fill, :boolean, default: false, doc: "the page fills the main area itself (a room)"
   slot :inner_block, required: true
@@ -80,6 +80,12 @@ defmodule TechatWeb.Layouts do
           <ul class="space-y-0.5">
             <li>
               <.mentions_link count={@sidebar.mentions} current={@current_page == :mentions} />
+            </li>
+            <li>
+              <.questions_link
+                count={Map.get(@sidebar, :questions, 0)}
+                current={@current_page == :questions}
+              />
             </li>
             <li>
               <.link id="threads-link" navigate={~p"/threads"} class="sidebar-link">
@@ -157,6 +163,11 @@ defmodule TechatWeb.Layouts do
             <li>
               <.link navigate={~p"/profile"} class="sidebar-link">
                 <.icon name="hero-user-circle" class="size-5" /> Profile
+              </.link>
+            </li>
+            <li>
+              <.link navigate={~p"/agents"} class="sidebar-link">
+                <.icon name="hero-cpu-chip" class="size-5" /> Agents
               </.link>
             </li>
             <li :if={@current_scope.member.role == "owner"}>

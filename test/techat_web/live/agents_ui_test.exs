@@ -1,0 +1,338 @@
+defmodule TechatWeb.AgentsUITest do
+  @moduledoc """
+  Agents on screen: the badge with text and the ring wherever an agent
+  shows, the work label chip, the question card for the person asked and
+  for everyone else, the questions page and its count, and the agents
+  pages.
+  """
+  use TechatWeb.ConnCase
+
+  import Phoenix.LiveViewTest
+
+  alias Techat.{Chat, Questions}
+  alias Techat.Accounts.{Agents, Scope}
+
+  defp scope(member), do: Scope.for_member(member)
+
+  setup %{conn: conn} do
+    owner = owner_fixture(%{"name" => "Olive"})
+    sam = member_fixture(%{"name" => "Sam"})
+    lee = member_fixture(%{"name" => "Lee"})
+    {:ok, general} = Chat.get_room(scope(sam), "general")
+    {agent, token} = agent_fixture(sam, %{name: "Claude", rooms: [general]})
+
+    %{
+      owner: owner,
+      sam: sam,
+      lee: lee,
+      agent: agent,
+      token: token,
+      general: general,
+      sam_conn: sign_in_member(conn, sam),
+      lee_conn: sign_in_member(Phoenix.ConnTest.build_conn(), lee),
+      owner_conn: sign_in_member(Phoenix.ConnTest.build_conn(), owner)
+    }
+  end
+
+  describe "the agent badge" do
+    test "shows with text and the ring on a message, in the member list and in completion",
+         %{lee_conn: conn, agent: agent, general: g} do
+      message = message_fixture(agent, g, "Working on it")
+      {:ok, view, html} = live(conn, ~p"/rooms/general")
+
+      assert has_element?(view, "#message-#{message.id} .agent-badge", "Claude · Sam")
+      assert has_element?(view, "#message-#{message.id} [data-agent=true].ring-secondary")
+      assert has_element?(view, "#room-member-#{agent.id} .agent-badge", "Claude · Sam")
+      assert has_element?(view, "#room-member-#{agent.id} [data-agent=true]")
+
+      # Completion carries the badge text for the agent, none for people.
+      [members] = Regex.run(~r/data-members="([^"]*)"/, html, capture: :all_but_first)
+      decoded = members |> String.replace("&quot;", "\"") |> Jason.decode!()
+      assert Enum.any?(decoded, &match?(%{"name" => "Claude", "agent" => "Claude · Sam"}, &1))
+      refute Enum.any?(decoded, &(&1["name"] == "Sam" and Map.has_key?(&1, "agent")))
+    end
+
+    test "a deactivated agent's old messages keep the badge",
+         %{lee_conn: conn, sam: sam, agent: agent, general: g} do
+      message = message_fixture(agent, g, "Before revoke")
+      {:ok, _} = Agents.revoke_agent(scope(sam), agent.id)
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      assert has_element?(view, "#message-#{message.id} .agent-badge", "Claude · Sam")
+    end
+
+    test "a person never has the badge", %{lee_conn: conn, sam: sam, general: g} do
+      message = message_fixture(sam, g, "From a person")
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      refute has_element?(view, "#message-#{message.id} .agent-badge")
+      refute has_element?(view, "#message-#{message.id} [data-agent]")
+    end
+
+    test "shows on a thread line's latest replier and on the threads page",
+         %{sam_conn: conn, sam: sam, agent: agent, general: g} do
+      parent = message_fixture(sam, g, "Parent")
+
+      {:ok, _} =
+        Chat.create_message(scope(agent), g, %{"body" => "On it", "parent_id" => parent.id})
+
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      assert has_element?(view, "#thread-link-#{parent.id} .agent-badge", "Claude · Sam")
+
+      message = message_fixture(agent, g, "Mine")
+      {:ok, _} = Chat.create_message(scope(sam), g, %{"body" => "Ok", "parent_id" => message.id})
+      {:ok, view, _} = live(conn, ~p"/threads")
+      assert has_element?(view, "#thread-#{message.id} .agent-badge", "Claude · Sam")
+    end
+
+    test "shows on the mentions page", %{sam_conn: conn, agent: agent, general: g} do
+      message_fixture(agent, g, "Done, @Sam")
+      {:ok, view, _} = live(conn, ~p"/mentions")
+      assert has_element?(view, "#mentions .agent-badge", "Claude · Sam")
+    end
+  end
+
+  describe "work labels" do
+    test "an agent's label shows as a chip", %{lee_conn: conn, agent: agent, general: g} do
+      {:ok, m} =
+        Chat.create_message(scope(agent), g, %{"body" => "Building", "work_label" => "techat#7"})
+
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      assert has_element?(view, "#message-#{m.id} .work-label", "techat#7")
+    end
+
+    test "two labels from one agent are two groups, each with its chip",
+         %{lee_conn: conn, agent: agent, general: g} do
+      {:ok, a} = Chat.create_message(scope(agent), g, %{"body" => "A", "work_label" => "repo-a"})
+      {:ok, b} = Chat.create_message(scope(agent), g, %{"body" => "B", "work_label" => "repo-b"})
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      assert has_element?(view, "#message-#{a.id} .work-label", "repo-a")
+      assert has_element?(view, "#message-#{b.id} .work-label", "repo-b")
+    end
+
+    test "a person's post cannot carry a label, even by a hand-sent event",
+         %{sam_conn: conn, sam: sam, general: g} do
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      render_hook(view, "send", %{"message" => %{"body" => "Mine", "work_label" => "fake"}})
+      render_hook(view, "send", %{"message" => %{"body" => "Mine too"}, "work_label" => "fake"})
+
+      {:ok, messages, _} = Chat.list_messages(scope(sam), g)
+      assert Enum.all?(messages, &is_nil(&1.work_label))
+      refute render(view) =~ "work-label"
+    end
+  end
+
+  describe "the question card" do
+    test "waits on the person asked, arriving at once while the room is open; others see who",
+         %{sam_conn: sam_conn, lee_conn: lee_conn, agent: agent, general: g} do
+      {:ok, sam_view, _} = live(sam_conn, ~p"/rooms/general")
+      {:ok, lee_view, _} = live(lee_conn, ~p"/rooms/general")
+
+      {:ok, q} = Questions.ask(scope(agent), g, %{"body" => "Ship it?"})
+      card = "#question-#{q.message_id}"
+
+      assert has_element?(sam_view, card <> ".bg-waiting-tint", "Waiting on you")
+      assert has_element?(sam_view, card <> " .text-warning", "Waiting on you")
+      assert has_element?(sam_view, card <> " a", "Answer in thread")
+      assert has_element?(sam_view, "#questions-count", "1")
+
+      assert has_element?(lee_view, card, "Waiting on Sam")
+      refute has_element?(lee_view, card <> ".bg-waiting-tint")
+      refute has_element?(lee_view, card <> " a", "Answer in thread")
+      refute has_element?(lee_view, "#questions-count")
+
+      sam_view |> element(card <> " a", "Answer in thread") |> render_click()
+      assert_patch(sam_view, ~p"/rooms/general/threads/#{q.message_id}")
+      assert has_element?(sam_view, "#thread-question-#{q.message_id}", "Waiting on you")
+
+      sam_view
+      |> form("#thread-composer", reply: %{body: "Yes, ship it."})
+      |> render_submit()
+
+      assert has_element?(sam_view, card <> " .text-success", "Answered")
+      refute has_element?(sam_view, card <> ".bg-waiting-tint")
+      assert has_element?(lee_view, card, "Answered")
+      refute has_element?(sam_view, "#questions-count")
+
+      assert {:ok, %{status: "answered", answer: %{body: "Yes, ship it."}}} =
+               Questions.get_question(scope(agent), q.id)
+    end
+
+    test "withdrawn reads Withdrawn", %{lee_conn: conn, agent: agent, general: g} do
+      {:ok, q} = Questions.ask(scope(agent), g, %{"body" => "Never mind"})
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      {:ok, _} = Questions.withdraw(scope(agent), q.id)
+      assert has_element?(view, "#question-#{q.message_id} .text-ink-muted", "Withdrawn")
+    end
+  end
+
+  describe "the questions page" do
+    test "lists questions waiting on you, oldest first, and updates live",
+         %{sam_conn: conn, sam: sam, agent: agent, general: g} do
+      {:ok, view, _} = live(conn, ~p"/questions")
+      assert has_element?(view, "#no-questions")
+
+      {:ok, first} = Questions.ask(scope(agent), g, %{"body" => "First?"})
+      {:ok, second} = Questions.ask(scope(agent), g, %{"body" => "Second?"})
+
+      html = render(view)
+      assert html =~ "First?"
+      assert :binary.match(html, "First?") < :binary.match(html, "Second?")
+      assert has_element?(view, "#questions-count", "2")
+
+      assert has_element?(
+               view,
+               "#answer-#{first.id}[href='/rooms/general/threads/#{first.message_id}']"
+             )
+
+      {:ok, _} =
+        Chat.create_message(scope(sam), g, %{"body" => "Yes", "parent_id" => first.message_id})
+
+      refute has_element?(view, "#question-#{first.id}")
+      assert has_element?(view, "#question-#{second.id}")
+      assert has_element?(view, "#questions-count", "1")
+    end
+
+    test "shows nobody else's questions", %{lee_conn: conn, agent: agent, general: g} do
+      {:ok, _} = Questions.ask(scope(agent), g, %{"body" => "For Sam"})
+      {:ok, view, _} = live(conn, ~p"/questions")
+      assert has_element?(view, "#no-questions")
+    end
+
+    test "a hand-sent event changes nothing", %{sam_conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/questions")
+      assert render_hook(view, "anything", %{"x" => [1]}) =~ "Questions"
+    end
+  end
+
+  describe "the agents pages" do
+    test "adding an agent shows its token once", %{lee_conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/agents")
+      assert has_element?(view, "#no-agents")
+
+      view |> form("#add-agent-form", agent: %{name: "Helper"}) |> render_submit()
+      assert has_element?(view, "#new-token-box", "This is the only time the token is shown.")
+
+      token =
+        view
+        |> element("#new-token-value")
+        |> render()
+        |> then(&Regex.run(~r/tca_[A-Za-z0-9_-]{43}/, &1))
+        |> hd()
+
+      assert {:ok, %{agent: %{name: "Helper"}}} = Agents.authenticate(token)
+
+      {:ok, again, _} = live(conn, ~p"/agents")
+      refute render(again) =~ token
+      assert has_element?(again, "#my-agents", "Helper")
+    end
+
+    test "a refused name keeps the form and says why", %{lee_conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/agents")
+      html = view |> form("#add-agent-form", agent: %{name: "   "}) |> render_submit()
+      assert html =~ "Enter a name."
+      refute has_element?(view, "#new-token-box")
+    end
+
+    test "the owner renames it, makes a new token, adds it to a room and removes it, and revokes it",
+         %{sam_conn: conn, sam: sam, agent: agent, token: token} do
+      room = room_fixture(sam, %{name: "Builds"})
+      {:ok, view, _} = live(conn, ~p"/agents/#{agent.id}")
+
+      view |> form("#rename-agent-form", agent: %{name: "Claude Code"}) |> render_submit()
+      assert has_element?(view, "h1", "Claude Code")
+
+      view |> element("#new-token") |> render_click()
+      assert has_element?(view, "#new-token-box")
+      assert Agents.authenticate(token) == :error
+
+      view |> form("#add-room-form", %{room_id: room.id}) |> render_submit()
+      assert has_element?(view, "#agent-room-#{room.id}")
+      assert {:ok, _} = Chat.get_room(scope(agent), room.slug)
+
+      view |> element("#agent-room-#{room.id} button") |> render_click()
+      refute has_element?(view, "#agent-room-#{room.id}")
+      assert {:error, :not_found} = Chat.get_room(scope(agent), room.slug)
+
+      view |> element("#revoke-agent") |> render_click()
+      assert render(view) =~ "Revoked."
+      refute has_element?(view, "#new-token")
+    end
+
+    test "only rooms the person is in are offered", %{sam_conn: conn, lee: lee, agent: agent} do
+      theirs = room_fixture(lee, %{name: "Lee only"})
+      {:ok, view, _} = live(conn, ~p"/agents/#{agent.id}")
+      refute has_element?(view, "#add-room-form option", "Lee only")
+
+      # And a hand-sent event for it is refused.
+      render_hook(view, "add_room", %{"room_id" => Integer.to_string(theirs.id)})
+      assert {:error, :not_found} = Chat.get_room(scope(agent), theirs.slug)
+    end
+
+    test "someone else's agent is a 404 page, and hand-sent events do nothing",
+         %{lee_conn: conn, agent: agent, token: token, general: g} do
+      assert_raise TechatWeb.NotFoundError, fn -> live(conn, ~p"/agents/#{agent.id}") end
+
+      {:ok, view, _} = live(conn, ~p"/agents")
+      refute render(view) =~ "Claude"
+
+      for {event, params} <- [
+            {"revoke", %{"id" => Integer.to_string(agent.id)}},
+            {"rename", %{"agent" => %{"name" => "Hijacked"}}},
+            {"new_token", %{}},
+            {"add_room", %{"room_id" => Integer.to_string(g.id)}},
+            {"remove_room", %{"room-id" => Integer.to_string(g.id)}},
+            {"remove_photo", %{}},
+            {"save_photo", %{}}
+          ] do
+        render_hook(view, event, params)
+      end
+
+      assert {:ok, %{agent: %{name: "Claude"}}} = Agents.authenticate(token)
+      assert {:ok, _} = Chat.get_room(scope(agent), "general")
+    end
+
+    test "malformed events do not crash the page", %{sam_conn: conn, agent: agent} do
+      {:ok, view, _} = live(conn, ~p"/agents/#{agent.id}")
+
+      for {event, params} <- [
+            {"rename", %{"agent" => [1, 2]}},
+            {"rename", %{"agent" => %{"name" => %{"a" => 1}}}},
+            {"add_room", %{"room_id" => %{"x" => 1}}},
+            {"add_room", %{}},
+            {"remove_room", %{"room-id" => ["1"]}},
+            {"revoke", %{"id" => "not-a-number"}},
+            {"revoke", %{}},
+            {"add", %{"agent" => "x"}},
+            {"nonsense", nil}
+          ] do
+        render_hook(view, event, params || %{})
+      end
+
+      assert render(view) =~ "Claude"
+    end
+
+    test "the install's owner sees everyone's agents and can revoke any",
+         %{owner_conn: conn, agent: agent, token: token} do
+      {:ok, view, _} = live(conn, ~p"/agents")
+      assert has_element?(view, "#other-agents #agent-#{agent.id}", "Claude · Sam")
+
+      view |> element("#agent-#{agent.id} button", "Revoke") |> render_click()
+      assert Agents.authenticate(token) == :error
+      assert has_element?(view, "#agent-#{agent.id}", "Revoked")
+    end
+
+    test "the agents page is not stored", %{sam_conn: conn} do
+      conn = get(conn, ~p"/agents")
+      assert get_resp_header(conn, "cache-control") == ["no-store"]
+    end
+  end
+
+  test "a files-only parent shows its files on the threads page",
+       %{sam_conn: conn, sam: sam, lee: lee, general: g} do
+    file = temp_file(png(), "plan.png")
+    {:ok, parent} = Chat.create_message(scope(sam), g, %{"body" => ""}, [file])
+    {:ok, _} = Chat.create_message(scope(lee), g, %{"body" => "Nice", "parent_id" => parent.id})
+
+    {:ok, view, _} = live(conn, ~p"/threads")
+    assert has_element?(view, "#thread-#{parent.id}", "File: plan.png")
+  end
+end

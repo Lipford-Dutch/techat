@@ -40,7 +40,9 @@ defmodule TechatWeb.Api.AuthTest do
   end
 
   test "the scheme is case-insensitive", %{token: token} do
-    conn = build_conn() |> put_req_header("authorization", "bearer " <> token) |> get("/api/rooms")
+    conn =
+      build_conn() |> put_req_header("authorization", "bearer " <> token) |> get("/api/rooms")
+
     assert json!(conn, 200)
   end
 

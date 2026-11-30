@@ -19,8 +19,11 @@ defmodule TechatWeb.Api.Errors do
   end
 
   @doc "400: the request is not what the API takes."
-  def bad_request(conn, message \\ "The request is malformed. Check it against docs/AGENTS-API.md."),
-    do: send_error(conn, 400, "bad_request", message)
+  def bad_request(
+        conn,
+        message \\ "The request is malformed. Check it against docs/AGENTS-API.md."
+      ),
+      do: send_error(conn, 400, "bad_request", message)
 
   @doc "404, for anything missing or not the agent's to see."
   def not_found(conn),

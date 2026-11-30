@@ -138,7 +138,7 @@ defmodule Techat.Questions do
              set: [status: "withdrawn", closed_at: now, updated_at: now]
            ) do
         {1, _} ->
-          announce([question])
+          announce([%{question | status: "withdrawn"}])
           get_question(scope, question.id)
 
         {0, _} ->
