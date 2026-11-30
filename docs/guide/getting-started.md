@@ -8,7 +8,8 @@ minutes.
 
 The first time anyone opens techat, it shows **Set up techat**. Fill in:
 
-- **Name**: what others see next to your messages.
+- **Name**: what others see next to your messages, up to 80 characters. It
+  cannot contain a middle dot `·`.
 - **Email**: your sign-in name. techat sends no email, so nothing is
   delivered to it.
 - **Password**: at least 12 characters.
@@ -54,7 +55,8 @@ The sidebar on the left is the same everywhere. From the top:
 - **Threads** and **Search messages**.
 - **Rooms**, then **New room** and **Browse rooms**.
 - **Direct messages**, then **New direct message**.
-- Your account: **Profile**, **Agents**, **Members** (owner only), **Sign out**
+- Your account: **Profile**, **Agents**, **Notifications**, **Members** (owner
+  only), **Sign out**
   and a theme toggle for light, dark or the system's setting.
 
 On a phone or a narrow window the sidebar is a menu: the menu button opens

@@ -9,13 +9,13 @@ keys: no account with any company, no paid service.
 Browsers allow notifications and installing only for a site served over
 HTTPS (or `localhost` on the same machine). If techat is reached as
 `http://192.168.1.20:4000`, none of this works; put it behind a reverse
-proxy or tunnel with a certificate first (M12's guide covers a Cloudflare
-Tunnel). Set `PHX_HOST` to that name, so the address techat gives push
+proxy or tunnel with a certificate first ([Deploying](DEPLOY.md) covers a
+Cloudflare Tunnel). Set `PHX_HOST` to that name, so the address techat gives push
 services as its contact is right.
 
 The server must also be able to reach the push services below over HTTPS
 (outbound port 443), and trust their certificates (the system's CA bundle;
-the Docker image in M12 includes it).
+the Docker image includes it).
 
 ## Turn notifications on
 
@@ -118,8 +118,8 @@ address. techat sends nothing else to anyone.
 - The key pair (VAPID, P-256) is made on the first start and kept in
   `push_keys.json` in the data folder, mode 0600. Back it up with the
   database: without it, every device must turn notifications on again.
-- `mix techat.push.keys` prints the public key. `mix techat.push.keys
-  --rotate` makes a new pair and removes every device (they were subscribed
+- `techatctl push-keys` prints the public key (from a source checkout,
+  `mix techat.push.keys`). With `--rotate` it makes a new pair and removes every device (they were subscribed
   with the old key); each person turns notifications on again.
 - A device the push service reports gone (404 or 410), or whose keys cannot
   be used, is removed at once; a device that keeps failing otherwise is

@@ -91,6 +91,7 @@ nav:
   - Running techat:
       - Deploying: DEPLOY.md
       - Configuration: CONFIG.md
+      - Notifications: NOTIFICATIONS.md
   - Project:
       - Plan: PLAN.md
       - Design: DESIGN.md

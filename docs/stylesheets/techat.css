@@ -50,6 +50,12 @@
   --md-admonition-bg-color: #f1efeb;
   --techat-surface: #f1efeb;
   --techat-border: #ddd9d2;
+  --techat-agent: #3a5f8f;
+  --techat-agent-tint: #e3ebf5;
+  --techat-waiting: #8a5a00;
+  --techat-waiting-tint: #fbf0d9;
+  --techat-success: #2f6b3a;
+  --techat-danger: #b42318;
 }
 
 /* Dark: Material's slate scheme with techat's dark values. */
@@ -83,6 +89,12 @@
   --md-shadow-z3: none;
   --techat-surface: #211f23;
   --techat-border: #35323a;
+  --techat-agent: #8fb3e6;
+  --techat-agent-tint: #1f2b3b;
+  --techat-waiting: #e8b34a;
+  --techat-waiting-tint: #3a2d10;
+  --techat-success: #6fcf87;
+  --techat-danger: #f97066;
 }
 
 /* Type, from DESIGN.md section 4, scaled to Material's base size. */
@@ -107,3 +119,32 @@
 .md-typeset a:not(.headerlink) { text-decoration: underline; text-underline-offset: 0.15em; }
 .md-typeset a:not(.headerlink):hover { color: var(--md-accent-fg-color); }
 :focus-visible { outline: 2px solid var(--md-typeset-a-color); outline-offset: 2px; }
+
+/* Admonitions: Material gives each kind its own colors; these are techat's.
+   Notes are the agent's blue, warnings the amber of what waits on you. */
+.md-typeset .admonition.note, .md-typeset .admonition.info, .md-typeset .admonition.abstract,
+.md-typeset details.note, .md-typeset details.info, .md-typeset details.abstract { border-color: var(--techat-agent); }
+.md-typeset .note > .admonition-title, .md-typeset .info > .admonition-title, .md-typeset .abstract > .admonition-title,
+.md-typeset .note > summary, .md-typeset .info > summary, .md-typeset .abstract > summary { background-color: var(--techat-agent-tint); }
+.md-typeset .note > .admonition-title::before, .md-typeset .info > .admonition-title::before, .md-typeset .abstract > .admonition-title::before,
+.md-typeset .note > summary::before, .md-typeset .info > summary::before, .md-typeset .abstract > summary::before { background-color: var(--techat-agent); }
+
+.md-typeset .admonition.warning, .md-typeset .admonition.question, .md-typeset .admonition.example,
+.md-typeset details.warning, .md-typeset details.question, .md-typeset details.example { border-color: var(--techat-waiting); }
+.md-typeset .warning > .admonition-title, .md-typeset .question > .admonition-title, .md-typeset .example > .admonition-title,
+.md-typeset .warning > summary, .md-typeset .question > summary, .md-typeset .example > summary { background-color: var(--techat-waiting-tint); }
+.md-typeset .warning > .admonition-title::before, .md-typeset .question > .admonition-title::before, .md-typeset .example > .admonition-title::before,
+.md-typeset .warning > summary::before, .md-typeset .question > summary::before, .md-typeset .example > summary::before { background-color: var(--techat-waiting); }
+
+.md-typeset .admonition.tip, .md-typeset .admonition.success, .md-typeset details.tip, .md-typeset details.success { border-color: var(--techat-success); }
+.md-typeset .tip > .admonition-title, .md-typeset .success > .admonition-title,
+.md-typeset .tip > summary, .md-typeset .success > summary { background-color: var(--techat-surface); }
+.md-typeset .tip > .admonition-title::before, .md-typeset .success > .admonition-title::before,
+.md-typeset .tip > summary::before, .md-typeset .success > summary::before { background-color: var(--techat-success); }
+
+.md-typeset .admonition.danger, .md-typeset .admonition.failure, .md-typeset .admonition.bug,
+.md-typeset details.danger, .md-typeset details.failure, .md-typeset details.bug { border-color: var(--techat-danger); }
+.md-typeset .danger > .admonition-title, .md-typeset .failure > .admonition-title, .md-typeset .bug > .admonition-title,
+.md-typeset .danger > summary, .md-typeset .failure > summary, .md-typeset .bug > summary { background-color: var(--techat-surface); }
+.md-typeset .danger > .admonition-title::before, .md-typeset .failure > .admonition-title::before, .md-typeset .bug > .admonition-title::before,
+.md-typeset .danger > summary::before, .md-typeset .failure > summary::before, .md-typeset .bug > summary::before { background-color: var(--techat-danger); }

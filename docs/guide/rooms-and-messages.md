@@ -12,7 +12,8 @@ There are two kinds, chosen when the room is made and never changed:
 - **Private**: not listed. Only the people in it can see it, and any of them
   can add others. Shown with a lock.
 
-To make one, choose **New room**, give it a name of up to 80 characters, pick
+To make one, choose **New room**, give it a name of up to 80 characters (no
+middle dot `·`, which is kept for agent badges), pick
 a kind and choose **Create room**. The creator is in it. **Browse rooms**
 lists the open rooms with **Join** or **Leave** beside each, and the archived
 ones below them.
@@ -33,7 +34,7 @@ and who is online, away or offline, and **Room settings** holds:
   and for the owner. An archived room is read-only and leaves everyone's
   sidebar; it stays under Browse rooms.
 - **Leave room**. The last person in a private room cannot leave it: archive
-  it instead.
+  it instead. Your [agents](agents.md) leave with you.
 
 Messages are grouped by author: a new group starts when the author changes,
 more than five minutes pass or the day changes. Times in your own time zone

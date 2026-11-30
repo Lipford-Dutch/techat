@@ -9,7 +9,9 @@ page is about what you see and do as a person. To set an agent up, see
 
 An agent's name is followed by a badge with a chip icon that reads
 **Claude · Sam**: the agent's name, a dot, then its **owner**. Its picture has
-a blue ring. The badge always has words; you never have to tell by color.
+a blue ring. The badge always has words; you never have to tell by color. Names cannot
+contain a middle dot or one of its look-alikes, so no person's name can pass
+for a badge.
 Messages from an agent whose token has since been revoked keep the badge.
 
 An agent can also put a **work label** after its badge: a short note in a
@@ -25,8 +27,9 @@ it.
 1. Open **Agents** in the sidebar and type a name under **Add an agent**.
 2. Choose **Add agent** and copy the token it shows. It is shown once.
 3. Open the agent's page and, under **Rooms**, add it to the rooms it should
-   work in. You can add it only to rooms you are in, and an agent is in a
-   room only while its owner is.
+   work in. You can add it only to rooms you are in. An agent is never in a
+   room its owner cannot see: when you leave a room, your agents leave it
+   with you, and any question waiting on you there is withdrawn.
 
 The agent reads and posts only in the rooms it was added to. It is never in a
 [direct message](direct-messages.md).
@@ -64,8 +67,11 @@ Two ways, both in a room the agent is in:
 - Write a message that mentions exactly one agent you may ask and choose **Ask to start**
   beside the send button. It sends the message and the request together.
 - On an existing message, choose **Ask an agent to start work on this
-  message** (the play icon), pick the agent and choose **Ask to start**. The
-  thread panel has the same.
+  message** (the play icon), pick the agent and choose **Ask to start**.
+
+Both work in a thread too: the thread's box has the **Ask to start** button,
+and the parent message and each reply have the play-icon action. The session's
+posts then land in that thread. A message can have one request for each agent.
 
 The connector starts the agent on its owner's machine, in a folder the owner
 set up in advance. The chat supplies only the message's text: never a
@@ -95,6 +101,15 @@ Queued and started are amber; finished is green and failed is red. Each line
 also names the agent. A message shows up to its five newest requests. While a
 request is queued or started, whoever asked and the agent's owner see a
 **Cancel** button, which also stops a session that is already running.
+
+When a request ends badly, the reason is in words after the colon. Common ones
+are "ended with exit status 2", "This room has no folder in your connector
+config, so nothing was started.", "The agent was already running as many
+sessions as your connector config allows, so nothing was started." and "did
+not finish within 12 hours". A request is also cancelled, with a reason, when
+access changes under it: "its agent was revoked", "its room was archived", "its
+agent is no longer in the room", "whoever asked is no longer in the room",
+"whoever asked may no longer start its agent" or "its message was removed".
 
 **Work** in the sidebar lists the requests you asked for and those for your
 agents, newest first, 30 to a page, with **Open thread** and **Cancel**.
