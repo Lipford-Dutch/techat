@@ -5,6 +5,8 @@ defmodule Techat.Application do
 
   use Application
 
+  require Logger
+
   # Not started for a command run beside a running server
   # (`Techat.Release`), which must not sweep, checkpoint or take its port.
   @server_only [
@@ -77,14 +79,23 @@ defmodule Techat.Application do
   # (tests, `mix run`, a command) only makes sure the upload folder exists.
   defp serving_lock(true) do
     [
-      {Techat.ServingLock,
-       name: Techat.ServingLock, on_lock: &Techat.Uploads.Storage.reset_pending!/0}
+      {Techat.ServingLock, name: Techat.ServingLock, on_lock: &on_lock/0}
     ]
   end
 
   defp serving_lock(false) do
     File.mkdir_p!(Techat.Uploads.Storage.pending_dir())
     []
+  end
+
+  # What the last run left behind: files half uploaded, and the working
+  # folder of a backup or restore that was killed.
+  defp on_lock do
+    Techat.Uploads.Storage.reset_pending!()
+
+    if message =
+         Techat.Backup.Staging.swept_message(Techat.Backup.Staging.sweep(Techat.Data.dir!())),
+       do: Logger.warning(message)
   end
 
   defp child_module({module, _opts}), do: module

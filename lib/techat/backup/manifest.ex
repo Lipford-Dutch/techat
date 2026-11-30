@@ -3,13 +3,15 @@ defmodule Techat.Backup.Manifest do
   `manifest.json`, the first thing in a backup: which techat made it and
   when, how many members, rooms, messages and uploads it holds, and the size
   and SHA-256 of every other file in the archive, so a restore can tell a
-  whole archive from a damaged or altered one.
+  whole archive from a damaged or altered one. `missing` names the uploads
+  the database has a row for whose file was already gone when the backup
+  copied the files (removed a moment after the database was copied).
   """
 
   @format 1
 
   @doc "The manifest for `files`, a list of `{archive_path, disk_path}`."
-  def build(files, counts, schema_version) do
+  def build(files, counts, schema_version, missing \\ []) do
     %{
       "format" => @format,
       "app" => "techat",
@@ -17,6 +19,7 @@ defmodule Techat.Backup.Manifest do
       "created_at" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
       "schema_version" => schema_version,
       "counts" => counts,
+      "missing" => missing,
       "files" =>
         for {name, path} <- files do
           %{"path" => name, "bytes" => File.stat!(path).size, "sha256" => sha256(path)}
@@ -33,6 +36,7 @@ defmodule Techat.Backup.Manifest do
     with {:ok, %{"format" => @format, "app" => "techat", "files" => files} = manifest}
          when is_list(files) <- decode(text),
          {:ok, listed} <- listed(files),
+         :ok <- missing(manifest, listed),
          :ok <- same_files(listed, unpacked),
          :ok <- checksums(listed, dir) do
       {:ok, manifest}
@@ -70,6 +74,23 @@ defmodule Techat.Backup.Manifest do
       {:ok, Map.new(files, &{&1["path"], &1})}
     else
       {:error, "its manifest is not one techat wrote"}
+    end
+  end
+
+  # Uploads only, none of them also in the archive.
+  defp missing(manifest, listed) do
+    case Map.get(manifest, "missing", []) do
+      names when is_list(names) ->
+        if Enum.all?(
+             names,
+             &(is_binary(&1) and &1 =~ ~r/\Auploads\// and
+                 Techat.Backup.Archive.allowed?(&1) and not Map.has_key?(listed, &1))
+           ),
+           do: :ok,
+           else: {:error, "its manifest is not one techat wrote"}
+
+      _ ->
+        {:error, "its manifest is not one techat wrote"}
     end
   end
 

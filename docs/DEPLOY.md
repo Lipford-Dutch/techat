@@ -149,6 +149,10 @@ out of it):
 | `techatctl migrate` | Runs the database migrations (techat also runs them at each start) |
 | `techatctl help` | Lists the commands |
 
+Each exits 0 when it worked, 1 with one sentence on standard error when it
+failed, and 2 with the usage on standard error when the command or its
+arguments were wrong, so a script can tell them apart.
+
 ## 2. Reach it through a Cloudflare Tunnel
 
 A Cloudflare Tunnel gives techat a public HTTPS address without opening a
@@ -456,13 +460,21 @@ docker compose run --rm -T techat techatctl restore - --force < backups/techat-2
 docker compose up -d
 ```
 
-`restore` checks the whole file before changing anything. It refuses one
-whose checksums do not match, that holds a link or a path outside the data
-folder, or that was made by a newer techat. It refuses while techat is
-running (stop it first) and refuses to replace existing data without
-`--force`. What it replaces is moved to `/data/before-restore-<time>/`,
-never deleted. A backup from an older techat is brought up to date as it
-is restored.
+`restore` checks the whole file, and brings an older techat's database up
+to date, before changing anything in the data folder; if any step fails,
+the data folder is left exactly as it was. It refuses a file whose
+checksums do not match, that holds a link or a path outside the data
+folder, whose database is damaged or not techat's, or that was made by a
+newer techat. It refuses while techat is running (stop it first) and
+refuses to replace existing data without `--force`. What it replaces is
+moved to `/data/before-restore-<time>/`, never deleted. Restored files are
+readable by the techat user only.
+
+A file deleted in chat while a backup ran may be listed in the backup as
+missing (the backup says how many); its message shows the file as gone,
+as it would have a moment later anyway. A backup or restore that was killed
+leaves a working folder (`/data/.backup-…` or `/data/.restore-…`); the next
+backup, restore or start of techat removes it and says so.
 
 On a new machine, set up sections 1 and 2 first (without creating the
 owner), then restore with `--force`: the empty install's database is

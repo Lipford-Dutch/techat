@@ -20,28 +20,65 @@ if System.get_env("PHX_SERVER") do
   config :techat, TechatWeb.Endpoint, server: true
 end
 
-config :techat, TechatWeb.Endpoint,
-  http: [port: String.to_integer(System.get_env("PORT", "4000"))]
-
-# The reverse proxies or tunnel in front of techat, whose X-Forwarded-For
-# header names the client (see TechatWeb.RemoteIp). Empty: the header is ignored.
-config :techat, :trusted_proxies, System.get_env("TECHAT_TRUSTED_PROXIES", "")
-
-# Upload limits, in MB (decimal): a file attached to a message, a member's
-# photo, and everything one member uploads in an hour. A value that is not
-# a positive whole number stops the boot.
-upload_mb = fn name, default ->
+# A setting that cannot work stops the start here, with a sentence naming
+# the variable and a correct example, rather than starting half-configured.
+# Every variable is listed, with its default, in docs/CONFIG.md.
+whole_number = fn name, default, min, max, example ->
   case String.trim(System.get_env(name, "")) do
     "" ->
       default
 
     value ->
       case Integer.parse(value) do
-        {mb, ""} when mb > 0 and mb <= 10_000 -> mb
-        _ -> raise "#{name} must be a whole number of megabytes between 1 and 10000."
+        {n, ""} when n >= min and n <= max ->
+          n
+
+        _ ->
+          raise "#{name} must be a whole number from #{min} to #{max}, for example #{name}=#{example}; it is #{inspect(value)}."
       end
   end
 end
+
+port = whole_number.("PORT", 4000, 1, 65_535, 4000)
+config :techat, TechatWeb.Endpoint, http: [port: port]
+
+# The reverse proxies or tunnel in front of techat, whose X-Forwarded-For
+# header names the client (see TechatWeb.RemoteIp). Empty: the header is
+# ignored. Each entry is an address or a CIDR range.
+trusted_proxies = System.get_env("TECHAT_TRUSTED_PROXIES", "")
+
+for entry <- String.split(trusted_proxies, ",", trim: true),
+    entry = String.trim(entry),
+    entry != "" do
+  {address, bits} =
+    case String.split(entry, "/") do
+      [address] -> {address, nil}
+      [address, bits] -> {address, bits}
+      _ -> {entry, "bad"}
+    end
+
+  ok =
+    case :inet.parse_strict_address(String.to_charlist(address)) do
+      {:ok, ip} ->
+        size = if tuple_size(ip) == 4, do: 32, else: 128
+        bits == nil or match?({n, ""} when n >= 0 and n <= size, Integer.parse(bits))
+
+      _ ->
+        false
+    end
+
+  if not ok do
+    raise "TECHAT_TRUSTED_PROXIES has #{inspect(entry)}, which is not an address or a CIDR range; " <>
+            "write them comma-separated, for example TECHAT_TRUSTED_PROXIES=10.47.53.0/24,127.0.0.1."
+  end
+end
+
+config :techat, :trusted_proxies, trusted_proxies
+
+# Upload limits, in MB (decimal): a file attached to a message, a member's
+# photo, and everything one member uploads in an hour. A value that is not
+# a positive whole number stops the boot.
+upload_mb = fn name, default -> whole_number.(name, default, 1, 10_000, default) end
 
 config :techat, Techat.Uploads,
   max_upload_mb: upload_mb.("TECHAT_MAX_UPLOAD_MB", 25),
@@ -71,13 +108,16 @@ if config_env() == :prod do
   # The database file lives in the folder TECHAT_DATA names (see Techat.Data),
   # which prod requires; fail at boot rather than on the first query.
   data_dir =
-    System.get_env("TECHAT_DATA") ||
-      raise """
-      environment variable TECHAT_DATA is missing.
-      Set it to the folder that holds techat's database and uploads, for example /var/lib/techat
-      """
+    case String.trim(System.get_env("TECHAT_DATA", "")) do
+      "" ->
+        raise "TECHAT_DATA is not set; set it to the folder that holds techat's database and uploads, " <>
+                "for example TECHAT_DATA=/var/lib/techat."
 
-  config :techat, Techat.Repo, pool_size: String.to_integer(System.get_env("POOL_SIZE") || "5")
+      dir ->
+        dir
+    end
+
+  config :techat, Techat.Repo, pool_size: whole_number.("POOL_SIZE", 5, 1, 100, 5)
 
   # The key that signs cookies. From SECRET_KEY_BASE when it is set (and
   # then nothing is written); otherwise made once, on the first start, and
@@ -119,7 +159,8 @@ if config_env() == :prod do
     end
 
   if byte_size(secret_key_base) < 64 do
-    raise "SECRET_KEY_BASE must be at least 64 characters; make one with: openssl rand -base64 48"
+    raise "SECRET_KEY_BASE must be at least 64 bytes long, for example the output of " <>
+            "openssl rand -base64 48 (or leave it unset, and techat makes and keeps one)."
   end
 
   # The public address. PHX_HOST is the name people type; the scheme is
@@ -132,13 +173,24 @@ if config_env() == :prod do
       name -> name
     end
 
-  port = String.to_integer(System.get_env("PORT", "4000"))
+  label = "[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+
+  if not (host =~ Regex.compile!("\\A#{label}(\\.#{label})*\\z") or
+            match?({:ok, _}, :inet.parse_strict_address(String.to_charlist(host)))) do
+    raise "PHX_HOST must be the bare host name people type, for example PHX_HOST=chat.example.com " <>
+            "(no https://, port or path); it is #{inspect(host)}."
+  end
 
   scheme =
     case System.get_env("PHX_SCHEME", "") do
-      "" -> if host in ["localhost", "127.0.0.1", "::1"], do: "http", else: "https"
-      value when value in ["http", "https"] -> value
-      value -> raise "PHX_SCHEME must be http or https, not #{inspect(value)}"
+      "" ->
+        if host in ["localhost", "127.0.0.1", "::1"], do: "http", else: "https"
+
+      value when value in ["http", "https"] ->
+        value
+
+      value ->
+        raise "PHX_SCHEME must be http or https, for example PHX_SCHEME=https; it is #{inspect(value)}."
     end
 
   public_port = if scheme == "https", do: 443, else: port
@@ -158,13 +210,12 @@ if config_env() == :prod do
           origin
 
         _ ->
-          raise "TECHAT_ALLOWED_ORIGINS has #{inspect(origin)}, which is not an origin like https://chat.example.com"
+          raise "TECHAT_ALLOWED_ORIGINS has #{inspect(origin)}, which is not an origin; " <>
+                  "write them in full, for example TECHAT_ALLOWED_ORIGINS=https://chat2.example.com."
       end
     end)
 
   own_origin = if https?, do: "https://#{host}", else: "http://#{host}:#{port}"
-
-  config :techat, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
   # Cookies are Secure and HSTS is sent when the public address is https.
   # There is no redirect to https: the proxy or tunnel does that, and a

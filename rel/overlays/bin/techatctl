@@ -5,44 +5,12 @@
 # the expression, so nothing typed here is run as code.
 #
 # `backup -` writes the archive to standard output and `restore -` reads it
-# from standard input, for `docker compose exec -T` from the host.
+# from standard input, for `docker compose exec -T` from the host. Exit
+# status: 0 done, 1 failed (one sentence on standard error), 2 usage.
 set -eu
 
 here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
 # A command never starts the web server, even in the server's container.
 unset PHX_SERVER
 
-ctl() {
-  "$here/techat" eval 'Techat.Release.main()' "$@"
-}
-
-# A scratch file in the data folder, which the app's user can always write.
-scratch() {
-  : "${TECHAT_DATA:?TECHAT_DATA is not set}"
-  mktemp "$TECHAT_DATA/.techatctl-XXXXXXXX"
-}
-
-if [ "${1:-}" = "backup" ] && [ "${2:-}" = "-" ] && [ $# -eq 2 ]; then
-  file="$(scratch)"
-  rm -f "$file"
-  trap 'rm -f "$file" "$file.partial"' EXIT
-  # The command's own message goes to standard error; the archive alone
-  # goes to standard output.
-  said="$(ctl backup "$file")"
-  printf '%s\n' "$said" | sed "s|to $file\.\$|to standard output.|" >&2
-  cat "$file"
-  exit 0
-fi
-
-if [ "${1:-}" = "restore" ] && [ "${2:-}" = "-" ]; then
-  file="$(scratch)"
-  trap 'rm -f "$file"' EXIT
-  cat >"$file"
-  shift 2
-  status=0
-  ctl restore "$file" "$@" || status=$?
-  exit "$status"
-fi
-
-if [ $# -eq 0 ]; then set -- help; fi
-ctl "$@"
+exec "$here/techat" eval 'Techat.Release.main()' "$@"

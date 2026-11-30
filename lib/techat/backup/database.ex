@@ -61,12 +61,69 @@ defmodule Techat.Backup.Database do
   end
 
   @doc "The newest migration this version of techat has."
-  def latest_migration do
+  def latest_migration, do: Enum.max(migrations(), fn -> 0 end)
+
+  @doc "The versions of every migration this version of techat has."
+  def migrations do
     Application.app_dir(:techat, "priv/repo/migrations")
     |> Path.join("*.exs")
     |> Path.wildcard()
     |> Enum.map(fn file -> file |> Path.basename() |> Integer.parse() |> elem(0) end)
-    |> Enum.max(fn -> 0 end)
+  end
+
+  @doc """
+  Checks that the file at `path` is a whole techat database this version
+  can take: SQLite's integrity check passes, and its newest migration is one
+  this version knows. Returns `:ok` or `{:error, reason}`.
+  """
+  def check_techat(path) do
+    with true <-
+           intact?(path) || {:error, "its database is damaged (SQLite's integrity check fails)"},
+         {:ok, version} <- migrated_to(path) do
+      cond do
+        version in migrations() ->
+          :ok
+
+        version > latest_migration() ->
+          {:error, "it was made by a newer version of techat; update techat first"}
+
+        true ->
+          {:error, "its database is not one techat made"}
+      end
+    end
+  end
+
+  defp migrated_to(path) do
+    with_db(path, fn db ->
+      case rows(
+             db,
+             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+           ) do
+        [_] ->
+          case rows(db, "SELECT max(version) FROM schema_migrations") do
+            [[version]] when is_integer(version) -> {:ok, version}
+            _ -> {:error, "its database is not one techat made"}
+          end
+
+        [] ->
+          {:error, "its database is not one techat made"}
+      end
+    end)
+  rescue
+    _ -> {:error, "its database is not one techat made"}
+  end
+
+  @doc "The stored names of every upload the database at `path` has a row for."
+  def upload_names(path) do
+    with_db(path, fn db ->
+      case rows(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'uploads'") do
+        [_] ->
+          db |> rows("SELECT stored_name FROM uploads ORDER BY stored_name") |> Enum.map(&hd/1)
+
+        [] ->
+          []
+      end
+    end)
   end
 
   @doc """
@@ -114,12 +171,14 @@ defmodule Techat.Backup.Database do
           0
         end
 
+      # Everything into the main file, so the file alone is the database.
+      Techat.Repo.query!("PRAGMA wal_checkpoint(TRUNCATE)")
       {:ok, length(ran), indexed}
     end)
   end
 
   defp with_db(path, fun) do
-    {:ok, db} = Exqlite.Sqlite3.open(path)
+    {:ok, db} = Exqlite.Sqlite3.open(path, mode: :readwrite)
 
     try do
       fun.(db)

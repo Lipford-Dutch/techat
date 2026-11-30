@@ -21,7 +21,7 @@ project="techat-check-$run_id"
 image="techat-check:$run_id"
 spare_volume="techat-check-spare-$run_id"
 spare_container="techat-check-spare-$run_id"
-scratch="$(mktemp -d)"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/techat-docker-check.XXXXXX")"
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
 base="http://127.0.0.1:$port"
 jar="$scratch/cookies"
@@ -112,7 +112,7 @@ step "the secret is made once, kept in the data folder (0600), and kept across r
 secret_before="$(compose exec -T techat sha256sum /data/secret_key_base)"
 
 step "techatctl: the owner, an agent, the search index"
-printf '%s\n' "$password" | ctl owner --name "Check Owner" --email owner@example.com >"$scratch/owner.out" ||
+printf '%s\n' "$password" | ctl owner --name "Check Owner" --email owner@example.com >"$scratch/owner.out" 2>&1 ||
   fail "techatctl owner failed: $(cat "$scratch/owner.out")"
 grep -q '^Created the owner Check Owner' "$scratch/owner.out" || fail "techatctl owner said: $(cat "$scratch/owner.out")"
 printf '%s\n' "$password" | ctl owner --name "Second" --email second@example.com >/dev/null 2>&1 &&
@@ -122,6 +122,21 @@ case "$token" in tca_*) ;; *) fail "techatctl agent add did not print a token" ;
 ctl agent list | grep -q "	Check Agent	owner@example.com	active" || fail "techatctl agent list did not list the agent"
 ctl search rebuild | grep -q '^Indexed 0 messages' || fail "techatctl search rebuild failed"
 ctl help | grep -q 'backup FILE' || fail "techatctl help did not list the commands"
+# status ARGS...: techatctl's exit status, and its standard output and error.
+status() {
+  st=0
+  compose exec -T techat techatctl "$@" >"$scratch/ctl.out" 2>"$scratch/ctl.err" </dev/null || st=$?
+  echo "$st"
+}
+for args in "" "--help" "bogus" "agent" "backup" "restore file --forc"; do
+  # Word splitting of $args is meant: each is a list of arguments.
+  # shellcheck disable=SC2086
+  [ "$(status $args)" = "2" ] || fail "techatctl $args did not exit 2"
+  [ ! -s "$scratch/ctl.out" ] && grep -q '^Usage: techatctl' "$scratch/ctl.err" ||
+    fail "techatctl $args did not print the usage on standard error alone"
+done
+[ "$(status agent revoke 999)" = "1" ] || fail "a failing techatctl did not exit 1"
+[ "$(wc -l <"$scratch/ctl.err" | tr -d ' ')" = "1" ] || fail "a failing techatctl said more than one line"
 push_key="$(ctl push-keys)"
 [ "${#push_key}" = "87" ] || fail "techatctl push-keys did not print the public key: $push_key"
 [ "$(compose exec -T techat stat -c '%a %U' /data/push_keys.json)" = "600 techat" ] ||
@@ -186,9 +201,9 @@ elixir '
 [ "$(visit "$base/photos/$photo_id")" = "404" ] || fail "the removed photo was still served"
 
 step "restore refuses while the app serves, then restores once it is stopped"
-if compose exec -T techat techatctl restore - --force <"$scratch/backup.tar.gz" >"$scratch/restore.out" 2>&1; then
-  fail "restore ran while the app was serving"
-fi
+st=0
+compose exec -T techat techatctl restore - --force <"$scratch/backup.tar.gz" >"$scratch/restore.out" 2>&1 || st=$?
+[ "$st" = "1" ] || fail "restore while the app was serving exited $st, not 1"
 grep -q 'techat is running' "$scratch/restore.out" || fail "restore while serving said: $(cat "$scratch/restore.out")"
 compose stop techat >/dev/null
 compose run --rm -T --no-deps techat techatctl restore - <"$scratch/backup.tar.gz" >"$scratch/restore.out" 2>&1 &&
@@ -242,6 +257,12 @@ socket() {
 }
 [ "$(socket https://chat.example.com)" = "101" ] || fail "the live socket refused the public origin"
 [ "$(socket https://evil.example.org)" = "403" ] || fail "the live socket accepted another origin"
+
+step "a setting that cannot work stops the start, naming the variable"
+st=0
+docker run --rm -e PHX_HOST=https://chat.example.com "$image" >"$scratch/bad.out" 2>&1 || st=$?
+[ "$st" != "0" ] || fail "the release started with PHX_HOST=https://chat.example.com"
+grep -q 'PHX_HOST must be the bare host name' "$scratch/bad.out" || fail "a bad PHX_HOST said: $(head -c 400 "$scratch/bad.out")"
 
 step "a release on an older database migrates it; SECRET_KEY_BASE set means no secret file"
 docker volume create "$spare_volume" >/dev/null

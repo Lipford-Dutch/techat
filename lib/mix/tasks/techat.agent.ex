@@ -55,5 +55,7 @@ defmodule Mix.Tasks.Techat.Agent do
   # Prints a `Techat.Release` answer, or raises with its reason (exit 1).
   def finish({:ok, ""}), do: :ok
   def finish({:ok, text}), do: Mix.shell().info(text)
+  def finish({:note, text}), do: Mix.shell().error(text)
+  def finish({:usage, text}), do: Mix.raise(text)
   def finish({:error, reason}), do: Mix.raise(reason)
 end

@@ -1223,26 +1223,38 @@ Decided in M12 (2026-11-30):
     (`Phoenix.Endpoint.server?/2`), so tests, `mix run` and commands never
     take it; the upload temp folder is emptied only once it is taken.
 128. **What a backup is** (`Techat.Backup`): one `.tar.gz`, mode 0600,
-    never overwriting a file, holding `manifest.json` (format 1: version,
-    time, schema version, counts, each file's size and SHA-256), a copy of
-    the database made with `VACUUM INTO` on a connection of its own (one
-    consistent snapshot while the app writes), the files in `uploads/` by
-    their stored names only, and `push_keys.json` and `secret_key_base`
-    when present. Never `tmp/`, the WAL files or the lock. A file removed
-    between the snapshot and the copy is missing from the archive, and one
-    added after it is an orphan the upload sweep removes; both are
-    harmless. `techatctl backup -` streams it, for `docker compose exec -T`.
-129. **What a restore checks before it changes anything:** no server holds
-    the folder; the archive's table lists only plain files at the paths a
-    backup holds, each once (so no `..`, no absolute path, no link); the
-    unpacked files (in `.restore-*` inside the data folder, so moving them
-    in is a rename) are exactly the manifest's, with its sizes and
-    checksums; the database passes `PRAGMA integrity_check` and is not from
-    a newer schema. A folder holding a database or uploads is replaced only
-    with `--force`; what is replaced moves to `before-restore-<time>/`.
-    Then the database is migrated and an empty search index rebuilt.
-    `push_keys.json` and `secret_key_base` are replaced only when the
-    archive holds them.
+    never replacing a file (it is put in place with a hard link, or across
+    file systems through a private partial file beside it), holding
+    `manifest.json` (format 1: version, time, schema version, counts, each
+    file's size and SHA-256, and `missing`), a copy of the database made
+    with `VACUUM INTO` on a connection of its own (one consistent snapshot
+    while the app writes), the uploaded files *that copy's rows name*, and
+    `push_keys.json` and `secret_key_base` when present. Never `tmp/`, the
+    WAL files or the lock. Of the two choices for files removed while a
+    backup runs (copy what the snapshot names, or hold a lock that delays
+    removals), the first: a file removed after the snapshot is listed in
+    `missing` (the serving code already answers 404 for a row whose file
+    is gone), and a file with no row is never copied. `techatctl backup -`
+    streams it, for `docker compose exec -T`.
+129. **Backup and restore work in a private staging folder**
+    (`Techat.Backup.Staging`): `.backup-<hex>` or `.restore-<hex>` in the
+    data folder, made 0700 by `mkdir -m 700` (never chmodded after), with
+    files made 0600 before anything is written into them. Each holds a
+    `Techat.FileLock` while in use; the next backup, restore or server
+    start removes those whose lock nobody holds (only names of that exact
+    shape) and says so in one line. A restore checks, before the data
+    folder changes at all: no server holds it; the archive's table lists
+    only plain files at the paths a backup holds, each once; the unpacked
+    files are exactly the manifest's, with its sizes and checksums; the
+    database passes `PRAGMA integrity_check` and has a `schema_migrations`
+    table whose newest version is one this release has. Every restored file
+    gets 0600 and every folder 0700, whatever the archive said. It migrates
+    the database (and rebuilds an empty search index) in the staging
+    folder, then swaps by renames, undoing the renames already made if one
+    fails, so a failure at any step leaves the data folder as it was. A
+    folder holding a database or uploads is replaced only with `--force`;
+    what is replaced moves to `before-restore-<time>/`. `push_keys.json`
+    and `secret_key_base` are replaced only when the archive holds them.
 130. **The secret is generated on first start** by `config/runtime.exs`
     when `SECRET_KEY_BASE` is unset, written to `secret_key_base` in the
     data folder at 0600 (by a temporary name, then renamed), and read from
@@ -1287,6 +1299,24 @@ Decided in M12 (2026-11-30):
     answer the CSRF token alone then. Before this every page's live
     connection failed in a browser, which LiveView tests, having no
     browser, could not see.
+
+137. **A setting that cannot work stops the start** in `config/runtime.exs`,
+    with one sentence naming the variable and a correct example: a
+    `PHX_HOST` with a scheme, port or path; a `PHX_SCHEME` other than http
+    or https; a `PORT`, `POOL_SIZE` or upload limit that is not a whole
+    number in range; an entry of `TECHAT_TRUSTED_PROXIES` that is not an
+    address or range; an origin in `TECHAT_ALLOWED_ORIGINS` that is not an
+    origin; a `SECRET_KEY_BASE` under 64 bytes; a blank `TECHAT_DATA`.
+    `test/config/runtime_test.exs` reads the file as a release does, for
+    each. Absolute links come from these settings only (`Endpoint.url/0`),
+    never from a request's `Host` or `X-Forwarded-Host`.
+138. **`techatctl` answers in three ways:** exit 0 with only the
+    documented output on standard output (or, for `backup -`, the
+    message on standard error); exit 1 with one sentence on standard
+    error when the command failed, an exception included, never a stack
+    trace; exit 2 with the usage on standard error for no command, an
+    unknown one, wrong arguments or `--help`. `techatctl help` prints the
+    usage on standard output and exits 0.
 
 Proposed in planning, open to challenge:
 

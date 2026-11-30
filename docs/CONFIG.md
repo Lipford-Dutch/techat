@@ -15,9 +15,9 @@ Docker image runs. A development checkout (`mix phx.server`) uses
 
 | Variable | Default | What it does |
 |---|---|---|
-| `PHX_HOST` | `localhost` | The name people type to reach techat, without `https://`, for example `chat.example.com`. Links in invites and reset links use it, and the live connection accepts pages from this address only. |
+| `PHX_HOST` | `localhost` | The bare host name people type to reach techat, for example `chat.example.com`: no `https://`, no port and no path (any of those stops the start). Every link techat writes (invites, reset links, the links in the API and for connectors) is built from it, never from the request, and the live connection accepts pages from this address only. |
 | `PHX_SCHEME` | `https`, or `http` when `PHX_HOST` is `localhost`, `127.0.0.1` or `::1` | Whether the public address is `https` or `http`. Leave it unset unless you serve plain `http` on a name other than this machine's own, which is not recommended. |
-| `PORT` | `4000` | The port techat listens on. In Docker it is also the port published on the host's loopback (`TECHAT_PORT` in `.env` sets both). |
+| `PORT` | `4000` | The port techat listens on, from 1 to 65535. In Docker it is also the port published on the host's loopback (`TECHAT_PORT` in `.env` sets both). |
 | `TECHAT_ALLOWED_ORIGINS` | empty | More origins whose pages may open the live connection, comma-separated, each written in full: `https://chat2.example.com`. Only needed when the same install answers on a second name. |
 
 When the public address is `https`:
@@ -59,7 +59,7 @@ container on that network is trusted with
 |---|---|---|
 | `TECHAT_DATA` | `/data` in the Docker image; required elsewhere | The folder that holds everything techat stores: the database `techat.db`, uploaded files in `uploads/`, files still uploading in `tmp/` (emptied at each start), the generated `secret_key_base` and the push keys `push_keys.json`. Back this folder up with `techatctl backup`, never by copying it while techat runs. |
 | `SECRET_KEY_BASE` | made on first start | The key that signs session cookies, at least 64 characters (`openssl rand -base64 48` makes one). Unset, techat makes one on its first start and keeps it in `secret_key_base` in the data folder, readable by its owner only, so a Docker install needs no secret pasted anywhere. Set, it is used as it is and nothing is written. Changing it signs everyone out. |
-| `POOL_SIZE` | `5` | Database connections. SQLite takes one writer at a time, so more rarely helps. |
+| `POOL_SIZE` | `5` | Database connections, from 1 to 100. SQLite takes one writer at a time, so more rarely helps. |
 
 ## Limits
 
@@ -81,7 +81,10 @@ could already see them.
 
 ## Docker only
 
-These are read by `compose.yml`, not by techat itself.
+These are read by `compose.yml`, not by techat itself, so Docker Compose,
+not techat, reports a bad value: a `TECHAT_PORT` that is not a port or a
+`TECHAT_SUBNET` that is not a range stops `docker compose up` with its own
+message, and a `TECHAT_IMAGE` that does not exist fails the pull.
 
 | Variable | Default | What it does |
 |---|---|---|
