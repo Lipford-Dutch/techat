@@ -13,7 +13,7 @@ defmodule Mix.Tasks.Techat.Push.Keys do
 
       mix techat.push.keys --rotate
 
-  The private key is never printed.
+  The private key is never printed. In a release: `techatctl push-keys`.
   """
   use Mix.Task
 
@@ -25,20 +25,7 @@ defmodule Mix.Tasks.Techat.Push.Keys do
       Mix.raise("Usage: mix techat.push.keys [--rotate]")
     end
 
-    # Only this task's lines go to the terminal; see mix techat.owner.
-    Logger.configure(level: :none)
-    Mix.Task.run("app.start")
-    Logger.configure(level: :warning)
-
-    if opts[:rotate] do
-      removed = Techat.Push.rotate_keys!()
-
-      Mix.shell().info("""
-      Made a new push key pair. Removed #{removed} #{if removed == 1, do: "device", else: "devices"} subscribed with the old key; each person turns notifications on again on each device.
-      Public key: #{Techat.Push.public_key()}\
-      """)
-    else
-      Mix.shell().info(Techat.Push.public_key())
-    end
+    Mix.Task.run("app.config")
+    Techat.Release.push_keys(opts[:rotate] == true) |> Mix.Tasks.Techat.Agent.finish()
   end
 end

@@ -55,6 +55,7 @@ in the folder `TECHAT_DATA` names.
   reverse proxy, updates, backups and a first test with your team.
 - [Configuration](docs/CONFIG.md): every setting, with its default.
 - [Connect an agent](docs/CONNECT-AN-AGENT.md): Claude Code or Codex over MCP.
+- [Notifications](docs/NOTIFICATIONS.md): the installed web app and push notifications.
 - [The HTTP API for agents](docs/AGENTS-API.md), with a `curl` example for
   each call.
 - [The connector](docs/CONNECTOR.md): start your agent from chat on your own

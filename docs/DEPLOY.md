@@ -29,6 +29,13 @@ Every setting is listed in [Configuration](CONFIG.md).
 - `techatctl`, inside the container, for the owner's account, agents,
   backups and restores.
 
+The machine needs no inbound port open to the internet. It does need to
+make outbound HTTPS connections (port 443): to Cloudflare for the tunnel,
+and to the browsers' push services (Google, Apple, Mozilla) to deliver
+notifications. Notifications also need techat on its HTTPS address:
+browsers allow them, and the installed app, only on `https` pages (or
+`localhost`).
+
 ## 1. Run it with Docker
 
 ### Install Docker
@@ -136,7 +143,7 @@ out of it):
 | `techatctl agent list` | Every agent: id, name, owner, active or revoked |
 | `techatctl agent revoke ID` | Revokes an agent |
 | `techatctl search rebuild` | Rebuilds the search index |
-| `techatctl push-keys [--rotate]` | Prints the push public key, or replaces the key pair |
+| `techatctl push-keys [--rotate]` | Prints the push public key; `--rotate` makes a new pair and removes every device, so each person turns notifications on again |
 | `techatctl backup FILE` | Backs up everything; `-` writes to standard output |
 | `techatctl restore FILE [--force]` | Restores a backup; `-` reads standard input. Stop techat first |
 | `techatctl migrate` | Runs the database migrations (techat also runs them at each start) |
@@ -483,9 +490,12 @@ people, each with a phone and a computer.
    picks the answer up.
 6. **Notifications on both phones.** Each person opens techat on their
    phone, adds it to the home screen (Share → Add to Home Screen on an
-   iPhone; Install app on Android), opens it from there and turns on
-   notifications in their settings. Then mention each other: the
-   notification arrives with the app closed.
+   iPhone; Install app on Android), opens it from there, signs in, and on
+   **Notifications** chooses **Turn on notifications for this device**
+   ([Notifications](NOTIFICATIONS.md)). Then mention each other: the
+   notification arrives with the app closed. No notification? The install
+   must be on its `https` address, and the server must reach the push
+   services on outbound port 443.
 7. **Each person's connector.** Each person installs the connector on the
    computer where their agent works, and makes a connector token on their
    profile ([The connector](CONNECTOR.md)). `techat-connector check` shows

@@ -207,21 +207,16 @@ defmodule Techat.Release do
   def push_keys(rotate) do
     start()
 
-    # Push arrives with M10; until then this says so instead of failing.
-    if Code.ensure_loaded?(Techat.Push) do
-      if rotate do
-        removed = apply(Techat.Push, :rotate_keys!, [])
-        devices = if removed == 1, do: "device", else: "devices"
+    if rotate do
+      removed = Techat.Push.rotate_keys!()
+      devices = if removed == 1, do: "device", else: "devices"
 
-        {:ok,
-         "Made a new push key pair. Removed #{removed} #{devices} subscribed with the old key; " <>
-           "each person turns notifications on again on each device.\n" <>
-           "Public key: #{apply(Techat.Push, :public_key, [])}"}
-      else
-        {:ok, apply(Techat.Push, :public_key, [])}
-      end
+      {:ok,
+       "Made a new push key pair. Removed #{removed} #{devices} subscribed with the old key; " <>
+         "each person turns notifications on again on each device.\n" <>
+         "Public key: #{Techat.Push.public_key()}"}
     else
-      {:error, "This version of techat has no push notifications."}
+      {:ok, Techat.Push.public_key()}
     end
   end
 

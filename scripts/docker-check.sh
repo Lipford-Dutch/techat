@@ -122,6 +122,17 @@ case "$token" in tca_*) ;; *) fail "techatctl agent add did not print a token" ;
 ctl agent list | grep -q "	Check Agent	owner@example.com	active" || fail "techatctl agent list did not list the agent"
 ctl search rebuild | grep -q '^Indexed 0 messages' || fail "techatctl search rebuild failed"
 ctl help | grep -q 'backup FILE' || fail "techatctl help did not list the commands"
+push_key="$(ctl push-keys)"
+[ "${#push_key}" = "87" ] || fail "techatctl push-keys did not print the public key: $push_key"
+[ "$(compose exec -T techat stat -c '%a %U' /data/push_keys.json)" = "600 techat" ] ||
+  fail "the push keys are not 0600 and the app's own"
+compose exec -T techat grep -q "$push_key" /data/push_keys.json || fail "techatctl push-keys printed another key"
+
+step "the installed web app's files are served from the root"
+[ "$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' "$base/sw.js")" = "200 text/javascript; charset=utf-8" ] ||
+  fail "/sw.js is not served as JavaScript"
+[ "$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' "$base/manifest.webmanifest")" = "200 application/manifest+json; charset=utf-8" ] ||
+  fail "/manifest.webmanifest is not served as a manifest"
 
 # The agent joins general, and the owner sets a photo: a real upload,
 # stored and served by the app, made through the same context the page uses.
@@ -156,8 +167,9 @@ grep -q '^Backed up 2 members, 1 room, 1 message and 1 upload to standard output
   fail "techatctl backup said: $(cat "$scratch/backup.err")"
 tar -tzf "$scratch/backup.tar.gz" >"$scratch/backup.list" || fail "the backup is not a .tar.gz"
 grep -q '^manifest.json$' "$scratch/backup.list" && grep -q '^techat.db$' "$scratch/backup.list" &&
-  grep -q '^uploads/' "$scratch/backup.list" && grep -q '^secret_key_base$' "$scratch/backup.list" ||
-  fail "the backup lacks the manifest, the database, the uploads or the secret"
+  grep -q '^uploads/' "$scratch/backup.list" && grep -q '^secret_key_base$' "$scratch/backup.list" &&
+  grep -q '^push_keys.json$' "$scratch/backup.list" ||
+  fail "the backup lacks the manifest, the database, the uploads, the secret or the push keys"
 grep -q '^tmp/' "$scratch/backup.list" && fail "the backup holds the upload temp folder"
 ctl backup /data/kept.tar.gz >/dev/null || fail "techatctl backup FILE failed"
 [ "$(compose exec -T techat stat -c '%a' /data/kept.tar.gz)" = "600" ] || fail "a backup file is readable by others"
@@ -192,6 +204,7 @@ wait_healthy "$container"
 
 step "the earlier data is back, the uploaded file included; the secret is unchanged"
 [ "$(compose exec -T techat sha256sum /data/secret_key_base)" = "$secret_before" ] || fail "the secret changed"
+[ "$(ctl push-keys)" = "$push_key" ] || fail "the push key changed"
 [ "$(api "$base/api/rooms/general/messages")" = "200" ] || fail "reading after the restore did not answer 200"
 grep -q '"body":"Written before the backup"' "$scratch/api.json" || fail "the earlier message is not back"
 grep -q 'Written after the backup' "$scratch/api.json" && fail "the later message survived the restore"
@@ -211,6 +224,10 @@ grep -qi '^set-cookie: _techat_key=.*; HttpOnly' "$scratch/headers" || fail "the
 grep -qi '^set-cookie: _techat_key=.*; SameSite=Lax' "$scratch/headers" || fail "the session cookie is not SameSite=Lax"
 grep -qi '^strict-transport-security: max-age=' "$scratch/headers" || fail "no HSTS header"
 grep -qi "^content-security-policy: default-src 'self'" "$scratch/headers" || fail "no Content-Security-Policy"
+grep -i '^content-security-policy:' "$scratch/headers" | grep -q "worker-src 'self'" ||
+  fail "the Content-Security-Policy does not allow the service worker"
+grep -i '^content-security-policy:' "$scratch/headers" | grep -q "manifest-src 'self'" ||
+  fail "the Content-Security-Policy does not allow the manifest"
 # A tunnel that speaks plain HTTP and sends no forwarded header: still no redirect.
 [ "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: chat.example.com' "$base/sign-in")" = "200" ] ||
   fail "plain HTTP behind the tunnel did not answer 200 (a redirect would loop)"

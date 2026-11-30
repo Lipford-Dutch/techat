@@ -52,6 +52,7 @@ defmodule Techat.BackupTest do
     File.mkdir_p!(Path.join([dir, "uploads", "ab", "cd"]))
     File.write!(Path.join([dir, "uploads", name]), "the uploaded bytes")
     File.write!(Path.join(dir, "secret_key_base"), "a secret")
+    File.write!(Path.join(dir, "push_keys.json"), ~s({"public_key": "p", "private_key": "k"}))
     File.mkdir_p!(Path.join(dir, "tmp"))
     File.write!(Path.join([dir, "tmp", "half-uploaded"]), "never backed up")
     {owner, room, name}
@@ -84,7 +85,13 @@ defmodule Techat.BackupTest do
     {:ok, entries} = Archive.entries(archive)
 
     assert Enum.sort(entries) ==
-             Enum.sort(["manifest.json", "techat.db", "uploads/" <> name, "secret_key_base"])
+             Enum.sort([
+               "manifest.json",
+               "techat.db",
+               "uploads/" <> name,
+               "secret_key_base",
+               "push_keys.json"
+             ])
 
     # Change everything after the backup.
     Database.with_repo(ctx.db, fn _ -> post(owner, room, "after") end)
@@ -98,6 +105,10 @@ defmodule Techat.BackupTest do
     assert bodies(ctx.db) == ["before 1", "before 2", "before 3"]
     assert File.read!(Path.join([ctx.dir, "uploads", name])) == "the uploaded bytes"
     assert File.read!(Path.join(ctx.dir, "secret_key_base")) == "a secret"
+    assert File.read!(Path.join(ctx.dir, "push_keys.json")) =~ "private_key"
+
+    for name <- ~w(secret_key_base push_keys.json),
+        do: assert(Bitwise.band(File.stat!(Path.join(ctx.dir, name)).mode, 0o777) == 0o600)
 
     # What it replaced is kept, not deleted.
     assert summary.kept =~ "before-restore-"
@@ -209,7 +220,14 @@ defmodule Techat.BackupTest do
       File.write!(name, "tampered bytes")
       relative = Path.relative_to(name, ctx.unpacked)
       secret = Path.join(ctx.unpacked, "secret_key_base")
-      archive = craft(ctx, base(ctx) ++ [{relative, name}, {"secret_key_base", secret}])
+      keys = Path.join(ctx.unpacked, "push_keys.json")
+
+      archive =
+        craft(
+          ctx,
+          base(ctx) ++ [{relative, name}, {"secret_key_base", secret}, {"push_keys.json", keys}]
+        )
+
       refused(ctx, archive, "does not match its checksum")
     end
 
