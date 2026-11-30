@@ -20,9 +20,12 @@ defmodule Mix.Tasks.Techat.Owner do
       Mix.raise("Usage: mix techat.owner --name NAME --email EMAIL (password on standard input)")
     end
 
-    # Only this task's own line goes to the terminal, not the app's debug log.
-    Logger.configure(level: :warning)
+    # Only this task's own line goes to the terminal. The app's start is
+    # silent: in dev it would log about the file watcher, which this task
+    # does not use. A start that fails still raises.
+    Logger.configure(level: :none)
     Mix.Task.run("app.start")
+    Logger.configure(level: :warning)
 
     password =
       case IO.read(:stdio, :line) do
