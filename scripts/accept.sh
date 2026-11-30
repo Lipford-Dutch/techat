@@ -677,6 +677,9 @@ m10_data="$scratch/m10-data"
 m10_env() { MIX_ENV=dev TECHAT_DATA="$m10_data" "$@"; }
 m10_env mix ecto.create --quiet
 m10_env mix ecto.migrate --quiet
+printf '%s\n' "$owner_password" |
+  m10_env mix techat.owner --name "Push Owner" --email owner@example.com >/dev/null ||
+  fail "mix techat.owner did not create the owner for the M10 checks"
 
 port="$(free_port)"
 base="http://127.0.0.1:$port"
