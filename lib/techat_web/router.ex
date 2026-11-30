@@ -2,6 +2,7 @@ defmodule TechatWeb.Router do
   use TechatWeb, :router
 
   import TechatWeb.MemberAuth
+  import TechatWeb.Api.AgentAuth
 
   pipeline :browser do
     plug :accepts, ["html"]
@@ -22,8 +23,13 @@ defmodule TechatWeb.Router do
     plug :fetch_current_scope_for_member
   end
 
+  # The HTTP API for agents: JSON only (`TechatWeb.Api.Parsers` already
+  # set the format and read the body), a bearer token, and the token's rate
+  # limits. Never a session or a cookie.
   pipeline :api do
-    plug :accepts, ["json"]
+    plug :no_store
+    plug :authenticate_agent
+    plug :rate_limit
   end
 
   # Signed-in pages. `:require_authenticated_member` guards the first HTTP
@@ -39,6 +45,9 @@ defmodule TechatWeb.Router do
       ] do
       live "/", HomeLive
       live "/profile", ProfileLive
+      live "/agents", AgentsLive, :index
+      live "/agents/:id", AgentsLive, :show
+      live "/questions", QuestionsLive
       live "/mentions", MentionsLive
       live "/direct/new", NewDirectLive
       live "/rooms", BrowseRoomsLive
@@ -88,6 +97,24 @@ defmodule TechatWeb.Router do
 
   scope "/", TechatWeb do
     get "/healthz", HealthController, :show
+  end
+
+  scope "/api", TechatWeb.Api do
+    pipe_through :api
+
+    get "/rooms", RoomController, :index
+    get "/rooms/:room/messages", MessageController, :index
+    post "/rooms/:room/messages", MessageController, :create
+    get "/messages/:id/thread", MessageController, :thread
+    post "/rooms/:room/questions", QuestionController, :create
+    get "/questions/:id", QuestionController, :show
+    post "/questions/:id/withdraw", QuestionController, :withdraw
+    get "/search", SearchController, :index
+  end
+
+  # Anything else under /api, signed in or not, is the same JSON 404.
+  scope "/api", TechatWeb.Api do
+    match :*, "/*path", NotFoundController, :show
   end
 
   # Enable LiveDashboard in development

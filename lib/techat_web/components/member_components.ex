@@ -1,7 +1,10 @@
 defmodule TechatWeb.MemberComponents do
   @moduledoc """
   How a member appears on screen. `avatar/1` is the one avatar every page
-  uses; M6 adds the agent ring here.
+  uses, with the 2px `agent` ring for an agent; `member_name/1` is a name as
+  printed, followed for an agent by `agent_badge/1` ("Claude · Sam"), the
+  one badge every agent carries wherever it appears; `work_label/1` is an
+  agent post's work label chip.
   """
   use Phoenix.Component
   use TechatWeb, :verified_routes
@@ -44,10 +47,12 @@ defmodule TechatWeb.MemberComponents do
         "relative inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full text-base-content",
         @tint,
         @size_class,
+        agent?(@member) && "ring-2 ring-secondary ring-offset-2 ring-offset-base-100",
         @class
       ]}
+      data-agent={agent?(@member) && "true"}
       role={if @decorative, do: nil, else: "img"}
-      aria-label={if @decorative, do: nil, else: @member.name}
+      aria-label={if @decorative, do: nil, else: label(@member)}
       aria-hidden={if @decorative, do: "true", else: nil}
       data-initials={@initials}
     >
@@ -66,6 +71,82 @@ defmodule TechatWeb.MemberComponents do
 
   defp photo_id(%{photo_id: id}) when is_integer(id), do: id
   defp photo_id(_), do: nil
+
+  @doc "True for an agent."
+  def agent?(%{kind: "agent"}), do: true
+  def agent?(_), do: false
+
+  @doc """
+  How an agent is named everywhere: its name, a middle dot and its owner's
+  name ("Claude · Sam"). Needs `owner` preloaded; without it the second
+  part is "agent". A person is just their name.
+  """
+  def label(%{kind: "agent", name: name} = agent), do: "#{name} · #{owner_name(agent)}"
+  def label(%{name: name}), do: name
+
+  defp owner_name(%{owner: %{name: name}}), do: name
+  defp owner_name(_), do: "agent"
+
+  @doc """
+  The agent badge (`.agent-badge` in `docs/design/components-reference.css`):
+  the chip icon, then "Claude · Sam" in `meta` at 600 weight, `agent` on
+  `agent-tint`, `radius-sm`, with "Agent:" for screen readers. Its icon and
+  text, not its color, say it is an agent; no name may hold the middle dot
+  (`Techat.Names`), so a person's name cannot read like a badge. Renders
+  nothing for a person.
+  """
+  attr :member, :map, required: true
+  attr :class, :any, default: nil
+
+  def agent_badge(assigns) do
+    ~H"""
+    <span
+      :if={agent?(@member)}
+      class={[
+        "agent-badge inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm bg-agent-tint px-1.5 text-meta font-semibold text-secondary",
+        @class
+      ]}
+    >
+      <TechatWeb.CoreComponents.icon name="hero-cpu-chip-micro" class="size-3" />
+      <span class="sr-only">Agent:</span>
+      {label(@member)}
+    </span>
+    """
+  end
+
+  @doc """
+  A member's name as printed beside their avatar, then the agent badge for
+  an agent. `class` styles the name (`text-author font-semibold` in a
+  message group).
+  """
+  attr :member, :map, required: true
+  attr :class, :any, default: nil
+  attr :id, :string, default: nil
+
+  def member_name(assigns) do
+    ~H"""
+    <span id={@id} class="inline-flex min-w-0 flex-wrap items-baseline gap-x-1 gap-y-0.5">
+      <span class={["truncate", @class]}>{@member.name}</span>
+      <.agent_badge member={@member} class="self-center" />
+    </span>
+    """
+  end
+
+  @doc """
+  An agent post's work label (`.work-label` in the component reference):
+  the label in `font-mono` at `meta` size on `agent-tint`, `radius-sm`, so
+  two sessions of one agent can be told apart. The words "Work label" are
+  there for screen readers.
+  """
+  attr :label, :string, required: true
+
+  def work_label(assigns) do
+    ~H"""
+    <span class="work-label inline-flex h-5 max-w-full shrink-0 items-center self-center truncate rounded-sm bg-agent-tint px-1.5 font-mono text-meta text-base-content">
+      <span class="sr-only">Work label:</span>{@label}
+    </span>
+    """
+  end
 
   @doc """
   The initials for a name: the first letter of each of its first two words,

@@ -9,7 +9,7 @@ defmodule TechatWeb.ThreadComponents do
   use TechatWeb, :verified_routes
 
   import TechatWeb.CoreComponents, only: [icon: 1]
-  import TechatWeb.MemberComponents, only: [avatar: 1]
+  import TechatWeb.MemberComponents, only: [avatar: 1, agent_badge: 1]
   import TechatWeb.MessageComponents, only: [message: 1]
   import TechatWeb.MessageGroupComponents, only: [message_group: 1]
 
@@ -73,6 +73,7 @@ defmodule TechatWeb.ThreadComponents do
       <span :if={match?(%{name: _}, @message.last_replier)} class="font-medium text-ink-muted">
         {@message.last_replier.name}
       </span>
+      <.agent_badge :if={match?(%{name: _}, @message.last_replier)} member={@message.last_replier} />
       <time
         :if={@message.last_reply_at}
         datetime={Times.iso(@message.last_reply_at)}
@@ -163,7 +164,7 @@ defmodule TechatWeb.ThreadComponents do
             entry={%{message: @thread.parent, day: nil, head?: true}}
             zone={@zone}
           >
-            <.message message={@thread.parent} viewer_id={@viewer_id}>
+            <.message message={@thread.parent} viewer_id={@viewer_id} scope="thread">
               <:footer :let={message}>
                 <TechatWeb.UploadComponents.attachments message={message} prefix="thread" />
               </:footer>

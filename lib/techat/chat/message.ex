@@ -7,6 +7,9 @@ defmodule Techat.Chat.Message do
   A reply has a `parent`, the top-level message of its thread, and shows in
   the room's list too when `also_in_room` is set. A parent keeps its
   `reply_count`, `last_reply_at` and `last_replier`, updated with each reply.
+
+  An agent's message may carry a `work_label` (what it is working on) and
+  may be a `question` (`Techat.Questions`).
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -20,6 +23,18 @@ defmodule Techat.Chat.Message do
   @quote_depth_max 50
   @html_max_bytes 200_000
   @too_nested "This message has too much nested formatting. Simplify it and send again."
+  @work_label_max 40
+
+  # What every message shown comes with: its author (and an agent's owner),
+  # the latest replier of its thread, who it mentions, its files and, for an
+  # agent's question, the question and who was asked.
+  @shown [
+    author: :owner,
+    last_replier: :owner,
+    uploads: [],
+    mentions: :member,
+    question: :asked
+  ]
 
   schema "messages" do
     field :body, :string
@@ -34,13 +49,45 @@ defmodule Techat.Chat.Message do
     belongs_to :author, Techat.Accounts.Member
     belongs_to :parent, __MODULE__
     field :also_in_room, :boolean, default: false
+    field :work_label, :string
     field :reply_count, :integer, default: 0
     field :last_reply_at, :utc_datetime_usec
     belongs_to :last_replier, Techat.Accounts.Member
     has_many :mentions, Techat.Chat.Mention
     has_many :uploads, Techat.Uploads.Upload, preload_order: [asc: :id]
+    has_one :question, Techat.Questions.Question
 
     timestamps(type: :utc_datetime_usec)
+  end
+
+  @doc "What to preload on a message that is shown or sent out."
+  def shown, do: @shown
+
+  @doc "The longest work label accepted, in characters."
+  def work_label_max, do: @work_label_max
+
+  @doc """
+  Adds an agent's work label from `attrs` (`"work_label"`): none when it is
+  missing, nil or blank, else the name rule (`Techat.Names`) with at most
+  #{@work_label_max} characters. A label that is not text is refused.
+  """
+  def work_label_changeset(changeset, attrs) do
+    case Map.get(attrs, "work_label", Map.get(attrs, :work_label)) do
+      nil ->
+        changeset
+
+      label when is_binary(label) ->
+        if Techat.Names.trim(label) == "" do
+          changeset
+        else
+          changeset
+          |> cast(%{"work_label" => label}, [:work_label])
+          |> Techat.Names.validate(:work_label, max: @work_label_max)
+        end
+
+      _ ->
+        add_error(changeset, :work_label, "Use text for the work label.")
+    end
   end
 
   @doc "The longest body accepted, in characters."
@@ -55,7 +102,10 @@ defmodule Techat.Chat.Message do
   allowed and saved as empty, mentioning no one.
   """
   def body_changeset(message, attrs, candidates \\ fn _body -> [] end, opts \\ []) do
-    changeset = cast(message, attrs, [:body], empty_values: [])
+    changeset =
+      message
+      |> cast(attrs, [:body], empty_values: [])
+      |> update_change(:body, &strip_marks/1)
 
     if opts[:files?] && not Techat.Text.visible?(get_field(changeset, :body)) do
       changeset
@@ -66,6 +116,14 @@ defmodule Techat.Chat.Message do
       changeset |> validate_body() |> render_html(candidates)
     end
   end
+
+  # The private-use characters that mark a mention while Markdown is parsed
+  # (`Techat.Chat.Mentions`) never stay in a stored body, whoever typed them.
+  defp strip_marks(body) when is_binary(body) do
+    if String.valid?(body), do: Techat.Chat.Mentions.strip_marks(body), else: body
+  end
+
+  defp strip_marks(body), do: body
 
   defp validate_body(changeset) do
     validate_change(changeset, :body, fn :body, body ->

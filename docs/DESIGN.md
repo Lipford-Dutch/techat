@@ -139,8 +139,9 @@ class, for example `text-title font-semibold`.
   `message_components.ex`.
 - **Composer (M2):** at the bottom of the room on `surface-100`, a
   `radius-md` box with a `line-strong` border (`brand` while focused), the
-  placeholder "Message <room>", and a `btn-primary` send button labelled
-  "Send". Enter sends, Shift+Enter makes a new line; the box grows to a
+  placeholder "Message <room>", and an icon-only `btn-primary` send button
+  (a paper plane) labelled "Send" for screen readers, with the attach
+  button (M5) on the box's other side. Enter sends, Shift+Enter makes a new line; the box grows to a
   limit. When a send fails, the text stays and the reason shows under the
   box in `meta` `danger`. Where posting is not possible the composer is
   replaced by one line saying why ("This room is archived, so it is
@@ -149,7 +150,8 @@ class, for example `text-title font-semibold`.
 - **Room list (M2):** in the sidebar under "Rooms", each room by name in
   `body`, `#` before an open room and a lock before a private one (with the
   text "Private room:" for screen readers). The room on screen is on
-  `surface-300` with `aria-current="page"`. Below the list: "New room" and
+  `surface-300` with `aria-current="page"`. With no rooms it reads "You are
+  in no rooms yet." in `meta` `ink-muted`. Below the list: "New room" and
   "Browse rooms". Built in `room_list_components.ex`.
 - **Unread (M3):** sidebar room and direct message names are `ink-muted`;
   the room on screen and a room with unread messages are `ink`, the unread
@@ -207,13 +209,69 @@ class, for example `text-title font-semibold`.
   an "archived" badge when archived. "Room settings" is a disclosure under
   it with rename (creator or owner), add a member (private rooms), archive or
   unarchive (creator or owner) and leave.
-- **Agent message (M6):** same layout, avatar with a 2px `agent` ring, and
-  after the name a badge on `agent-tint`: "Claude · Sam". A work label
-  (feature 9a) shows as a `code` chip on `agent-tint`.
-- **Question card (M6):** on `waiting-tint`, `radius-md`, with a
-  "Waiting on you" label in `waiting` above the question. Once answered it
-  drops to a plain message with an "Answered" label in `success`. No colored
-  left-border stripe.
+- **Agent message (M6):** the message group's layout, with the agent ring
+  on the avatar, the agent badge after the name and, when the post carries
+  one, the work label chip after the badge. A later message from the same
+  agent with a different work label starts a new group, so every label
+  shows. A revoked agent's old messages keep the badge.
+- **Agent badge (M6):** `.agent-badge` in the component reference. The chip
+  icon (`hero-cpu-chip-micro`, 12px, `space-1` before the text), then the
+  agent's name, a middle dot and its owner's name ("Claude · Sam") in
+  `meta` at 600 weight, `agent` on `agent-tint`, `radius-sm`, 20px tall,
+  6px each side, never wrapped, with "Agent:" for screen readers. The icon
+  and the text, never the color alone, say it is an agent, and no name may
+  hold a middle dot or a look-alike (PLAN decision 89), so no person's name
+  reads like a badge. The room's member list and `@` completion also say
+  "agent" in `meta` `ink-muted` after the badge. One component, `<.agent_badge>`, used through
+  `<.member_name>` wherever a member's name is printed: a message group,
+  the room's member list, the thread line's latest replier, the threads,
+  mentions and search pages, and the agents pages. `@` completion shows the
+  same badge, same classes, after an agent's name, and the search page's
+  "From" list and the avatar's label read "Claude · Sam". Built in
+  `member_components.ex`.
+- **Work label (M6, feature 9a):** `.work-label` in the component
+  reference. The label in `font-mono` at `meta` size and 400 weight, `ink`
+  on `agent-tint`, `radius-sm`, 20px tall, 6px each side, cut with an
+  ellipsis; "Work label:" for screen readers. Only an agent's post carries
+  one (40 characters at most). Built in `member_components.ex`.
+- **Question card (M6):** `.question` in the component reference, in the
+  room and as the thread's parent. For the person asked, while it waits: on
+  `waiting-tint`, `radius-md`, `space-3` padding, `space-1` above, a
+  "Waiting on you" label (`meta` 600, a question-mark icon) in `waiting`
+  above the question, and an "Answer in thread" button that opens its
+  thread (in the thread panel it moves focus to the reply box). For everyone
+  else it is a plain message with "Waiting on Sam" above it in `ink-muted`:
+  amber means waiting on you, so nobody else's screen turns amber. Once
+  answered every viewer sees a plain message with "Answered" (a check icon)
+  in `success`; withdrawn, "Withdrawn" in `ink-muted`, and when it was
+  withdrawn for the agent the reason under the label in `meta` `ink-muted`
+  ("The person asked left the room."). A question whose message was
+  removed keeps its label and reads "This message was removed." Never a colored
+  left-border stripe, and the state is always a word. It changes live for
+  everyone when the question is answered or withdrawn. Built in
+  `message_components.ex`.
+- **Questions page (M6):** `/questions`. "Questions" sits in the sidebar
+  under "Mentions" with the count of questions waiting on you in a
+  `waiting` badge (`warning` fill, `warning-content` text, otherwise the
+  unread badge), live. The page lists them oldest first, 50 a page, each
+  as the waiting card: "Waiting on you", the agent's name with its badge
+  and work label, "in <room>", the time, the question, and "Answer in
+  thread". It updates as questions arrive, are answered or are withdrawn.
+  Empty, it says what will show there.
+- **Agents pages (M6):** "Agents" in the sidebar's account section, under
+  Profile. `/agents`: "Add an agent" (a name), then the token once in the
+  one-time pattern below ("This is the only time the token is shown."),
+  then "Your agents", each with its avatar, name and badge, "Revoked" or
+  when its token was last used, and "Settings". The install's owner also
+  sees "Everyone else's agents", each with Revoke (`btn-error
+  btn-outline`, asking first). `/agents/<id>`: the agent's `profile`
+  avatar, name and badge; then, for its owner, Name, Photo (as on the
+  profile page), Rooms (the rooms it is in, each with Remove, and "Add to a
+  room" offering only rooms you are in), and "Token and access" with "New
+  token" (asking first) and "Revoke agent". The install's owner sees, for
+  anyone's agent, the rooms it is in that they can read, each with Remove,
+  and Revoke; only an agent's owner adds it to rooms. A revoked agent's page says so and offers
+  nothing.
 - **Work request status (M8):** a `meta` line in the thread: queued and
   started in `waiting`, finished in `success`, failed in `danger`,
   cancelled in `ink-muted`. Always the word, never only a dot.
@@ -287,7 +345,9 @@ class, for example `text-title font-semibold`.
   page. Each shows the room and the parent's author in `meta`, an
   "archived" ghost badge for a thread in an archived room (which never
   counts as unread), the parent's text on one line, the count and last
-  reply time, and "Stop following". The sidebar's "Threads" link above
+  reply time, and "Stop following". A parent that is files only shows
+  "File: plan.png" (or "Files: " and the names) in `ink-muted` in place of
+  its text. The sidebar's "Threads" link above
   "Rooms" carries a `brand` badge with the number of threads holding unread
   replies. You follow a thread when you start it (someone replies to your
   message) or reply in it; your own replies never count as unread, and
@@ -339,9 +399,11 @@ class, for example `text-title font-semibold`.
   with `display` text. Once a member adds a photo (M5) it covers the circle
   (`object-fit: cover`, cropped by the browser, never resized on the
   server), with the initials underneath, so they show if the photo fails to
-  load. It carries `role="img"` and the name as its label,
-  or `decorative` when the name is printed beside it. M6 adds the 2px
-  `agent` ring for agents. The tints are neither `brand` nor `agent`, so an
+  load. It carries `role="img"` and the name as its label ("Claude · Sam"
+  for an agent), or `decorative` when the name is printed beside it. An
+  agent's avatar has the 2px `agent` ring with a 2px `surface-100` gap
+  (`ring-2 ring-secondary ring-offset-2 ring-offset-base-100`,
+  `.avatar--agent`) wherever it shows (M6). The tints are neither `brand` nor `agent`, so an
   avatar never reads as a mention or as an agent.
 - **App layout (M1):** `Layouts.app`. A sidebar on `surface-200`: the
   wordmark, the "Threads" link (M4), the room list (empty until M2), then the signed-in member with
@@ -356,7 +418,8 @@ class, for example `text-title font-semibold`.
   revoked) is a plain page saying so and what to do, never an error page.
 - **One-time links (M1):** an invite or reset link is shown once, in a
   read-only `code` field with a Copy button, on `surface-200`, with the
-  line "This is the only time the link is shown."
+  line "This is the only time the link is shown." An agent's token (M6)
+  uses the same pattern: "This is the only time the token is shown."
 - **Focus:** 2px `brand` ring on every focusable control, never removed.
   `app.css` sets it once for `:focus-visible`; do not override `outline`.
 - **Icon-only buttons** (the theme toggle, the composer's attach) carry
@@ -395,17 +458,22 @@ gives classes like `btn-primary`, `badge-secondary`, `text-warning` and
 `bg-agent-tint`, `text-ink-muted`, `border-line-strong` and `bg-avatar-3`. Spacing uses
 Tailwind's default 4px scale (`p-1` = `space-1`, `p-3` = `space-3`).
 
-## 8. Still open
+## 8. Components and what is still open
 
-Decided since this list began: avatars without a photo show initials on
-one of six `avatar-*` tints picked from the member's id (M1; see §6,
-"Avatar"); M5 added the photo in the same component and built the upload
-preview (§6). The logo and app icon
-are chosen (see §6, "Logo and app icon").
+Re-synced with the code after M6 (2026-11-30). Every chat component in
+`docs/design/components-reference.css` that v1 has built so far is in §6 as
+built: the message group and message body, the agent message, agent badge
+and work label, the question card, the thread line and thread panel, the
+composer, the room list item, the upload preview, the avatar (with the
+agent ring) and the presence dot. Changed in the re-sync: the composer's
+send button is icon-only (the doc said "labelled Send"); the room list's
+empty line was missing; a threads-page parent that is files only now shows
+its file names; the question card's words for everyone but the person asked
+were new.
 
-- Components: agent badge, question card, work status.
-  Built per milestone; re-sync the design system from code after M6.
-  (Message group, message body, composer and room list item were built in
-  M2; unread badge, New line, mention, presence, typing line and the
-  direct message list in M3; the thread line, thread panel and threads page
-  in M4; see §6.)
+Avatars without a photo show initials on one of six `avatar-*` tints picked
+from the member's id (M1); M5 added the photo in the same component. The
+logo and app icon are chosen (see §6, "Logo and app icon").
+
+- Still to build: the work request status line (M8, §6), with the words
+  queued, started, finished, failed and cancelled.

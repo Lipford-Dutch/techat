@@ -25,10 +25,12 @@ defmodule Techat.Chat.Memberships do
 
   @doc """
   Joins an open room that is not archived. Joining twice is harmless. A
-  private room cannot be joined this way; someone in it adds you.
+  private room cannot be joined this way; someone in it adds you. An agent
+  never joins by itself: its owner adds it (`Techat.Accounts.Agents`).
   """
   def join_room(scope, room_id) do
-    with {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
+    with true <- Access.person?(scope) || {:error, :not_found},
+         {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
          true <- room.kind == "open" || {:error, :not_found},
          true <- not Room.archived?(room) || {:error, :archived} do
       insert_membership(room.id, scope.member.id)
@@ -42,12 +44,18 @@ defmodule Techat.Chat.Memberships do
   member of a private room (`{:error, :last_member}`): nobody could reach the
   room after them, so they archive it instead. The count and the delete run
   in one write transaction, so of two last members leaving at once one is
-  refused. Nobody leaves a direct message (`{:error, :direct}`).
+  refused. Nobody leaves a direct message (`{:error, :direct}`). A person
+  who leaves takes the agents they own out of the room with them, so an
+  agent is never in a room its owner cannot see. An agent leaves only when
+  its owner removes it. Questions waiting in the room on the person who
+  leaves, or asked by their agents, are withdrawn.
   """
   def leave_room(scope, room_id) do
-    with {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
+    with true <- Access.person?(scope) || {:error, :not_found},
+         {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
          true <- not Room.direct?(room) || {:error, :direct},
-         {:ok, _} <- Repo.transact(fn -> delete_membership(scope, room) end) do
+         {:ok, withdrawn} <- Repo.transact(fn -> delete_membership(scope, room) end) do
+      Techat.Questions.announce(withdrawn)
       Events.rooms_changed(scope.member.id)
       # Any page the member has open on the room checks its access again.
       Events.to_room(room.id, {:member_left, scope.member.id})
@@ -61,26 +69,37 @@ defmodule Techat.Chat.Memberships do
         join: p in Member,
         on: p.id == m.member_id,
         where: m.room_id == ^room.id and m.member_id != ^scope.member.id,
-        where: is_nil(p.deactivated_at)
+        where: is_nil(p.deactivated_at) and p.kind == "person"
       )
 
     if room.kind == "private" and not Repo.exists?(others) do
       {:error, :last_member}
     else
+      agents =
+        Repo.all(from(a in Member, where: a.owner_id == ^scope.member.id, select: a.id))
+
       Repo.delete_all(
-        from(m in Membership, where: m.room_id == ^room.id and m.member_id == ^scope.member.id)
+        from(m in Membership,
+          where: m.room_id == ^room.id and m.member_id in ^[scope.member.id | agents]
+        )
       )
 
-      {:ok, :left}
+      me = scope.member.id
+
+      {:ok,
+       Techat.Questions.withdraw_for([asked_id: me, room_id: room.id], "asked_left") ++
+         Techat.Questions.withdraw_for([agent_ids: agents, room_id: room.id], "agent_removed")}
     end
   end
 
   @doc """
-  Adds an active person to a private room. Only someone already in the room
-  may, and not while it is archived.
+  Adds an active person to a private room. Only a person already in the room
+  may, and not while it is archived. Agents are added by their owner
+  (`Techat.Accounts.Agents.add_to_room/3`).
   """
   def add_member(scope, room_id, member_id) do
-    with {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
+    with true <- Access.person?(scope) || {:error, :not_found},
+         {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
          true <- room.kind == "private" || {:error, :not_found},
          :ok <- Access.check_post(scope, room),
          {:ok, member_id} <- Techat.Accounts.parse_id(member_id),
@@ -159,7 +178,8 @@ defmodule Techat.Chat.Memberships do
         on: ms.member_id == m.id and ms.room_id == ^room.id,
         where: is_nil(m.deactivated_at),
         order_by: [asc: fragment("lower(?)", m.name), asc: m.id],
-        limit: @addable_limit
+        limit: @addable_limit,
+        preload: :owner
       )
       |> Repo.all()
     else
@@ -187,7 +207,8 @@ defmodule Techat.Chat.Memberships do
         where: is_nil(m.deactivated_at) and m.id != ^scope.member.id,
         where: fragment("? LIKE ? ESCAPE '\\'", m.name, ^pattern),
         order_by: [asc: fragment("lower(?)", m.name), asc: m.id],
-        limit: @search_limit
+        limit: @search_limit,
+        preload: :owner
       )
       |> Repo.all()
     else
@@ -223,13 +244,45 @@ defmodule Techat.Chat.Memberships do
     end
   end
 
-  defp insert_membership(room_id, member_id) do
-    last_read = Repo.one(Unread.newest_id_query(room_id))
+  @doc false
+  # Puts a member in a room, read up to its newest message: `:ok`, or
+  # `{:error, :not_found}` for an agent whose owner is not in the room.
+  # That is the one rule every agent membership passes through (an agent is
+  # in a room only while its owner is), checked in the same write
+  # transaction as the insert. Joining twice is harmless. Callers check who
+  # may act.
+  def insert_membership(room_id, member_id) do
+    Repo.transact(fn ->
+      if agent_without_owner?(room_id, member_id) do
+        {:error, :not_found}
+      else
+        last_read = Repo.one(Unread.newest_id_query(room_id))
 
-    Repo.insert!(
-      %Membership{room_id: room_id, member_id: member_id, last_read_message_id: last_read},
-      on_conflict: :nothing,
-      conflict_target: [:room_id, :member_id]
+        Repo.insert!(
+          %Membership{room_id: room_id, member_id: member_id, last_read_message_id: last_read},
+          on_conflict: :nothing,
+          conflict_target: [:room_id, :member_id]
+        )
+
+        {:ok, :member}
+      end
+    end)
+    |> case do
+      {:ok, _} -> :ok
+      error -> error
+    end
+  end
+
+  defp agent_without_owner?(room_id, member_id) do
+    Repo.exists?(
+      from(a in Member,
+        where: a.id == ^member_id and a.kind == "agent",
+        where:
+          is_nil(a.owner_id) or
+            a.owner_id not in subquery(
+              from(m in Membership, where: m.room_id == ^room_id, select: m.member_id)
+            )
+      )
     )
   end
 

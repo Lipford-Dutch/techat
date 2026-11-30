@@ -39,6 +39,24 @@ defmodule Techat.AccountsFixtures do
     member
   end
 
+  @doc """
+  An agent owned by `owner`, as `{agent, token}`, added through the context.
+  With `rooms:` it is added to those rooms, by its owner.
+  """
+  def agent_fixture(owner, attrs \\ %{}) do
+    attrs = Map.new(attrs, fn {k, v} -> {to_string(k), v} end)
+    {rooms, attrs} = Map.pop(attrs, "rooms", [])
+    attrs = Map.put_new(attrs, "name", "Agent #{System.unique_integer([:positive])}")
+    scope = Techat.Accounts.Scope.for_member(owner)
+    {:ok, agent, token} = Techat.Accounts.Agents.add_agent(scope, attrs)
+
+    for room <- rooms do
+      {:ok, _} = Techat.Accounts.Agents.add_to_room(scope, agent.id, room.id)
+    end
+
+    {agent, token}
+  end
+
   @doc "A pending invite made by `owner`, with its token."
   def invite_fixture(owner) do
     {:ok, invite, token} =

@@ -240,15 +240,20 @@ defmodule Techat.Accounts do
     end
   end
 
+  # The largest id SQLite can hold, 2^63 - 1.
+  @max_id 9_223_372_036_854_775_807
+
   @doc false
-  # An id from a form or a URL: a positive integer, or {:error, :not_found}.
-  def parse_id(id) when is_integer(id) and id > 0, do: {:ok, id}
+  # An id from a form, a URL or JSON: 1 to 2^63 - 1, or {:error, :not_found}.
+  # The one id parser of the app; a larger number would make the database
+  # driver raise.
+  def parse_id(id) when is_integer(id) and id > 0 and id <= @max_id, do: {:ok, id}
 
   # Digits only, no sign, space or leading zero: "+1", " 1", "01" and "1.0"
-  # name nothing. At most 18 digits, so it always fits SQLite's integer.
+  # name nothing. At most 19 digits, then the same bound as an integer.
   def parse_id(id) when is_binary(id) do
-    if id =~ ~r/\A[1-9][0-9]{0,17}\z/,
-      do: {:ok, String.to_integer(id)},
+    if id =~ ~r/\A[1-9][0-9]{0,18}\z/,
+      do: parse_id(String.to_integer(id)),
       else: {:error, :not_found}
   end
 

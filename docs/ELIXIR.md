@@ -58,8 +58,8 @@ lib/techat_web/components/ now: function components; the room page's parts each 
 lib/techat_web/live/      now: LiveViews (setup, sign in, invite, reset, home, profile, members,
                           a room, browse rooms, new room, mentions, new direct message, search)
 lib/techat_web/controllers/ now: sign in and out, /healthz, serving stored files, and error pages
-lib/mix/tasks/            now: our own mix tasks (mix techat.owner, mix techat.search.rebuild)
-lib/techat_web/api/       HTTP API controllers for agents (M6)
+lib/mix/tasks/            now: our own mix tasks (mix techat.owner, techat.agent, techat.search.rebuild)
+lib/techat_web/api/       now: the HTTP API for agents: plugs, controllers, JSON shapes
 lib/techat_web/mcp/       the MCP endpoint (M7)
 assets/css/app.css        now: the theme, fonts and type styles (see docs/DESIGN.md)
 assets/js/app.js          now: the LiveView client and the parameters it sends on connect
@@ -98,8 +98,9 @@ connector/                the connector, a separate Go program (M9)
     read and update) for one rate limit and clears old counts once a minute.
     There is one per limit: `Techat.Accounts.SignInLimiter` (failed
     sign-ins), `Techat.Chat.PostLimiter` (messages per member) and
-    `Techat.Search.SearchLimiter` (searches per member). Those modules hold
-    the rule; the counting is shared.
+    `Techat.Search.SearchLimiter` (searches per member) and
+    `Techat.Accounts.AgentLimiter` (API requests per agent). Those
+    modules hold the rule; the counting is shared.
   - `Techat.Uploads.UploadLimiter` (files per member in 10 minutes) and
     `Techat.Uploads.ByteLimiter` (bytes per member in an hour) are two more
     limits through the same `Techat.Limiter`; the byte limit adds the
@@ -182,6 +183,33 @@ connector/                the connector, a separate Go program (M9)
   Phoenix's "already safe HTML" marker. It escapes each piece of the message
   first and only then wraps matched words in `<mark>`, so a message can never
   inject markup.
+
+## Idioms the HTTP API uses (M6)
+
+- **Plugs and pipelines.** A plug is a function that takes the connection
+  and returns it changed, or halted with a response. The router's `:api`
+  pipeline runs `authenticate_agent` and `rate_limit`
+  (`TechatWeb.Api.AgentAuth`) before any controller; either can answer 401
+  or 429 and `halt` the connection, so the controller never runs.
+- **`action_fallback`.** An API controller ends in a `with` chain and simply
+  returns `{:error, reason}` when a step refuses. `action_fallback
+  TechatWeb.Api.FallbackController` hands that value to the fallback's
+  `call/2`, which turns each reason into the one JSON error shape. This is
+  what `mix phx.gen.json` generates.
+- **Waiting without holding anything.** `Techat.Questions.await_question/3`
+  subscribes the request's own process to the question's PubSub topic and
+  then sits in `receive ... after ms -> ... end`: the process sleeps until
+  a `{:question_closed, id}` message arrives or the time runs out. No
+  database connection is checked out while it waits; each read takes one
+  and gives it back.
+- **`try ... catch kind, reason` and `:erlang.raise/3`.** `Techat.Idempotency`
+  runs the request's work inside `try`; if it raises or exits, the `catch`
+  removes the key's claim and then raises the same failure again with its
+  original stack trace, so the error still reaches the error page.
+- **`rescue` in a plug.** `TechatWeb.Api.Parsers` wraps `Plug.Parsers` and
+  rescues its exceptions (bad JSON, too large) to answer JSON instead.
+  Rescuing is rare in Elixir, which prefers `{:error, reason}`; here the
+  library raises, so the plug catches it at the edge.
 
 ## The socket's heartbeat
 

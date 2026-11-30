@@ -349,8 +349,139 @@ curl -sS -b "$jar" "$base/search?q=hello" | grep -q '<mark>hello</mark>' ||
   fail "after a rebuild, /search?q=hello did not find the message"
 stop_app
 
-# M6: post and read through the API with an agent token; ask and answer a
-#     question; a missing token or a token for another room is refused.
+# M6: on its own scratch install: an owner, a second person (by invite), a
+# room each, and an agent made with `mix techat.agent add` (its token is the
+# only output and is stored nowhere in plain form). With curl and the
+# token: list rooms, post, read the message back; ask the owner, see it
+# waiting, answer it as the owner through the context, and see it answered
+# with the text. Then the refusals: no token, a wrong token and a revoked
+# token answer 401, a room the agent is not in 404, malformed input a JSON
+# 400 or 413 (never HTML, even from the dev server), and the token is not in
+# the server's log.
+m6_data="$scratch/m6-data"
+m6_env() { MIX_ENV=dev TECHAT_DATA="$m6_data" "$@"; }
+m6_env mix ecto.create --quiet
+m6_env mix ecto.migrate --quiet
+printf '%s\n' "$owner_password" |
+  m6_env mix techat.owner --name "Agent Owner" --email owner@example.com >/dev/null ||
+  fail "mix techat.owner did not create the owner for the M6 checks"
+m6_env mix run -e '
+  alias Techat.{Chat, Repo}
+  alias Techat.Accounts.{Invites, Member, Scope}
+  owner = Scope.for_member(Repo.get_by!(Member, email: "owner@example.com"))
+  {:ok, _invite, link} = Invites.create_invite(owner)
+  {:ok, lee} = Invites.accept_invite(link, %{"name" => "Lee", "email" => "lee@example.com", "password" => "a long enough password"})
+  {:ok, _} = Chat.create_room(owner, %{"name" => "Agents at work", "kind" => "open"})
+  {:ok, _} = Chat.create_room(Scope.for_member(lee), %{"name" => "Elsewhere", "kind" => "open"})
+' >/dev/null 2>&1 || fail "could not make the second person and rooms for the M6 checks"
+
+m6_env mix techat.agent add --owner owner@example.com --name "Accept Agent" >"$scratch/agent.out" ||
+  fail "mix techat.agent add failed: $(cat "$scratch/agent.out")"
+[ "$(wc -l <"$scratch/agent.out" | tr -d ' ')" = "1" ] || fail "mix techat.agent add printed more than one line"
+token="$(cat "$scratch/agent.out")"
+case "$token" in
+  tca_*) ;;
+  *) fail "mix techat.agent add did not print a token" ;;
+esac
+[ "${#token}" = "47" ] || fail "the agent token is not 47 characters"
+secret="${token#tca_}"
+m6_env mix techat.agent add --owner owner@example.com --name "Revoked Agent" >"$scratch/agent2.out" ||
+  fail "mix techat.agent add failed for the second agent"
+revoked_token="$(cat "$scratch/agent2.out")"
+m6_env mix run -e '
+  alias Techat.Repo
+  alias Techat.Accounts.{Agents, Member, Scope}
+  owner = Scope.for_member(Repo.get_by!(Member, email: "owner@example.com"))
+  agent = Repo.get_by!(Member, name: "Accept Agent", kind: "agent")
+  {:ok, _} = Agents.add_to_room(owner, agent.id, Repo.get_by!(Techat.Chat.Room, slug: "general").id)
+  {:ok, _} = Agents.add_to_room(owner, agent.id, Repo.get_by!(Techat.Chat.Room, slug: "agents-at-work").id)
+' >/dev/null 2>&1 || fail "could not add the agent to rooms for the M6 checks"
+revoked_id="$(m6_env mix techat.agent list | awk -F '\t' '$2 == "Revoked Agent" { print $1 }')"
+[ -n "$revoked_id" ] || fail "mix techat.agent list did not list the second agent"
+m6_env mix techat.agent revoke "$revoked_id" >/dev/null || fail "mix techat.agent revoke failed"
+for file in "$m6_data"/techat.db*; do
+  if grep -qF -- "$secret" "$file"; then fail "the agent token is stored in plain form in $file"; fi
+done
+
+port="$(free_port)"
+base="http://127.0.0.1:$port"
+start_app "$m6_data" "$port" "$scratch/m6-server.log"
+wait_for_http "$base/healthz" 120 "$scratch/m6-server.log"
+
+# api ARGS...: one request with the agent's token; the body goes to
+# $scratch/api.json and the status is printed.
+api() { curl -sS -o "$scratch/api.json" -w '%{http_code}' -H "Authorization: Bearer $token" "$@"; }
+# json_field KEY: a top-level field of $scratch/api.json (nested with dots).
+json_field() {
+  python3 -c 'import json, sys
+v = json.load(open(sys.argv[1]))
+for k in sys.argv[2].split("."):
+    v = v[int(k)] if isinstance(v, list) else v[k]
+print(v)' "$scratch/api.json" "$1"
+}
+# is_json_error STATUS: the last response had that status and the API's error shape.
+is_json_error() {
+  python3 -c 'import json, sys
+e = json.load(open(sys.argv[1]))["error"]
+assert isinstance(e["code"], str) and isinstance(e["message"], str)' "$scratch/api.json" 2>/dev/null
+}
+
+[ "$(api "$base/api/rooms")" = "200" ] || fail "GET /api/rooms did not answer 200"
+grep -q '"slug":"agents-at-work"' "$scratch/api.json" || fail "GET /api/rooms did not list the agent's room"
+grep -q '"slug":"elsewhere"' "$scratch/api.json" && fail "GET /api/rooms listed a room the agent is not in"
+
+[ "$(api -H 'Content-Type: application/json' -d '{"body": "Build is green, @Agent Owner.", "work_label": "accept"}' \
+  "$base/api/rooms/agents-at-work/messages")" = "201" ] || fail "posting through the API did not answer 201"
+posted_id="$(json_field id)"
+[ "$(api "$base/api/rooms/agents-at-work/messages")" = "200" ] || fail "reading the room through the API did not answer 200"
+[ "$(json_field messages.0.id)" = "$posted_id" ] ||
+  fail "the posted message did not read back"
+grep -q '"body":"Build is green, @Agent Owner."' "$scratch/api.json" || fail "the message did not read back as typed"
+grep -q '"owner":"Agent Owner"' "$scratch/api.json" || fail "the message did not say whose agent posted it"
+
+[ "$(api -H 'Content-Type: application/json' -d '{"body": "Ship the release?"}' \
+  "$base/api/rooms/agents-at-work/questions")" = "201" ] || fail "asking through the API did not answer 201"
+question_id="$(json_field id)"
+question_message="$(json_field message_id)"
+[ "$(api "$base/api/questions/$question_id")" = "200" ] || fail "checking the question did not answer 200"
+[ "$(json_field status)" = "waiting" ] || fail "a new question was not waiting"
+QUESTION_MESSAGE="$question_message" m6_env mix run -e '
+  alias Techat.{Chat, Repo}
+  alias Techat.Accounts.{Member, Scope}
+  owner = Scope.for_member(Repo.get_by!(Member, email: "owner@example.com"))
+  {:ok, room} = Chat.get_room(owner, "agents-at-work")
+  {:ok, _} = Chat.create_message(owner, room, %{"body" => "Yes, ship it.", "parent_id" => System.fetch_env!("QUESTION_MESSAGE")})
+' >/dev/null 2>&1 || fail "the owner could not answer the question"
+[ "$(api "$base/api/questions/$question_id?wait=5")" = "200" ] || fail "checking the answered question did not answer 200"
+[ "$(json_field status)" = "answered" ] || fail "the answered question was not answered: $(cat "$scratch/api.json")"
+[ "$(json_field answer.body)" = "Yes, ship it." ] || fail "the answer's text did not come back"
+
+[ "$(curl -sS -o "$scratch/api.json" -w '%{http_code}' "$base/api/rooms")" = "401" ] && is_json_error ||
+  fail "no token was not a JSON 401"
+[ "$(curl -sS -o "$scratch/api.json" -w '%{http_code}' -H "Authorization: Bearer tca_$(printf '%043d' 0)" "$base/api/rooms")" = "401" ] &&
+  is_json_error || fail "a wrong token was not a JSON 401"
+[ "$(curl -sS -o "$scratch/api.json" -w '%{http_code}' -H "Authorization: Bearer $revoked_token" "$base/api/rooms")" = "401" ] &&
+  is_json_error || fail "a revoked token was not a JSON 401"
+[ "$(api "$base/api/rooms/elsewhere/messages")" = "404" ] && is_json_error ||
+  fail "a room the agent is not in was not a JSON 404"
+[ "$(api -H 'Content-Type: application/json' -d '{"body": "x"}' "$base/api/rooms/elsewhere/messages")" = "404" ] &&
+  is_json_error || fail "posting to a room the agent is not in was not a JSON 404"
+[ "$(api -H 'Content-Type: application/json' -H 'Accept: text/html' -d '{"body": ' "$base/api/rooms/general/messages")" = "400" ] &&
+  is_json_error || fail "invalid JSON was not a JSON 400 from the dev server"
+case "$(api "$base/api/rooms/%ZZ/messages")" in
+  400 | 404) is_json_error || fail "a path that does not decode was not a JSON error" ;;
+  *) fail "a path that does not decode was not a JSON 400 or 404" ;;
+esac
+[ "$(api "$base/api/rooms?q=%C3%28")" = "400" ] && is_json_error ||
+  fail "invalid UTF-8 in the query was not a JSON 400 from the dev server"
+[ "$(api "$base/api/messages/not-a-number/thread")" = "404" ] && is_json_error ||
+  fail "an id that is not a number was not a JSON 404"
+python3 -c 'import sys; sys.stdout.write("{\"body\": \"" + "x" * 66000 + "\"}")' >"$scratch/big.json"
+[ "$(api -H 'Content-Type: application/json' --data-binary "@$scratch/big.json" "$base/api/rooms/general/messages")" = "413" ] &&
+  is_json_error || fail "a body over 64 KB was not a JSON 413"
+stop_app
+grep -qF -- "$secret" "$scratch/m6-server.log" && fail "the agent token reached the server log"
+
 # M7: the MCP endpoint lists its tools to a client with a valid token.
 # M8: a work request goes from queued to finished through the connector API.
 # M9: go vet and go test in connector/; the built connector takes a queued

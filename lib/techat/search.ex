@@ -61,7 +61,7 @@ defmodule Techat.Search do
         {:ok, filters} ->
           rows = Repo.all(matches(scope, parsed.match, filters, page))
           {results, more} = Enum.split(rows, @page_size)
-          results = Repo.preload(results, [:author, :room, mentions: :member])
+          results = Repo.preload(results, [:room, :uploads, author: :owner, mentions: :member])
           {:ok, %{results: results, page: page, more?: more != [], words: parsed.words}}
 
         :none ->
@@ -126,7 +126,12 @@ defmodule Techat.Search do
   """
   def list_authors(%Scope{member: %Member{}} = scope) do
     if Access.active?(scope) do
-      from(m in Member, where: is_nil(m.deactivated_at), order_by: [asc: m.name], limit: 200)
+      from(m in Member,
+        where: is_nil(m.deactivated_at),
+        order_by: [asc: m.name],
+        limit: 200,
+        preload: :owner
+      )
       |> Repo.all()
     else
       []
@@ -155,7 +160,8 @@ defmodule Techat.Search do
           )
         ),
       order_by: [asc: m.name],
-      limit: 200
+      limit: 200,
+      preload: :owner
     )
     |> Repo.all()
   end

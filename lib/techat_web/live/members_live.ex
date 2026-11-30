@@ -15,11 +15,7 @@ defmodule TechatWeb.MembersLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    page =
-      case Integer.parse(params["page"] || "1") do
-        {page, ""} when page > 0 and page < 100_000 -> page
-        _ -> 1
-      end
+    page = TechatWeb.FormParams.page(params)
 
     {:noreply, socket |> assign(page: page) |> load()}
   end

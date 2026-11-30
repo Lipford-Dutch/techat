@@ -32,8 +32,10 @@ config :techat, Techat.Repo,
   default_transaction_mode: :immediate,
   secure_delete: :on
 
-# Never write passwords or one-time tokens (invite and reset links) to the log.
-config :phoenix, :filter_parameters, ["password", "token"]
+# Never write passwords, one-time tokens (invite and reset links) or agent
+# tokens to the log. Phoenix logs no request headers; "authorization" is
+# here too so the header is filtered wherever it might be.
+config :phoenix, :filter_parameters, ["password", "token", "authorization"]
 
 config :techat,
   ecto_repos: [Techat.Repo],

@@ -1,0 +1,67 @@
+defmodule TechatWeb.Api.Parsers do
+  @moduledoc """
+  Reads request bodies, in place of a plain `Plug.Parsers` in the endpoint.
+  Pages get the parsers Phoenix generates. Under `/api` only JSON is read,
+  a body over 64 KB is refused before any of it is parsed (by its
+  `Content-Length`, and while reading when there is none), and a malformed
+  body answers a JSON 400 rather than an exception. The path and query
+  string were checked first, by `TechatWeb.Api.Guard`.
+  """
+  @behaviour Plug
+
+  alias TechatWeb.Api.Errors
+
+  @max_body 65_536
+
+  @doc "The largest body `/api` reads, in bytes."
+  def max_body, do: @max_body
+
+  @impl true
+  def init(_opts) do
+    %{
+      pages:
+        Plug.Parsers.init(
+          parsers: [:urlencoded, :multipart, :json],
+          pass: ["*/*"],
+          json_decoder: Phoenix.json_library()
+        ),
+      api:
+        Plug.Parsers.init(
+          parsers: [:json],
+          pass: ["*/*"],
+          json_decoder: Phoenix.json_library(),
+          length: @max_body
+        )
+    }
+  end
+
+  @impl true
+  def call(%Plug.Conn{path_info: ["api" | _]} = conn, opts) do
+    # TechatWeb.Api.Guard has set the format and checked the path and query.
+    if too_long?(conn), do: too_large(conn), else: Plug.Parsers.call(conn, opts.api)
+  rescue
+    Plug.Parsers.RequestTooLargeError ->
+      too_large(conn)
+
+    _ in [Plug.Parsers.ParseError, Plug.Parsers.BadEncodingError, Plug.Conn.InvalidQueryError] ->
+      Errors.bad_request(conn, "The request body or query string is not valid. Send JSON.")
+  end
+
+  def call(conn, opts), do: Plug.Parsers.call(conn, opts.pages)
+
+  defp too_large(conn),
+    do: Errors.send_error(conn, 413, "too_large", "The body is over 64 KB. Send less.")
+
+  defp too_long?(conn) do
+    case Plug.Conn.get_req_header(conn, "content-length") do
+      [value | _] ->
+        case Integer.parse(value) do
+          {n, ""} -> n > @max_body
+          _ -> true
+        end
+
+      [] ->
+        false
+    end
+  end
+end

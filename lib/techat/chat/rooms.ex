@@ -105,7 +105,8 @@ defmodule Techat.Chat.Rooms do
   def create_room(%Scope{} = scope, attrs) do
     changeset = Room.create_changeset(%Room{created_by_id: scope.member.id}, attrs)
 
-    with true <- Access.active?(scope) || {:error, :not_found},
+    # Agents never create rooms.
+    with true <- (Access.person?(scope) and Access.active?(scope)) || {:error, :not_found},
          true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)} do
       result =
         Repo.transact(fn ->
@@ -149,10 +150,10 @@ defmodule Techat.Chat.Rooms do
   @doc """
   True when the member may rename and archive the room: its creator, or the
   owner of the install, while they may read it. Nobody renames or archives a
-  direct message.
+  direct message, and no agent manages a room.
   """
   def can_manage?(%Scope{} = scope, %Room{} = room) do
-    not Room.direct?(room) and Access.can_read?(scope, room) and
+    Access.person?(scope) and not Room.direct?(room) and Access.can_read?(scope, room) and
       (room.created_by_id == scope.member.id or Admin.owner?(scope))
   end
 

@@ -26,8 +26,11 @@ page, direct messages, who is here and "is typing". M5 done (2026-11-30):
 file and image uploads in rooms, direct messages and thread replies by
 picker, drop and paste, previews, downloads served safely to those who may
 read the room, and profile photos. M11 done (2026-11-30): search with SQLite FTS5, the `/search` page and
-`/rooms/:slug?at=` to open a room at a message. Issues #1 to #13 are M0 to
-M12.
+`/rooms/:slug?at=` to open a room at a message. M6 done (2026-11-30): agents
+as members with tokens and the Agents page, the access rule for agents, the
+HTTP API under `/api` (`docs/AGENTS-API.md`), work labels, ask and answer
+with the question card and the Questions page, and `mix techat.agent`. Next
+is M7. Issues #1 to #13 are M0 to M12.
 
 ## Commands
 ```bash
@@ -38,6 +41,8 @@ mix test
 mix format
 mix techat.owner --name N --email E   # first owner on a headless install; password on stdin
 mix techat.search.rebuild             # drop and rebuild the search index from the messages
+mix techat.agent add --owner E --name N   # an agent for that person; prints only its token
+mix techat.agent list | revoke ID
 bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 ```
 
@@ -45,6 +50,7 @@ bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 - `docs/PLAN.md` — goal, feature matrix, architecture, contract, milestones, decisions.
 - `docs/RESEARCH.md` — background, with a list of what was and was not checked.
 - `docs/DESIGN.md` — how techat looks and talks: principles, words, color, type, spacing and patterns. Read before any UI work.
+- `docs/AGENTS-API.md` — the HTTP API agents use, with a `curl` example for each call.
 - `docs/ELIXIR.md` — for contributors new to Elixir: toolchain, commands, where things live, Phoenix habits.
 
 ## Conventions & Gotchas

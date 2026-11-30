@@ -34,7 +34,7 @@ defmodule Techat.Chat.Threads do
            Repo.one(from(m in Message, where: m.id == ^id and m.room_id == ^room.id)) ||
              {:error, :not_found} do
       parent = if message.parent_id, do: Repo.get!(Message, message.parent_id), else: message
-      {:ok, Repo.preload(parent, [:author, :last_replier, :room, :uploads, mentions: :member])}
+      {:ok, Repo.preload(parent, [:room | Message.shown()])}
     end
   end
 
@@ -51,7 +51,7 @@ defmodule Techat.Chat.Threads do
         from(m in query,
           order_by: [desc: m.id],
           limit: ^(@page_size + 1),
-          preload: [:author, :uploads, mentions: :member]
+          preload: ^Message.shown()
         )
         |> Repo.all()
 
@@ -131,6 +131,7 @@ defmodule Techat.Chat.Threads do
         recount(parent.id)
         upsert_follow(me, parent.id, reply.id)
         insert_follow(parent.author_id, parent.id, 0)
+        Techat.Questions.answer_if_asked(parent, reply)
         {:ok, reply}
 
       error ->
@@ -170,7 +171,7 @@ defmodule Techat.Chat.Threads do
   # Tells the room the parent's count changed, and its followers that their
   # unread threads may have.
   def parent_changed(parent_id) do
-    parent = Repo.preload(Repo.get!(Message, parent_id), [:author, :last_replier, :uploads])
+    parent = Repo.preload(Repo.get!(Message, parent_id), Message.shown())
     Events.to_room(parent.room_id, {:thread_changed, parent})
     Events.threads_changed(follower_ids(parent_id))
   end
@@ -245,7 +246,10 @@ defmodule Techat.Chat.Threads do
       )
       |> Repo.all()
 
-    parents = rows |> Enum.map(& &1.parent) |> Repo.preload([:author, :room, :last_replier])
+    parents =
+      rows
+      |> Enum.map(& &1.parent)
+      |> Repo.preload([:room, :uploads, author: :owner, last_replier: :owner])
 
     # SQLite answers EXISTS with 1 or 0.
     threads =

@@ -23,12 +23,23 @@ defmodule TechatWeb.SidebarComponents do
   attr :label, :string, default: "unread"
   attr :id, :string, default: nil
 
+  attr :tone, :string,
+    default: "brand",
+    values: ~w(brand waiting),
+    doc: "`waiting` for questions waiting on you"
+
   def unread_badge(assigns) do
     ~H"""
     <span
       :if={@count > 0}
       id={@id}
-      class="inline-grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-primary px-1.5 text-meta leading-none font-semibold text-primary-content"
+      class={[
+        "inline-grid h-5 min-w-5 shrink-0 place-items-center rounded-full px-1.5 text-meta leading-none font-semibold",
+        if(@tone == "waiting",
+          do: "bg-warning text-warning-content",
+          else: "bg-primary text-primary-content"
+        )
+      ]}
     >
       <span>
         <span :if={@mentions > 0} aria-hidden="true">@</span>{if @count > 99,
@@ -116,6 +127,28 @@ defmodule TechatWeb.SidebarComponents do
       <.icon name="hero-at-symbol" class="size-5" />
       <span class={["min-w-0 flex-1 truncate", @count > 0 && "font-semibold"]}>Mentions</span>
       <.unread_badge id="mentions-count" count={@count} label="unread mentions" />
+    </.link>
+    """
+  end
+
+  @doc """
+  The "Questions" link: the questions agents asked that wait on you, with
+  their count in `waiting`.
+  """
+  attr :count, :integer, required: true
+  attr :current, :boolean, default: false
+
+  def questions_link(assigns) do
+    ~H"""
+    <.link
+      id="questions-link"
+      navigate={~p"/questions"}
+      class={["sidebar-link", @current && "bg-base-300 font-semibold"]}
+      aria-current={if @current, do: "page"}
+    >
+      <.icon name="hero-question-mark-circle" class="size-5" />
+      <span class={["min-w-0 flex-1 truncate", @count > 0 && "font-semibold"]}>Questions</span>
+      <.unread_badge id="questions-count" count={@count} label="waiting on you" tone="waiting" />
     </.link>
     """
   end

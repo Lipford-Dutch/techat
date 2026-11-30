@@ -1,0 +1,508 @@
+defmodule TechatWeb.AgentsLive do
+  @moduledoc """
+  The agents pages, under the member's settings. `/agents` lists the
+  person's own agents and adds new ones (showing the token once); for the
+  owner of the install it also lists everyone else's, each with Revoke.
+  `/agents/:id` is one agent: its owner renames it, sets its photo, makes a
+  new token, adds it to rooms they are in or removes it, and revokes it; the
+  install's owner may take it out of rooms they can read and revoke it. Every action calls
+  `Techat.Accounts.Agents`, which checks who may.
+  """
+  use TechatWeb, :live_view
+
+  alias Techat.{Chat, Uploads}
+  alias Techat.Accounts.Agents
+  alias TechatWeb.{FormParams, Times}
+
+  @impl true
+  def mount(_params, _session, socket) do
+    scope = socket.assigns.current_scope
+
+    {:ok,
+     socket
+     |> assign(page_title: "Agents", new_token: nil, agent: nil, photo_error: nil)
+     |> assign(add_form: to_form(Agents.change_agent(), as: :agent))
+     |> allow_upload(:photo,
+       accept: :any,
+       max_entries: 1,
+       max_file_size: Uploads.max_photo_bytes(),
+       auto_upload: true,
+       validator: &TechatWeb.MessageFiles.reserve(scope.member.id, &1),
+       writer: fn _name, entry, _socket ->
+         {Techat.Uploads.PendingWriter, max_bytes: entry.client_size}
+       end
+     )}
+  end
+
+  @impl true
+  def handle_params(%{"id" => id}, _uri, socket) do
+    case Agents.get_agent(socket.assigns.current_scope, id) do
+      {:ok, agent} -> {:noreply, socket |> assign(new_token: nil) |> load_agent(agent)}
+      {:error, _} -> raise TechatWeb.NotFoundError
+    end
+  end
+
+  def handle_params(_params, _uri, socket) do
+    {:noreply, socket |> assign(agent: nil, page_title: "Agents") |> load_list()}
+  end
+
+  defp load_list(socket) do
+    scope = socket.assigns.current_scope
+    assign(socket, mine: Agents.list_agents(scope), others: Agents.list_other_agents(scope))
+  end
+
+  defp load_agent(socket, agent) do
+    scope = socket.assigns.current_scope
+    rooms = Agents.list_agent_rooms(scope, agent)
+    in_ids = MapSet.new(rooms, & &1.id)
+
+    assign(socket,
+      agent: agent,
+      page_title: agent.name,
+      own?: Agents.own?(scope, agent),
+      agent_rooms: rooms,
+      addable_rooms: Enum.reject(Chat.list_my_rooms(scope), &MapSet.member?(in_ids, &1.id)),
+      rename_form: to_form(Agents.change_agent(%{"name" => agent.name}), as: :agent)
+    )
+  end
+
+  defp reload(socket) do
+    case Agents.get_agent(socket.assigns.current_scope, socket.assigns.agent.id) do
+      {:ok, agent} -> load_agent(socket, agent)
+      {:error, _} -> push_navigate(socket, to: ~p"/agents")
+    end
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <Layouts.app
+      flash={@flash}
+      current_scope={@current_scope}
+      rooms={@sidebar_rooms}
+      threads_unread={@sidebar_threads_unread}
+      sidebar={@sidebar}
+      presence={@presence}
+    >
+      <%= if @agent do %>
+        <.agent_page {assigns} />
+      <% else %>
+        <.index_page {assigns} />
+      <% end %>
+    </Layouts.app>
+    """
+  end
+
+  defp index_page(assigns) do
+    ~H"""
+    <h1 class="text-title font-semibold">Agents</h1>
+    <p class="text-body text-ink-muted">
+      An agent is a member that posts, reads and asks questions through techat's API with a
+      token. It belongs to you, shows as yours wherever it appears, and is in only the rooms
+      you add it to. See docs/AGENTS-API.md for how an agent uses its token.
+    </p>
+
+    <section aria-labelledby="add-heading" class="space-y-3">
+      <h2 id="add-heading" class="text-author font-semibold">Add an agent</h2>
+      <.form for={@add_form} id="add-agent-form" phx-submit="add" phx-change="validate_add">
+        <.input field={@add_form[:name]} type="text" label="Agent name" required />
+        <.button variant="primary" phx-disable-with="Adding…">Add agent</.button>
+      </.form>
+      <.one_time_token :if={@new_token} token={@new_token} />
+    </section>
+
+    <section aria-labelledby="mine-heading" class="space-y-2">
+      <h2 id="mine-heading" class="text-author font-semibold">Your agents</h2>
+      <p :if={@mine == []} id="no-agents" class="text-meta font-medium text-ink-muted">
+        You have no agents yet.
+      </p>
+      <ul id="my-agents" class="divide-y divide-line">
+        <.agent_row :for={agent <- @mine} agent={agent} revoke?={false} />
+      </ul>
+    </section>
+
+    <section :if={@others != []} aria-labelledby="others-heading" class="space-y-2">
+      <h2 id="others-heading" class="text-author font-semibold">Everyone else's agents</h2>
+      <p class="text-meta font-medium text-ink-muted">
+        As the owner of this install you can revoke any agent.
+      </p>
+      <ul id="other-agents" class="divide-y divide-line">
+        <.agent_row :for={agent <- @others} agent={agent} revoke?={true} />
+      </ul>
+    </section>
+    """
+  end
+
+  attr :agent, :map, required: true
+  attr :revoke?, :boolean, required: true
+
+  defp agent_row(assigns) do
+    ~H"""
+    <li id={"agent-#{@agent.id}"} class="flex flex-wrap items-center gap-3 py-3">
+      <.avatar member={@agent} size="sidebar" decorative />
+      <div class="min-w-0 flex-1">
+        <.member_name member={@agent} class="text-body font-semibold" />
+        <p class="text-meta font-medium text-ink-muted">
+          <%= if @agent.deactivated_at do %>
+            Revoked
+          <% else %>
+            {last_used(@agent.last_used_at)}
+          <% end %>
+        </p>
+      </div>
+      <.link navigate={~p"/agents/#{@agent.id}"} class="btn btn-sm">
+        Settings<span class="sr-only"> for {@agent.name}</span>
+      </.link>
+      <button
+        :if={@revoke? and is_nil(@agent.deactivated_at)}
+        type="button"
+        class="btn btn-sm btn-error btn-outline"
+        phx-click="revoke"
+        phx-value-id={@agent.id}
+        data-confirm={"Revoke #{@agent.name}? Its token stops working at once."}
+      >
+        Revoke<span class="sr-only">{@agent.name}</span>
+      </button>
+    </li>
+    """
+  end
+
+  defp agent_page(assigns) do
+    ~H"""
+    <.link navigate={~p"/agents"} class="text-meta font-medium text-primary underline">
+      All agents
+    </.link>
+    <div class="flex items-center gap-4">
+      <.avatar member={@agent} size="profile" decorative />
+      <div class="min-w-0 space-y-1">
+        <h1 class="truncate text-title font-semibold">{@agent.name}</h1>
+        <.agent_badge member={@agent} />
+        <p class="text-meta font-medium text-ink-muted">
+          <%= if @agent.deactivated_at do %>
+            Revoked. Its messages stay; it can no longer read or post.
+          <% else %>
+            {last_used(@agent.last_used_at)}
+          <% end %>
+        </p>
+      </div>
+    </div>
+
+    <%= if is_nil(@agent.deactivated_at) do %>
+      <.one_time_token :if={@new_token} token={@new_token} />
+
+      <section
+        :if={@own?}
+        aria-labelledby="agent-name-heading"
+        class="space-y-3 border-t border-line pt-6"
+      >
+        <h2 id="agent-name-heading" class="text-author font-semibold">Name</h2>
+        <.form for={@rename_form} id="rename-agent-form" phx-submit="rename">
+          <.input field={@rename_form[:name]} type="text" label="Agent name" required />
+          <.button variant="primary" phx-disable-with="Saving…">Save name</.button>
+        </.form>
+      </section>
+
+      <section
+        :if={@own?}
+        aria-labelledby="agent-photo-heading"
+        class="space-y-3 border-t border-line pt-6"
+      >
+        <h2 id="agent-photo-heading" class="text-author font-semibold">Photo</h2>
+        <p class="text-meta font-medium text-ink-muted">
+          A PNG, JPEG or WebP image up to {Uploads.max_photo_mb()} MB. It shows in a circle.
+        </p>
+        <.form
+          for={%{}}
+          as={:photo}
+          id="agent-photo-form"
+          phx-change="validate_photo"
+          phx-submit="save_photo"
+          class="space-y-3"
+        >
+          <label for={@uploads.photo.ref} class="label">Choose a photo</label>
+          <.live_file_input
+            upload={@uploads.photo}
+            accept="image/png,image/jpeg,image/webp"
+            class="file-input w-full max-w-sm"
+          />
+          <p :if={@photo_error} id="photo-error" class="text-meta font-medium text-error" role="alert">
+            {@photo_error}
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <.button variant="primary" phx-disable-with="Saving…">Save photo</.button>
+            <button
+              :if={@agent.photo_id}
+              id="remove-photo"
+              type="button"
+              class="btn"
+              phx-click="remove_photo"
+            >
+              Remove photo
+            </button>
+          </div>
+        </.form>
+      </section>
+
+      <section aria-labelledby="agent-rooms-heading" class="space-y-3 border-t border-line pt-6">
+        <h2 id="agent-rooms-heading" class="text-author font-semibold">Rooms</h2>
+        <p class="text-meta font-medium text-ink-muted">
+          <%= if @own? do %>
+            The agent reads and posts only in these rooms. You can add it to rooms you are in.
+          <% else %>
+            As the owner of this install you can take it out of rooms you can read. Only its
+            owner adds it to rooms.
+          <% end %>
+        </p>
+        <p :if={@agent_rooms == []} id="no-agent-rooms" class="text-body text-ink-muted">
+          It is in no room yet.
+        </p>
+        <ul id="agent-rooms" class="divide-y divide-line">
+          <li
+            :for={room <- @agent_rooms}
+            id={"agent-room-#{room.id}"}
+            class="flex items-center gap-3 py-2"
+          >
+            <span class="min-w-0 flex-1 truncate text-body">{room.name}</span>
+            <button
+              type="button"
+              class="btn btn-sm"
+              phx-click="remove_room"
+              phx-value-room-id={room.id}
+            >
+              Remove<span class="sr-only"> from {room.name}</span>
+            </button>
+          </li>
+        </ul>
+        <form
+          :if={@own? and @addable_rooms != []}
+          id="add-room-form"
+          phx-submit="add_room"
+          class="flex flex-wrap items-end gap-2"
+        >
+          <label class="min-w-0 flex-1">
+            <span class="label mb-1">Add to a room</span>
+            <select name="room_id" class="select w-full">
+              <option :for={room <- @addable_rooms} value={room.id}>{room.name}</option>
+            </select>
+          </label>
+          <button type="submit" class="btn btn-sm">Add</button>
+        </form>
+      </section>
+
+      <section aria-labelledby="token-heading" class="space-y-3 border-t border-line pt-6">
+        <h2 id="token-heading" class="text-author font-semibold">Token and access</h2>
+        <div class="flex flex-wrap gap-2">
+          <button
+            :if={@own?}
+            id="new-token"
+            type="button"
+            class="btn btn-sm"
+            phx-click="new_token"
+            data-confirm="Make a new token? The one the agent uses now stops working at once."
+          >
+            New token
+          </button>
+          <button
+            id="revoke-agent"
+            type="button"
+            class="btn btn-sm btn-error btn-outline"
+            phx-click="revoke"
+            phx-value-id={@agent.id}
+            data-confirm={"Revoke #{@agent.name}? Its token stops working at once and its waiting questions are withdrawn."}
+          >
+            Revoke agent
+          </button>
+        </div>
+      </section>
+    <% end %>
+    """
+  end
+
+  attr :token, :string, required: true
+
+  # The one-time pattern of docs/DESIGN.md section 6, for a token.
+  defp one_time_token(assigns) do
+    ~H"""
+    <div id="new-token-box" class="space-y-2 rounded-md bg-base-200 p-3">
+      <label for="new-token-value" class="text-meta font-medium">The agent's token</label>
+      <div class="flex gap-2">
+        <input
+          id="new-token-value"
+          type="text"
+          readonly
+          value={@token}
+          class="input w-full text-code font-mono"
+        />
+        <button
+          type="button"
+          class="btn"
+          phx-click={
+            JS.dispatch("techat:copy", to: "#new-token-value") |> JS.show(to: "#token-copied")
+          }
+        >
+          Copy
+        </button>
+      </div>
+      <p id="token-copied" class="hidden text-meta font-medium text-success" aria-live="polite">
+        Copied.
+      </p>
+      <p class="text-meta font-medium text-ink-muted">
+        This is the only time the token is shown. Copy it now and give it to the agent as
+        Authorization: Bearer and the token.
+      </p>
+    </div>
+    """
+  end
+
+  defp last_used(nil), do: "Its token has not been used yet."
+  defp last_used(at), do: "Token last used #{Times.full(at, "Etc/UTC")}"
+
+  ## Events
+
+  @impl true
+  def handle_event("validate_add", params, socket) do
+    changeset = Agents.change_agent(FormParams.fields(params, "agent"))
+    {:noreply, assign(socket, add_form: to_form(changeset, as: :agent, action: :validate))}
+  end
+
+  def handle_event("add", params, socket) do
+    case Agents.add_agent(socket.assigns.current_scope, FormParams.fields(params, "agent")) do
+      {:ok, agent, token} ->
+        {:noreply,
+         socket
+         |> assign(new_token: token, add_form: to_form(Agents.change_agent(), as: :agent))
+         |> put_flash(:info, "#{agent.name} was added. Copy its token below.")
+         |> load_list()}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, assign(socket, add_form: to_form(changeset, as: :agent))}
+
+      {:error, :too_fast} ->
+        {:noreply,
+         put_flash(socket, :error, "You are adding agents too fast. Wait a minute and try again.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "The agent was not added. Reload and try again.")}
+    end
+  end
+
+  def handle_event("revoke", %{"id" => id}, socket) do
+    case Agents.revoke_agent(socket.assigns.current_scope, id) do
+      {:ok, agent} ->
+        socket = put_flash(socket, :info, "#{agent.name} is revoked. Its token no longer works.")
+        {:noreply, if(socket.assigns.agent, do: reload(socket), else: load_list(socket))}
+
+      {:error, _} ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("rename", params, %{assigns: %{agent: %{} = agent}} = socket) do
+    attrs = FormParams.fields(params, "agent")
+
+    case Agents.rename_agent(socket.assigns.current_scope, agent.id, attrs) do
+      {:ok, _agent} ->
+        {:noreply, socket |> put_flash(:info, "Name saved.") |> reload()}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, assign(socket, rename_form: to_form(changeset, as: :agent))}
+
+      {:error, _} ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("new_token", _params, %{assigns: %{agent: %{} = agent}} = socket) do
+    case Agents.new_token(socket.assigns.current_scope, agent.id) do
+      {:ok, token} ->
+        {:noreply,
+         socket
+         |> reload()
+         |> assign(new_token: token)
+         |> put_flash(:info, "New token made. The old one no longer works.")}
+
+      {:error, :too_fast} ->
+        {:noreply,
+         put_flash(socket, :error, "You are making tokens too fast. Wait a minute and try again.")}
+
+      {:error, _} ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("add_room", %{"room_id" => room_id}, %{assigns: %{agent: %{} = a}} = socket) do
+    case Agents.add_to_room(socket.assigns.current_scope, a.id, room_id) do
+      {:ok, room} ->
+        {:noreply, socket |> put_flash(:info, "#{a.name} was added to #{room.name}.") |> reload()}
+
+      {:error, _} ->
+        {:noreply,
+         put_flash(socket, :error, "That room cannot take this agent. Reload the page.")}
+    end
+  end
+
+  def handle_event("remove_room", %{"room-id" => room_id}, %{assigns: %{agent: %{} = a}} = socket) do
+    case Agents.remove_from_room(socket.assigns.current_scope, a.id, room_id) do
+      {:ok, room} ->
+        {:noreply, socket |> put_flash(:info, "#{a.name} left #{room.name}.") |> reload()}
+
+      {:error, _} ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("validate_photo", _params, socket),
+    do: {:noreply, assign(socket, photo_error: nil)}
+
+  def handle_event("save_photo", _params, %{assigns: %{agent: %{} = agent}} = socket) do
+    scope = socket.assigns.current_scope
+    upload = socket.assigns.uploads.photo
+
+    cond do
+      Enum.any?(upload.entries, &(not &1.valid?)) ->
+        {:noreply, assign(socket, photo_error: "This file cannot be a photo. Choose another.")}
+
+      upload.entries == [] ->
+        {:noreply, assign(socket, photo_error: "Choose a photo first.")}
+
+      Enum.any?(upload.entries, &(not &1.done?)) ->
+        {:noreply,
+         assign(socket, photo_error: "Wait for the photo to finish uploading, then save.")}
+
+      true ->
+        [result] =
+          consume_uploaded_entries(socket, :photo, fn %{path: path}, entry ->
+            {:ok, Uploads.set_photo(scope, agent.id, %{path: path, name: entry.client_name})}
+          end)
+
+        case result do
+          {:ok, _member} ->
+            {:noreply,
+             socket |> assign(photo_error: nil) |> put_flash(:info, "Photo saved.") |> reload()}
+
+          {:error, reason} ->
+            {:noreply, assign(socket, photo_error: photo_refusal(reason))}
+        end
+    end
+  end
+
+  def handle_event("remove_photo", _params, %{assigns: %{agent: %{} = agent}} = socket) do
+    case Uploads.remove_photo(socket.assigns.current_scope, agent.id) do
+      {:ok, _} -> {:noreply, socket |> put_flash(:info, "Photo removed.") |> reload()}
+      {:error, _} -> {:noreply, socket}
+    end
+  end
+
+  # A hand-made event with an unknown name or a wrong shape changes nothing.
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp photo_refusal(:photo_too_large),
+    do: "Photo is over #{Uploads.max_photo_mb()} MB. Try a smaller image."
+
+  defp photo_refusal(:photo_gif), do: "A GIF cannot be a photo. Use a PNG, JPEG or WebP image."
+
+  defp photo_refusal(:photo_not_image),
+    do: "This file is not a PNG, JPEG or WebP image. Choose one of those."
+
+  defp photo_refusal(_), do: "The photo could not be saved. Try again."
+end

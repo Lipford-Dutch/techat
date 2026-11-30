@@ -354,8 +354,9 @@ defmodule Techat.Chat.ThreadsTest do
       assert length(page) == 50
       assert Enum.all?(page, &(&1.reply_count == 1 and &1.last_replier.name))
       # Access, the page, then one query each for authors, latest repliers,
-      # files (M5) and mentions: the same however many threads.
-      assert count <= 6
+      # files (M5), mentions and questions (M6), and for agents' owners when
+      # an agent is among them: the same however many threads.
+      assert count <= 9
     end
   end
 

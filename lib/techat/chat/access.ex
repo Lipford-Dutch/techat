@@ -5,9 +5,12 @@ defmodule Techat.Chat.Access do
   post, edit, delete, subscribe and page of history in `Techat.Chat` goes
   through them.
 
-  A member may read an open room, and a private room they belong to. They may
-  post where they belong, unless the room is archived. A deactivated member
-  may do neither. A private room someone does not belong to answers
+  A person may read an open room, and a private room or direct message they
+  belong to. An agent may read only the rooms it was added to, open ones
+  included, and never a direct message: for an agent the answer is
+  membership alone. Anyone may post where they belong, unless the room is
+  archived. A deactivated member may do neither, and neither may an agent
+  whose owner is deactivated. A room someone may not read answers
   `{:error, :not_found}`, the same as a room that does not exist.
   """
 
@@ -17,8 +20,10 @@ defmodule Techat.Chat.Access do
   alias Techat.Chat.{Membership, Room}
 
   @doc "`:ok` when the member may read the room, else `{:error, :not_found}`."
-  def check_read(%Scope{member: %Member{id: member_id}}, %Room{} = room) do
-    if Repo.exists?(readable_query(member_id, room.id)), do: :ok, else: {:error, :not_found}
+  def check_read(%Scope{member: %Member{}} = scope, %Room{} = room) do
+    if Repo.exists?(from(r in readable_rooms(scope), where: r.id == ^room.id)),
+      do: :ok,
+      else: {:error, :not_found}
   end
 
   def check_read(_scope, _room), do: {:error, :not_found}
@@ -53,9 +58,12 @@ defmodule Techat.Chat.Access do
   @doc "True when the member may post in the room."
   def can_post?(scope, room), do: check_post(scope, room) == :ok
 
+  @doc "True when the acting member is a person, not an agent."
+  def person?(%Scope{member: %Member{kind: "person"}}), do: true
+  def person?(_scope), do: false
+
   @doc "True when the member is active, as the database has it now."
-  def active?(%Scope{member: %Member{id: id}}),
-    do: Repo.exists?(from(m in Member, where: m.id == ^id and is_nil(m.deactivated_at)))
+  def active?(%Scope{member: %Member{id: id}}), do: Repo.exists?(active_member(id))
 
   def active?(_scope), do: false
 
@@ -64,6 +72,20 @@ defmodule Techat.Chat.Access do
   deactivated. List functions start from it, so a list never shows a room a
   single read would refuse.
   """
+  def readable_rooms(%Scope{member: %Member{kind: "agent", id: member_id}}) do
+    from(r in Room,
+      as: :room,
+      where: exists(active_member(member_id)),
+      where: r.kind != "direct",
+      where:
+        exists(
+          from(m in Membership,
+            where: m.room_id == parent_as(:room).id and m.member_id == ^member_id
+          )
+        )
+    )
+  end
+
   def readable_rooms(%Scope{member: %Member{id: member_id}}) do
     from(r in Room,
       as: :room,
@@ -80,12 +102,21 @@ defmodule Techat.Chat.Access do
 
   def readable_rooms(_scope), do: from(r in Room, where: false)
 
-  defp readable_query(member_id, room_id) do
-    from(r in readable_rooms(%Scope{member: %Member{id: member_id}}), where: r.id == ^room_id)
+  @doc false
+  # The member, while active; an agent also needs its owner active.
+  def active_member(member_id) do
+    from(m in Member,
+      as: :acting,
+      where: m.id == ^member_id and is_nil(m.deactivated_at),
+      where:
+        is_nil(m.owner_id) or
+          exists(
+            from(o in Member,
+              where: o.id == parent_as(:acting).owner_id and is_nil(o.deactivated_at)
+            )
+          )
+    )
   end
-
-  defp active_member(member_id),
-    do: from(m in Member, where: m.id == ^member_id and is_nil(m.deactivated_at))
 
   defp member?(member_id, room_id),
     do:
