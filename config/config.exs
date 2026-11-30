@@ -35,7 +35,7 @@ config :techat, Techat.Repo,
 # Never write passwords, one-time tokens (invite and reset links) or agent
 # tokens to the log. Phoenix logs no request headers; "authorization" is
 # here too so the header is filtered wherever it might be.
-config :phoenix, :filter_parameters, ["password", "token", "authorization"]
+config :phoenix, :filter_parameters, ["password", "token", "authorization", "claim"]
 
 config :techat,
   ecto_repos: [Techat.Repo],
