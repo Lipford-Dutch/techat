@@ -24,9 +24,10 @@ const TextPlaceholder = "{text}"
 
 // Config is a loaded, validated config file.
 type Config struct {
-	Path     string
-	StateDir string
-	Servers  []Server
+	Path          string
+	StateDir      string
+	SessionLogMax int64 // bytes of output kept per session
+	Servers       []Server
 }
 
 // Server is one app that speaks the connector API.
@@ -96,8 +97,9 @@ var (
 )
 
 type rawFile struct {
-	StateDir string      `toml:"state_dir"`
-	Servers  []rawServer `toml:"servers"`
+	StateDir     string      `toml:"state_dir"`
+	SessionLogMB *int64      `toml:"session_log_max_mb"`
+	Servers      []rawServer `toml:"servers"`
 }
 
 type rawServer struct {
@@ -219,6 +221,14 @@ func (v *validator) build(raw rawFile) *Config {
 		cfg.StateDir = DefaultStateDir()
 		if cfg.StateDir == "" {
 			v.add("", "cannot find a folder for the connector's state; set state_dir to a full path")
+		}
+	}
+	cfg.SessionLogMax = 50 << 20
+	if raw.SessionLogMB != nil {
+		if *raw.SessionLogMB < 1 || *raw.SessionLogMB > 10000 {
+			v.add("session_log_max_mb", "session_log_max_mb must be from 1 to 10000")
+		} else {
+			cfg.SessionLogMax = *raw.SessionLogMB << 20
 		}
 	}
 	if len(raw.Servers) == 0 {
@@ -481,6 +491,9 @@ func (s Server) Token() (string, error) {
 	var tok string
 	switch {
 	case s.tokenFile != "":
+		if info, err := os.Stat(s.tokenFile); err == nil && info.Mode().Perm()&0o077 != 0 {
+			return "", fmt.Errorf("server %q: the token file %s can be read by other users (mode %04o); run `chmod 600 %s`", s.Name, s.tokenFile, info.Mode().Perm(), s.tokenFile)
+		}
 		data, err := os.ReadFile(s.tokenFile)
 		if err != nil {
 			return "", fmt.Errorf("server %q: cannot read %s: %s; write the connector token from your techat profile into that file", s.Name, s.TokenSource(), errMsg(err))

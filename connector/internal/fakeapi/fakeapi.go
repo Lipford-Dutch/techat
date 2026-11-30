@@ -55,6 +55,16 @@ type Server struct {
 	TooMany atomic.Bool
 	// ConflictOnStarted answers every started with 409.
 	ConflictOnStarted atomic.Bool
+	// StartedFailures is how many more started reports to answer 503.
+	StartedFailures atomic.Int64
+	// FinishedFailures is how many more finished reports to answer with
+	// FinishedStatus (503 when 0), with Retry-After FinishedRetryAfter if set.
+	FinishedFailures   atomic.Int64
+	FinishedStatus     atomic.Int64
+	FinishedRetryAfter atomic.Int64
+	// AlwaysHandOut, set to an id, makes every take hand that request out
+	// again with a new claim, whatever its state.
+	AlwaysHandOut atomic.Int64
 	// Takes counts GET /api/connector/work that reached the handler.
 	Takes atomic.Int64
 	// Attempts counts every connection that reached the server, down or not.
@@ -94,6 +104,27 @@ func (s *Server) Cancel(id int64) {
 		it.Status = "cancelled"
 		it.HandedOut = false
 	}
+}
+
+// ForceStarted puts a request in the started state with claim, as if a
+// connector had started it.
+func (s *Server) ForceStarted(id int64, claim string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if it := s.find(id); it != nil {
+		it.Status, it.HandedOut, it.Claim, it.Started = "started", false, claim, it.Started+1
+	}
+}
+
+// Count is how many answered calls match "METHOD path" exactly.
+func (s *Server) Count(prefix string) int {
+	n := 0
+	for _, c := range s.Calls() {
+		if strings.HasPrefix(c, prefix+" ") {
+			n++
+		}
+	}
+	return n
 }
 
 // Requeue puts a request back in the queue whatever its state, as if its
@@ -136,7 +167,8 @@ func (s *Server) WaitFor(d time.Duration, cond func() bool) bool {
 	return cond()
 }
 
-// MaxActive is the most requests that were handed out or started at once.
+// MaxActive is the most requests that were handed out and not yet answered
+// (started or declined) at once.
 func (s *Server) MaxActive() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -146,7 +178,7 @@ func (s *Server) MaxActive() int {
 func (s *Server) noteActive() {
 	n := 0
 	for _, it := range s.items {
-		if it.HandedOut || it.Status == "started" {
+		if it.HandedOut {
 			n++
 		}
 	}
@@ -238,6 +270,18 @@ func (s *Server) take(w http.ResponseWriter, r *http.Request) {
 		wait = 0
 	}
 	deadline := time.Now().Add(time.Duration(min(wait, 25)) * time.Second)
+	if id := s.AlwaysHandOut.Load(); id > 0 {
+		s.mu.Lock()
+		if it := s.find(id); it != nil {
+			s.claims++
+			it.Status, it.HandedOut, it.Claim = "queued", true, fmt.Sprintf("claim-%d", s.claims)
+			body := render(it, true)
+			s.mu.Unlock()
+			writeJSON(w, 200, body)
+			return
+		}
+		s.mu.Unlock()
+	}
 	for {
 		s.mu.Lock()
 		for _, it := range s.items {
@@ -297,6 +341,21 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, id int64, what s
 		return
 	}
 	conflict := func(msg string) { writeJSON(w, 409, map[string]any{"error": msg, "work": render(it, false)}) }
+	if what == "started" && s.StartedFailures.Add(-1) >= 0 {
+		writeJSON(w, 503, map[string]any{"error": "database busy"})
+		return
+	}
+	if what == "finished" && s.FinishedFailures.Add(-1) >= 0 {
+		status := int(s.FinishedStatus.Load())
+		if status == 0 {
+			status = 503
+		}
+		if ra := s.FinishedRetryAfter.Load(); ra > 0 {
+			w.Header().Set("Retry-After", strconv.FormatInt(ra, 10))
+		}
+		writeJSON(w, status, map[string]any{"error": "not now"})
+		return
+	}
 	if what == "started" && s.ConflictOnStarted.Load() {
 		conflict("This request is not waiting to start.")
 		return

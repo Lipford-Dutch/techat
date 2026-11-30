@@ -19,53 +19,62 @@ import (
 func randN(n int64) int64 { return rand.Int64N(n) }
 
 // handle decides what to do with a request just taken: decline it, drop it,
-// or report it started and run it.
-func (l *serverLoop) handle(ctx context.Context, w api.Work) {
-	if l.store.Seen(l.cfg.Name, w.ID) {
+// or report it started and run it. It returns false when the request was
+// dropped without an answer, so the caller backs off.
+func (l *serverLoop) handle(ctx context.Context, w api.Work) bool {
+	if l.store.Ran(l.cfg.Name, w.ID) {
 		l.event(w.ID, "this connector started this request once already; not starting it again")
-		return
+		return false
 	}
 	if w.Claim == "" || len(w.Claim) > 512 {
 		l.event(w.ID, "the request came without a usable claim; skipped")
-		return
+		return false
 	}
 	ai := l.findAgent(w)
 	if ai < 0 {
-		l.decline(ctx, w, api.ReasonAgentNotConfigured, fmt.Sprintf("no agent %s (id %s) in the config", logx.Quote(w.AgentName), orDash(w.AgentID)))
-		return
+		l.decline(ctx, w, api.ReasonAgentNotConfigured, fmt.Sprintf("no agent %s (id %s) in the config", logx.Quote(w.AgentName), logx.Quote(w.AgentID)))
+		return true
 	}
 	agent := l.cfg.Agents[ai]
 	scope, ok := findScope(agent, w)
 	if !ok {
 		l.decline(ctx, w, api.ReasonNoMapping, fmt.Sprintf("agent %s has no folder for this %s", agent.Label(), scopeLabel(w)))
-		return
+		return true
 	}
 	if !l.slots.acquire(ai) {
 		l.decline(ctx, w, api.ReasonBusy, fmt.Sprintf("agent %s is already running %d session(s)", agent.Label(), agent.MaxSessions))
-		return
+		return true
 	}
 
-	rec := state.Record{Server: l.cfg.Name, ID: w.ID, Claim: w.Claim, Phase: state.Starting}
+	rec := state.Record{Server: l.cfg.Name, ID: w.ID, Claim: w.Claim, Phase: state.Starting, GraceSecs: int(agent.StopGrace / time.Second)}
 	if err := l.store.Put(rec); err != nil {
 		l.event(w.ID, "cannot save the state file (%v); starting nothing", err)
 		l.slots.release(ai)
-		return
+		return true
 	}
-	if !l.reportStarted(ctx, w) {
-		rec.Phase = state.Done
+	switch l.reportStarted(ctx, w) {
+	case startedYes:
+	case startedUnsure:
+		// The server may hold it as started; report it ended, so it does not
+		// wait 12 hours. Nothing ran, so a new hand-out may start it.
+		exit := session.ExitConnectorStopped
+		rec.Phase, rec.Exit, rec.EndedAt = state.ToReport, &exit, time.Now().UTC()
 		l.save(rec)
+		l.kickReporter()
 		l.slots.release(ai)
-		return
+		return true
+	default:
+		l.forget(rec)
+		l.slots.release(ai)
+		return true
 	}
-	rec.Phase = state.Running
-	l.save(rec)
 
 	l.wg.Add(1)
 	go func() {
 		defer l.wg.Done()
-		defer l.slots.release(ai)
-		l.runSession(ctx, w, agent, scope, rec)
+		l.runSession(ctx, w, ai, scope, rec)
 	}()
+	return true
 }
 
 func (l *serverLoop) save(rec state.Record) {
@@ -74,9 +83,22 @@ func (l *serverLoop) save(rec state.Record) {
 	}
 }
 
+func (l *serverLoop) forget(rec state.Record) {
+	if err := l.store.Remove(rec.Server, rec.ID); err != nil {
+		l.event(rec.ID, "cannot save the state file (%v)", err)
+	}
+}
+
+// findAgent matches by id first, then by name, so a request whose id and
+// name point at different entries goes to the one with its id.
 func (l *serverLoop) findAgent(w api.Work) int {
 	for i, a := range l.cfg.Agents {
-		if (a.ID != "" && a.ID == w.AgentID) || (a.Name != "" && a.Name == w.AgentName) {
+		if a.ID != "" && a.ID == w.AgentID {
+			return i
+		}
+	}
+	for i, a := range l.cfg.Agents {
+		if a.Name != "" && a.Name == w.AgentName {
 			return i
 		}
 	}
@@ -107,13 +129,6 @@ func scopeLabel(w api.Work) string {
 	return "scope"
 }
 
-func orDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
-}
-
 // decline tells the server this connector will not start the request.
 func (l *serverLoop) decline(ctx context.Context, w api.Work, reason, why string) {
 	res, err := l.client.Declined(ctx, w.ID, w.Claim, reason)
@@ -131,40 +146,61 @@ func (l *serverLoop) decline(ctx context.Context, w api.Work, reason, why string
 	}
 }
 
-// reportStarted reports the session started, retrying while the server is
-// unreachable, and says whether to run it.
-func (l *serverLoop) reportStarted(ctx context.Context, w api.Work) bool {
+type startedOutcome int
+
+const (
+	startedNo     startedOutcome = iota // the server said no: nothing to report
+	startedYes                          // run it
+	startedUnsure                       // no answer; the server may hold it as started
+)
+
+// reportStarted reports the session started, retrying an unreachable or
+// failing server (5xx, 429) within StartedWindow, well inside the server's
+// two-minute hand-out.
+func (l *serverLoop) reportStarted(ctx context.Context, w api.Work) startedOutcome {
 	deadline := time.Now().Add(l.opts.StartedWindow)
-	bo := newBackoff(l.opts.BackoffBase, l.opts.BackoffMax)
 	unsure := false // an earlier try may have landed
-	for {
+	for n := 0; ; n++ {
 		res, err := l.client.Started(ctx, w.ID, w.Claim)
-		if err == nil {
-			switch {
-			case res.Status == 200:
-				return true
-			case res.Status == 409 && unsure && res.Work != nil && res.Work.Status == "started":
-				return true
-			case res.Status == 401:
-				l.unauthorized()
-				return false
-			case res.Status == 409:
-				l.event(w.ID, "not started: the server says %s (now %s); starting nothing", logx.Quote(res.Error), workStatus(res.Work))
-				return false
-			default:
-				l.event(w.ID, "not started: the server answered %d %s; starting nothing", res.Status, logx.Quote(res.Error))
-				return false
-			}
+		var why string
+		switch {
+		case err != nil:
+			unsure, why = true, reachErr(err)
+		case res.Status == 200:
+			return startedYes
+		case res.Status == 409 && unsure && res.Work != nil && res.Work.Status == "started":
+			return startedYes
+		case res.Status == 401:
+			l.unauthorized()
+			return pick(unsure)
+		case res.Status == 409:
+			l.event(w.ID, "not started: the server says %s (now %s); starting nothing", logx.Quote(res.Error), workStatus(res.Work))
+			return startedNo
+		case res.Status == 429 || res.Status >= 500:
+			unsure = unsure || res.Status >= 500
+			why = fmt.Sprintf("%d %s", res.Status, logx.Quote(res.Error))
+		default:
+			l.event(w.ID, "not started: the server answered %d %s; starting nothing", res.Status, logx.Quote(res.Error))
+			return startedNo
 		}
-		unsure = true
-		if ctx.Err() != nil || time.Now().After(deadline) {
-			l.event(w.ID, "could not report it started (%s); starting nothing", reachErr(err))
-			return false
+		d := delay(l.opts.BackoffBase, l.opts.BackoffMax, n)
+		if err == nil && res.RetryAfter > 0 {
+			d = res.RetryAfter
 		}
-		d := bo.next()
-		l.event(w.ID, "cannot reach the server to report started (%s); trying again in %s", reachErr(err), d.Round(time.Millisecond))
+		if ctx.Err() != nil || time.Now().Add(d).After(deadline) {
+			l.event(w.ID, "could not report it started (%s); starting nothing", why)
+			return pick(unsure)
+		}
+		l.event(w.ID, "could not report it started (%s); trying again in %s", why, d.Round(time.Millisecond))
 		sleep(ctx, d)
 	}
+}
+
+func pick(unsure bool) startedOutcome {
+	if unsure {
+		return startedUnsure
+	}
+	return startedNo
 }
 
 func workStatus(w *api.Work) string {
@@ -174,16 +210,24 @@ func workStatus(w *api.Work) string {
 	return logx.Quote(w.Status)
 }
 
-// runSession starts the command, watches for a cancel, and reports how it ended.
-func (l *serverLoop) runSession(ctx context.Context, w api.Work, agent config.Agent, scope config.Scope, rec state.Record) {
+// runSession starts the command, watches for a cancel, stops whatever is
+// left, frees the agent's place, and hands the exit status to the reporter.
+func (l *serverLoop) runSession(ctx context.Context, w api.Work, ai int, scope config.Scope, rec state.Record) {
+	agent := l.cfg.Agents[ai]
 	args, stdin := session.Args(agent, w.Text)
 	if agent.UsesTextArg() && strings.ContainsRune(w.Text, 0) {
 		l.event(w.ID, "removed null characters from the text, which an argument cannot carry")
 	}
-	env, rejected := session.Env(os.Environ(), l.cfg.URL, w, l.tokenEnvs, l.tokens)
+	marker := session.NewMarker()
+	env, rejected := session.Env(os.Environ(), l.cfg.URL, w, marker, l.tokenEnvs, l.tokens)
 	for _, k := range rejected {
 		l.event(w.ID, "left %s unset: the request's value is not in the expected form", k)
 	}
+
+	// Saved before the process exists, so a crash at any point after this
+	// leaves a record that refuses a second start and names the marker.
+	rec.Phase, rec.Ran, rec.Marker = state.Running, true, marker
+	l.save(rec)
 
 	exit := session.ExitCannotRun
 	outPath := filepath.Join(l.sessions, fmt.Sprintf("%s-%s.log", l.cfg.Name, w.ID))
@@ -192,21 +236,32 @@ func (l *serverLoop) runSession(ctx context.Context, w api.Work, agent config.Ag
 		l.event(w.ID, "could not start: cannot open %s (%v)", outPath, err)
 	} else {
 		proc, status, err := session.Start(session.Spec{
-			Program: agent.Program, Args: args, Dir: scope.Folder, Env: env, Stdin: stdin, Output: out,
+			Program: agent.Program, Args: args, Dir: scope.Folder, Env: env, Marker: marker,
+			Stdin: stdin, Output: out, OutputMax: l.outputMax,
 		})
 		if err != nil {
 			exit = status
 			l.event(w.ID, "could not start: %v", err)
 		} else {
+			rec.Pid, rec.StartTime = proc.Pid(), proc.StartTime()
+			l.save(rec)
 			l.event(w.ID, "started agent %s in %s (process %d, output in %s)", agent.Label(), scope.Folder, proc.Pid(), outPath)
 			exit = l.watch(ctx, w, agent, proc)
+			l.saveEnded(rec, exit)
+			proc.Cleanup(agent.StopGrace)
+			proc.CloseOutput(time.Second)
 		}
 		out.Close()
 	}
+	l.saveEnded(rec, exit)
+	l.slots.release(ai)
+	l.kickReporter()
+}
 
-	rec.Phase, rec.Exit = state.Ended, &exit
+// saveEnded records the exit status for the reporter.
+func (l *serverLoop) saveEnded(rec state.Record, exit int) {
+	rec.Phase, rec.Exit, rec.EndedAt = state.ToReport, &exit, time.Now().UTC()
 	l.save(rec)
-	l.reportFinished(ctx, rec, exit)
 }
 
 // watch waits for the session, reading the request back every PollEvery to
@@ -244,57 +299,4 @@ func (l *serverLoop) watch(ctx context.Context, w api.Work, agent config.Agent, 
 
 func isFinal(status string) bool {
 	return status == "cancelled" || status == "failed" || status == "finished"
-}
-
-// reportFinished reports the exit status, retrying while the server is
-// unreachable. While the connector stops it tries for ReportTimeout; what it
-// cannot report stays in the state file for the next start.
-func (l *serverLoop) reportFinished(ctx context.Context, rec state.Record, exit int) {
-	rctx := ctx
-	if ctx.Err() != nil {
-		var cancel context.CancelFunc
-		rctx, cancel = context.WithTimeout(context.Background(), l.opts.ReportTimeout)
-		defer cancel()
-	}
-	bo := newBackoff(l.opts.BackoffBase, l.opts.BackoffMax)
-	for {
-		res, err := l.client.Finished(rctx, rec.ID, rec.Claim, exit)
-		if err == nil {
-			switch res.Status {
-			case 200:
-				l.event(rec.ID, "reported exit status %d; the request is %s", exit, workStatus(res.Work))
-			case 401:
-				l.unauthorized()
-				return // kept for the next start, with a working token
-			case 409:
-				l.event(rec.ID, "the server had already ended it (%s); exit status %d not recorded", workStatus(res.Work), exit)
-			default:
-				l.event(rec.ID, "the server answered %d %s to exit status %d", res.Status, logx.Quote(res.Error), exit)
-			}
-			rec.Phase = state.Done
-			l.save(rec)
-			return
-		}
-		if rctx.Err() != nil {
-			l.event(rec.ID, "could not report exit status %d (%s); it will be reported when the connector next starts", exit, reachErr(err))
-			return
-		}
-		d := bo.next()
-		l.event(rec.ID, "cannot reach the server to report exit status %d (%s); trying again in %s", exit, reachErr(err), d.Round(time.Millisecond))
-		sleep(rctx, d)
-	}
-}
-
-// recover reports the requests a previous run of the connector started and
-// could not report: one cut off mid-session ends with ExitConnectorStopped.
-func (l *serverLoop) recover(ctx context.Context) {
-	for _, rec := range l.store.Pending(l.cfg.Name) {
-		exit := session.ExitConnectorStopped
-		if rec.Exit != nil {
-			exit = *rec.Exit
-		} else {
-			l.event(rec.ID, "the connector stopped while this request ran; reporting it ended")
-		}
-		l.reportFinished(ctx, rec, exit)
-	}
 }

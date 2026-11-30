@@ -12,6 +12,10 @@
 # ~/Library/Application Support/techat-connector on macOS.
 # state_dir = "~/.local/state/techat-connector"
 
+# Each session's output is saved in sessions/ in the state folder for 14 days.
+# Past this many megabytes per session, the rest is discarded.
+# session_log_max_mb = 50
+
 [[servers]]
 # A short name for log lines.
 name = "techat"

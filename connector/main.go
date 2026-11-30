@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -104,6 +105,10 @@ func displayPath(p string) string {
 }
 
 func runInit(path string, stdout, stderr io.Writer) int {
+	dir := filepath.Dir(path)
+	if info, err := os.Stat(dir); err == nil && info.Mode().Perm()&0o022 != 0 {
+		fmt.Fprintf(stderr, "warning: other users can write to %s (mode %04o), so they could replace the config; run `chmod go-w %s`\n", dir, info.Mode().Perm(), dir)
+	}
 	if err := config.WriteSample(path); err != nil {
 		fmt.Fprintf(stderr, "techat-connector init: %v\n", err)
 		return exitFailure
@@ -156,7 +161,8 @@ func runRun(path string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return exitUsage
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	// SIGHUP (a closed terminal) stops it cleanly too.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	go func() {
 		<-ctx.Done()
 		stop() // a second signal ends the connector at once

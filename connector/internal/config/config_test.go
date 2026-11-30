@@ -86,6 +86,9 @@ func TestMistakesNameTheLine(t *testing.T) {
 		{"name and id", server(strings.Replace(goodAgent, `name = "Claude"`, "name = \"Claude\"\nid = 7", 1)), 6, "exactly one of name"},
 		{"wrong type", server(strings.Replace(goodAgent, `name = "Claude"`, "name = 5", 1)), 7, "fix this line"},
 		{"no servers", "", 0, "no servers"},
+		{"same name twice", server(goodAgent + goodAgent), 15, "listed twice"},
+		{"same id twice", server(strings.Replace(goodAgent, `name = "Claude"`, "id = 7", 1) + strings.Replace(goodAgent, `name = "Claude"`, "id = 7", 1)), 15, "listed twice"},
+		{"bad log cap", "session_log_max_mb = 0\n" + server(goodAgent), 1, "session_log_max_mb"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,6 +141,11 @@ func TestToken(t *testing.T) {
 			t.Errorf("got %q %v, want %q", got, err, tc.want)
 		}
 	}
+	os.Chmod(file, 0o644)
+	if _, err := (Server{tokenFile: file}).Token(); err == nil || !strings.Contains(err.Error(), "chmod 600 "+file) {
+		t.Errorf("a token file others can read: got %v", err)
+	}
+	os.Chmod(file, 0o600)
 	os.WriteFile(file, []byte("two words"), 0o600)
 	if _, err := (Server{tokenFile: file}).Token(); err == nil {
 		t.Error("a token with a space inside was accepted")

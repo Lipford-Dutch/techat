@@ -296,7 +296,7 @@ func TestCancelStopsTheSessionAndItsChildren(t *testing.T) {
 	if !f.WaitFor(5*time.Second, func() bool { return !alive(parent) && !alive(child) }) {
 		t.Fatalf("still running after a cancel: parent %v, child %v", alive(parent), alive(child))
 	}
-	if !f.WaitFor(5*time.Second, func() bool { return strings.Contains(h.log.String(), "already ended it") }) {
+	if !f.WaitFor(5*time.Second, func() bool { return strings.Contains(h.log.String(), "already moved it on") }) {
 		t.Errorf("the log does not show the finished report meeting the cancel:\n%s", h.log)
 	}
 }
@@ -317,7 +317,7 @@ func TestOneSessionPerAgentWithThreeQueued(t *testing.T) {
 		t.Error("two sessions of one agent ran at once")
 	}
 	if n := f.MaxActive(); n != 1 {
-		t.Errorf("%d requests were taken at once, want 1", n)
+		t.Errorf("%d requests were handed out at once, want 1", n)
 	}
 }
 

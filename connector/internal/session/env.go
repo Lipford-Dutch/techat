@@ -14,19 +14,19 @@ import (
 var managed = []string{
 	"TECHAT_URL", "TECHAT_ROOM", "TECHAT_THREAD", "TECHAT_WORK_ID",
 	"CONNECTOR_SERVER_URL", "CONNECTOR_WORK_ID", "CONNECTOR_SCOPE_KIND",
-	"CONNECTOR_SCOPE_ID", "CONNECTOR_SOURCE_URL",
+	"CONNECTOR_SCOPE_ID", "CONNECTOR_SOURCE_URL", MarkerVar,
 }
 
 var (
-	kindRe = regexp.MustCompile(`^[a-z]{1,20}$`)
-	urlRe  = regexp.MustCompile(`^[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+$`)
+	// After the server's own address, a link may hold only these.
+	urlRestRe = regexp.MustCompile(`^[A-Za-z0-9\-._~:/?#\[\]@%=+,]*$`)
 )
 
 // Env builds the session's environment: base (the connector's own) without
 // the connector tokens and the managed variables, plus the managed variables
 // from the request whose values pass their checks. rejected names each
 // variable left unset because its value failed.
-func Env(base []string, serverURL string, w api.Work, tokenEnvs []string, tokens []string) (env []string, rejected []string) {
+func Env(base []string, serverURL string, w api.Work, marker string, tokenEnvs []string, tokens []string) (env []string, rejected []string) {
 	drop := map[string]bool{}
 	for _, k := range managed {
 		drop[k] = true
@@ -52,7 +52,8 @@ func Env(base []string, serverURL string, w api.Work, tokenEnvs []string, tokens
 	room := w.ScopeKind == "room"
 	set("CONNECTOR_SERVER_URL", serverURL, true)
 	set("CONNECTOR_WORK_ID", w.ID, config.IsDigits(w.ID))
-	set("CONNECTOR_SCOPE_KIND", w.ScopeKind, kindRe.MatchString(w.ScopeKind))
+	set(MarkerVar, marker, true)
+	set("CONNECTOR_SCOPE_KIND", w.ScopeKind, w.ScopeKind == "room" || w.ScopeKind == "project")
 	set("CONNECTOR_SCOPE_ID", w.ScopeID, config.IsDigits(w.ScopeID))
 	set("CONNECTOR_SOURCE_URL", w.SourceURL, sourceURLOK(serverURL, w.SourceURL))
 	if room {
@@ -64,10 +65,12 @@ func Env(base []string, serverURL string, w api.Work, tokenEnvs []string, tokens
 	return env, rejected
 }
 
-// sourceURLOK accepts a link only on the configured server, with no spaces,
-// quotes or control characters.
+// sourceURLOK accepts a link only on the configured server, followed by
+// letters, digits and -._~:/?#[]@%=+, only (no quotes, $, ;, &, !, *, spaces
+// or control characters) and no "..".
 func sourceURLOK(serverURL, u string) bool {
-	return len(u) <= 2000 && strings.HasPrefix(u, serverURL+"/") && urlRe.MatchString(u) && !strings.Contains(u, "..")
+	rest, ok := strings.CutPrefix(u, serverURL+"/")
+	return ok && len(u) <= 2000 && urlRestRe.MatchString(rest) && !strings.Contains(rest, "..")
 }
 
 func containsAny(v string, needles []string) bool {

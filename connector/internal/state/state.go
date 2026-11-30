@@ -1,6 +1,7 @@
-// Package state remembers, across restarts, every request this connector has
-// started, so none is ever started twice and a session cut off by a restart
-// is reported.
+// Package state remembers, across restarts, every request this connector
+// has taken up: so no request it ran is ever run twice, a session cut off by
+// a crash is found and stopped, and an exit status is reported even if the
+// server was down when the session ended.
 package state
 
 import (
@@ -16,24 +17,36 @@ import (
 
 // Phases of a record.
 const (
-	Starting = "starting" // saved before reporting started
-	Running  = "running"  // the server took started; the command was run
-	Ended    = "ended"    // the command ended; finished not yet accepted
-	Done     = "done"     // nothing more to report
+	Starting = "starting"  // saved before reporting started; no process yet
+	Running  = "running"   // a process was (or is about to be) started
+	ToReport = "to_report" // the session ended; its exit status is not yet accepted
+	Done     = "done"      // nothing more to report
 )
 
 // keepDone is how long a finished record is kept to refuse a second start.
 // The server fails anything older than 12 hours, so a day is ample.
 const keepDone = 24 * time.Hour
 
-// Record is one request this connector started.
+// Record is one request this connector took up.
 type Record struct {
-	Server string    `json:"server"`
-	ID     string    `json:"id"`
-	Claim  string    `json:"claim"`
-	Phase  string    `json:"phase"`
-	Exit   *int      `json:"exit,omitempty"`
-	At     time.Time `json:"at"`
+	Server string `json:"server"`
+	ID     string `json:"id"`
+	Claim  string `json:"claim"`
+	Phase  string `json:"phase"`
+	// Ran is set once a process may have been started for this request;
+	// only then is a second start refused.
+	Ran bool `json:"ran,omitempty"`
+	// The session's process, to find it again after a crash: its pid (also
+	// its process group), its start time as the system reports it, and the
+	// marker in its environment.
+	Pid       int    `json:"pid,omitempty"`
+	StartTime string `json:"start_time,omitempty"`
+	Marker    string `json:"marker,omitempty"`
+	GraceSecs int    `json:"grace_seconds,omitempty"`
+	// How it ended.
+	Exit    *int      `json:"exit,omitempty"`
+	EndedAt time.Time `json:"ended_at,omitzero"`
+	At      time.Time `json:"at"`
 }
 
 // Store is the state file, shared by every server's loop.
@@ -86,12 +99,13 @@ func Open(dir string) (*Store, error) {
 // Close releases the lock.
 func (s *Store) Close() { s.lock.Close() }
 
-// Seen reports whether this connector has started (or tried to start) the
-// request before.
-func (s *Store) Seen(server, id string) bool {
+// Ran reports whether this connector may have started a process for the
+// request, in which case it must never start one again.
+func (s *Store) Ran(server, id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.find(server, id) >= 0
+	i := s.find(server, id)
+	return i >= 0 && s.recs[i].Ran
 }
 
 // Put saves a record, replacing any for the same request, and writes the
@@ -108,13 +122,25 @@ func (s *Store) Put(r Record) error {
 	return s.write()
 }
 
-// Pending lists a server's records that still have something to report.
-func (s *Store) Pending(server string) []Record {
+// Remove forgets a request, as if it had never been taken.
+func (s *Store) Remove(server, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.find(server, id)
+	if i < 0 {
+		return nil
+	}
+	s.recs = append(s.recs[:i], s.recs[i+1:]...)
+	return s.write()
+}
+
+// List returns a server's records in the given phase.
+func (s *Store) List(server, phase string) []Record {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []Record
 	for _, r := range s.recs {
-		if r.Server == server && r.Phase != Done {
+		if r.Server == server && r.Phase == phase {
 			out = append(out, r)
 		}
 	}

@@ -43,6 +43,7 @@ type harness struct {
 	folder string // the folder rooms map to
 	rec    string // where test commands record what they saw
 	log    *syncBuffer
+	top    string // extra top-level config lines
 	texts  []string
 	cancel context.CancelFunc
 	done   chan error
@@ -135,7 +136,7 @@ folder = %q
 func (h *harness) config(servers ...string) *config.Config {
 	h.t.Helper()
 	path := filepath.Join(h.dir, "config.toml")
-	body := fmt.Sprintf("state_dir = %q\n\n%s", filepath.Join(h.dir, "state"), strings.Join(servers, "\n"))
+	body := fmt.Sprintf("state_dir = %q\n%s\n%s", filepath.Join(h.dir, "state"), h.top, strings.Join(servers, "\n"))
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		h.t.Fatal(err)
 	}

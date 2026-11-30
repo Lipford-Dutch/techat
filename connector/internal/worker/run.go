@@ -26,8 +26,9 @@ type Options struct {
 	BackoffBase     time.Duration // first retry delay when a server is unreachable (1s)
 	BackoffMax      time.Duration // longest retry delay (60s)
 	MinTakeInterval time.Duration // a take answered 204 sooner than this backs off (1s)
-	StartedWindow   time.Duration // how long to keep trying to report started (90s)
+	StartedWindow   time.Duration // how long to keep trying to report started (60s)
 	ReportTimeout   time.Duration // how long reports may take while stopping (10s)
+	ReportGiveUp    time.Duration // how long after a session ends to keep reporting it (12h)
 }
 
 func (o *Options) defaults() {
@@ -46,8 +47,9 @@ func (o *Options) defaults() {
 	set(&o.BackoffBase, time.Second)
 	set(&o.BackoffMax, 60*time.Second)
 	set(&o.MinTakeInterval, time.Second)
-	set(&o.StartedWindow, 90*time.Second)
+	set(&o.StartedWindow, 60*time.Second)
 	set(&o.ReportTimeout, 10*time.Second)
+	set(&o.ReportGiveUp, 12*time.Hour)
 }
 
 // ConfigError is a problem with the config or a token source, found before
@@ -99,7 +101,8 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, log *logx.Logger
 	for i, s := range cfg.Servers {
 		l := &serverLoop{
 			cfg: s, client: clients[i], store: store, log: log, opts: opts,
-			tokens: tokens, tokenEnvs: tokenEnvs, sessions: sessions, slots: newSlots(s.Agents),
+			tokens: tokens, tokenEnvs: tokenEnvs, sessions: sessions, outputMax: cfg.SessionLogMax,
+			slots: newSlots(s.Agents), kick: make(chan struct{}, 1),
 		}
 		wg.Add(1)
 		go func(i int) {

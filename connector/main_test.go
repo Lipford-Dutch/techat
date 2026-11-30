@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -102,6 +103,28 @@ func TestInitWritesAPrivateSampleOnce(t *testing.T) {
 	}
 }
 
+func TestInitWarnsAboutAFolderOthersCanWrite(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "shared")
+	os.Mkdir(dir, 0o777)
+	os.Chmod(dir, 0o777)
+	path := filepath.Join(dir, "config.toml")
+	code, _, errs := run("init", "--config", path)
+	if code != 0 || !strings.Contains(errs, "warning: other users can write to "+dir) {
+		t.Errorf("exit %d %q", code, errs)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Error("init did not write the config")
+	}
+}
+
+func TestRunRefusesATokenFileOthersCanRead(t *testing.T) {
+	s := newSetup(t, "http://127.0.0.1:1", testToken, "/bin/sh")
+	os.Chmod(s.tokenFile, 0o644)
+	if code, _, errs := run("run", "--config", s.config); code != 2 || !strings.Contains(errs, "chmod 600 "+s.tokenFile) {
+		t.Errorf("exit %d %q", code, errs)
+	}
+}
+
 func TestCheck(t *testing.T) {
 	f := fakeapi.New(testToken)
 	defer f.Close()
@@ -131,6 +154,7 @@ func TestCheck(t *testing.T) {
 		{"token env unset", func(t *testing.T, s setup) {
 			replaceIn(t, s.config, fmt.Sprintf("token_file = %q", s.tokenFile), `token_env = "TECHAT_TEST_UNSET_TOKEN"`)
 		}, "TECHAT_TEST_UNSET_TOKEN is empty or unset"},
+		{"token file others can read", func(t *testing.T, s setup) { os.Chmod(s.tokenFile, 0o644) }, "chmod 600 "},
 		{"token in a readable file", func(t *testing.T, s setup) {
 			replaceIn(t, s.config, fmt.Sprintf("token_file = %q", s.tokenFile), fmt.Sprintf("token = %q", testToken))
 			os.Chmod(s.config, 0o644)
@@ -178,15 +202,33 @@ func replaceIn(t *testing.T, path, old, new string) {
 	os.WriteFile(path, bytes.ReplaceAll(b, []byte(old), []byte(new)), 0o600)
 }
 
+// lockedBuffer is a buffer safe to read while a process writes to it.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 // connector is the connector running as its own process.
 type connector struct {
 	cmd *exec.Cmd
-	log *bytes.Buffer
+	log *lockedBuffer
 }
 
 func startConnector(t *testing.T, config string) *connector {
 	t.Helper()
-	c := &connector{log: &bytes.Buffer{}}
+	c := &connector{log: &lockedBuffer{}}
 	c.cmd = exec.Command(os.Args[0], "run", "--config", config)
 	c.cmd.Env = append(os.Environ(), "TECHAT_CONNECTOR_TEST_MAIN=1")
 	c.cmd.Stderr = c.log
@@ -235,6 +277,12 @@ func TestRestartMidRequestDoesNotStartItAgain(t *testing.T) {
 			} else if !f.WaitFor(10*time.Second, func() bool { return f.Item(id).Status == "failed" }) {
 				t.Fatalf("not reported after the restart: %+v\n%s", f.Item(id), second.log)
 			}
+			if !f.WaitFor(5*time.Second, func() bool { return syscall.Kill(pid, 0) != nil }) {
+				t.Errorf("the session %d left by the killed connector is still running", pid)
+			}
+			if !strings.Contains(second.log.String(), "stopping what is left of it") {
+				t.Errorf("the log does not say the old session was stopped:\n%s", second.log)
+			}
 			second.cmd.Process.Signal(syscall.SIGTERM)
 			if err := second.cmd.Wait(); err != nil {
 				t.Errorf("the connector did not exit cleanly on SIGTERM: %v", err)
@@ -256,6 +304,34 @@ func TestRestartMidRequestDoesNotStartItAgain(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSIGHUPStopsCleanly: a closed terminal stops the session and reports it.
+func TestSIGHUPStopsCleanly(t *testing.T) {
+	f := fakeapi.New(testToken)
+	defer f.Close()
+	dir := t.TempDir()
+	script := filepath.Join(dir, "session.sh")
+	os.WriteFile(script, []byte(fmt.Sprintf("#!/bin/sh\necho $$ >> %q\nexec sleep 30\n", filepath.Join(dir, "runs"))), 0o700)
+	s := newSetup(t, f.URL, testToken, script)
+	id := f.Add(fakeapi.Work{AgentID: 7, AgentName: "Claude", Scope: fakeapi.Room(3, "website"), Text: "hang up on me"})
+
+	c := startConnector(t, s.config)
+	if !f.WaitFor(10*time.Second, func() bool { return countLines(filepath.Join(dir, "runs")) == 1 }) {
+		t.Fatalf("it did not run:\n%s", c.log)
+	}
+	pid := firstPid(t, filepath.Join(dir, "runs"))
+	t.Cleanup(func() { syscall.Kill(-pid, syscall.SIGKILL) })
+	c.cmd.Process.Signal(syscall.SIGHUP)
+	if err := c.cmd.Wait(); err != nil {
+		t.Errorf("the connector did not exit cleanly on SIGHUP: %v\n%s", err, c.log)
+	}
+	if syscall.Kill(pid, 0) == nil {
+		t.Error("the session outlived the connector")
+	}
+	if it := f.Item(id); it.Status != "failed" || it.ExitStatus == nil || *it.ExitStatus != 125 {
+		t.Errorf("got %+v, want failed with exit status 125", it)
 	}
 }
 

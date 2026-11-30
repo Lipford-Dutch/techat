@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Lipford-Dutch/techat/connector/internal/api"
@@ -23,12 +24,14 @@ type serverLoop struct {
 	tokens    []string
 	tokenEnvs []string
 	sessions  string
+	outputMax int64
 	slots     *slots
+	kick      chan struct{} // wakes the reporter
 
-	stop      context.CancelFunc
-	refused   sync.Once
-	wasDenied bool
-	wg        sync.WaitGroup
+	stop    context.CancelFunc
+	refused sync.Once
+	denied  atomic.Bool
+	wg      sync.WaitGroup
 }
 
 func (l *serverLoop) event(id, format string, args ...any) {
@@ -43,7 +46,17 @@ func (l *serverLoop) run(parent context.Context) bool {
 	defer cancel()
 
 	l.event("", "serving %s for %d agent(s)", l.cfg.URL, len(l.cfg.Agents))
-	l.recover(ctx)
+	l.recover()
+
+	// The reporter outlives the loop: it reports the sessions the loop stops.
+	rctx, stopReporter := context.WithCancel(context.Background())
+	reporterDone := make(chan struct{})
+	go l.reporter(rctx, reporterDone)
+	defer func() {
+		l.wg.Wait()
+		stopReporter()
+		<-reporterDone
+	}()
 
 	bo := newBackoff(l.opts.BackoffBase, l.opts.BackoffMax)
 	for ctx.Err() == nil {
@@ -67,8 +80,13 @@ func (l *serverLoop) run(parent context.Context) bool {
 		}
 		switch res.Status {
 		case 200:
-			bo.reset()
-			l.handle(ctx, *res.Work)
+			if l.handle(ctx, *res.Work) {
+				bo.reset()
+			} else {
+				// Not taken up: a server that keeps handing it out must not
+				// spin this loop.
+				sleep(ctx, bo.next())
+			}
 		case 204:
 			switch {
 			case res.RetryAfter > 0:
@@ -93,14 +111,13 @@ func (l *serverLoop) run(parent context.Context) bool {
 			sleep(ctx, d)
 		}
 	}
-	l.wg.Wait()
-	return l.wasDenied
+	return l.denied.Load()
 }
 
 // unauthorized stops this server's work: its token was refused.
 func (l *serverLoop) unauthorized() {
 	l.refused.Do(func() {
-		l.wasDenied = true
+		l.denied.Store(true)
 		l.event("", "the server refused the connector token from %s (401); stopped work for this server. Make a new connector token on your profile, put it there and restart the connector", l.cfg.TokenSource())
 		l.stop()
 	})
@@ -132,6 +149,17 @@ func (b *backoff) next() time.Duration {
 }
 
 func (b *backoff) reset() { b.cur = 0 }
+
+// delay is the n-th (from 0) capped, jittered delay of a backoff.
+func delay(base, max time.Duration, n int) time.Duration {
+	d := base
+	for i := 0; i < n && d < max; i++ {
+		d *= 2
+	}
+	d = min(d, max)
+	half := d / 2
+	return half + time.Duration(randN(int64(half)+1))
+}
 
 // sleep waits d or until ctx ends, and reports whether ctx is still live.
 func sleep(ctx context.Context, d time.Duration) bool {
