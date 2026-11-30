@@ -4,8 +4,8 @@
 # flags. Live checks are added by the milestone that makes them true.
 #
 # Shape, for time (the rule is under four minutes; the aim is under two):
-# the connector's gate and the dev build run in the background while the test
-# suite runs, and the live checks share one scratch install and one running
+# the connector's gate, the dev build and the test suite run side by side in
+# the background, and the live checks share one scratch install and one running
 # server (a block that needs a fresh install, such as first run or a restore,
 # says so). Fixtures for several blocks are made by one `mix run`, because each
 # boot of the app costs one to three seconds.
@@ -140,7 +140,7 @@ mix format --check-formatted
 # (deps, database, migrations, Tailwind and esbuild, compile and build the
 # assets), started once the test environment's dependencies are built so the
 # two builds never fetch or compile the same thing together. The live checks
-# below start this install; its output is collected after the test suite.
+# below start this install; the job is collected before they begin.
 dev_setup() {
   export MIX_ENV=dev TECHAT_DATA="$live_data"
   mix setup
@@ -148,7 +148,12 @@ dev_setup() {
 start_job "$scratch/dev-setup.log" dev_setup
 setup_job=$job_pid
 mix compile --warnings-as-errors
-mix test
+# The test suite runs in the background too, and is collected after the live
+# checks (which use the dev environment and their own scratch install and
+# ports, never the suite's). The suite itself is not split or run in parallel
+# with anything of its own.
+start_job "$scratch/test.log" mix test
+test_job=$job_pid
 
 echo "== connector gate"
 collect_job "the connector's gate (gofmt, go vet, go test, the four builds)" "$connector_job" "$scratch/connector-gate.log"
@@ -786,5 +791,10 @@ m12_run 'IO.puts(Techat.Repo.query!("SELECT body FROM messages ORDER BY id").row
 [ "$(cat "$scratch/m12.bodies")" = "Written before the backup" ] ||
   fail "after the restore the messages are: $(cat "$scratch/m12.bodies")"
 [ -f "$m12_data/$photo_file" ] || fail "the photo is not back after the restore"
+
+# The test suite, started above, has been running beside the live checks.
+echo "== test suite"
+collect_job "mix test" "$test_job" "$scratch/test.log"
+cat "$scratch/test.log"
 
 echo "accept: ok"
