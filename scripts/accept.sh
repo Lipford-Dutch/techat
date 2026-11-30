@@ -171,11 +171,40 @@ sign_in() {
 [ "$(sign_in wrong-password-here)" = "302 $base/sign-in" ] || fail "a wrong password was not sent back to sign-in"
 [ "$(visit "$base/")" = "302 $base/sign-in" ] || fail "a wrong password signed in"
 [ "$(sign_in "$owner_password")" = "302 $base/" ] || fail "the owner could not sign in"
-[ "$(visit "$base/")" = "200 " ] || fail "signed in, / did not answer 200"
-[ "$(visit -X POST --data-urlencode "_csrf_token=$(csrf /)" --data "_method=delete" "$base/sign-out")" = "302 $base/sign-in" ] ||
+# Since M2 a signed-in member lands in a room: general on a new install.
+[ "$(visit "$base/")" = "302 $base/rooms/general" ] || fail "signed in, / did not land in general"
+[ "$(visit "$base/profile")" = "200 " ] || fail "signed in, /profile did not answer 200"
+[ "$(visit -X POST --data-urlencode "_csrf_token=$(csrf /profile)" --data "_method=delete" "$base/sign-out")" = "302 $base/sign-in" ] ||
   fail "sign out did not go to sign-in"
 [ "$(visit "$base/")" = "302 $base/sign-in" ] || fail "after sign out, / did not go to sign-in"
 [ "$(visit "$base/setup" | cut -d' ' -f1)" = "404" ] || fail "/setup did not answer 404 after setup"
+stop_app
+
+# M2: on its own scratch install with an owner, signed in with curl:
+# /rooms/general answers 200 and is not stored; a room that does not exist
+# answers 404; signed out, a room goes to sign-in.
+m2_data="$scratch/m2-data"
+m2_env() { MIX_ENV=dev TECHAT_DATA="$m2_data" "$@"; }
+m2_env mix ecto.create --quiet
+m2_env mix ecto.migrate --quiet
+printf '%s\n' "$owner_password" |
+  m2_env mix techat.owner --name "Room Owner" --email owner@example.com >/dev/null ||
+  fail "mix techat.owner did not create the owner for the M2 checks"
+
+port="$(free_port)"
+base="http://127.0.0.1:$port"
+start_app "$m2_data" "$port" "$scratch/m2-server.log"
+wait_for_http "$base/healthz" 120 "$scratch/m2-server.log"
+
+jar="$scratch/m2-signed-out"
+[ "$(visit "$base/rooms/general")" = "302 $base/sign-in" ] || fail "signed out, a room did not go to sign-in"
+jar="$scratch/m2-cookies"
+[ "$(sign_in "$owner_password")" = "302 $base/" ] || fail "the owner could not sign in for the M2 checks"
+[ "$(visit "$base/rooms/general")" = "200 " ] || fail "/rooms/general did not answer 200"
+curl -sS -D - -o "$scratch/general.html" -b "$jar" "$base/rooms/general" | tr -d '\r' |
+  grep -qi '^cache-control: no-store' || fail "/rooms/general may be stored"
+grep -q 'id="composer"' "$scratch/general.html" || fail "/rooms/general has no composer"
+[ "$(visit "$base/rooms/no-such-room" | cut -d' ' -f1)" = "404" ] || fail "a missing room did not answer 404"
 stop_app
 
 # M6: post and read through the API with an agent token; ask and answer a

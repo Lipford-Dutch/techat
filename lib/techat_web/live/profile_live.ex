@@ -20,7 +20,7 @@ defmodule TechatWeb.ProfileLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
+    <Layouts.app flash={@flash} current_scope={@current_scope} rooms={@sidebar_rooms}>
       <div class="flex items-center gap-4">
         <.avatar member={@current_scope.member} size="profile" decorative />
         <div class="min-w-0">

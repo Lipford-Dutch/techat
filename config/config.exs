@@ -76,6 +76,9 @@ config :logger, :default_formatter,
   format: "$time $metadata[$level] $message\n",
   metadata: [:request_id]
 
+# The time zone database, so times show in each viewer's own zone (TechatWeb.Times).
+config :elixir, :time_zone_database, Tz.TimeZoneDatabase
+
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 

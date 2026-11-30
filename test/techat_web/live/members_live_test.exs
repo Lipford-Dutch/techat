@@ -18,7 +18,7 @@ defmodule TechatWeb.MembersLiveTest do
     end
 
     test "sees no members link", %{conn: conn} do
-      {:ok, view, _} = live(conn, ~p"/")
+      {:ok, view, _} = live(conn, ~p"/profile")
       refute has_element?(view, ~s(#sidebar a[href="/members"]))
     end
   end

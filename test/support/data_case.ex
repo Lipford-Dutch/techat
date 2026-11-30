@@ -25,6 +25,7 @@ defmodule Techat.DataCase do
       import Ecto.Query
       import Techat.DataCase
       import Techat.AccountsFixtures
+      import Techat.ChatFixtures
     end
   end
 

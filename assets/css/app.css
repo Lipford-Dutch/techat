@@ -188,3 +188,19 @@
 .sidebar-link {
   @apply flex items-center gap-2 rounded-md px-2 py-2 text-body hover:bg-base-300;
 }
+
+/* A message's Markdown (docs/DESIGN.md section 6, "Message body"): links in
+   brand, code in the code style on surface-300, nothing wider than the room. */
+.message-body {
+  & > * + * { @apply mt-2; }
+  & a { @apply text-primary underline; }
+  & code { @apply rounded-sm bg-base-300 px-1 font-mono text-code; }
+  & pre { @apply overflow-x-auto rounded-md bg-base-300 p-3; }
+  & pre code { @apply bg-transparent p-0; }
+  & ul { @apply list-disc pl-6; }
+  & ol { @apply list-decimal pl-6; }
+  & blockquote { @apply border-l-2 border-line pl-3 text-ink-muted; }
+  & h1, & h2, & h3, & h4, & h5, & h6 { @apply text-author font-semibold; }
+  & table { @apply block overflow-x-auto border-collapse; }
+  & th, & td { @apply border border-line px-2 py-1 text-left; }
+}

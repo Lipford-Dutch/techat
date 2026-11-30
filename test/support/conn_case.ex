@@ -19,6 +19,7 @@ defmodule TechatWeb.ConnCase do
       import Phoenix.ConnTest
       import TechatWeb.ConnCase
       import Techat.AccountsFixtures
+      import Techat.ChatFixtures
     end
   end
 

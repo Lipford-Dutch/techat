@@ -31,7 +31,10 @@ defmodule TechatWeb.InviteLiveTest do
     assert %Member{role: "member", name: "New Person"} =
              Repo.get_by(Member, email: "new@example.com")
 
-    assert html_response(get(recycle(conn), ~p"/"), 200) =~ "New Person"
+    assert redirected_to(get(recycle(conn), ~p"/")) == "/rooms/general"
+    html = html_response(get(recycle(conn), ~p"/rooms/general"), 200)
+    assert html =~ "New Person"
+    assert html =~ ~s(id="composer")
   end
 
   test "a hand-made save with a wrong shape keeps the page alive", %{conn: conn, token: token} do

@@ -34,6 +34,10 @@ the names and the rules. Change both in the same PR.
   question, work request, connector, work label.
 - Work request states, exactly: **queued, started, finished, failed,
   cancelled**. Question states: **waiting, answered, withdrawn**.
+- A removed message reads "This message was removed." An edited one says
+  "edited". A composer error says why and what to do: "Write something
+  before sending.", "This message is 10,001 characters. Shorten it to
+  10,000 or fewer and try again."
 - Errors say what happened and what to do: "Upload is over 25 MB. Try a
   smaller file." "This room has no folder in your connector config, so
   nothing was started." "That email and password do not match. Check both
@@ -110,7 +114,42 @@ class, for example `text-title font-semibold`.
 
 - **Message group (M2):** avatar, `author` name, `meta` time, then each
   message as `body`. Hover gives `surface-300`. A message mentioning you
-  gets `mention-tint`.
+  gets `mention-tint`. A flat list, no bubbles: a new group starts when the
+  author changes, more than five minutes pass, or the day changes. Later
+  messages in a group show their `HH:MM` in the avatar's gutter on hover.
+  Every time is a `<time>` with the full local time and zone in `title` and
+  ISO 8601 UTC in `datetime`. Built in
+  `lib/techat_web/components/message_group_components.ex`.
+- **Day separator (M2):** a `meta` line in `ink-muted` with the absolute
+  date (`2026-11-28`) between two `line` rules, `role="separator"`. Never
+  "Today" or "Yesterday".
+- **Message body (M2):** Markdown as `body`; links in `brand`, underlined,
+  opening in a new tab; inline code and code blocks in the `code` style on
+  `surface-300` (`radius-sm` inline, `radius-md` blocks); a Markdown image
+  shows as a link to it. An edited message ends with "edited" in `meta`
+  `ink-muted`. A removed one reads "This message was removed." in italic
+  `ink-muted`. The author's actions (edit, remove) sit in a small bar at the
+  message's top right on `surface-100` with a `line` border, shown on hover
+  and on keyboard focus; remove asks first and is in `danger`. Built in
+  `message_components.ex`.
+- **Composer (M2):** at the bottom of the room on `surface-100`, a
+  `radius-md` box with a `line-strong` border (`brand` while focused), the
+  placeholder "Message <room>", and a `btn-primary` send button labelled
+  "Send". Enter sends, Shift+Enter makes a new line; the box grows to a
+  limit. When a send fails, the text stays and the reason shows under the
+  box in `meta` `danger`. Where posting is not possible the composer is
+  replaced by one line saying why ("This room is archived, so it is
+  read-only." or "Join this room to post in it." with a Join button). Built
+  in `composer_components.ex`.
+- **Room list (M2):** in the sidebar under "Rooms", each room by name in
+  `body`, `#` before an open room and a lock before a private one (with the
+  text "Private room:" for screen readers). The room on screen is on
+  `surface-300` with `aria-current="page"`. Below the list: "New room" and
+  "Browse rooms". Built in `room_list_components.ex`.
+- **Room header (M2):** the room name in `title`, a lock for a private room,
+  an "archived" badge when archived. "Room settings" is a disclosure under
+  it with rename (creator or owner), add a member (private rooms), archive or
+  unarchive (creator or owner) and leave.
 - **Agent message (M6):** same layout, avatar with a 2px `agent` ring, and
   after the name a badge on `agent-tint`: "Claude · Sam". A work label
   (feature 9a) shows as a `code` chip on `agent-tint`.
@@ -179,6 +218,7 @@ one of six `avatar-*` tints picked from the member's id (M1; see §6,
 
 - Logo and app icon (the installed web app in M10 needs one). Until then the
   wordmark is "techat", lowercase, Source Sans 3 600.
-- Components: message group, agent badge, question card, work status,
-  thread panel, composer, room list item, upload preview. Built per
-  milestone; re-sync the design system from code after M6.
+- Components: agent badge, question card, work status, thread panel,
+  upload preview. Built per milestone; re-sync the design system from code
+  after M6. (Message group, message body, composer and room list item were
+  built in M2; see §6.)

@@ -11,12 +11,13 @@ defmodule TechatWeb.HomeLiveTest do
 
     test "renders the app layout: skip link, landmarks, sidebar and the theme toggle",
          %{conn: conn, member: member} do
-      {:ok, view, _html} = live(conn, ~p"/")
+      {:ok, view, _html} = live(conn, ~p"/profile")
 
       assert has_element?(view, ~s(a[href="#main"]), "Skip to content")
       assert has_element?(view, ~s(nav#sidebar[aria-label="Main"]))
-      assert has_element?(view, "main#main #home h1", "No rooms yet")
       assert has_element?(view, "#room-list")
+      assert has_element?(view, ~s(#sidebar a[href="/rooms/new"]), "New room")
+      assert has_element?(view, ~s(#sidebar a[href="/rooms"]), "Browse rooms")
       assert has_element?(view, "#signed-in-member", member.name)
       assert has_element?(view, ~s(#sidebar a[href="/profile"]))
       assert has_element?(view, ~s(#sidebar a[href="/sign-out"][data-method="delete"]))
@@ -26,9 +27,27 @@ defmodule TechatWeb.HomeLiveTest do
       assert has_element?(view, "button[data-phx-theme='dark'][aria-label]")
     end
 
-    test "the page names no other host", %{conn: conn} do
-      html = conn |> get(~p"/") |> html_response(200)
-      assert Regex.scan(@outside_url, html) == []
+    test "the pages name no other host", %{conn: conn} do
+      for path <- [~p"/profile", ~p"/rooms/general", ~p"/rooms", ~p"/rooms/new"] do
+        html = conn |> get(path) |> html_response(200)
+        assert Regex.scan(@outside_url, html) == [], path
+      end
+    end
+
+    test "/ lands in general, then in the room last viewed", %{conn: conn, scope: scope} do
+      assert {:error, {:live_redirect, %{to: "/rooms/general"}}} = live(conn, ~p"/")
+
+      {:ok, room} = Techat.Chat.create_room(scope, %{"name" => "Ops", "kind" => "open"})
+      {:ok, _view, _html} = live(conn, ~p"/rooms/#{room.slug}")
+      assert {:error, {:live_redirect, %{to: "/rooms/ops"}}} = live(conn, ~p"/")
+    end
+
+    test "with no room to go to, / says so", %{conn: conn, owner: owner} do
+      {:ok, general} = Techat.Chat.get_room(Techat.Accounts.Scope.for_member(owner), "general")
+      {:ok, _} = Techat.Chat.archive_room(Techat.Accounts.Scope.for_member(owner), general.id)
+
+      {:ok, view, _html} = live(conn, ~p"/")
+      assert has_element?(view, "main#main #home h1", "No rooms yet")
     end
 
     test "a name is escaped everywhere it is shown, including the title", %{
