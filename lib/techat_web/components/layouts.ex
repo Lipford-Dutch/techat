@@ -181,6 +181,19 @@ defmodule TechatWeb.Layouts do
                 <.icon name="hero-cpu-chip" class="size-5" /> Agents
               </.link>
             </li>
+            <li>
+              <.link
+                id="notifications-link"
+                navigate={~p"/settings/notifications"}
+                class={[
+                  "sidebar-link",
+                  @current_page == :notifications && "bg-base-300 font-semibold"
+                ]}
+                aria-current={if @current_page == :notifications, do: "page"}
+              >
+                <.icon name="hero-bell" class="size-5" /> Notifications
+              </.link>
+            </li>
             <li :if={@current_scope.member.role == "owner"}>
               <.link navigate={~p"/members"} class="sidebar-link">
                 <.icon name="hero-users" class="size-5" /> Members

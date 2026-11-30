@@ -1,7 +1,6 @@
 # techat — Build Plan
 
-Status: **M0 to M8 and M11 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
-Status: **M0 to M5 done** (2026-11-30); the M9 connector built ahead of M8; first drafted 2026-11-28. Written from the original idea brief,
+Status: **M0 to M11 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
 the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
@@ -181,7 +180,7 @@ daisyUI 5.5.20 as `config/config.exs` and `mix.exs` name them. Generated with
 | Source Sans 3 and JetBrains Mono (SIL Open Font License) | The two typefaces in `docs/DESIGN.md`, kept as woff2 files under `priv/static/fonts` so no page depends on an outside font service |
 | `mdex` (0.14, with its precompiled `mdex_native`) | Messages are Markdown, and rendering untrusted text safely is not worth hand-rolling. MDEx parses (comrak), lets us turn images into links in the document tree, and sanitises with its built-in allowlist (ammonia) in one package. It downloads a precompiled library for Linux and macOS on x86_64 and arm64 (glibc and musl), so nothing is built on install. Earmark with HtmlSanitizeEx was the other candidate; Earmark's latest release carries an open security advisory (EEF-CVE-2026-48591), so it was not used (M2) |
 | `tz` (0.28) | The IANA time zone database, so times show in each viewer's own zone. Elixir ships no zone data; `tz` is pure Elixir and bundles it (M2) |
-| A Web Push library | Signing and encrypting push messages. `web_push_elixir` and `ex_nudge` are the candidates; chosen in M10 |
+| No Web Push library | Decided in M10: VAPID signing (ES256) and the `aes128gcm` encryption of RFC 8291 are written directly on Erlang's `:crypto` and `:public_key` (`lib/techat/push/`, about 150 lines), and sent over Erlang's own `:ssl`. Both candidates were checked on 2026-11-30 (`mix hex.info`, hex.pm): `web_push_elixir` 0.8.0 (May 2026; MIT; small, its 0.6 and 0.7 never released) needs `jose` and `req` (so `finch`, `mint`, `nimble_pool`); `ex_nudge` 1.0.2 (July 2025, no release since; MIT) needs `jose` and `httpoison` (so `hackney` and its own certificate bundle). Neither lets the caller pin the address a host resolved to, so neither can keep a send from reaching an inside address after a DNS change between the check and the connect, and both follow their HTTP client's redirect rules. What techat needs is two pieces of code the RFCs specify exactly, tested against a fake push service that decrypts what it receives (decision 116) |
 | No MCP library | Decided in M7: the endpoint is written directly, in `lib/techat_web/mcp/`. `ex_mcp` 1.8.1 (the community library; there is no official Elixir SDK) was compared. It would bring `plug_cowboy`, `mint`, `mint_web_socket`, `jose`, `ex_json_schema` and more into an app that serves with Bandit and needs none of them, it carries a client, stdio, SSE and an agent-control protocol techat does not use, and six of its last eight releases were retired within weeks. What techat needs is one controller and five methods of JSON-RPC (`server/discover`, `initialize`, `ping`, `tools/list`, `tools/call`), about the size of one API controller, with no new package (decision 91) |
 | `ex_mcp`, or no library | There is no official Elixir SDK for MCP. `ex_mcp` (1.8.1) is the community option; M7 evaluates it against writing the small HTTP endpoint directly |
 | Go 1.27 (in `mise.toml`) and `github.com/pelletier/go-toml/v2` (2.4) | The connector (M9) only. Go builds one static file per platform with no runtime. Its standard library has no TOML parser and JSON allows no comments, so the commented sample config and "unknown key on line N" need one; go-toml v2 has no dependencies of its own and reports the line of a syntax error, a wrong type or an unknown key |
@@ -205,7 +204,10 @@ daisyUI 5.5.20 as `config/config.exs` and `mix.exs` name them. Generated with
   with a status (`waiting`, `answered`, `withdrawn`). The answer is the first reply
   from that person in the message's thread.
 - **Upload**: file on disk, original name, type, size, the message it belongs to.
-- **Push subscription**: a person's browser endpoint and keys.
+- **Push subscription**: a person's browser endpoint and keys, per device, with
+  a name, when it was added and last used, and its run of failed sends.
+- **Push settings**: which of the four kinds a person wants, and whether a
+  direct message's or private room's text is shown.
 
 Ids are integers; rooms also have a short slug used in URLs and by agents.
 
@@ -1079,6 +1081,127 @@ Decided in M9 (2026-11-30):
     letters, digits and `-._~:/?#[]@%=+,`; `CONNECTOR_SCOPE_KIND` only
     `room` or `project`. `init` warns about a folder others can write to.
 
+Decided in M10 (2026-11-30):
+
+116. **Web Push is written directly** (see §4): `Techat.Push.Vapid` signs a
+    JWT with ES256 (audience the push service's origin, 12 hours, subject the
+    install's https address), `Techat.Push.Encryption` encrypts with
+    `aes128gcm` in one record with a fresh key pair and salt per push, and
+    `Techat.Push.Sender` writes one HTTP/1.1 POST (`TTL` a day,
+    `Urgency: high`) and reads only the status line. The key pair is made on
+    the first start in `push_keys.json` in the data folder (mode 0600, set
+    before the key is written, then renamed into place) and read for each
+    send, so `mix techat.push.keys --rotate` needs no restart; it removes
+    every device, since each subscribed with the old public key. The struct
+    holding the keys shows only the public key when inspected.
+117. **Only push services are called.** An endpoint must be `https` and at
+    most 2,048 bytes, with no user part; its host, as an address or resolved
+    (IPv4 and IPv6), must give only public addresses. The refused ranges are
+    one table in `Techat.Push.Endpoint`, from the IANA special-purpose
+    registries, a comment per range: for IPv4 0/8, 10/8, 100.64/10, 127/8,
+    169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.88.99/24 (6to4
+    relays), 192.168/16, 198.18/15, 198.51.100/24, 203.0.113/24, 224/4 and
+    240/4; for IPv6 anything outside 2000::/3 (so `::`, `::1` and IPv4
+    written inside IPv6 other than `::ffff:a.b.c.d`, which is judged as that
+    IPv4 address), 64:ff9b::/96, 64:ff9b:1::/48, 100::/64, all of 2001::/23
+    (Teredo, benchmarking, ORCHID and the rest of the IETF block),
+    2001:db8::/32, 2002::/16 (6to4, refused outright), 3fff::/20,
+    fc00::/7, fe80::/10 and ff00::/8. The audience of a token and the
+    `Host` header write an IPv6 host in brackets and the origin in lower
+    case (`Endpoint.origin/1`, `authority/3`). Checked when saved and again before each
+    send, and the send connects to the address checked (with the host name
+    for TLS and its certificate check), so a name cannot pass the check and
+    then resolve inside. Redirects are never followed: a 3xx is a failure.
+    Tests open the rule to `http` on loopback only (`allow_loopback`).
+118. **Sending never touches the action that caused it.** The chat calls one
+    function per event after it is saved and broadcast
+    (`Techat.Push.message_created/2` in `create_message`,
+    `Techat.Push.work_ended/1` where a request finishes or fails), which
+    hands it to `Techat.Push.Dispatch` and returns. A message that can notify
+    nobody (no mention, not a question, not a direct message) is not handed
+    over at all. Revised in review round 2, after one person's hanging push
+    service, with 60 mentions of them, was shown to crowd others out of one
+    shared pool of 50 tasks:
+    - **Deciding is one process.** `Dispatch` takes events one at a time and
+      applies the rules (decision 119), so a burst waits in its queue rather
+      than taking sending slots; past 10,000 waiting, an event is dropped
+      and counted.
+    - **Sending is fair per person.** `Techat.Push.Outbox` runs at most 50
+      sends at once and at most one per person: a job for someone with a
+      send in flight waits, merging with a waiting job for the same
+      conversation (its count added), and starts when that send ends;
+      people wait in turn for a free slot. One person can hold one slot,
+      never more. Nothing is dropped while fewer than 10,000 people wait;
+      past that, a job is dropped and counted. Drops are logged once a
+      minute with their number, never once per event.
+    - **A hanging device costs one timeout.** Each person's devices are
+      sent to four at a time, each send with 5 seconds to connect, 10 for
+      the answer, 15 in all. A device that times out is put on hold
+      (`Techat.Push.Holds`, in memory): skipped for five minutes, then ten,
+      doubling to an hour, until a send to it succeeds. This is apart from
+      the week of failures that removes a device (decision 123).
+    - **One device's trouble is its own.** Whatever happens sending to one
+      device (a refusal, a timeout, an exception or exit in the client) is
+      caught for that device and recorded as its failure; a device whose
+      stored keys cannot be used is removed at once. The person's other
+      devices still get the push. `Techat.Push.Encryption` refuses a
+      plaintext longer than one record (4,079 bytes) and a key that is not
+      a point on P-256, rather than raising.
+119. **The rules are applied when sending, not when the event happened:** an
+    active person (never an agent, never whoever caused it), who may read the
+    room now (`Techat.Chat.Access`), is not looking at it, has that kind on,
+    has a device, and has had no push for that conversation in 30 seconds.
+    "Looking at it" is presence: each room page adds the room, its open
+    thread and whether its window has focus to its presence entry
+    (`TechatWeb.Presence.set_viewing/4`, from the focus signal M3 built), and
+    a page that is focused and not away counts. A reply only in a thread
+    counts only for a page with that thread open; anything in the room's list
+    for a page with the room open.
+120. **Who gets which kind.** A question goes to the person asked (as a
+    question, not also as a mention). A direct message goes to its other
+    people. A mention goes to the members it names, unless they already got
+    one of the two above for that message. Work that finished goes to whoever
+    asked; work that failed to whoever asked and the agent's owner. A
+    cancelled request sends nothing: a person cancelled it.
+121. **One push per conversation per person in 30 seconds**
+    (`Techat.Push.Throttle`, a GenServer, so two events at once are decided
+    in turn). A conversation is a room, a thread (for replies only in it), a
+    question or a work request, and is the notification's `tag`, so the
+    browser replaces the last one. Events inside the window are counted and
+    the next push says "4 new messages. Latest: …". Nothing is sent at the
+    end of a window: the notification already on screen brings the person in.
+122. **What a push carries:** title, body, the icon, the tag and the address,
+    as JSON, under 3,000 bytes. Title and body are cut to 120 characters and
+    480 bytes. The body is the message's plain text (the search index's rule),
+    left out for a direct message or private room when "show message text" is
+    off ("New direct message", or "Open techat to read it."). The address is a
+    path on the install, checked on the server (`Payload.path!/1`) and again
+    in the service worker (`sameOriginUrl`), which opens the home page for
+    anything else.
+123. **Devices.** At most 10 a person, counted and inserted in one write
+    transaction (decision 20), so two at once cannot pass it. An endpoint is
+    unique; saving one already saved moves it to the person saving (a browser
+    holds one subscription per site). The browser's key must be a point on
+    P-256 and its secret 16 bytes, and it must have been made with the
+    install's public key as it is now: the page sends the key the browser
+    subscribed with, and one from a page loaded before
+    `mix techat.push.keys --rotate` is refused with "Reload the page and
+    turn notifications on again." (review round 2). The name the browser suggests ("Firefox on
+    Android") follows the name rule, 40 characters, or is "This browser". A
+    404 or 410 removes the device; any other failure, a timeout included,
+    counts from the first one, and the device goes after a week of them; a
+    success clears the count. Turning on and test sends share a per-person
+    limit (`push`, 20 a minute).
+124. **The service worker does two things.** `/sw.js`, hand-written, served
+    from the root with `Cache-Control: no-cache`, handles `push` and
+    `notificationclick` only: no cache, no fetch handler, nothing offline.
+    A tap focuses an open techat window and navigates it, or opens one. It
+    cannot run in the test suite (no JavaScript engine there); its text is
+    checked by `TechatWeb.AppControllerTest`.
+125. **Colors outside CSS come from CSS.** The manifest's colors and the
+    `theme-color` meta tags read `--color-base-100` of each daisyUI theme in
+    `assets/css/app.css` when the app compiles (`TechatWeb.ThemeColors`), so
+    the theme stays the one place a color 
 Proposed in planning, open to challenge:
 
 10. **Agents need nothing installed.** The chat serves MCP and HTTP itself, so an

@@ -67,7 +67,19 @@ defmodule TechatWeb.RoomLive do
 
   # The thread panel's hook opens or closes the thread for the URL.
   @impl true
-  def handle_params(_params, _uri, socket), do: {:noreply, socket}
+  def handle_params(_params, _uri, socket), do: {:noreply, report_viewing(socket)}
+
+  # Tells presence what this page shows, so no notification is sent about
+  # what the member is looking at (`Techat.Push`).
+  defp report_viewing(socket) do
+    if connected?(socket) do
+      %{current_scope: scope, room: room, thread: thread, focused?: focused?} = socket.assigns
+      thread_id = if thread, do: thread.parent.id
+      TechatWeb.Presence.set_viewing(scope.member.id, room.id, thread_id, focused?)
+    end
+
+    socket
+  end
 
   defp assign_room(socket, room) do
     scope = socket.assigns.current_scope
@@ -863,12 +875,13 @@ defmodule TechatWeb.RoomLive do
   ## Read state and typing
 
   def handle_event("window_focus", %{"focused" => true}, socket) do
-    {:noreply, socket |> assign(focused?: true) |> mark_read()}
+    {:noreply, socket |> assign(focused?: true) |> mark_read() |> report_viewing()}
   end
 
   # Losing focus writes how far the member read, then stops reading.
   def handle_event("window_focus", %{"focused" => false}, socket) do
-    {:noreply, socket |> flush_read() |> assign(focused?: false) |> mark_read()}
+    {:noreply,
+     socket |> flush_read() |> assign(focused?: false) |> mark_read() |> report_viewing()}
   end
 
   # `@` completion in a big room: members whose name starts with the text.

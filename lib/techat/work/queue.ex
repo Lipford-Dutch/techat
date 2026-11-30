@@ -259,6 +259,7 @@ defmodule Techat.Work.Queue do
       {1, _} ->
         request = load(request.id)
         Events.announce(request)
+        Techat.Push.work_ended(request)
         {:ok, request}
 
       {0, _} ->
