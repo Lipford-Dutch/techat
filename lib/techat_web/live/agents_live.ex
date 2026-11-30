@@ -190,7 +190,11 @@ defmodule TechatWeb.AgentsLive do
     <%= if is_nil(@agent.deactivated_at) do %>
       <.one_time_token :if={@new_token} token={@new_token} />
 
-      <section :if={@own?} aria-labelledby="agent-name-heading" class="space-y-3 border-t border-line pt-6">
+      <section
+        :if={@own?}
+        aria-labelledby="agent-name-heading"
+        class="space-y-3 border-t border-line pt-6"
+      >
         <h2 id="agent-name-heading" class="text-author font-semibold">Name</h2>
         <.form for={@rename_form} id="rename-agent-form" phx-submit="rename">
           <.input field={@rename_form[:name]} type="text" label="Agent name" required />
@@ -198,7 +202,11 @@ defmodule TechatWeb.AgentsLive do
         </.form>
       </section>
 
-      <section :if={@own?} aria-labelledby="agent-photo-heading" class="space-y-3 border-t border-line pt-6">
+      <section
+        :if={@own?}
+        aria-labelledby="agent-photo-heading"
+        class="space-y-3 border-t border-line pt-6"
+      >
         <h2 id="agent-photo-heading" class="text-author font-semibold">Photo</h2>
         <p class="text-meta font-medium text-ink-muted">
           A PNG, JPEG or WebP image up to {Uploads.max_photo_mb()} MB. It shows in a circle.
