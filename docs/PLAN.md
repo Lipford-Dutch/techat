@@ -1,6 +1,6 @@
 # techat — Build Plan
 
-Status: **M0 to M11 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
+Status: **M0 to M12 done; v1 is feature-complete** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
 the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
@@ -60,7 +60,7 @@ which Campfire's feature list does not mention. If neither reason mattered, the 
 | 12c | Connector: a small program on a person's own machine that takes work requests for their agents and launches the agent session locally, in the folder and with the command its own config names | v1 | M9 | Outbound connections only; chat supplies text, never a command or a path |
 | 13 | Installed web app and push notifications for mentions, direct messages, questions waiting on you and work that finished or failed | v1 | M10 | Web Push with the install's own keys |
 | 14 | Search across messages you can see | v1 | M11 | SQLite FTS5 |
-| 15 | Docker image, compose file, Cloudflare Tunnel guide, backup and restore | v1 | M12 | Written and tested against the first real host: Docker on a Mac Studio behind a tunnel |
+| 15 | Docker image, compose file, Cloudflare Tunnel guide, backup and restore | v1 | M12 | `docs/DEPLOY.md`, written for the first real host (Docker on a Mac Studio behind a tunnel) with a placeholder address |
 | 16 | Emoji reactions | Later | | |
 | 16a | Strip EXIF and other metadata (which can hold a location) from uploaded photos and images | Later | | v1 serves every file exactly as uploaded |
 | 17 | Email notifications when someone has been away | Later | | Needs the owner's SMTP |
@@ -154,7 +154,7 @@ Rules it enforces, because it starts programs on someone's machine:
 - The connector reports that a session started and how it ended. The agent posts
   its own progress through MCP; the connector never relays a session's output.
 - A limit on sessions running at once, and a cancel that stops the session.
-- The connector API was specified first in Cairn (called pmb until 2026-11-30), which built its server side before
+- The connector API was specified first in Cairn, which built its server side before
   this connector existed: Cairn's `docs/CONNECTOR-API.md` is the contract (bearer
   connector tokens, a bounded `wait`, one request shape with a `scope` to map to a
   folder, a claim value per hand-out that `started` and `finished` must return,
@@ -247,6 +247,8 @@ Connecting an agent is written up in `docs/CONNECT-AN-AGENT.md`.
 
 Mix tasks for the owner: `mix techat.owner` (first owner on a headless install),
 `mix techat.agent add|list|revoke`, `mix techat.backup`, `mix techat.restore`.
+In the release, with no Mix: `techatctl owner`, `agent`, `search rebuild`,
+`push-keys`, `backup`, `restore` and `migrate` (M12, `Techat.Release`).
 The connector: `techat-connector init`, `run`, `check` and `version`.
 Configuration is by environment variables; `TECHAT_DATA` sets where the database
 and uploads live.
@@ -1202,6 +1204,90 @@ Decided in M10 (2026-11-30):
     `theme-color` meta tags read `--color-base-100` of each daisyUI theme in
     `assets/css/app.css` when the app compiles (`TechatWeb.ThemeColors`), so
     the theme stays the one place a color 
+
+Decided in M12 (2026-11-30):
+
+126. **One module for the operator's commands.** `Techat.Release` holds
+    them all; the mix tasks and `bin/techatctl` in the release call the same
+    functions. `techatctl` runs `bin/techat eval 'Techat.Release.main()'`
+    with the command's words as arguments (`System.argv/0`), never pasted
+    into the expression, so nothing typed is run as code. A command starts
+    the app in "tool" mode: the database, PubSub and the limits, but not the
+    web server, the sweeps, the checkpointer, the serving lock or the reset
+    of the upload temp folder, so it can run beside a serving app.
+127. **A serving app holds a lock on its data folder**
+    (`Techat.ServingLock`): an exclusive SQLite lock on `serving.lock`,
+    which the operating system drops when the process ends, however it
+    ends. A restore refuses while it is held, and a second server on the
+    same folder refuses to start. Taken only when the endpoint serves
+    (`Phoenix.Endpoint.server?/2`), so tests, `mix run` and commands never
+    take it; the upload temp folder is emptied only once it is taken.
+128. **What a backup is** (`Techat.Backup`): one `.tar.gz`, mode 0600,
+    never overwriting a file, holding `manifest.json` (format 1: version,
+    time, schema version, counts, each file's size and SHA-256), a copy of
+    the database made with `VACUUM INTO` on a connection of its own (one
+    consistent snapshot while the app writes), the files in `uploads/` by
+    their stored names only, and `push_keys.json` and `secret_key_base`
+    when present. Never `tmp/`, the WAL files or the lock. A file removed
+    between the snapshot and the copy is missing from the archive, and one
+    added after it is an orphan the upload sweep removes; both are
+    harmless. `techatctl backup -` streams it, for `docker compose exec -T`.
+129. **What a restore checks before it changes anything:** no server holds
+    the folder; the archive's table lists only plain files at the paths a
+    backup holds, each once (so no `..`, no absolute path, no link); the
+    unpacked files (in `.restore-*` inside the data folder, so moving them
+    in is a rename) are exactly the manifest's, with its sizes and
+    checksums; the database passes `PRAGMA integrity_check` and is not from
+    a newer schema. A folder holding a database or uploads is replaced only
+    with `--force`; what is replaced moves to `before-restore-<time>/`.
+    Then the database is migrated and an empty search index rebuilt.
+    `push_keys.json` and `secret_key_base` are replaced only when the
+    archive holds them.
+130. **The secret is generated on first start** by `config/runtime.exs`
+    when `SECRET_KEY_BASE` is unset, written to `secret_key_base` in the
+    data folder at 0600 (by a temporary name, then renamed), and read from
+    there after. Set, the variable wins and nothing is written.
+131. **The public address is `PHX_HOST`**, `https` unless it is this
+    machine itself (`PHX_SCHEME` overrides), on port 443 for `https`.
+    `https` makes the session cookie `Secure` and sends HSTS on every
+    response. There is no `force_ssl`: the generated one redirected to
+    `https` and trusted `X-Forwarded-Proto` from anyone, which loops behind
+    a tunnel that speaks plain HTTP. `X-Forwarded-Proto` is read only from
+    `TECHAT_TRUSTED_PROXIES`, in `TechatWeb.RemoteIp`. The live socket's
+    `check_origin` is the public origin plus `TECHAT_ALLOWED_ORIGINS`. The
+    session options are read at runtime (`TechatWeb.Endpoint.session_options/0`),
+    since `Secure` depends on the address.
+132. **Pages send a Content-Security-Policy** of their own origin only
+    (`TechatWeb.SecurityHeaders`): no inline script (the theme script moved
+    to `assets/js/theme.js`, a second esbuild entry loaded without `defer`),
+    styles from the origin only (LiveView and the progress bar set styles
+    through the DOM, which a policy allows), images also from `data:` (the
+    theme's icons) and `blob:` (previews of files about to upload).
+133. **The image** is built from `hexpm/elixir` at the exact versions
+    `mise.toml` pins (the accept script fails on drift) and runs on the same
+    Debian release's slim image, as uid 10001 owning only `/data`, with no
+    Erlang distribution (`RELEASE_DISTRIBUTION=none`), a health check in
+    plain bash, and 190 MB. LiveDashboard stays a dependency, because the
+    router's dev-only block must still compile, but its routes and request
+    logger exist only with `dev_routes`.
+134. **Compose** publishes the port on loopback only and puts the
+    containers on a network of their own at `10.47.53.0/24`, a range
+    outside Docker's default pools, so `TECHAT_TRUSTED_PROXIES` can name a
+    tunnel or proxy container. The `cloudflared` service is there,
+    commented out.
+135. **Releases** run on a `v*` tag or by hand for an existing tag, never
+    on a pull request: the connector for Linux and macOS on amd64 and
+    arm64 (`CGO_ENABLED=0`, `-trimpath`, the tag as its version) with
+    `SHA256SUMS`, attached to the GitHub release, and the image for both
+    platforms on `ghcr.io/lipford-dutch/techat` tagged with the version
+    and `latest`. A package on ghcr.io starts private: the maintainers make
+    it public once, after the first release.
+136. **The browser's connect parameters** (`assets/js/app.js`) are also
+    asked for by the Phoenix socket itself, with no element; they now
+    answer the CSRF token alone then. Before this every page's live
+    connection failed in a browser, which LiveView tests, having no
+    browser, could not see.
+
 Proposed in planning, open to challenge:
 
 10. **Agents need nothing installed.** The chat serves MCP and HTTP itself, so an

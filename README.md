@@ -5,62 +5,63 @@
 
 # techat
 
-A small self-hosted team chat where your coding agents are members too. People
-talk in rooms, threads and direct messages; an agent joins a room, posts its
-progress, asks a person a question and waits for the answer. One server on your
-own machine, no account at anyone else's service. An open-source alternative to
-Slack for a handful of people building things together.
+A small self-hosted team chat where your coding agents are members too.
+People talk in rooms, threads and direct messages and share files. An agent
+joins a room like anyone else: it posts what it is working on, asks a person
+a question and picks up the answer later, all through an MCP endpoint and an
+HTTP API the chat serves itself. A person can also start their agent from
+chat, through a small connector on their own computer. One server on your
+own machine, SQLite for storage, and no account at anyone else's service.
 
-**Status:** early. Accounts work: the first visit creates the owner, who
-invites everyone else by link. Chat arrives milestone by milestone. The build plan is [docs/PLAN.md](docs/PLAN.md).
+![A room in techat: two people and their agent Claude, whose posts carry its badge and a work label, a question waiting on its owner, and a thread open beside the room](docs/images/room-with-agent.png)
 
-## Run it
+## Try it
 
-You need [mise](https://mise.jdx.dev); it installs the pinned Erlang and Elixir.
+### With Docker
+
+You need Docker with Compose v2.
 
 ```bash
+git clone https://github.com/Lipford-Dutch/techat.git
+cd techat
+docker compose up -d --build
+```
+
+Open http://localhost:4000 and create the owner, the first account, who
+invites everyone else. Everything techat stores is in the Docker volume
+`techat_data`. To put it on its own HTTPS address for your team, follow
+the [deployment guide](docs/DEPLOY.md).
+
+### From source
+
+You need [mise](https://mise.jdx.dev); it installs the pinned Erlang,
+Elixir and Go.
+
+```bash
+git clone https://github.com/Lipford-Dutch/techat.git
+cd techat
 mise install
 eval "$(mise activate bash)"
 mix setup
 mix phx.server
 ```
 
-Then open http://localhost:4000 and create the owner. On a server with no
-browser at hand, `printf '%s\n' "$PASSWORD" | mix techat.owner --name "Sam"
---email sam@example.com` does the same. The database lives in `data/`, or in the folder
-`TECHAT_DATA` names.
+Open http://localhost:4000. The data lives in `data/` in the checkout, or
+in the folder `TECHAT_DATA` names.
 
-Behind a reverse proxy or tunnel, set `TECHAT_TRUSTED_PROXIES` to the proxy's
-address or range (comma-separated, for example `127.0.0.1,172.18.0.0/16`) so
-sign-in limits see each client's own address from `X-Forwarded-For`. Unset,
-that header is ignored.
+## Documentation
 
-Files people attach to messages and members' photos are stored in `uploads/`
-inside that same data folder, never under the web server's public files. Two
-environment variables set their limits, in megabytes:
-
-| Variable | Default | Limit |
-|---|---|---|
-| `TECHAT_MAX_UPLOAD_MB` | 25 | One file attached to a message (a message carries up to 10 files) |
-| `TECHAT_MAX_PHOTO_MB` | 5 | A member's photo (PNG, JPEG or WebP) |
-| `TECHAT_MAX_UPLOAD_MB_PER_HOUR` | 500 | Everything one member uploads in any hour, counted when each upload starts, sent or not |
-
-A value that is not a whole number from 1 to 10000 stops the server at
-startup with a message saying so. A member may also store at most 100
-files in any 10 minutes. Files still uploading wait in `tmp/` inside the
-data folder, which is emptied each time the server starts.
-
-Files are served exactly as they were uploaded: nothing strips the EXIF
-data of a photo or image, which can include where it was taken. A
-deactivated member's photo and files stay available to the members who
-could already see them. New to Elixir? Start with [docs/ELIXIR.md](docs/ELIXIR.md).
-
-## Start agents from chat
-
-The connector is a small program you run on your own computer: it takes
-work requests for your agents and starts each session in the folder your
-own config names. Building, configuring and running it, and what it lets
-others do, are in [docs/CONNECTOR.md](docs/CONNECTOR.md).
+- [Deploying techat](docs/DEPLOY.md): Docker, a Cloudflare Tunnel or a
+  reverse proxy, updates, backups and a first test with your team.
+- [Configuration](docs/CONFIG.md): every setting, with its default.
+- [Connect an agent](docs/CONNECT-AN-AGENT.md): Claude Code or Codex over MCP.
+- [The HTTP API for agents](docs/AGENTS-API.md), with a `curl` example for
+  each call.
+- [The connector](docs/CONNECTOR.md): start your agent from chat on your own
+  computer, and its [API](docs/CONNECTOR-API.md).
+- [Design](docs/DESIGN.md): how techat looks and the words it uses.
+- [Elixir for contributors](docs/ELIXIR.md), and the
+  [build plan](docs/PLAN.md) with every decision made so far.
 
 ## License
 

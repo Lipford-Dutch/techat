@@ -14,8 +14,49 @@ techat first, and Cairn (where a scope is a project) as well.
 
 ## Install
 
-Released binaries come with M12. Until then, build it from this repository
-with the Go version pinned in `mise.toml`:
+### Download a release
+
+Each release of techat attaches the connector, built for Linux and macOS on
+Intel (`amd64`) and ARM (`arm64`, which includes Apple silicon), and a
+`SHA256SUMS` file to check it against. Pick the file for your machine:
+
+| Machine | File |
+|---|---|
+| Linux, Intel or AMD | `techat-connector-linux-amd64` |
+| Linux, ARM | `techat-connector-linux-arm64` |
+| Mac with Apple silicon | `techat-connector-darwin-arm64` |
+| Mac with an Intel processor | `techat-connector-darwin-amd64` |
+
+Download it and the checksums, check it, and install it (this example is a
+Mac with Apple silicon and version `v1.0.0`; change both to yours):
+
+```bash
+version=v1.0.0
+file=techat-connector-darwin-arm64
+base=https://github.com/Lipford-Dutch/techat/releases/download/$version
+curl -fLO "$base/$file" -fLO "$base/SHA256SUMS"
+
+# Linux:
+sha256sum --ignore-missing -c SHA256SUMS
+# macOS:
+grep " $file\$" SHA256SUMS | shasum -a 256 -c
+
+install -m 755 "$file" ~/.local/bin/techat-connector   # any folder on your PATH
+techat-connector version                                # techat-connector v1.0.0
+```
+
+The check must print `OK` for your file. If it does not, the download is
+damaged or not the one released: delete it and do not run it.
+
+On a Mac, a file downloaded with `curl` carries no quarantine mark, so it
+runs as it is. If you downloaded it with a browser instead, macOS refuses to
+open it; clear the mark with `xattr -d com.apple.quarantine techat-connector`
+after checking the checksum.
+
+### Or build it
+
+To build from this repository instead, use the Go version pinned in
+`mise.toml`:
 
 ```bash
 mise install

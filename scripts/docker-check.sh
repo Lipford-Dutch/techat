@@ -30,7 +30,7 @@ password="docker-check-password"
 # A network range of its own, so the check never clashes with a techat
 # already running on this machine.
 export TECHAT_IMAGE="$image" TECHAT_PORT="$port"
-export TECHAT_SUBNET="172.31.$((100 + $$ % 100)).0/24"
+export TECHAT_SUBNET="10.47.$((100 + $$ % 100)).0/24"
 export PHX_HOST=localhost TECHAT_TRUSTED_PROXIES=""
 
 compose() { docker compose -p "$project" -f compose.yml "$@"; }

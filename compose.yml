@@ -55,4 +55,4 @@ networks:
   techat:
     ipam:
       config:
-        - subnet: ${TECHAT_SUBNET:-172.31.240.0/24}
+        - subnet: ${TECHAT_SUBNET:-10.47.53.0/24}

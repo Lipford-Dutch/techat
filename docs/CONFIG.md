@@ -1,0 +1,101 @@
+# Configuration
+
+techat is configured by environment variables only; there is no settings
+file to edit. In Docker you set them in a `.env` file beside `compose.yml`
+(the [deployment guide](DEPLOY.md) shows how). Every variable is optional
+except `TECHAT_DATA` outside Docker, and a value that is not valid stops
+techat at start with a message that names the variable, rather than letting
+it run half-configured.
+
+The defaults below are those of the production release, which is what the
+Docker image runs. A development checkout (`mix phx.server`) uses
+`http://localhost:4000` and keeps its data in `data/` inside the checkout.
+
+## The address
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PHX_HOST` | `localhost` | The name people type to reach techat, without `https://`, for example `chat.example.com`. Links in invites and reset links use it, and the live connection accepts pages from this address only. |
+| `PHX_SCHEME` | `https`, or `http` when `PHX_HOST` is `localhost`, `127.0.0.1` or `::1` | Whether the public address is `https` or `http`. Leave it unset unless you serve plain `http` on a name other than this machine's own, which is not recommended. |
+| `PORT` | `4000` | The port techat listens on. In Docker it is also the port published on the host's loopback (`TECHAT_PORT` in `.env` sets both). |
+| `TECHAT_ALLOWED_ORIGINS` | empty | More origins whose pages may open the live connection, comma-separated, each written in full: `https://chat2.example.com`. Only needed when the same install answers on a second name. |
+
+When the public address is `https`:
+
+- the session cookie is `Secure`, so the browser sends it over HTTPS only.
+  It is always `HttpOnly` (scripts cannot read it) and `SameSite=Lax`
+  (other sites' pages do not send it);
+- every response carries `Strict-Transport-Security: max-age=31536000`, so
+  browsers that have seen it use HTTPS only;
+- techat does **not** redirect `http` to `https` itself. The tunnel or
+  reverse proxy in front of it does that. A redirect in techat would loop
+  forever behind a tunnel that speaks plain HTTP to it.
+
+## Behind a proxy or tunnel
+
+| Variable | Default | What it does |
+|---|---|---|
+| `TECHAT_TRUSTED_PROXIES` | empty | The addresses or ranges (CIDR) of the proxies or tunnel in front of techat, comma-separated, for example `10.47.53.0/24` or `127.0.0.1,10.0.0.0/8`. |
+
+From a trusted proxy, and only from one, techat reads two headers:
+
+- `X-Forwarded-For`: the right-most address in it that is not itself a
+  trusted proxy is the client's. Sign-in limits and logs use it.
+- `X-Forwarded-Proto: https`: the request is treated as HTTPS.
+
+From any other address both headers are ignored, since anyone could send
+them. Left empty, every client appears to come from the proxy's address,
+and the sign-in limits then count everyone together. An entry that is not an
+address or a range stops techat at start.
+
+In `compose.yml` the containers share a network whose range is
+`10.47.53.0/24` (`TECHAT_SUBNET` changes it), so a tunnel or proxy
+container on that network is trusted with
+`TECHAT_TRUSTED_PROXIES=10.47.53.0/24`.
+
+## Data and secrets
+
+| Variable | Default | What it does |
+|---|---|---|
+| `TECHAT_DATA` | `/data` in the Docker image; required elsewhere | The folder that holds everything techat stores: the database `techat.db`, uploaded files in `uploads/`, files still uploading in `tmp/` (emptied at each start), the generated `secret_key_base` and the push keys `push_keys.json`. Back this folder up with `techatctl backup`, never by copying it while techat runs. |
+| `SECRET_KEY_BASE` | made on first start | The key that signs session cookies, at least 64 characters (`openssl rand -base64 48` makes one). Unset, techat makes one on its first start and keeps it in `secret_key_base` in the data folder, readable by its owner only, so a Docker install needs no secret pasted anywhere. Set, it is used as it is and nothing is written. Changing it signs everyone out. |
+| `POOL_SIZE` | `5` | Database connections. SQLite takes one writer at a time, so more rarely helps. |
+
+## Limits
+
+| Variable | Default | Limit |
+|---|---|---|
+| `TECHAT_MAX_UPLOAD_MB` | `25` | One file attached to a message, in megabytes (a message carries up to 10 files). |
+| `TECHAT_MAX_PHOTO_MB` | `5` | A member's photo (PNG, JPEG or WebP). |
+| `TECHAT_MAX_UPLOAD_MB_PER_HOUR` | `500` | Everything one member uploads in any hour, counted when each upload starts. |
+
+Each must be a whole number from 1 to 10000. A member may also store at
+most 100 files in any 10 minutes.
+
+Uploaded files and members' photos are kept in `uploads/` in the data
+folder, never among the web server's public files, and served only to
+members who may read them. They are served exactly as uploaded: nothing
+strips the EXIF data of a photo, which can include where it was taken. A
+deactivated member's photo and files stay available to the members who
+could already see them.
+
+## Docker only
+
+These are read by `compose.yml`, not by techat itself.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `TECHAT_PORT` | `4000` | The port techat listens on, published on the host's loopback (`127.0.0.1`) only. |
+| `TECHAT_IMAGE` | `ghcr.io/lipford-dutch/techat:latest` | The image to run. Pin a version (`ghcr.io/lipford-dutch/techat:v1.0.0`) to update deliberately. |
+| `TECHAT_SUBNET` | `10.47.53.0/24` | The range of the compose network. Change it only if it clashes with a network the host already uses, and change `TECHAT_TRUSTED_PROXIES` with it. |
+| `TUNNEL_TOKEN` | none | The Cloudflare Tunnel's token, for the `cloudflared` service. |
+
+## Set by the image
+
+The image sets these and you should not need to: `TECHAT_DATA=/data`,
+`PORT=4000`, `LANG=C.UTF-8`, `RELEASE_TMP=/tmp` (the release writes its
+runtime settings there, since its own files are read-only) and
+`RELEASE_DISTRIBUTION=none` (no Erlang distribution port, so the web port is
+the only one open). `bin/server`, which the image starts, sets
+`PHX_SERVER=true`; `techatctl` unsets it, so a command never starts a second
+web server.

@@ -1,0 +1,41 @@
+name: Docker
+
+# scripts/docker-check.sh: builds the image and runs it with compose.yml as
+# an operator would. Only on ready pull requests that change the image, the
+# release or the check itself, and when started by hand
+# (`gh workflow run Docker --ref <branch>`). Ubuntu only.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - compose.yml
+      - mix.exs
+      - mix.lock
+      - config/prod.exs
+      - config/runtime.exs
+      - rel/**
+      - lib/techat/release.ex
+      - lib/techat/backup.ex
+      - lib/techat/backup/**
+      - scripts/docker-check.sh
+      - .github/workflows/docker.yml
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  docker-check:
+    name: docker-check
+    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/docker-check.sh
