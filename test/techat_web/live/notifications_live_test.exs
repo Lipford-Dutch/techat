@@ -186,6 +186,21 @@ defmodule TechatWeb.NotificationsLiveTest do
           {"start_rename", %{}},
           {"save_settings", %{"settings" => ["x"]}},
           {"turn_off", %{"endpoint" => 5}},
+          {"turn_off", %{}},
+          {"remove_device", %{}},
+          {"remove_device", %{"id" => "99999999999999999999999"}},
+          {"remove_device", %{"id" => "9223372036854775808"}},
+          {"send_test", %{}},
+          {"send_test", %{"id" => "99999999999999999999999"}},
+          {"start_rename", %{"id" => "-1"}},
+          {"start_rename", %{"id" => "0042"}},
+          {"rename_device", %{}},
+          {"rename_device", %{"device_id" => "1", "device" => %{"name" => ["x"]}}},
+          {"device_state", %{}},
+          {"save_settings", %{}},
+          {"save_settings", %{"settings" => %{"mentions" => %{"a" => 1}}}},
+          {"subscribe", %{"endpoint" => "https://push.example.com/x"}},
+          {"subscribe", ["not", "a", "map"]},
           {"nonsense", %{}}
         ] do
       render_hook(view, event, params)

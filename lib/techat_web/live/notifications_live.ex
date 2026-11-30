@@ -383,22 +383,24 @@ defmodule TechatWeb.NotificationsLive do
   end
 
   def handle_event("send_test", params, socket) do
-    case Push.send_test(socket.assigns.current_scope, FormParams.text(params, "id")) do
-      :ok ->
-        {:noreply,
-         put_flash(
-           socket,
-           :info,
-           "A test notification is on its way. It should arrive in a few seconds."
-         )}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, refusal(reason))}
+    with {:ok, id} <- device_id(params, "id"),
+         :ok <- Push.send_test(socket.assigns.current_scope, id) do
+      {:noreply,
+       put_flash(
+         socket,
+         :info,
+         "A test notification is on its way. It should arrive in a few seconds."
+       )}
+    else
+      {:error, reason} -> {:noreply, put_flash(socket, :error, refusal(reason))}
     end
   end
 
   def handle_event("start_rename", params, socket) do
-    case Push.get_device(socket.assigns.current_scope, FormParams.text(params, "id")) do
+    with {:ok, id} <- device_id(params, "id") do
+      Push.get_device(socket.assigns.current_scope, id)
+    end
+    |> case do
       {:ok, device} ->
         form = to_form(Push.change_device_name(device), as: :device)
         {:noreply, assign(socket, renaming: device.id, rename_form: form)}
@@ -413,9 +415,11 @@ defmodule TechatWeb.NotificationsLive do
 
   def handle_event("rename_device", params, socket) do
     scope = socket.assigns.current_scope
-    id = FormParams.text(params, "device_id")
 
-    case Push.rename_device(scope, id, FormParams.fields(params, "device")) do
+    with {:ok, id} <- device_id(params, "device_id") do
+      Push.rename_device(scope, id, FormParams.fields(params, "device"))
+    end
+    |> case do
       {:ok, _device} ->
         {:noreply, socket |> assign(renaming: nil, rename_form: nil) |> assign_devices()}
 
@@ -429,12 +433,15 @@ defmodule TechatWeb.NotificationsLive do
 
   def handle_event("remove_device", params, socket) do
     %{current_scope: scope, current: current} = socket.assigns
-    id = FormParams.text(params, "id")
 
-    case Push.remove_device(scope, id) do
-      :ok ->
+    with {:ok, id} <- device_id(params, "id"),
+         :ok <- Push.remove_device(scope, id) do
+      {:ok, id}
+    end
+    |> case do
+      {:ok, id} ->
         socket =
-          if current && Integer.to_string(current.id) == id,
+          if current && current.id == id,
             do: socket |> assign(endpoint: nil) |> push_event("push:unsubscribe", %{}),
             else: socket
 
@@ -465,6 +472,15 @@ defmodule TechatWeb.NotificationsLive do
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  # A device id from an event: digits only, 1 to 2^63 - 1
+  # (`Techat.Accounts.parse_id/1`); anything else is not one of yours.
+  defp device_id(params, key) do
+    case Techat.Accounts.parse_id(FormParams.text(params, key)) do
+      {:ok, id} -> {:ok, id}
+      _ -> {:error, :not_found}
+    end
+  end
 
   defp refusal(:too_many),
     do:
