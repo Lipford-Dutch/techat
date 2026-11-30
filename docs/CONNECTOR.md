@@ -1,8 +1,8 @@
 # The connector
 
 `techat-connector` is a small program you run on your own computer. When
-someone asks one of your agents to work (by mentioning it in a room, or with
-"ask to start"), techat queues a work request. The connector picks it up,
+someone asks one of your agents to work (with "Ask to start" in a room; a
+plain mention never starts anything), techat queues a work request. The connector picks it up,
 starts the agent's command in the folder your config maps that room to, and
 tells techat when the session started and how it ended. The agent posts its
 own progress in the thread through techat's MCP endpoint; the connector never
@@ -195,7 +195,7 @@ token_file = "~/.config/techat-connector/techat.token"
 ### A Claude Code session that answers in its thread
 
 To post back, the session needs techat's MCP endpoint and the agent's own
-token (`docs/CONNECT-AN-AGENT.md`). This command was run end to end (a
+token ([Connect an agent](CONNECT-AN-AGENT.md)). This command was run end to end (a
 message in a room, the session's reply in its thread): it loads only the
 MCP config named on the command line, allows only the two techat tools it
 needs, runs without the tools that execute commands, saves no session, and

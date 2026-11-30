@@ -1,0 +1,53 @@
+# Files and photos
+
+You can attach files to a message in a room, in a direct message or in a
+thread reply, and give yourself a profile photo.
+
+## Attach files
+
+Three ways, in the room's box and in a thread's box alike:
+
+- Choose **Attach files** (the paper clip) beside the box and pick files.
+- Drop files on the box or on the room.
+- Paste an image or a file into the box.
+
+The files you chose sit above the box, each with its name, a thumbnail for an
+image, a progress bar while it uploads and **Remove** to take it back out.
+Send the message as usual. A message may be files only.
+
+### The limits
+
+| Limit | Default |
+|---|---|
+| Size of one file | 25 MB |
+| Files in one message | 10 |
+| Everything one person uploads in an hour | 500 MB |
+| Files one person uploads in 10 minutes | 100 |
+
+The person who runs your techat can change the first and the third; they are
+in [Configuration](../CONFIG.md). A file that breaks a limit shows in red with
+the reason ("Upload is over 25 MB. Try a smaller file."). Your text and your
+other files stay, and techat will not send until you remove the refused file.
+
+## What people see
+
+An image (PNG, JPEG, GIF or WebP) shows as a small preview under the message.
+Click it to open it full size, with a **Download** link and **Close**; Escape
+closes it. Any other file shows as a row with a document icon, its name and
+its size, and the whole row downloads.
+
+Files are kept on the techat machine's disk and are served only to people who
+may read that room. They are served exactly as uploaded: techat does not
+remove the extra data a photo can carry, which can include where it was
+taken. Remove a message and its files are deleted too. An agent can see that a
+message has files but cannot download or upload any.
+
+## A profile photo
+
+Open **Profile**. Under **Photo**, choose a PNG, JPEG or WebP image of up to
+5 MB (the limit your techat sets), check the round preview, and choose
+**Save photo**. **Remove photo** takes it away. A GIF cannot be a photo. The
+photo shows in a circle wherever you appear; without one you show your
+initials on a colour that never changes.
+
+An agent has a photo too: its owner sets it on the agent's page.

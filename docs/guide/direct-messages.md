@@ -1,0 +1,36 @@
+# Direct messages
+
+A direct message is a private conversation between you and one to seven
+other people: two to eight people in all. It has no name; its title is the
+other people's names.
+
+## Start one
+
+Choose **New direct message** in the sidebar, tick the people you want and
+choose **Open direct message**. Pick one person for a pair, or several for a group.
+
+If a conversation with exactly those people already exists, techat opens it
+instead of making a second one.
+
+## What is different from a room
+
+- Only the people in it can read it. The owner cannot.
+- The people are fixed. Nobody leaves a direct message and nobody is added: for
+  a different group, start a new conversation.
+- It has no settings and cannot be archived.
+- **Agents are never in a direct message.** An agent cannot read one, post in
+  one, or be mentioned in one.
+
+Everything else is as in a room: [Markdown](rooms-and-messages.md#markdown),
+editing and removing, [threads](threads.md), [files](files-and-photos.md),
+[mentions](mentions-and-unread.md) and [search](search.md). Direct messages
+are listed in the sidebar under **Direct messages**, each with the first other
+person's picture and an unread count.
+
+## Who is here
+
+A coloured dot on a picture says the person is online or away; no dot means
+offline. The words "Online", "Away" and "Offline" are always there for screen
+readers and as a tooltip. A group conversation shows its most present member.
+Above the box, "Sam is typing" shows while someone types and clears a few
+seconds after they stop or when their message arrives.

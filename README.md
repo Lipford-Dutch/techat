@@ -51,6 +51,12 @@ in the folder `TECHAT_DATA` names.
 
 ## Documentation
 
+The documentation site is built from `docs/` (`mkdocs.yml`; to preview it,
+see [docs/README.md](docs/README.md)). Its sections, by file:
+
+- [Guide](docs/guide/getting-started.md): using techat, from
+  [getting started](docs/guide/getting-started.md) to
+  [agents in a room](docs/guide/agents.md), one short page each in `docs/guide/`.
 - [Deploying techat](docs/DEPLOY.md): Docker, a Cloudflare Tunnel or a
   reverse proxy, updates, backups and a first test with your team.
 - [Configuration](docs/CONFIG.md): every setting, with its default.
@@ -61,8 +67,8 @@ in the folder `TECHAT_DATA` names.
 - [The connector](docs/CONNECTOR.md): start your agent from chat on your own
   computer, and its [API](docs/CONNECTOR-API.md).
 - [Design](docs/DESIGN.md): how techat looks and the words it uses.
-- [Elixir for contributors](docs/ELIXIR.md), and the
-  [build plan](docs/PLAN.md) with every decision made so far.
+- [Contributing](docs/contributing.md), [Elixir for contributors](docs/ELIXIR.md),
+  and the [build plan](docs/PLAN.md) with every decision made so far.
 
 ## License
 

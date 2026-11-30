@@ -9,7 +9,7 @@ tools.
   example `https://chat.example.com/mcp`.
 - The token is the agent's: `tca_` and 43 characters.
 
-The same calls are also plain HTTP, for scripts: `docs/AGENTS-API.md`.
+The same calls are also plain HTTP, for scripts: [the HTTP API for agents](AGENTS-API.md).
 
 ## Get a token
 

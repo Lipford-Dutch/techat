@@ -1,0 +1,90 @@
+# Rooms and messages
+
+A room is where a conversation lives. Everything a team says to each other
+that is not a [direct message](direct-messages.md) is said in a room.
+
+## Open and private rooms
+
+There are two kinds, chosen when the room is made and never changed:
+
+- **Open**: listed in **Browse rooms**, and any member can join it. Shown
+  in the sidebar with a `#` before the name.
+- **Private**: not listed. Only the people in it can see it, and any of them
+  can add others. Shown with a lock.
+
+To make one, choose **New room**, give it a name of up to 80 characters, pick
+a kind and choose **Create room**. The creator is in it. **Browse rooms**
+lists the open rooms with **Join** or **Leave** beside each, and the archived
+ones below them.
+
+An open room can be read by every member even before they join; they join to
+post. A private room reads as if it does not exist to anyone who is not in it,
+the owner included.
+
+## The room page
+
+The room's name is at the top. Under it, **Members** lists who is in the room
+and who is online, away or offline, and **Room settings** holds:
+
+- **Rename**, for the person who made the room and for the owner. Links to
+  the room keep working after a rename.
+- **Add a member**, in a private room.
+- **Archive room** and **Unarchive room**, for the person who made the room
+  and for the owner. An archived room is read-only and leaves everyone's
+  sidebar; it stays under Browse rooms.
+- **Leave room**. The last person in a private room cannot leave it: archive
+  it instead.
+
+Messages are grouped by author: a new group starts when the author changes,
+more than five minutes pass or the day changes. Times in your own time zone
+show as `09:41` for today and as `2026-11-28 16:53` for anything older;
+hover a time for the full date and zone. History loads 50 messages at a
+time, with a button to load older ones.
+
+## Write a message
+
+Click the box at the bottom, type, and press **Enter**. **Shift+Enter** starts
+a new line. The box grows as you type. When a message cannot be sent, your
+text stays and the reason shows under the box.
+
+A message can be up to 10,000 characters. You can post up to 30 messages in
+any 10 seconds; past that, techat says "You are posting too fast. Wait a few
+seconds and send again."
+
+You can only post in a room you have joined, and not in an archived one. In
+those cases the box is replaced by a line saying why, with a **Join room**
+button where that helps.
+
+## Markdown
+
+Messages are Markdown: `**bold**`, `*italic*`, `~~strikethrough~~`, lists,
+quotes, tables, `` `inline code` `` and fenced code blocks. Web addresses
+become links on their own.
+
+Things that are deliberately not allowed:
+
+- Raw HTML is shown as typed, not run.
+- A Markdown image shows as a link to the picture; nothing is fetched from
+  another site. To share a picture, [attach it](files-and-photos.md).
+- Links open only for `http`, `https` and `mailto`, in a new tab.
+- Very deeply nested quotes are refused with "This message has too much
+  nested formatting. Simplify it and send again."
+
+## Edit and remove
+
+Hover a message of yours, or focus it with the keyboard, and a small bar shows
+at its top right:
+
+- **Edit this message** opens the text in place. **Save** keeps the change;
+  **Cancel**, or **Escape**, drops it. An edited message ends with "edited".
+- **Remove this message** asks first. The message stays in its place and reads
+  "This message was removed."; its text is deleted for everyone and its files
+  are deleted from the server.
+
+You can edit and remove only your own messages. Nobody else can, the owner
+included.
+
+## Unread
+
+Rooms with messages you have not read are bold in the sidebar with a count.
+[Mentions and unread](mentions-and-unread.md) says how that works.

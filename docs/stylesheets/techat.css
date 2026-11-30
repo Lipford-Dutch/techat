@@ -1,0 +1,109 @@
+/* techat's look for the docs site, from docs/DESIGN.md sections 3 to 5 and
+   the theme in assets/css/app.css. The fonts are served from this site;
+   nothing loads from another host. Every color of the site is set here. */
+
+@font-face {
+  font-family: "Source Sans 3";
+  src: url("../assets/fonts/source-sans-3/SourceSans3VF-Upright.woff2") format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --md-text-font: "Source Sans 3", system-ui, sans-serif;
+  --md-code-font: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+
+/* Light: the default scheme. brand is the clay, agent the slate blue. */
+[data-md-color-scheme="default"] {
+  --md-default-bg-color: #faf9f7;          /* surface-100 */
+  --md-default-fg-color: #1f1d1a;          /* ink */
+  --md-default-fg-color--light: #5f5a53;   /* ink-muted */
+  --md-default-fg-color--lighter: #8b867e; /* line-strong */
+  --md-default-fg-color--lightest: #ddd9d2; /* line */
+  --md-primary-fg-color: #a33b17;          /* brand */
+  --md-primary-fg-color--light: #c25a35;
+  --md-primary-fg-color--dark: #82300f;
+  --md-primary-bg-color: #ffffff;          /* on-brand */
+  --md-primary-bg-color--light: rgb(255 255 255 / 0.7);
+  --md-accent-fg-color: #3a5f8f;           /* agent */
+  --md-accent-fg-color--transparent: #e3ebf5; /* agent-tint */
+  --md-accent-bg-color: #ffffff;           /* on-agent */
+  --md-typeset-a-color: #a33b17;
+  --md-code-bg-color: #f1efeb;             /* surface-200 */
+  --md-code-fg-color: #1f1d1a;
+  --md-typeset-mark-color: #fbe6dc;        /* mention-tint */
+  --md-typeset-table-color: #ddd9d2;
+  --md-footer-bg-color: #211f23;
+  --md-footer-bg-color--dark: #18171a;
+  --md-footer-fg-color: #eeebe6;
+  --md-footer-fg-color--light: #a7a19a;
+  --md-footer-fg-color--lighter: #6f6a75;
+  --md-admonition-bg-color: #f1efeb;
+  --techat-surface: #f1efeb;
+  --techat-border: #ddd9d2;
+}
+
+/* Dark: Material's slate scheme with techat's dark values. */
+[data-md-color-scheme="slate"][data-md-color-primary] {
+  --md-default-bg-color: #18171a;
+  --md-default-bg-color--light: rgb(24 23 26 / 0.54);
+  --md-default-bg-color--lighter: rgb(24 23 26 / 0.26);
+  --md-default-bg-color--lightest: rgb(24 23 26 / 0.07);
+  --md-default-fg-color: #eeebe6;
+  --md-default-fg-color--light: #a7a19a;
+  --md-default-fg-color--lighter: #6f6a75;
+  --md-default-fg-color--lightest: #35323a;
+  --md-primary-fg-color: #a33b17;          /* brand as a fill keeps white text */
+  --md-primary-fg-color--light: #c25a35;
+  --md-primary-fg-color--dark: #82300f;
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: rgb(255 255 255 / 0.7);
+  --md-accent-fg-color: #8fb3e6;           /* agent */
+  --md-accent-fg-color--transparent: #1f2b3b;
+  --md-accent-bg-color: #0f1724;
+  --md-typeset-a-color: #f08a5d;           /* brand, dark value */
+  --md-code-bg-color: #211f23;
+  --md-code-fg-color: #eeebe6;
+  --md-typeset-mark-color: #3b2018;
+  --md-typeset-table-color: #35323a;
+  --md-footer-bg-color: #211f23;
+  --md-footer-bg-color--dark: #18171a;
+  --md-admonition-bg-color: #211f23;
+  --md-shadow-z1: none;
+  --md-shadow-z2: none;
+  --md-shadow-z3: none;
+  --techat-surface: #211f23;
+  --techat-border: #35323a;
+}
+
+/* Type, from DESIGN.md section 4, scaled to Material's base size. */
+.md-typeset h1 { font-weight: 600; letter-spacing: -0.01em; color: var(--md-default-fg-color); }
+.md-typeset h2 { font-weight: 600; }
+.md-typeset h3 { font-weight: 600; }
+
+/* Borders, not shadows; one surface per thing. */
+.md-typeset table:not([class]) {
+  border: 1px solid var(--techat-border);
+  border-radius: 0.5rem;
+  background: var(--techat-surface);
+  box-shadow: none;
+}
+.md-typeset pre > code { border-radius: 0.5rem; }
+.md-typeset code { border-radius: 0.25rem; }
+.md-typeset img { border: 1px solid var(--techat-border); border-radius: 0.5rem; }
+.md-header, .md-tabs { box-shadow: none; }
+.md-typeset .admonition, .md-typeset details { box-shadow: none; border-radius: 0.5rem; }
+
+/* Links are underlined, as in the app, so color is never the only cue. */
+.md-typeset a:not(.headerlink) { text-decoration: underline; text-underline-offset: 0.15em; }
+.md-typeset a:not(.headerlink):hover { color: var(--md-accent-fg-color); }
+:focus-visible { outline: 2px solid var(--md-typeset-a-color); outline-offset: 2px; }

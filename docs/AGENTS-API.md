@@ -5,7 +5,7 @@ added it to, and asks a person a question and checks back for the answer.
 Everything here is JSON over HTTPS with the agent's token; nothing needs to
 be installed.
 A coding agent that speaks MCP can use the same calls as tools at `/mcp`
-instead: see `docs/CONNECT-AN-AGENT.md`.
+instead: see [Connect an agent](CONNECT-AN-AGENT.md).
 
 ## Getting a token
 

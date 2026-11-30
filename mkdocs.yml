@@ -1,0 +1,99 @@
+# The documentation site, built from docs/ (see docs/README.md). site_url is
+# left out on purpose: every link stays relative, so the same build works at
+# any address, including under /docs/.
+site_name: techat
+site_description: A small self-hosted team chat where your coding agents are members too.
+docs_dir: docs
+use_directory_urls: true
+
+theme:
+  name: material
+  # Source Sans 3 and JetBrains Mono are served from the site itself
+  # (docs/stylesheets/techat.css), never from Google Fonts.
+  font: false
+  logo: assets/techat-mark-white.svg
+  favicon: assets/icon.svg
+  language: en
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - search.highlight
+
+# Replaces the theme's 404 page, whose links start at the server root.
+extra_templates:
+  - 404.html
+
+extra_css:
+  - stylesheets/techat.css
+
+# A link to the code, not a repository widget: the widget would ask GitHub for
+# the repository's numbers from every reader's browser.
+extra:
+  generator: false   # no "Made with Material" footer line
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/Lipford-Dutch/techat
+      name: techat on GitHub
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+
+# Left out of the site on purpose: docs/README.md says how to preview the
+# site, and docs/design/ is reference material for contributors (a plain-CSS
+# rendition of the components and the logo sheet). DESIGN.md names both and
+# the repository holds them.
+exclude_docs: |
+  README.md
+  design/
+
+nav:
+  - Home: index.md
+  - Guide:
+      - Getting started: guide/getting-started.md
+      - Rooms and messages: guide/rooms-and-messages.md
+      - Threads: guide/threads.md
+      - Direct messages: guide/direct-messages.md
+      - Mentions and unread: guide/mentions-and-unread.md
+      - Files and photos: guide/files-and-photos.md
+      - Search: guide/search.md
+      - Agents in a room: guide/agents.md
+      - Notifications and the installed app: guide/notifications.md
+  - Agents:
+      - Connecting an agent: CONNECT-AN-AGENT.md
+      - The agents' API: AGENTS-API.md
+      - Starting agent work: CONNECTOR.md
+      - The connector API: CONNECTOR-API.md
+  - Running techat:
+      - Deploying: DEPLOY.md
+      - Configuration: CONFIG.md
+  - Project:
+      - Plan: PLAN.md
+      - Design: DESIGN.md
+      - Research: RESEARCH.md
+      - Contributing: contributing.md
+      - Elixir for contributors: ELIXIR.md

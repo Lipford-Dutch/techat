@@ -2,8 +2,9 @@
 
 A connector is a small program on a person's own machine that starts their
 agents when someone asks them to work. techat serves this API; the
-connector in `connector/` (M9) speaks it. Cairn, the sister
-project manager, serves the same API, so one connector serves both apps.
+connector in `connector/` speaks it. [Cairn](https://github.com/Lipford-Dutch/cairn),
+the sister project manager, serves the same API, so one connector serves both
+apps.
 
 **What differs from Cairn's copy of this contract**, and nothing else:
 
@@ -264,7 +265,7 @@ claim.
 ### Errors
 
 Errors on these routes are JSON, `{"error": "..."}` (the agent API's
-errors have another shape; see `docs/AGENTS-API.md`). A `422` names the
+errors have another shape; see [the HTTP API for agents](AGENTS-API.md)). A `422` names the
 field as it is sent, for example `"exit_status must be a whole number."`
 or `"claim is required."`. For a request this connector may not see, the
 answer is `404` whatever the body holds.
