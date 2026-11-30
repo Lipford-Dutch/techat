@@ -80,6 +80,10 @@ another machine, set `GOOS` (`linux` or `darwin`) and `GOARCH` (`amd64` or
    # then paste the token into that file with your editor
    ```
 
+   That is the folder `init` writes to on Linux. On macOS, or with
+   `XDG_CONFIG_HOME` set, put the file in the folder step 2 names instead
+   (the sample's `token_file` points there), or change `token_file`.
+
 2. Write the sample config, then edit it:
 
    ```bash
@@ -89,8 +93,9 @@ another machine, set `GOOS` (`linux` or `darwin`) and `GOARCH` (`amd64` or
    It goes to `~/.config/techat-connector/config.toml` on Linux (or under
    `$XDG_CONFIG_HOME`) and `~/Library/Application Support/techat-connector/config.toml`
    on macOS, with mode 0600. `--config PATH` puts it elsewhere; every command
-   takes the same flag. `init` never overwrites a file that is there, and
-   warns if other users can write to the folder it writes into.
+   takes the same flag. The sample's `token_file` is `techat.token` in the
+   same folder as the config it wrote. `init` never overwrites a file that
+   is there, and warns if other users can write to the folder it writes into.
 
 3. Check it:
 
@@ -101,7 +106,8 @@ another machine, set `GOOS` (`linux` or `darwin`) and `GOARCH` (`amd64` or
    `check` reports every mistake with its line: an unknown key, a relative
    folder, a command written as one string, a folder that does not exist, a
    program that is not found, a token file or variable that is missing, a
-   token written into a file others can read. Then it makes one request to
+   token written into a file others can read. It also warns, without
+   failing, about a `{text}` argument that does not follow `--`. Then it makes one request to
    each server with its token and says whether the token was accepted (it
    reads request 0, which never exists, so it changes nothing).
 
@@ -184,7 +190,8 @@ token_file = "~/.config/techat-connector/techat.token"
   as one argument instead, put `"{text}"` as a whole item of the list, for
   example `["my-agent", "--", "{text}"]`. It is replaced by the text as
   exactly one argument, never split. Put `--` before it where the tool
-  allows, so text starting with `-` is not read as an option. An argument
+  allows, so text starting with `-` is not read as an option; `check`
+  warns when it is not there. An argument
   cannot carry a null character, so null characters are removed there;
   standard input carries the text exactly.
 - **Claude Code** in headless mode: `claude -p` reads the prompt from
@@ -233,7 +240,7 @@ check is left unset and the log says so.
 | `TECHAT_WORK_ID` | The work request's id: digits only |
 | `CONNECTOR_SERVER_URL`, `CONNECTOR_WORK_ID` | The same, under names any server uses |
 | `CONNECTOR_SCOPE_KIND`, `CONNECTOR_SCOPE_ID` | `room` or `project` (nothing else), and its id (digits only) |
-| `CONNECTOR_SOURCE_URL` | The link back to the message, only if it starts with the server's `url` followed by `/` and nothing but letters, digits and `-._~:/?#[]@%=+,` (no `..`) |
+| `CONNECTOR_SOURCE_URL` | The link back to the message, only if it starts with the server's `url` followed by `/` and nothing but letters, digits and `-._~:/?#[]@%=+,` (no `..`). A server on this machine may write its address with another loopback name (`localhost` for `127.0.0.1`, or `[::1]`) on the same scheme and port; that is the same server |
 | `CONNECTOR_SESSION` | A random marker (32 hex digits) for this session, which the connector uses to find its processes |
 
 The `TECHAT_` names are set only for a room. Otherwise the session gets the

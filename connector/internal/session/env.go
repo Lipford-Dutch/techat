@@ -1,7 +1,10 @@
 package session
 
 import (
+	"net"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Lipford-Dutch/techat/connector/internal/api"
@@ -67,10 +70,46 @@ func Env(base []string, serverURL string, w api.Work, marker string, tokenEnvs [
 
 // sourceURLOK accepts a link only on the configured server, followed by
 // letters, digits and -._~:/?#[]@%=+, only (no quotes, $, ;, &, !, *, spaces
-// or control characters) and no "..".
+// or control characters) and no "..". A server on this machine may spell
+// its own address with another loopback name (127.0.0.1 for localhost) on
+// the same scheme and port, and that is the same server.
 func sourceURLOK(serverURL, u string) bool {
-	rest, ok := strings.CutPrefix(u, serverURL+"/")
-	return ok && len(u) <= 2000 && urlRestRe.MatchString(rest) && !strings.Contains(rest, "..")
+	if len(u) > 2000 {
+		return false
+	}
+	for _, base := range sameServer(serverURL) {
+		if rest, ok := strings.CutPrefix(u, base+"/"); ok {
+			return urlRestRe.MatchString(rest) && !strings.Contains(rest, "..")
+		}
+	}
+	return false
+}
+
+var loopbackNames = []string{"localhost", "127.0.0.1", "::1"}
+
+// sameServer is the server's address and, when its host is a loopback name,
+// the same address with each other loopback name.
+func sameServer(serverURL string) []string {
+	out := []string{serverURL}
+	p, err := url.Parse(serverURL)
+	if err != nil || !slices.Contains(loopbackNames, p.Hostname()) {
+		return out
+	}
+	for _, name := range loopbackNames {
+		if name == p.Hostname() {
+			continue
+		}
+		q := *p
+		if port := p.Port(); port != "" {
+			q.Host = net.JoinHostPort(name, port)
+		} else if strings.Contains(name, ":") {
+			q.Host = "[" + name + "]"
+		} else {
+			q.Host = name
+		}
+		out = append(out, q.String())
+	}
+	return out
 }
 
 func containsAny(v string, needles []string) bool {

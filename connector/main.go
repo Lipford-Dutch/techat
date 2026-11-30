@@ -129,6 +129,9 @@ func runCheck(path string, stdout, stderr io.Writer) int {
 		}
 		return exitUsage
 	}
+	for _, w := range cfg.Warnings() {
+		fmt.Fprintf(stderr, "warning: %s\n", w)
+	}
 	code := exitOK
 	for _, s := range cfg.Servers {
 		tok, _ := s.Token() // CheckLocal resolved it

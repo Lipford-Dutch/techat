@@ -35,3 +35,26 @@ func (c *Config) CheckLocal() []Problem {
 	}
 	return out
 }
+
+// Warnings finds what works but is unwise: a command whose {text} argument
+// does not follow "--", so a request whose text starts with "-" could be
+// read by the program as an option (docs/CONNECTOR.md).
+func (c *Config) Warnings() []Problem {
+	var out []Problem
+	for _, s := range c.Servers {
+		for _, a := range s.Agents {
+			for i, arg := range a.Args {
+				before := a.Program
+				if i > 0 {
+					before = a.Args[i-1]
+				}
+				if arg == TextPlaceholder && before != "--" {
+					out = append(out, Problem{File: c.Path, Line: a.Line, Msg: fmt.Sprintf(
+						"agent %s: %s is not after \"--\", so a request's text that starts with \"-\" could be read as an option; put \"--\" before it if the program accepts that",
+						a.Label(), TextPlaceholder)})
+				}
+			}
+		}
+	}
+	return out
+}

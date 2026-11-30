@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Lipford-Dutch/techat/connector/internal/config"
 	"github.com/Lipford-Dutch/techat/connector/internal/fakeapi"
 )
 
@@ -103,6 +104,44 @@ func TestInitWritesAPrivateSampleOnce(t *testing.T) {
 	}
 }
 
+func TestInitNamesTheTokenFileBesideTheConfigItWrote(t *testing.T) {
+	// The default path: under XDG_CONFIG_HOME on Linux, rather than
+	// ~/.config; in ~/Library/Application Support on macOS.
+	xdg := filepath.Join(t.TempDir(), "xdg")
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	t.Setenv("HOME", home)
+	code, out, errs := run("init")
+	if code != 0 {
+		t.Fatalf("exit %d %q %q", code, out, errs)
+	}
+	path, err := config.DefaultPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("init did not write %s: %v (%q)", path, err, out)
+	}
+	token := filepath.Join(filepath.Dir(path), "techat.token")
+	if rest, ok := strings.CutPrefix(token, home+"/"); ok {
+		token = "~/" + rest
+	}
+	want := fmt.Sprintf("token_file = %q", token)
+	if !strings.Contains(string(b), want) || strings.Contains(string(b), "~/.config/") {
+		t.Errorf("the sample's token_file is not beside the config; want %s in:\n%s", want, b)
+	}
+
+	// --config somewhere under the home folder: written with ~.
+	path = filepath.Join(home, "conf", "connector.toml")
+	if code, _, errs := run("init", "--config", path); code != 0 {
+		t.Fatalf("exit %d %q", code, errs)
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), `token_file = "~/conf/techat.token"`) {
+		t.Errorf("want token_file under ~/conf in:\n%s", b)
+	}
+}
+
 func TestInitWarnsAboutAFolderOthersCanWrite(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "shared")
 	os.Mkdir(dir, 0o777)
@@ -173,6 +212,21 @@ func TestCheck(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("{text} not after --", func(t *testing.T) {
+		s := good(t)
+		body, _ := os.ReadFile(s.config)
+		bare := strings.Replace(string(body), `command = ["/bin/sh"]`, `command = ["/bin/sh", "-c", "{text}"]`, 1)
+		s.write(t, bare)
+		code, out, errs := run("check", "--config", s.config)
+		if code != 0 || !strings.Contains(errs, `warning: `+s.config) || !strings.Contains(errs, `{text} is not after "--"`) {
+			t.Errorf("exit %d %q %q", code, out, errs)
+		}
+		s.write(t, strings.Replace(string(body), `command = ["/bin/sh"]`, `command = ["/bin/sh", "--", "{text}"]`, 1))
+		if code, _, errs := run("check", "--config", s.config); code != 0 || strings.Contains(errs, "warning") {
+			t.Errorf("with --: exit %d %q", code, errs)
+		}
+	})
 
 	t.Run("refused token", func(t *testing.T) {
 		s := newSetup(t, f.URL, "tcc_RevokedToken", "/bin/sh")
