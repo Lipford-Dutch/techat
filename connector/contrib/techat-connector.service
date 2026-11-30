@@ -1,0 +1,23 @@
+# systemd user unit: starts the techat connector when you log in.
+# Install steps are in docs/CONNECTOR.md ("Start at login").
+[Unit]
+Description=techat connector (starts your agents when asked in chat)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/techat-connector run
+# A user unit gets a short PATH. Add the folders your agent tools live in,
+# or give their full paths in the config's commands.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# If the token comes from token_env, set it in a file only you can read:
+# EnvironmentFile=%h/.config/techat-connector/env
+Restart=on-failure
+RestartSec=10
+# SIGTERM goes to the connector alone; it stops each session's process group
+# and reports what it can before systemd kills anything left.
+KillMode=mixed
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

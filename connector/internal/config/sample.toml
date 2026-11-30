@@ -1,0 +1,71 @@
+# techat-connector config. Only you should be able to read this file (mode 0600).
+#
+# The connector takes work requests for your agents from each server below and
+# starts the agent's command, in the folder the request's room maps to. Chat
+# supplies the request's text and nothing else: the command, its arguments and
+# the folder always come from this file.
+#
+# Check it with `techat-connector check`, then start with `techat-connector run`.
+
+# Where the connector keeps the requests it has started and each session's
+# output. Default: ~/.local/state/techat-connector on Linux,
+# ~/Library/Application Support/techat-connector on macOS.
+# state_dir = "~/.local/state/techat-connector"
+
+[[servers]]
+# A short name for log lines.
+name = "techat"
+# The server's address. Plain http is allowed only for this machine
+# (127.0.0.1, ::1, localhost) unless you set allow_insecure = true.
+url = "https://chat.example.com"
+# The connector token from your profile, in a file only you can read...
+token_file = "~/.config/techat-connector/techat.token"
+# ...or in an environment variable instead:
+# token_env = "TECHAT_CONNECTOR_TOKEN"
+# allow_insecure = false
+
+  # One table per agent, by the name you gave it in techat (or id = 7).
+  [[servers.agents]]
+  name = "Claude"
+  # The program and its arguments, as a list. Never a shell string.
+  # The request's text arrives on standard input. To pass it as one argument
+  # instead, put "{text}" as a whole item, after "--" where the tool allows.
+  # Claude Code, headless (`-p` reads the prompt from standard input):
+  command = ["claude", "-p", "--permission-mode", "acceptEdits"]
+  # How many sessions of this agent may run at once (1 to 16).
+  max_sessions = 1
+  # Seconds between asking a stopping session to end and killing it.
+  stop_grace_seconds = 10
+
+    # A room, by the short name in its address (/rooms/website).
+    [[servers.agents.scopes]]
+    kind = "room"
+    slug = "website"
+    folder = "~/src/website"
+
+  [[servers.agents]]
+  name = "Codex"
+  # Codex, headless (`codex exec -` reads the prompt from standard input):
+  command = ["codex", "exec", "--sandbox", "workspace-write", "-"]
+
+    [[servers.agents.scopes]]
+    kind = "room"
+    slug = "website"
+    folder = "~/src/website"
+
+# A second app that speaks the same connector API, such as pmb, where a scope
+# is a project by its number:
+#
+# [[servers]]
+# name = "pmb"
+# url = "https://pm.example.com"
+# token_env = "PMB_CONNECTOR_TOKEN"
+#
+#   [[servers.agents]]
+#   name = "Claude"
+#   command = ["claude", "-p", "--permission-mode", "acceptEdits"]
+#
+#     [[servers.agents.scopes]]
+#     kind = "project"
+#     id = 3
+#     folder = "~/src/website"
