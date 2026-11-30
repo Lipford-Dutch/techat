@@ -60,7 +60,15 @@ defmodule TechatWeb.AppControllerTest do
     listeners = Regex.scan(~r/addEventListener\("([a-z]+)"/, sw, capture: :all_but_first)
     assert listeners == [["push"], ["notificationclick"]]
 
-    for word <- ["caches.", "fetch(", "importScripts", "eval(", "skipWaiting", ~s("sync"), ~s("fetch")] do
+    for word <- [
+          "caches.",
+          "fetch(",
+          "importScripts",
+          "eval(",
+          "skipWaiting",
+          ~s("sync"),
+          ~s("fetch")
+        ] do
       refute sw =~ word, word
     end
 
