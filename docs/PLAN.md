@@ -1,6 +1,6 @@
 # techat — Build Plan
 
-Status: **M0 to M8, M10 and M11 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
+Status: **M0 to M11 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
 the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
@@ -180,8 +180,10 @@ daisyUI 5.5.20 as `config/config.exs` and `mix.exs` name them. Generated with
 | Source Sans 3 and JetBrains Mono (SIL Open Font License) | The two typefaces in `docs/DESIGN.md`, kept as woff2 files under `priv/static/fonts` so no page depends on an outside font service |
 | `mdex` (0.14, with its precompiled `mdex_native`) | Messages are Markdown, and rendering untrusted text safely is not worth hand-rolling. MDEx parses (comrak), lets us turn images into links in the document tree, and sanitises with its built-in allowlist (ammonia) in one package. It downloads a precompiled library for Linux and macOS on x86_64 and arm64 (glibc and musl), so nothing is built on install. Earmark with HtmlSanitizeEx was the other candidate; Earmark's latest release carries an open security advisory (EEF-CVE-2026-48591), so it was not used (M2) |
 | `tz` (0.28) | The IANA time zone database, so times show in each viewer's own zone. Elixir ships no zone data; `tz` is pure Elixir and bundles it (M2) |
-| No Web Push library | Decided in M10: VAPID signing (ES256) and the `aes128gcm` encryption of RFC 8291 are written directly on Erlang's `:crypto` and `:public_key` (`lib/techat/push/`, about 150 lines), and sent over Erlang's own `:ssl`. Both candidates were checked on 2026-11-30 (`mix hex.info`, hex.pm): `web_push_elixir` 0.8.0 (May 2026; MIT; small, its 0.6 and 0.7 never released) needs `jose` and `req` (so `finch`, `mint`, `nimble_pool`); `ex_nudge` 1.0.2 (July 2025, no release since; MIT) needs `jose` and `httpoison` (so `hackney` and its own certificate bundle). Neither lets the caller pin the address a host resolved to, so neither can keep a send from reaching an inside address after a DNS change between the check and the connect, and both follow their HTTP client's redirect rules. What techat needs is two pieces of code the RFCs specify exactly, tested against a fake push service that decrypts what it receives (decision 105) |
+| No Web Push library | Decided in M10: VAPID signing (ES256) and the `aes128gcm` encryption of RFC 8291 are written directly on Erlang's `:crypto` and `:public_key` (`lib/techat/push/`, about 150 lines), and sent over Erlang's own `:ssl`. Both candidates were checked on 2026-11-30 (`mix hex.info`, hex.pm): `web_push_elixir` 0.8.0 (May 2026; MIT; small, its 0.6 and 0.7 never released) needs `jose` and `req` (so `finch`, `mint`, `nimble_pool`); `ex_nudge` 1.0.2 (July 2025, no release since; MIT) needs `jose` and `httpoison` (so `hackney` and its own certificate bundle). Neither lets the caller pin the address a host resolved to, so neither can keep a send from reaching an inside address after a DNS change between the check and the connect, and both follow their HTTP client's redirect rules. What techat needs is two pieces of code the RFCs specify exactly, tested against a fake push service that decrypts what it receives (decision 116) |
 | No MCP library | Decided in M7: the endpoint is written directly, in `lib/techat_web/mcp/`. `ex_mcp` 1.8.1 (the community library; there is no official Elixir SDK) was compared. It would bring `plug_cowboy`, `mint`, `mint_web_socket`, `jose`, `ex_json_schema` and more into an app that serves with Bandit and needs none of them, it carries a client, stdio, SSE and an agent-control protocol techat does not use, and six of its last eight releases were retired within weeks. What techat needs is one controller and five methods of JSON-RPC (`server/discover`, `initialize`, `ping`, `tools/list`, `tools/call`), about the size of one API controller, with no new package (decision 91) |
+| `ex_mcp`, or no library | There is no official Elixir SDK for MCP. `ex_mcp` (1.8.1) is the community option; M7 evaluates it against writing the small HTTP endpoint directly |
+| Go 1.27 (in `mise.toml`) and `github.com/pelletier/go-toml/v2` (2.4) | The connector (M9) only. Go builds one static file per platform with no runtime. Its standard library has no TOML parser and JSON allows no comments, so the commented sample config and "unknown key on line N" need one; go-toml v2 has no dependencies of its own and reports the line of a syntax error, a wrong type or an unknown key |
 
 ## 5. Data model
 
@@ -1007,9 +1009,82 @@ Decided in M8 (2026-11-30):
     (`TechatWeb.Api.Guard`). "Ask to start" is also in the thread panel:
     its composer and an action on each message there.
 
+=======
+Decided in M9 (2026-11-30):
+
+105. **The connector's config is TOML**, parsed with `go-toml/v2` (§4), so the
+    sample can carry comments and every mistake names its line. Unknown
+    keys are refused. Folders are absolute (`~/` expanded); a command is a
+    list, never a shell string; `{text}` counts only as a whole argument.
+    A token is read from `token_file` or `token_env`; a token file others
+    can read is refused, and a token written into the config is accepted
+    only while the config is 0600. Agents match by id first, then name;
+    two entries one request could match are refused.
+106. **The connector takes work only when every agent of that server has a
+    free place** (`max_sessions`, default 1). The contract cannot ask for
+    one agent's work, so this is the way to never take what it cannot
+    start; while one agent is busy, requests for the others wait queued on
+    the server. `busy` is declined only if a take races a limit, which the
+    loop does not allow. A take filtered by agent (`?agents=7,9`) would let
+    other agents start meanwhile; it is a possible later change to the
+    contract, not in v1.
+107. **`check` reads request 0** (`GET /api/connector/work/0`): it never
+    exists, so a good token gets 404 and a bad one 401, and nothing is
+    taken. The server must check the token before looking the id up.
+108. **Exit statuses the connector reports itself:** 125 when the connector
+    stopped or restarted while the session ran, 126 when the folder or the
+    program could not be used, 127 when the program was not found, 128
+    plus the signal for a session ended by one. `finished` carries no
+    reason, so these numbers are how the thread can tell why.
+109. **A request is saved to the state file before `started` is sent**, in
+    phases: starting, running (saved before the process exists, then with
+    its pid, start time and marker), to report, done. Only a request the
+    connector ran a process for is refused a second start; one never
+    acknowledged as started (after a minute of retrying 5xx, 429 and an
+    unreachable server) is taken up normally when handed out again. One
+    connector runs per state folder (a lock file); ids read back from the
+    file are checked again (digits only) before they go into a URL.
+110. **What a session learns from a request** is the text (standard input,
+    or the one `{text}` argument, with null characters removed there) and
+    the variables in `docs/CONNECTOR.md`, each value checked against a
+    strict pattern; the rest of its environment is the connector's own,
+    without the connector tokens. A session's output goes to a file in the
+    state folder, never to chat or to the connector's log.
+111. **A 404 from `declined`** is read as a server without the route (Cairn
+    today): the request is dropped and left to the server's time limit.
+112. **An exit status is never lost.** It is saved the moment the session
+    ends and reported by a separate reporter, with capped backoff and
+    `Retry-After`, across restarts, until the server gives a final answer
+    (200; 409, 404 or 422, which are logged and not sent again) or 12 hours
+    pass. The agent's place is freed when the process is gone, not when the
+    report lands.
+113. **What "stopped" means.** Each session runs in its own process group
+    with a random `CONNECTOR_SESSION` marker in its environment. Stopping
+    (cancel, shutdown, or after the first process exits, on every path)
+    sends SIGTERM, waits the grace period, then SIGKILL, to the group and,
+    on Linux, to every same-user process whose `/proc/<pid>/environ` holds
+    the marker. macOS has no reliable way to read another process's
+    environment from the standard library, so there only the group is
+    stopped. A process that leaves the group and clears its environment is
+    not found; containers or a dedicated user account are the answer for
+    that, not in v1. SIGINT, SIGTERM and SIGHUP all stop the connector
+    cleanly.
+114. **After a crash, an orphaned session is stopped only when confirmed.**
+    Its process is signalled only if the pid still has the start time saved
+    for it (`/proc/<pid>/stat` field 22 on Linux, `ps -o lstart=` on macOS),
+    so a reused pid is never signalled; marker matches count as confirmed
+    on Linux. Anything unconfirmed is logged with its pid. Then 125 is
+    reported.
+115. **Small bounds.** Each session's saved output is capped
+    (`session_log_max_mb`, default 50). A request handed out again that the
+    connector will not take up counts as a failed take for backoff.
+    `CONNECTOR_SOURCE_URL` holds only the server's address followed by
+    letters, digits and `-._~:/?#[]@%=+,`; `CONNECTOR_SCOPE_KIND` only
+    `room` or `project`. `init` warns about a folder others can write to.
+
 Decided in M10 (2026-11-30):
 
-105. **Web Push is written directly** (see §4): `Techat.Push.Vapid` signs a
+116. **Web Push is written directly** (see §4): `Techat.Push.Vapid` signs a
     JWT with ES256 (audience the push service's origin, 12 hours, subject the
     install's https address), `Techat.Push.Encryption` encrypts with
     `aes128gcm` in one record with a fresh key pair and salt per push, and
@@ -1020,7 +1095,7 @@ Decided in M10 (2026-11-30):
     send, so `mix techat.push.keys --rotate` needs no restart; it removes
     every device, since each subscribed with the old public key. The struct
     holding the keys shows only the public key when inspected.
-106. **Only push services are called.** An endpoint must be `https` and at
+117. **Only push services are called.** An endpoint must be `https` and at
     most 2,048 bytes, with no user part; its host, as an address or resolved
     (IPv4 and IPv6), must give only public addresses. The refused ranges are
     one table in `Techat.Push.Endpoint`, from the IANA special-purpose
@@ -1039,7 +1114,7 @@ Decided in M10 (2026-11-30):
     for TLS and its certificate check), so a name cannot pass the check and
     then resolve inside. Redirects are never followed: a 3xx is a failure.
     Tests open the rule to `http` on loopback only (`allow_loopback`).
-107. **Sending never touches the action that caused it.** The chat calls one
+118. **Sending never touches the action that caused it.** The chat calls one
     function per event after it is saved and broadcast
     (`Techat.Push.message_created/2` in `create_message`,
     `Techat.Push.work_ended/1` where a request finishes or fails), which
@@ -1049,7 +1124,7 @@ Decided in M10 (2026-11-30):
     service, with 60 mentions of them, was shown to crowd others out of one
     shared pool of 50 tasks:
     - **Deciding is one process.** `Dispatch` takes events one at a time and
-      applies the rules (decision 108), so a burst waits in its queue rather
+      applies the rules (decision 119), so a burst waits in its queue rather
       than taking sending slots; past 10,000 waiting, an event is dropped
       and counted.
     - **Sending is fair per person.** `Techat.Push.Outbox` runs at most 50
@@ -1065,7 +1140,7 @@ Decided in M10 (2026-11-30):
       the answer, 15 in all. A device that times out is put on hold
       (`Techat.Push.Holds`, in memory): skipped for five minutes, then ten,
       doubling to an hour, until a send to it succeeds. This is apart from
-      the week of failures that removes a device (decision 112).
+      the week of failures that removes a device (decision 123).
     - **One device's trouble is its own.** Whatever happens sending to one
       device (a refusal, a timeout, an exception or exit in the client) is
       caught for that device and recorded as its failure; a device whose
@@ -1073,7 +1148,7 @@ Decided in M10 (2026-11-30):
       devices still get the push. `Techat.Push.Encryption` refuses a
       plaintext longer than one record (4,079 bytes) and a key that is not
       a point on P-256, rather than raising.
-108. **The rules are applied when sending, not when the event happened:** an
+119. **The rules are applied when sending, not when the event happened:** an
     active person (never an agent, never whoever caused it), who may read the
     room now (`Techat.Chat.Access`), is not looking at it, has that kind on,
     has a device, and has had no push for that conversation in 30 seconds.
@@ -1083,20 +1158,20 @@ Decided in M10 (2026-11-30):
     a page that is focused and not away counts. A reply only in a thread
     counts only for a page with that thread open; anything in the room's list
     for a page with the room open.
-109. **Who gets which kind.** A question goes to the person asked (as a
+120. **Who gets which kind.** A question goes to the person asked (as a
     question, not also as a mention). A direct message goes to its other
     people. A mention goes to the members it names, unless they already got
     one of the two above for that message. Work that finished goes to whoever
     asked; work that failed to whoever asked and the agent's owner. A
     cancelled request sends nothing: a person cancelled it.
-110. **One push per conversation per person in 30 seconds**
+121. **One push per conversation per person in 30 seconds**
     (`Techat.Push.Throttle`, a GenServer, so two events at once are decided
     in turn). A conversation is a room, a thread (for replies only in it), a
     question or a work request, and is the notification's `tag`, so the
     browser replaces the last one. Events inside the window are counted and
     the next push says "4 new messages. Latest: …". Nothing is sent at the
     end of a window: the notification already on screen brings the person in.
-111. **What a push carries:** title, body, the icon, the tag and the address,
+122. **What a push carries:** title, body, the icon, the tag and the address,
     as JSON, under 3,000 bytes. Title and body are cut to 120 characters and
     480 bytes. The body is the message's plain text (the search index's rule),
     left out for a direct message or private room when "show message text" is
@@ -1104,7 +1179,7 @@ Decided in M10 (2026-11-30):
     path on the install, checked on the server (`Payload.path!/1`) and again
     in the service worker (`sameOriginUrl`), which opens the home page for
     anything else.
-112. **Devices.** At most 10 a person, counted and inserted in one write
+123. **Devices.** At most 10 a person, counted and inserted in one write
     transaction (decision 20), so two at once cannot pass it. An endpoint is
     unique; saving one already saved moves it to the person saving (a browser
     holds one subscription per site). The browser's key must be a point on
@@ -1118,17 +1193,16 @@ Decided in M10 (2026-11-30):
     counts from the first one, and the device goes after a week of them; a
     success clears the count. Turning on and test sends share a per-person
     limit (`push`, 20 a minute).
-113. **The service worker does two things.** `/sw.js`, hand-written, served
+124. **The service worker does two things.** `/sw.js`, hand-written, served
     from the root with `Cache-Control: no-cache`, handles `push` and
     `notificationclick` only: no cache, no fetch handler, nothing offline.
     A tap focuses an open techat window and navigates it, or opens one. It
     cannot run in the test suite (no JavaScript engine there); its text is
     checked by `TechatWeb.AppControllerTest`.
-114. **Colors outside CSS come from CSS.** The manifest's colors and the
+125. **Colors outside CSS come from CSS.** The manifest's colors and the
     `theme-color` meta tags read `--color-base-100` of each daisyUI theme in
     `assets/css/app.css` when the app compiles (`TechatWeb.ThemeColors`), so
-    the theme stays the one place a color is set.
-
+    the theme stays the one place a color 
 Proposed in planning, open to challenge:
 
 10. **Agents need nothing installed.** The chat serves MCP and HTTP itself, so an

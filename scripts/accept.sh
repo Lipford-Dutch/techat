@@ -13,7 +13,8 @@ fi
 
 scratch="$(mktemp -d)"
 app_pid=""
-trap 'stop_app; rm -rf "$scratch"' EXIT
+connector_pid=""
+trap 'stop_connector; stop_app; rm -rf "$scratch"' EXIT
 
 # --- helpers later milestones reuse -----------------------------------------
 
@@ -65,6 +66,14 @@ stop_app() {
   app_pid=""
 }
 
+# stop_connector: stops a connector started by a live check, if any.
+stop_connector() {
+  if [ -z "$connector_pid" ]; then return 0; fi
+  kill -TERM "$connector_pid" 2>/dev/null || true
+  wait "$connector_pid" 2>/dev/null || true
+  connector_pid=""
+}
+
 # fail MESSAGE: prints the message and exits non-zero (the trap cleans up).
 fail() {
   echo "accept: FAIL: $1" >&2
@@ -90,6 +99,24 @@ mix deps.get --only test
 mix format --check-formatted
 mix compile --warnings-as-errors
 mix test
+
+# The connector (M9) is Go, pinned in mise.toml: formatted, vetted, tested,
+# and built as one static file for Linux and macOS on amd64 and arm64.
+echo "== connector gate"
+command -v go >/dev/null 2>&1 || fail "go is not installed; run mise install (mise.toml pins it)"
+(
+  cd connector
+  unformatted="$(gofmt -l .)"
+  [ -z "$unformatted" ] || fail "gofmt would change: $unformatted"
+  go vet ./...
+  go test ./...
+  for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+    CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" \
+      go build -trimpath -o "$scratch/bin/techat-connector-${target%/*}-${target#*/}" .
+  done
+)
+connector_bin="$scratch/bin/techat-connector-$(go env GOOS)-$(go env GOARCH)"
+"$connector_bin" version | grep -q '^techat-connector ' || fail "the built connector does not run here"
 
 echo "== live checks"
 
@@ -717,7 +744,91 @@ private_key="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[
 grep -qF -- "$private_key" "$scratch/m10-server.log" "$scratch/m10-key.out" &&
   fail "the push private key reached a log"
 
-# M9: go vet and go test in connector/; the built connector takes a queued
-#     request to finished with a harmless test command.
+=======
+# M9: the built connector, pointed at a scratch techat with a config whose
+# command is a harmless script that saves its standard input and environment,
+# passes `check` and takes a queued request to finished: standard input holds
+# exactly the request's text (the message as typed, a blank line, the link
+# to its thread), the environment the expected variables and no token; a
+# request for a room with no folder ends failed with the no-folder reason;
+# the connector's log holds no token. It uses the M8 fixtures above, and
+# explains itself on a tree without connector routes.
+if ! grep -q '/api/connector' lib/techat_web/router.ex || ! type m8_queue_work >/dev/null 2>&1; then
+  echo "accept: skipped the M9 live check: this techat has no connector routes or M8 fixtures"
+else
+  m9_data="$scratch/m9-data"
+  m9="$scratch/m9"
+  mkdir -p "$m9/work" "$m9/state"
+  m9_env() { MIX_ENV=dev TECHAT_DATA="$m9_data" "$@"; }
+  m9_env mix ecto.create --quiet
+  m9_env mix ecto.migrate --quiet
+  printf '%s\n' "$owner_password" |
+    m9_env mix techat.owner --name "Connector Owner" --email owner@example.com >/dev/null ||
+    fail "mix techat.owner did not create the owner for the M9 checks"
+
+  # The port is chosen first so the link the request's text ends with,
+  # made by the fixture's own endpoint, names the server it is read from.
+  port="$(free_port)"
+  base="http://localhost:$port"
+  m9_text='Accept check: it'"'"'s "quoted"; $(touch pwned) `touch pwned` && echo done'
+  queued="$(PORT="$port" m8_queue_work "$m9_data" mapped-room "Accept Agent" "$m9_text")" ||
+    fail "m8_queue_work could not queue the M9 request"
+  unmapped="$(PORT="$port" m8_queue_work "$m9_data" unmapped-room "Accept Agent" "for a room with no folder")" ||
+    fail "m8_queue_work could not queue the unmapped request"
+  m8_connector_token "$m9_data" owner@example.com >"$m9/token"
+  chmod 600 "$m9/token"
+
+  printf '#!/bin/sh\ncat >"%s/stdin"\nenv >"%s/env"\n' "$m9" "$m9" >"$m9/session.sh"
+  chmod 700 "$m9/session.sh"
+
+  {
+    printf 'state_dir = "%s/state"\n\n[[servers]]\nname = "techat"\n' "$m9"
+    printf 'url = "%s"\ntoken_file = "%s/token"\n\n' "$base" "$m9"
+    printf '[[servers.agents]]\nname = "Accept Agent"\ncommand = ["%s/session.sh"]\n\n' "$m9"
+    printf '[[servers.agents.scopes]]\nkind = "room"\nslug = "mapped-room"\nfolder = "%s/work"\n' "$m9"
+  } >"$m9/config.toml"
+  chmod 600 "$m9/config.toml"
+
+  start_app "$m9_data" "$port" "$scratch/m9-server.log"
+  wait_for_http "$base/healthz" 120 "$scratch/m9-server.log"
+  "$connector_bin" check --config "$m9/config.toml" >/dev/null || fail "techat-connector check refused the scratch config"
+  "$connector_bin" run --config "$m9/config.toml" 2>"$m9/connector.log" &
+  connector_pid=$!
+
+  # work_field ID FIELD: one field of a request (nested with dots), read
+  # with the connector token.
+  work_field() {
+    curl -fsS -H "Authorization: Bearer $(cat "$m9/token")" "$base/api/connector/work/$1" |
+      python3 -c 'import json, sys
+v = json.load(sys.stdin)
+for k in sys.argv[1].split("."):
+    v = v.get(k) if isinstance(v, dict) else None
+print("" if v is None else v)' "$2"
+  }
+  waited=0
+  until [ "$(work_field "$queued" status)" = "finished" ] && [ "$(work_field "$unmapped" status)" = "failed" ]; do
+    [ "$waited" -lt 60 ] || fail "the requests did not end within 60s: $(cat "$m9/connector.log")"
+    sleep 1
+    waited=$((waited + 1))
+  done
+  stop_connector
+
+  curl -fsS -H "Authorization: Bearer $(cat "$m9/token")" "$base/api/connector/work/$queued" >"$m9/request.json"
+  M9_TEXT="$m9_text" python3 -c 'import json, os, sys
+w = json.load(open(sys.argv[1]))
+want = os.environ["M9_TEXT"] + "\n\n" + w["source"]["url"]
+assert w["text"] == want, "the request text is not the message, a blank line and its link: %r" % w["text"]
+got = open(sys.argv[2], encoding="utf-8").read()
+assert got == want, "standard input was %r, want %r" % (got, want)' "$m9/request.json" "$m9/stdin" ||
+    fail "the session did not get exactly the request's text on standard input"
+  if ls "$m9/work"/pwned* >/dev/null 2>&1; then fail "the request's text ran a command"; fi
+  for want in "TECHAT_URL=$base" "TECHAT_ROOM=mapped-room" "TECHAT_WORK_ID=$queued"; do
+    grep -qx "$want" "$m9/env" || fail "the session's environment lacks $want"
+  done
+  grep -q '^TECHAT_THREAD=[0-9][0-9]*$' "$m9/env" || fail "the session's environment lacks TECHAT_THREAD"
+  if grep -q "$(cat "$m9/token")" "$m9/env" "$m9/connector.log"; then fail "the connector token reached the session or the log"; fi
+  work_field "$unmapped" reason | grep -qi 'no folder' || fail "the unmapped room's request did not end with the no-folder reason"
+  stop_app
+fi
 
 echo "accept: ok"

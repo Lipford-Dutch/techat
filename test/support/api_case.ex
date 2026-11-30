@@ -23,6 +23,7 @@ defmodule TechatWeb.ApiCase do
   end
 
   setup tags do
+    wait_out_the_minute_edge()
     {:ok, _} = TechatWeb.ConnCase.setup_case(tags)
     owner = Techat.AccountsFixtures.owner_fixture(%{name: "Olive"})
     sam = Techat.AccountsFixtures.member_fixture(%{name: "Sam"})
@@ -76,5 +77,14 @@ defmodule TechatWeb.ApiCase do
     assert %{"error" => %{"code" => code, "message" => message}} = json!(conn, status)
     assert is_binary(code) and is_binary(message)
     code
+  end
+
+  # The per-minute limits count in fixed windows on the clock. A test that
+  # fills a limit and expects the next request refused would fail if the
+  # minute turned over partway, so a test that would start in a minute's last
+  # five seconds waits for the next one. At most one short wait per run.
+  defp wait_out_the_minute_edge do
+    left = 60 - rem(System.system_time(:second), 60)
+    if left <= 5, do: Process.sleep(left * 1000 + 100)
   end
 end
