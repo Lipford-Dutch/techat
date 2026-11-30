@@ -163,36 +163,47 @@ class, for example `text-title font-semibold`.
 - **Work request status (M8):** a `meta` line in the thread: queued and
   started in `waiting`, finished in `success`, failed in `danger`,
   cancelled in `ink-muted`. Always the word, never only a dot.
-- **Thread line (M4):** under a message with replies, one `meta` line that
-  opens its thread: the latest replier's `small` avatar, the count in
-  `brand` ("1 reply", "3 replies"), then the latest replier's name and the
-  time of the last reply in `ink-muted`, leaving out removed replies. It
-  updates live. "Reply in thread"
-  (a chat-bubbles icon with that label) is among every message's actions. A
+- **Thread line (M4):** under a message with replies, one link that opens
+  its thread (`.thread-link` in `docs/design/components-reference.css`): 13 /
+  20px Sans 600 in `brand` (`text-code font-semibold text-primary`, the
+  `code` size without the mono face), `space-2` between its parts, `space-1`
+  above, underlined on hover. In it: the latest replier's `small` avatar, the
+  count ("1 reply", "3 replies"), then the latest replier's name and the
+  time of the last reply in `ink-muted` at 500. Removed replies are left out
+  of the count and the latest reply. It updates live. "Reply in thread" (a
+  chat-bubbles icon with that label) is among every message's actions. A
   reply also sent to the room shows in the room's list with a `meta`
   `ink-muted` link under it reading "replied to a thread". A removed parent
   keeps its thread line. Built in `thread_components.ex`.
-- **Thread panel (M4):** on `surface-200`, beside the room from 1024px
-  (24rem wide, a `line` border on its left), over the room below that
-  (inset 8px, `radius-lg`, a `line` border). A header with "Thread in
-  <room>" in `title`, a "Follow" or "Stop following" ghost button and an
-  icon-only close button ("Close the thread"). Then the parent as a message
-  group, a `meta` separator with the reply count, the replies oldest first,
-  each with its avatar, name and time (not grouped), and the panel's own
-  composer: the room composer's box with the placeholder "Reply in thread"
-  and under it a checkbox "Also send to the room". Opening moves focus to
-  the title; Escape (anywhere in the panel) or the close button closes it
-  and puts focus back on the message's thread line or "Reply in thread".
-  Its own URL, `/rooms/<slug>/threads/<id>`. Built in `thread_components.ex`.
-- **Threads page (M4):** `/threads`, the threads you follow, those with
-  unread replies first (text in `author` weight and a `badge-primary`
-  "Unread replies"), then by newest activity, 30 a page. Each shows the
-  room and the parent's author in `meta`, the parent's text on one line,
-  the count and last reply time, and "Stop following". The sidebar's
-  "Threads" link above "Rooms" carries a `brand` badge with the number of
-  threads holding unread replies. You follow a thread when you start it
-  (someone replies to your message) or reply in it; your own replies never
-  count as unread.
+- **Thread panel (M4):** `.thread` in the component reference. On
+  `surface-200`, beside the room from 1024px (380px wide, a `line` border on
+  its left), over the room below that (inset 8px, `radius-lg`, a `line`
+  border). A header at least 56px tall with `space-4` sides and a `line`
+  border below: "Thread in <room>" in `title`, a "Follow" or "Stop
+  following" ghost button and an icon-only close button ("Close the
+  thread"). Then the parent as a message group, the reply count
+  (`.thread__count`: `meta`, a `line` rule after it, `space-1` above and
+  below, `space-4` sides), the replies oldest first, each with its avatar,
+  name and time (not grouped), and the panel's own composer (`space-2`
+  above, `space-4` sides and below, no rule): the room composer's box with
+  the placeholder "Reply in thread" and under it a checkbox "Also send to
+  the room". Opening moves focus to the title. The close button, or Escape
+  anywhere on the page while the panel is open and nothing (a dialog, a
+  menu, the sidebar drawer) is open above it, closes it and puts focus back
+  on the message's thread line or "Reply in thread"; Escape in an edit box
+  only cancels the edit, and closing never clears a composer. Its own URL,
+  `/rooms/<slug>/threads/<id>`. Built in `thread_components.ex`.
+- **Threads page (M4):** `/threads`, the threads you follow in rooms you
+  are a member of, those with unread replies first (text in `author` weight
+  and a `badge-primary` "Unread replies"), then by newest activity, 30 a
+  page. Each shows the room and the parent's author in `meta`, an
+  "archived" ghost badge for a thread in an archived room (which never
+  counts as unread), the parent's text on one line, the count and last
+  reply time, and "Stop following". The sidebar's "Threads" link above
+  "Rooms" carries a `brand` badge with the number of threads holding unread
+  replies. You follow a thread when you start it (someone replies to your
+  message) or reply in it; your own replies never count as unread, and
+  replying marks the thread read up to your reply.
 - **Avatar (M1):** one component, `<.avatar member={...} size="...">` in
   `lib/techat_web/components/member_components.ex`, used everywhere a member
   appears. Until a member adds a photo (M5) it shows their initials: the

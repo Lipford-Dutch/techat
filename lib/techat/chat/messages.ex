@@ -123,18 +123,29 @@ defmodule Techat.Chat.Messages do
   and the same post limit as any message.
   """
   def create_message(scope, %Room{} = room, attrs) do
+    # Rendering happens before the write lock; every check after it, so a
+    # room archived or left a moment ago refuses the message.
     changeset = Message.body_changeset(%Message{room_id: room.id}, attrs)
 
-    with :ok <- Access.check_post(scope, room),
-         {:ok, parent} <- reply_parent(scope, room, attrs),
-         true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
-         :ok <- PostLimiter.hit(scope.member.id) do
-      changeset = Ecto.Changeset.put_change(changeset, :author_id, scope.member.id)
+    result =
+      Repo.transaction(fn ->
+        with :ok <- Access.check_post(scope, room),
+             {:ok, parent} <- reply_parent(scope, room, attrs),
+             true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
+             :ok <- PostLimiter.hit(scope.member.id),
+             changeset = Ecto.Changeset.put_change(changeset, :author_id, scope.member.id),
+             {:ok, message} <- insert(scope, parent, changeset, attrs) do
+          message
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
 
-      case parent do
-        nil -> insert_top_level(changeset)
-        parent -> Threads.post_reply(scope, parent, changeset, attrs)
-      end
+    with {:ok, message} <- result do
+      message = Repo.preload(message, [:author, :last_replier])
+      Events.message(:message_created, message)
+      if message.parent_id, do: Threads.parent_changed(message.parent_id)
+      {:ok, message}
     end
   end
 
@@ -145,13 +156,10 @@ defmodule Techat.Chat.Messages do
     end
   end
 
-  defp insert_top_level(changeset) do
-    with {:ok, message} <- Repo.insert(changeset) do
-      message = Repo.preload(message, [:author, :last_replier])
-      Events.to_room(message.room_id, {:message_created, message})
-      {:ok, message}
-    end
-  end
+  defp insert(_scope, nil, changeset, _attrs), do: Repo.insert(changeset)
+
+  defp insert(scope, parent, changeset, attrs),
+    do: Threads.insert_reply(scope, parent, changeset, attrs)
 
   @doc "Edits the acting member's own message. Anyone else's answers `{:error, :not_found}`."
   def update_message(scope, id, attrs) do

@@ -21,13 +21,7 @@ defmodule TechatWeb.ThreadsLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    page =
-      case Integer.parse(params["page"] || "1") do
-        {page, ""} when page > 0 and page < 100_000 -> page
-        _ -> 1
-      end
-
-    {:noreply, socket |> assign(page: page) |> load()}
+    {:noreply, socket |> assign(page: TechatWeb.FormParams.page(params)) |> load()}
   end
 
   defp load(socket) do
@@ -62,6 +56,7 @@ defmodule TechatWeb.ThreadsLive do
               <span aria-hidden="true">·</span>
               <span>{parent.author.name}</span>
               <span :if={unread?} class="badge badge-primary badge-sm">Unread replies</span>
+              <span :if={parent.room.archived_at} class="badge badge-ghost badge-sm">archived</span>
             </p>
             <.link
               navigate={thread_path(parent.room, parent)}

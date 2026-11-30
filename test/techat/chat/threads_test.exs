@@ -265,6 +265,67 @@ defmodule Techat.Chat.ThreadsTest do
       assert Enum.map(threads, & &1.unread?) == [true, false, false]
     end
 
+    test "a member's own reply marks the thread read up to it",
+         %{sam: sam, rae: rae, general: general} do
+      parent = message_fixture(sam, general)
+      {:ok, _} = reply(rae, general, parent)
+      {:ok, _} = reply(rae, general, parent)
+      assert Chat.unread_thread_count(scope(sam)) == 1
+
+      # Sam answers without opening the thread (as an agent through the API would).
+      {:ok, mine} = reply(sam, general, parent)
+      assert Chat.unread_thread_count(scope(sam)) == 0
+      assert Repo.get_by!(ThreadFollow, member_id: sam.id).last_read_reply_id == mine.id
+
+      {:ok, _} = reply(rae, general, parent)
+      assert Chat.unread_thread_count(scope(sam)) == 1
+    end
+
+    test "leaving an open room hides its threads; rejoining brings them back",
+         %{sam: sam, rae: rae} do
+      room = room_fixture(rae)
+      {:ok, _} = Chat.join_room(scope(sam), room.id)
+      parent = message_fixture(sam, room)
+      {:ok, _} = reply(rae, room, parent)
+      assert Chat.unread_thread_count(scope(sam)) == 1
+
+      {:ok, _} = Chat.leave_room(scope(sam), room.id)
+      assert Chat.unread_thread_count(scope(sam)) == 0
+      assert {[], false} = Chat.list_followed_threads(scope(sam))
+
+      {:ok, _} = Chat.join_room(scope(sam), room.id)
+      assert Chat.unread_thread_count(scope(sam)) == 1
+      assert {[%{unread?: true}], false} = Chat.list_followed_threads(scope(sam))
+    end
+
+    test "a thread in an archived room stays listed but never counts as unread",
+         %{sam: sam, rae: rae} do
+      room = room_fixture(sam)
+      {:ok, _} = Chat.join_room(scope(rae), room.id)
+      parent = message_fixture(sam, room)
+      {:ok, _} = reply(rae, room, parent)
+      assert Chat.unread_thread_count(scope(sam)) == 1
+
+      {:ok, _} = Chat.archive_room(scope(sam), room.id)
+      assert Chat.unread_thread_count(scope(sam)) == 0
+      assert {[%{unread?: false, parent: listed}], false} = Chat.list_followed_threads(scope(sam))
+      assert listed.room.archived_at
+    end
+
+    test "a room archived a moment ago refuses a message or reply from a stale struct",
+         %{sam: sam, general: general} do
+      room = room_fixture(sam)
+      parent = message_fixture(sam, room)
+      stale = room
+      {:ok, _} = Chat.archive_room(scope(sam), room.id)
+
+      assert {:error, :archived} = Chat.create_message(scope(sam), stale, %{"body" => "late"})
+      assert {:error, :archived} = reply(sam, stale, parent, "late reply")
+      assert Repo.get!(Message, parent.id).reply_count == 0
+      refute Repo.get_by(Message, body: "late")
+      _ = general
+    end
+
     test "a thread in a room the member can no longer read is not listed",
          %{sam: sam, rae: rae} do
       private = room_fixture(rae, kind: "private")

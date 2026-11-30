@@ -98,6 +98,40 @@ defmodule TechatWeb.ThreadsLiveTest do
     assert has_element?(view, "a", "Next page")
   end
 
+  test "a page parameter of the wrong shape answers the first page, here and on Browse rooms",
+       %{conn: conn} do
+    for path <- [
+          "/threads?page[]=1",
+          "/threads?page[a]=2",
+          "/threads?page=-1",
+          "/threads?page=99999999",
+          "/rooms?page[]=1",
+          "/rooms?page=1e3"
+        ] do
+      assert html_response(get(conn, path), 200)
+    end
+  end
+
+  test "a thread in an archived room is marked archived; one in a room left is gone",
+       %{conn: conn, sam: sam, rae: rae} do
+    archived = room_fixture(sam, name: "Old")
+    a = message_fixture(sam, archived)
+    reply(sam, archived, a)
+    {:ok, _} = Chat.archive_room(Scope.for_member(sam), archived.id)
+
+    left = room_fixture(rae, name: "Left")
+    {:ok, _} = Chat.join_room(Scope.for_member(sam), left.id)
+    b = message_fixture(sam, left)
+    reply(rae, left, b)
+    {:ok, _} = Chat.leave_room(Scope.for_member(sam), left.id)
+
+    {:ok, view, _} = live(conn, ~p"/threads")
+    assert has_element?(view, "#thread-#{a.id}", "archived")
+    refute has_element?(view, "#thread-#{a.id}", "Unread replies")
+    refute has_element?(view, "#thread-#{b.id}")
+    refute has_element?(view, "#threads-unread")
+  end
+
   test "malformed events change nothing", %{conn: conn} do
     {:ok, view, _} = live(conn, ~p"/threads")
 

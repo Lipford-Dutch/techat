@@ -15,13 +15,7 @@ defmodule TechatWeb.BrowseRoomsLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    page =
-      case Integer.parse(params["page"] || "1") do
-        {page, ""} when page > 0 and page < 100_000 -> page
-        _ -> 1
-      end
-
-    {:noreply, socket |> assign(page: page) |> load()}
+    {:noreply, socket |> assign(page: TechatWeb.FormParams.page(params)) |> load()}
   end
 
   defp load(socket) do

@@ -10,7 +10,7 @@ defmodule Techat.Chat.Threads do
   import Ecto.Query, warn: false
   alias Techat.Repo
   alias Techat.Accounts.{Member, Scope}
-  alias Techat.Chat.{Access, Events, Message, Room, ThreadFollow}
+  alias Techat.Chat.{Access, Events, Membership, Message, Room, ThreadFollow}
 
   @page_size 50
   @threads_page_size 30
@@ -56,39 +56,27 @@ defmodule Techat.Chat.Threads do
   end
 
   @doc false
-  # Saves a reply whose parent, access, body and post limit
-  # `Techat.Chat.create_message/3` has already checked. The reply, the
-  # parent's count and latest reply, and the follows are written in one
-  # transaction, then broadcast.
-  def post_reply(scope, %Message{} = parent, changeset, attrs) do
+  # Saves a reply inside the transaction `Techat.Chat.create_message/3`
+  # opened, after its checks: the reply, the parent's count and latest
+  # reply, and the follows. The replier has read the thread up to their
+  # reply; the parent's author follows from the first reply unless they
+  # stopped.
+  def insert_reply(scope, %Message{} = parent, changeset, attrs) do
     me = scope.member.id
 
-    result =
-      Repo.transaction(fn ->
-        changeset
-        |> Ecto.Changeset.put_change(:parent_id, parent.id)
-        |> Ecto.Changeset.put_change(:also_in_room, also_in_room?(attrs))
-        |> Repo.insert()
-        |> case do
-          {:ok, reply} ->
-            recount(parent.id)
-            # The replier follows, having seen the thread up to their reply;
-            # the parent's author follows from the first reply unless they
-            # stopped.
-            upsert_follow(me, parent.id, reply.id)
-            insert_follow(parent.author_id, parent.id, 0)
-            reply
+    changeset
+    |> Ecto.Changeset.put_change(:parent_id, parent.id)
+    |> Ecto.Changeset.put_change(:also_in_room, also_in_room?(attrs))
+    |> Repo.insert()
+    |> case do
+      {:ok, reply} ->
+        recount(parent.id)
+        upsert_follow(me, parent.id, reply.id)
+        insert_follow(parent.author_id, parent.id, 0)
+        {:ok, reply}
 
-          {:error, changeset} ->
-            Repo.rollback(changeset)
-        end
-      end)
-
-    with {:ok, reply} <- result do
-      reply = Repo.preload(reply, [:author, :last_replier])
-      Events.message(:message_created, reply)
-      parent_changed(parent.id)
-      {:ok, reply}
+      error ->
+        error
     end
   end
 
@@ -177,23 +165,25 @@ defmodule Techat.Chat.Threads do
   def mark_thread_read(_scope, _parent), do: :ok
 
   @doc """
-  One page of the threads the member follows, in rooms they may still read:
-  those with unread replies first, then the rest, newest activity first, as
-  `{threads, more?}`. Each is `%{parent: message, unread?: boolean}`, the
-  parent with its author, room and latest replier. Pages start at 1.
+  One page of the threads the member follows in rooms they are a member of
+  now: those with unread replies first, then the rest, newest activity
+  first, as `{threads, more?}`. Each is `%{parent: message, unread?:
+  boolean}`, the parent with its author, room and latest replier. A thread
+  in an archived room is listed but never unread. Leaving a room hides its
+  threads; the follows stay, so rejoining brings them back. Pages start at 1.
   """
   def list_followed_threads(%Scope{member: %Member{id: me}} = scope, page \\ 1)
       when is_integer(page) and page > 0 do
     rows =
-      from([f, p] in followed(scope),
+      from([f, p, r] in followed(scope),
         order_by: [
-          desc: exists(unread_replies(me)),
+          desc: is_nil(r.archived_at) and exists(unread_replies(me)),
           desc: coalesce(p.last_reply_at, p.inserted_at),
           desc: p.id
         ],
         offset: ^((page - 1) * @threads_page_size),
         limit: ^(@threads_page_size + 1),
-        select: %{parent: p, unread?: exists(unread_replies(me))}
+        select: %{parent: p, unread?: is_nil(r.archived_at) and exists(unread_replies(me))}
       )
       |> Repo.all()
 
@@ -211,13 +201,17 @@ defmodule Techat.Chat.Threads do
 
   @doc "How many threads the member follows that hold replies they have not read."
   def unread_thread_count(%Scope{member: %Member{id: me}} = scope) do
-    from([f, p] in followed(scope), where: exists(unread_replies(me)), select: count(p.id))
+    from([f, p, r] in followed(scope),
+      where: is_nil(r.archived_at) and exists(unread_replies(me)),
+      select: count(p.id)
+    )
     |> Repo.one()
   end
 
   def unread_thread_count(_scope), do: 0
 
-  # The member's followed threads in rooms they may read; bindings :follow and :parent.
+  # The member's followed threads in rooms they belong to now and may read
+  # (an active member); bindings :follow, :parent and the room.
   defp followed(%Scope{member: %Member{id: me}} = scope) do
     readable = from(r in Access.readable_rooms(scope), select: r.id)
 
@@ -226,7 +220,11 @@ defmodule Techat.Chat.Threads do
       join: p in Message,
       as: :parent,
       on: p.id == f.parent_id,
-      where: f.member_id == ^me and f.following and p.room_id in subquery(readable)
+      join: r in Room,
+      on: r.id == p.room_id,
+      join: m in Membership,
+      on: m.room_id == r.id and m.member_id == ^me,
+      where: f.member_id == ^me and f.following and r.id in subquery(readable)
     )
   end
 
@@ -251,13 +249,26 @@ defmodule Techat.Chat.Threads do
   defp follow_query(member_id, parent_id),
     do: from(f in ThreadFollow, where: f.member_id == ^member_id and f.parent_id == ^parent_id)
 
-  # Follows, or follows again keeping the marker; a new follow starts at `last_read`.
+  # Follows, or follows again; the marker moves forward to `last_read`
+  # (a reply's id when the member has just posted it), never back.
   defp upsert_follow(member_id, parent_id, last_read) do
     now = DateTime.utc_now(:second)
 
     Repo.insert_all(ThreadFollow, [follow_row(member_id, parent_id, last_read || 0, now)],
-      on_conflict: [set: [following: true, updated_at: now]],
+      on_conflict: follow_again(last_read || 0, now),
       conflict_target: [:member_id, :parent_id]
+    )
+  end
+
+  defp follow_again(last_read, now) do
+    from(f in ThreadFollow,
+      update: [
+        set: [
+          following: true,
+          updated_at: ^now,
+          last_read_reply_id: fragment("max(?, ?)", f.last_read_reply_id, ^last_read)
+        ]
+      ]
     )
   end
 

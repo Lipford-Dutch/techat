@@ -264,6 +264,22 @@ defmodule TechatWeb.ThreadPanelTest do
   end
 
   describe "keyboard" do
+    test "closing keeps what is typed in the room composer",
+         %{sam_conn: sam_conn, sam: sam, general: general} do
+      parent = message_fixture(sam, general)
+      {:ok, view, _} = live(sam_conn, ~p"/rooms/general/threads/#{parent.id}")
+
+      # A refused send leaves its text in the room composer; closing the
+      # panel must not clear it.
+      long = "half a thought " <> String.duplicate("a", Message.body_max())
+      view |> form("#composer", message: %{body: long}) |> render_submit()
+      assert view |> element("#composer-body") |> render() =~ "half a thought"
+
+      render_hook(view, "close_thread", %{})
+      assert_patch(view, ~p"/rooms/general")
+      assert view |> element("#composer-body") |> render() =~ "half a thought"
+    end
+
     test "the panel opens from a message, takes focus, and closes by Escape and the button",
          %{sam_conn: sam_conn, sam: sam, general: general} do
       parent = message_fixture(sam, general)
@@ -272,9 +288,10 @@ defmodule TechatWeb.ThreadPanelTest do
       view |> element("#reply-in-thread-#{parent.id}") |> render_click()
       assert_patch(view, ~p"/rooms/general/threads/#{parent.id}")
       assert has_element?(view, "#thread-title-#{parent.id}[tabindex='-1'][phx-mounted]")
-      assert has_element?(view, "#thread-panel[phx-keydown=close_thread][phx-key=Escape]")
-
-      view |> element("#thread-panel") |> render_keydown(%{"key" => "Escape"})
+      # Escape anywhere on the page sends close_thread through the panel's
+      # hook (`.ThreadEscape` in thread_components.ex).
+      assert has_element?(view, "#thread-panel[phx-hook$='ThreadEscape']")
+      render_hook(view, "close_thread", %{})
       assert_patch(view, ~p"/rooms/general")
       assert_push_event(view, "thread:closed", %{id: id})
       assert id == parent.id

@@ -440,8 +440,12 @@ Decided in M4 (2026-11-30):
     thread back unless the member replies again or follows it.
     `Techat.Chat.follow_thread/2` is the one call M3's mentions need.
     Unread replies are other members' replies after the marker, not
-    removed; opening the thread, or having it open when a reply arrives,
-    marks it read.
+    removed; opening the thread, having it open when a reply arrives, or
+    replying in it (up to that reply, in the same transaction) marks it
+    read. A member's followed threads are those in rooms they are a member
+    of now: leaving a room hides its threads from `/threads` and the count,
+    and rejoining brings them back (the follow rows stay). A thread in an
+    archived room stays listed, marked archived, and never counts as unread.
 44. **Replies travel on the room's topic** as `:reply_created`,
     `:reply_updated` and `:reply_deleted`; a reply also sent to the room
     also goes as the matching `:message_*` event, and the parent's new count
@@ -454,6 +458,18 @@ Decided in M4 (2026-11-30):
     `attach_hook` so `RoomLive` barely changes. A reconnecting panel reloads
     the thread's newest page of replies from the database. A thread URL
     whose message is not in that room answers 404, as a missing room does.
+
+46. **Replying to a removed parent is allowed.** The parent shows as "This
+    message was removed." and its thread stays alive: earlier replies are
+    still read, and the conversation can go on under it.
+47. **Whether a room is archived is read inside the write.** `Access.check_post/2`
+    reads `archived_at` from the database, and `create_message/3` runs every
+    check and the insert in one write transaction (decision 20), for room
+    messages and replies alike. A message cannot land in a room archived a
+    moment ago because the caller held the room from before.
+48. **One page parameter rule.** `TechatWeb.FormParams.page/1` takes `page`
+    only as one to five digits above 0 and answers 1 for anything else (a
+    list, a map, text), for every paged page.
 
 Proposed in planning, open to challenge:
 

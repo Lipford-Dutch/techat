@@ -17,7 +17,13 @@ config :techat,
 # Configure your database. Its file lives in the data folder (see Techat.Data).
 config :techat, Techat.Repo,
   pool_size: 5,
-  pool: Ecto.Adapters.SQL.Sandbox
+  pool: Ecto.Adapters.SQL.Sandbox,
+  # In the shared sandbox every process uses one connection, so a test that
+  # posts from several tasks at once queues them behind each other. On a
+  # busy machine that queue can pass DBConnection's default target (50ms)
+  # and requests get dropped; let them wait their turn instead.
+  queue_target: 5_000,
+  queue_interval: 10_000
 
 # We don't run a server during test. If one is required,
 # you can enable the server option below.

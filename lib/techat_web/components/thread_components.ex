@@ -61,7 +61,7 @@ defmodule TechatWeb.ThreadComponents do
       :if={is_nil(@message.parent_id) and @message.reply_count > 0}
       id={"thread-link-#{@message.id}"}
       patch={thread_path(@room, @message)}
-      class="mt-1 inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md py-0.5 pr-2 text-meta font-medium hover:bg-base-200"
+      class="mt-1 inline-flex flex-wrap items-center gap-2 text-code font-semibold text-primary underline-offset-2 hover:underline"
     >
       <.avatar
         :if={match?(%{name: _}, @message.last_replier)}
@@ -69,15 +69,15 @@ defmodule TechatWeb.ThreadComponents do
         size="small"
         decorative
       />
-      <span class="text-primary">{replies(@message.reply_count)}</span>
-      <span :if={match?(%{name: _}, @message.last_replier)} class="text-ink-muted">
+      <span>{replies(@message.reply_count)}</span>
+      <span :if={match?(%{name: _}, @message.last_replier)} class="font-medium text-ink-muted">
         {@message.last_replier.name}
       </span>
       <time
         :if={@message.last_reply_at}
         datetime={Times.iso(@message.last_reply_at)}
         title={Times.full(@message.last_reply_at, @zone)}
-        class="text-ink-muted"
+        class="font-medium text-ink-muted"
       >
         {Times.short(@message.last_reply_at, @zone, DateTime.utc_now())}
       </time>
@@ -107,11 +107,10 @@ defmodule TechatWeb.ThreadComponents do
     <aside
       id="thread-panel"
       aria-labelledby={"thread-title-#{@thread.parent.id}"}
-      phx-keydown="close_thread"
-      phx-key="Escape"
-      class="fixed inset-2 z-20 flex flex-col overflow-hidden rounded-lg border border-line bg-base-200 shadow-lg lg:static lg:z-auto lg:w-96 lg:shrink-0 lg:rounded-none lg:border-0 lg:border-l lg:shadow-none"
+      phx-hook=".ThreadEscape"
+      class="fixed inset-2 z-20 flex flex-col overflow-hidden rounded-lg border border-line bg-base-200 shadow-lg lg:static lg:z-auto lg:w-95 lg:shrink-0 lg:rounded-none lg:border-0 lg:border-l lg:shadow-none"
     >
-      <header class="flex items-center gap-2 border-b border-line px-4 py-3">
+      <header class="flex min-h-14 items-center gap-2 border-b border-line px-4">
         <h2
           id={"thread-title-#{@thread.parent.id}"}
           tabindex="-1"
@@ -165,7 +164,7 @@ defmodule TechatWeb.ThreadComponents do
         </ol>
         <div
           role="separator"
-          class="flex items-center gap-3 px-3 py-2 text-meta font-medium text-ink-muted"
+          class="mx-2 my-1 flex items-center gap-3 text-meta font-medium text-ink-muted"
         >
           <span id="thread-count">{replies(@thread.parent.reply_count)}</span>
           <span class="h-px flex-1 bg-line" aria-hidden="true"></span>
@@ -200,6 +199,25 @@ defmodule TechatWeb.ThreadComponents do
           else: "Join this room to reply in its threads."}
       </p>
     </aside>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".ThreadEscape">
+      // Escape closes the panel wherever focus is, unless something sits
+      // above it: an open dialog or menu, or the sidebar drawer on a phone.
+      // An edit box's own Escape (cancel the edit) stops before it gets here.
+      // Closing never touches what is typed in a composer.
+      export default {
+        mounted() {
+          this.onKey = e => {
+            if (e.key !== "Escape" || e.defaultPrevented) return
+            if (document.querySelector("dialog[open], [role=menu]:not([hidden])")) return
+            const drawer = document.getElementById("sidebar-backdrop")
+            if (drawer && !drawer.classList.contains("hidden")) return
+            this.pushEvent("close_thread", {})
+          }
+          window.addEventListener("keydown", this.onKey)
+        },
+        destroyed() { window.removeEventListener("keydown", this.onKey) }
+      }
+    </script>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".ThreadScroller">
       // Opens at the newest reply and follows new ones while you are at the
       // bottom; older replies loaded above keep your place.
@@ -227,7 +245,7 @@ defmodule TechatWeb.ThreadComponents do
       for={@form}
       id="thread-composer"
       phx-submit="thread_send"
-      class="border-t border-line px-4 pt-3 pb-4"
+      class="px-4 pt-2 pb-4"
     >
       <div class="flex items-end gap-2 rounded-md border border-line-strong bg-base-100 p-2 focus-within:border-primary">
         <label for="thread-composer-body" class="sr-only">Reply in thread</label>
