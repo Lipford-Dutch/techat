@@ -937,7 +937,9 @@ Decided in M8 (2026-11-30):
 97. **Who may ask** (`Techat.Work.Rules`): the agent's owner, and the
     members the owner allows by name on the agent's page
     (`agent_starters`). Whoever asks must be an active person who may post
-    in the room; the agent must be active and in the room. Anyone else is
+    in the room; the agent must be active and in the room, and so must its
+    owner (an agent is in a room only while its owner is, decision 80's
+    rule from M6). Anyone else is
     not offered the action and is refused in words: "Only Sam can start
     Claude · Sam. Ask Sam to allow you." Asking is limited per member
     (`Techat.Chat.ActionLimiter`, `work`, 20 a minute).

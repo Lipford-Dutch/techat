@@ -77,6 +77,9 @@ defmodule TechatWeb.WorkUITest do
       |> render_click()
 
       assert has_element?(view, "#agent-chooser", "Please look at the flaky test")
+      # Each agent is offered as its badge, the first one chosen.
+      assert has_element?(view, "#agent-chooser input[type=radio][checked]")
+      assert has_element?(view, "#agent-chooser .agent-badge .sr-only", "Agent:")
       view |> form("#agent-chooser") |> render_submit()
       refute has_element?(view, "#agent-chooser")
       assert [%Request{message_id: id}] = Repo.all(Request)
@@ -151,9 +154,16 @@ defmodule TechatWeb.WorkUITest do
 
       assert has_element?(
                lee_view,
-               "#{line}[data-status=queued].text-warning",
+               "#{line}[data-status=queued] .work-status--queued.text-warning",
                "queued, waiting for Sam's connector"
              )
+
+      # The agent shows as its badge: the icon and the hidden word, never color alone.
+      assert has_element?(lee_view, "#{line} .agent-badge", "Claude · Sam")
+      assert has_element?(lee_view, "#{line} .agent-badge .sr-only", "Agent:")
+      assert has_element?(lee_view, "#{line} .agent-badge [class*=hero-cpu-chip]")
+      assert has_element?(lee_view, "#{line} .work-status .sr-only", "Work request:")
+      assert has_element?(lee_view, "#{line} .work-status [class*=hero-clock]")
 
       # Only whoever asked or the owner may cancel.
       refute has_element?(lee_view, "#{line} button", "Cancel")
@@ -166,19 +176,24 @@ defmodule TechatWeb.WorkUITest do
       assert has_element?(
                lee_view,
                "#{line}[data-status=queued]",
-               "Work request for Claude · Sam: queued"
+               "queued"
              )
 
       refute render(lee_view) =~ "waiting for Sam's connector"
 
       {:ok, _} = Work.report_started(connector, request.id, claim)
-      assert has_element?(lee_view, "#{line}[data-status=started].text-warning", "started")
+
+      assert has_element?(
+               lee_view,
+               "#{line}[data-status=started] .work-status--started.text-warning",
+               "started"
+             )
 
       {:ok, _} = Work.report_finished(connector, request.id, claim, 3)
 
       assert has_element?(
                lee_view,
-               "#{line}[data-status=failed].text-error",
+               "#{line}[data-status=failed] .work-status--failed.text-error",
                "failed: ended with exit status 3"
              )
     end
@@ -196,7 +211,7 @@ defmodule TechatWeb.WorkUITest do
 
       assert has_element?(
                view,
-               "#work-request-#{request.id}[data-status=cancelled].text-ink-muted"
+               "#work-request-#{request.id}[data-status=cancelled] .work-status--cancelled.text-ink-muted"
              )
 
       assert has_element?(view, "#thread-work-request-#{request.id}", "cancelled")
@@ -234,6 +249,7 @@ defmodule TechatWeb.WorkUITest do
       html = view |> form("#connector-form", connector: %{name: "Laptop"}) |> render_submit()
       [token] = Regex.run(~r/value="(tcc_[^"]+)"/, html, capture: :all_but_first)
       assert html =~ "This is the only time the token is shown."
+      assert has_element?(view, "#new-connector-box.one-time .one-time__row #new-connector-token")
       assert {:ok, _} = Work.authenticate_connector(token)
 
       {:ok, view, html} = live(conn, ~p"/profile")

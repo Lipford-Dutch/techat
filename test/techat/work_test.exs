@@ -141,6 +141,85 @@ defmodule Techat.WorkTest do
     end
   end
 
+  describe "the request's text" do
+    test "a mention reads @Name, with no marks or ids", %{sam: sam, general: g, agent: agent} do
+      request = request_fixture(sam, g, agent, "Ask @Claude about \u{E000}0\u{E001} it")
+      [body, _url] = String.split(request.text, "\n\n")
+      assert body == "Ask @Claude about 0 it"
+      refute request.text =~ ~r/[\x{E000}\x{E001}]/u
+      refute request.text =~ "data-mention"
+    end
+
+    test "a file on the message is left out entirely", %{sam: sam, general: g, agent: agent} do
+      file = temp_file("secret notes", "plan-secret.txt")
+
+      {:ok, message} =
+        Chat.create_message(scope(sam), g, %{"body" => "See the plan"}, [file])
+
+      {:ok, request} = Work.ask_to_start(scope(sam), message.id, agent.id)
+      url = TechatWeb.Endpoint.url() <> "/rooms/general/threads/#{message.id}"
+      assert request.text == "See the plan\n\n" <> url
+      refute request.text =~ "plan-secret"
+
+      {:ok, files_only} =
+        Chat.create_message(scope(sam), g, %{"body" => ""}, [temp_file("x", "only.txt")])
+
+      {:ok, request} = Work.ask_to_start(scope(sam), files_only.id, agent.id)
+      refute request.text =~ "only.txt"
+      assert request.title == "A message with files"
+    end
+  end
+
+  describe "an agent is in a room only while its owner is" do
+    test "the owner leaving cancels the agent's open requests there",
+         %{sam: sam, general: g, agent: agent} do
+      request = request_fixture(sam, g, agent)
+      {:ok, _} = Chat.leave_room(scope(sam), g.id)
+
+      assert %{status: "cancelled", reason: "its agent is no longer in the room"} =
+               Repo.get!(Request, request.id)
+    end
+
+    test "the owner deactivated cancels, even a started request",
+         %{owner: owner, sam: sam, general: g, agent: agent} do
+      request = request_fixture(sam, g, agent)
+      {connector, _} = connector_fixture(sam)
+      {:ok, _, claim} = Work.take(connector, 0)
+      {:ok, _} = Work.report_started(connector, request.id, claim)
+      {:ok, _} = Techat.Accounts.Admin.deactivate_member(scope(owner), sam.id)
+
+      assert %{status: "cancelled", reason: "its agent was revoked"} =
+               Repo.get!(Request, request.id)
+    end
+
+    test "the agent removed from the room by the install's owner cancels",
+         %{owner: owner, sam: sam, general: g, agent: agent} do
+      request = request_fixture(sam, g, agent)
+      {:ok, _} = Agents.remove_from_room(scope(owner), agent.id, g.id)
+
+      assert %{status: "cancelled", reason: "its agent is no longer in the room"} =
+               Repo.get!(Request, request.id)
+    end
+
+    test "an agent left in a room without its owner is stopped and cannot be asked",
+         %{sam: sam, lee: lee, general: g, agent: agent} do
+      {:ok, _} = Work.allow_starter(scope(sam), agent.id, lee.id)
+      request = request_fixture(lee, g, agent)
+      # Sam's membership goes without the hook (as a bad write would).
+      Repo.delete_all(
+        from(m in Techat.Chat.Membership, where: m.room_id == ^g.id and m.member_id == ^sam.id)
+      )
+
+      :ok = Work.sweep()
+
+      assert %{status: "cancelled", reason: "its agent is no longer in the room"} =
+               Repo.get!(Request, request.id)
+
+      message = message_fixture(lee, g, "again")
+      assert {:error, :agent_not_in_room} = Work.ask_to_start(scope(lee), message.id, agent.id)
+    end
+  end
+
   describe "cancelling" do
     test "whoever asked or the owner cancels while queued or started",
          %{sam: sam, lee: lee, owner: owner, general: g, agent: agent} do

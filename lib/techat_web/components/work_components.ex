@@ -32,13 +32,11 @@ defmodule TechatWeb.WorkComponents do
         :for={r <- @requests}
         id={"#{@dom}work-request-#{r.id}"}
         data-status={r.status}
-        class={[
-          "work-status flex flex-wrap items-center gap-x-1 text-meta font-semibold",
-          color(r.status)
-        ]}
+        class="flex flex-wrap items-center gap-x-1 gap-y-0.5"
       >
-        <.icon name={icon_name(r.status)} class="size-3.5" />
-        <span>{status_text(r)}</span>
+        <.state r={r} />
+        <span class="text-meta font-medium text-ink-muted">· work request for</span>
+        <TechatWeb.MemberComponents.agent_badge member={r.agent} />
         <button
           :if={Request.open?(r) and can_cancel?(r, @viewer_id)}
           type="button"
@@ -54,13 +52,28 @@ defmodule TechatWeb.WorkComponents do
     """
   end
 
+  attr :r, :map, required: true
+
+  @doc """
+  The state itself (`.work-status` and `.work-status--<status>` in the
+  component reference): the icon and the word, with the reason or what it
+  waits for, in the state's color. Never color alone.
+  """
+  def state(assigns) do
+    ~H"""
+    <span class={[
+      "work-status work-status--#{@r.status} inline-flex items-center gap-1 text-meta font-semibold",
+      color(@r.status)
+    ]}>
+      <.icon name={icon_name(@r.status)} class="size-3.5 shrink-0" />
+      <span class="sr-only">Work request:</span>
+      {state_text(@r)}
+    </span>
+    """
+  end
+
   defp requests(%{work_requests: requests}) when is_list(requests), do: requests
   defp requests(_message), do: []
-
-  @doc "The line's text: who it is for, the state word, and why or what it waits for."
-  def status_text(%Request{} = r) do
-    "Work request for #{label(r.agent)}: " <> state_text(r)
-  end
 
   @doc "The state word with its reason or what it waits for."
   def state_text(%Request{status: "queued", connector_quiet?: true} = r),
@@ -135,18 +148,25 @@ defmodule TechatWeb.WorkComponents do
       <p class="line-clamp-2 text-meta font-medium text-ink-muted">
         {preview(@message)}
       </p>
-      <div class="flex flex-wrap items-end gap-2">
-        <label class="min-w-0 flex-1">
-          <span class="label mb-1 text-meta">Agent</span>
-          <select
-            id="agent-chooser-agent"
+      <fieldset class="space-y-1">
+        <legend class="text-meta font-medium">Agent</legend>
+        <label
+          :for={{agent, i} <- Enum.with_index(@agents)}
+          id={"agent-chooser-#{agent.id}"}
+          class="flex min-h-8 cursor-pointer items-center gap-2"
+        >
+          <input
+            type="radio"
             name="agent_id"
-            class="select select-sm w-full"
-            phx-mounted={Phoenix.LiveView.JS.focus()}
-          >
-            <option :for={agent <- @agents} value={agent.id}>{label(agent)}</option>
-          </select>
+            value={agent.id}
+            checked={i == 0}
+            class="radio radio-sm"
+            phx-mounted={i == 0 && Phoenix.LiveView.JS.focus()}
+          />
+          <TechatWeb.MemberComponents.agent_badge member={agent} />
         </label>
+      </fieldset>
+      <div class="flex flex-wrap items-end gap-2">
         <button type="submit" class="btn btn-primary btn-sm">Ask to start</button>
         <button type="button" class="btn btn-ghost btn-sm" phx-click="close_chooser">Cancel</button>
       </div>

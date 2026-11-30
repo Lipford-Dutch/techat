@@ -275,11 +275,13 @@ class, for example `text-title font-semibold`.
 - **Work request status (M8):** `.work-status` in the component
   reference. One line per request under the message it is about, in the
   room and in the thread panel (at most the five newest per message):
-  `meta` at 600 weight, an icon (a clock for queued, a play circle for
-  started, a check for finished, a cross for failed, a minus for
-  cancelled) and always the word: "Work request for Claude · Sam:
-  queued". Queued and started in `waiting`, finished in `success`, failed
-  in `danger`, cancelled in `ink-muted`. Failed and cancelled add the
+  first the state (`.work-status work-status--<state>`): `meta` at 600
+  weight, a 14px icon (a clock for queued, a play circle for started, a
+  check for finished, a cross for failed, a minus for cancelled), "Work
+  request:" for screen readers and always the word. Queued and started in
+  `waiting`, finished in `success`, failed in `danger`, cancelled in
+  `ink-muted`. Then "· work request for" in `meta` `ink-muted` and the
+  agent badge (icon and hidden "Agent:", as everywhere). Failed and cancelled add the
   reason after a colon ("failed: ended with exit status 2"). A queued
   request that none of the owner's connectors has asked for in 2 minutes
   reads "queued, waiting for Sam's connector". Whoever asked and the
@@ -296,8 +298,9 @@ class, for example `text-title font-semibold`.
   Among a message's actions, a play icon labelled "Ask an agent to start
   work on this message" opens the chooser above the composer: on
   `surface-200`, `radius-md`, a `line` border, the title in `meta` 600,
-  the message's first line in `ink-muted`, a `select` of the agents with
-  their badge text, "Ask to start" (`btn-primary`) and "Cancel"; Escape
+  the message's first line in `ink-muted`, the agents as radio buttons,
+  each labelled by its agent badge (the first chosen and focused), "Ask
+  to start" (`btn-primary`) and "Cancel"; Escape
   closes it and a refusal shows under it in `danger`. Neither is offered
   to someone who may not ask any agent in the room.
 - **Work page (M8):** `/work`, "Work" in the sidebar under "Questions" (a
@@ -309,7 +312,10 @@ class, for example `text-title font-semibold`.
   open and yours to stop, "Cancel". Live. Empty, it says how to ask.
 - **Connectors and who may start (M8):** on the profile, "Your
   connectors": a name field and "Make a connector token", the token once
-  in the one-time pattern ("This is the only time the token is shown."),
+  in the one-time pattern (`.one-time` in the component reference:
+  `surface-200`, `radius-md`, `space-4` padding, at most 520px, the token
+  in a `code` field with Copy beside it; "This is the only time the token
+  is shown."),
   then each connector with its name, "Last checked in <time>" or "Has not
   checked in yet." and Revoke (`btn-error btn-outline`, asking first). On
   an agent's page, for its owner, "Who may ask it to start": "Only you."

@@ -165,10 +165,10 @@ defmodule TechatWeb.ProfileLive do
         <div
           :if={@new_connector_token}
           id="new-connector-box"
-          class="space-y-2 rounded-md bg-base-200 p-3"
+          class="one-time grid max-w-[520px] gap-2 rounded-md bg-base-200 p-4"
         >
           <label for="new-connector-token" class="text-meta font-medium">The connector's token</label>
-          <div class="flex gap-2">
+          <div class="one-time__row flex gap-2">
             <input
               id="new-connector-token"
               type="text"

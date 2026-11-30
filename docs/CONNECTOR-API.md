@@ -105,7 +105,7 @@ session reads `cancelled`:
 |---|---|
 | `its agent was revoked` | The agent was revoked, or its owner was deactivated |
 | `its room was archived` | The room was archived |
-| `its agent is no longer in the room` | The agent was taken out of the room, or its owner left it |
+| `its agent is no longer in the room` | The agent was taken out of the room, or its owner left it or is no longer in it (an agent is in a room only while its owner is) |
 | `whoever asked was removed` | The person who asked was deactivated |
 | `whoever asked is no longer in the room` | The person who asked left the room |
 | `whoever asked may no longer start its agent` | The agent's owner took them off its allow-list |

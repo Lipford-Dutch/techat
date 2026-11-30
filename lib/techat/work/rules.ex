@@ -28,7 +28,7 @@ defmodule Techat.Work.Rules do
          true <- not Room.direct?(room) || {:error, :not_found},
          :ok <- Access.check_post(scope, room),
          true <- Access.active?(Scope.for_member(agent)) || {:error, :not_found},
-         true <- in_room?(agent.id, room.id) || {:error, :agent_not_in_room},
+         true <- agent_in_room?(agent, room.id) || {:error, :agent_not_in_room},
          true <- may_start?(scope.member.id, agent) || {:error, {:not_allowed, agent}} do
       :ok
     end
@@ -61,7 +61,7 @@ defmodule Techat.Work.Rules do
       is_nil(room) or not is_nil(room.archived_at) ->
         "its room was archived"
 
-      not in_room?(agent.id, room.id) ->
+      not agent_in_room?(agent, room.id) ->
         "its agent is no longer in the room"
 
       is_nil(requester) or not Access.active?(Scope.for_member(requester)) ->
@@ -80,6 +80,12 @@ defmodule Techat.Work.Rules do
         nil
     end
   end
+
+  # An agent is in a room only while its own owner is (M6).
+  defp agent_in_room?(agent, room_id),
+    do: in_room?(agent.id, room_id) and in_room?(agent.owner_id, room_id)
+
+  defp in_room?(nil, _room_id), do: false
 
   defp in_room?(member_id, room_id),
     do:

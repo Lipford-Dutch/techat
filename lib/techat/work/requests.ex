@@ -117,15 +117,20 @@ defmodule Techat.Work.Requests do
 
   @doc """
   The text a session is given: the message as it was typed (a mention
-  reads `@Name`), a blank line and the link to its thread. Fixed when
+  reads `@Name`; files are left out), a blank line and the link to its
+  thread. Fixed when
   asked, so a later edit does not change it.
   """
   def text(%Message{} = message, %Room{} = room) do
-    case String.trim(message.body || "") do
+    case message.body |> plain() |> String.trim() do
       "" -> thread_url(message, room)
       body -> body <> "\n\n" <> thread_url(message, room)
     end
   end
+
+  # The body as typed: a mention reads `@Name`; no mark survives, and the
+  # message's files are never part of it.
+  defp plain(body), do: Techat.Chat.Mentions.strip_marks(body || "")
 
   @doc "The link a person opens the message's thread with."
   def thread_url(%Message{} = message, %Room{slug: slug}) do
@@ -135,7 +140,8 @@ defmodule Techat.Work.Requests do
   # The first line with words in it, cut to #{@title_max} characters.
   defp title(body) do
     line =
-      (body || "")
+      body
+      |> plain()
       |> String.split("\n")
       |> Enum.map(&String.trim/1)
       |> Enum.find("", &(&1 != ""))

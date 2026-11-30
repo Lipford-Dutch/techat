@@ -278,6 +278,25 @@ defmodule TechatWeb.Api.ConnectorTest do
       assert Repo.get!(Techat.Work.Connector, c.id).last_seen_at
     end
 
+    test "the limits are keyed on the connector and its person, not the token value",
+         %{sam: sam, ctoken: ct} do
+      Application.put_env(:techat, Techat.Work.ConnectorLimiter, per_connector: 3, per_person: 5)
+      on_exit(fn -> Application.delete_env(:techat, Techat.Work.ConnectorLimiter) end)
+
+      for _ <- 1..3, do: assert(take(ct).status == 204)
+      assert cerror!(take(ct), 429)
+
+      # A second connector of the same person shares the person's limit.
+      {_c2, ct2} = connector_fixture(sam, "Desktop")
+      assert take(ct2).status == 204
+      assert take(ct2).status == 204
+      assert cerror!(take(ct2), 429)
+
+      # Revoking a connector and making another does not lift the person's limit.
+      {_c3, ct3} = connector_fixture(sam, "Spare")
+      assert cerror!(take(ct3), 429)
+    end
+
     test "120 requests a minute per connector, then 429 with Retry-After", %{ctoken: ct} do
       for _ <- 1..120, do: assert(take(ct).status == 204)
       conn = take(ct)
@@ -377,6 +396,26 @@ defmodule TechatWeb.Api.ConnectorTest do
       for id <- ["#{r.id}.json", "#{r.id}.0", "0#{r.id}", "abc", "99999999999999999999"] do
         assert cerror!(get_api(ct, "/api/connector/work/#{id}"), 404)
       end
+    end
+
+    test "ids past 64 bits are 404, never a crash", %{request: r, claim: claim, ctoken: ct} do
+      for id <- ["9223372036854775808", "9223372036854775807", "18446744073709551616"] do
+        assert cerror!(get_api(ct, "/api/connector/work/#{id}"), 404)
+        assert cerror!(report(ct, id, "started", %{claim: claim}), 404)
+      end
+
+      assert json!(get_api(ct, "/api/connector/work/#{r.id}"), 200)
+    end
+
+    test "a query string that is not valid UTF-8, or a bad escape, answers JSON 400",
+         %{ctoken: ct} do
+      for q <- ["wait=%FF", "wait=%E0%A4", "%FF=1", "x=%E0%A4%A"] do
+        assert cerror!(get_api(ct, "/api/connector/work?#{q}"), 400)
+      end
+
+      assert cerror!(get_api(ct, "/api/connector/work/%FF"), 400)
+      # Plug keeps an escape that is not one as text: a JSON 422, not a crash.
+      assert cerror!(get_api(ct, "/api/connector/work?wait=%zz"), 422)
     end
 
     test "wait must be a whole number from 0; larger is the limit",
