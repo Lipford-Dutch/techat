@@ -1022,11 +1022,19 @@ Decided in M10 (2026-11-30):
     holding the keys shows only the public key when inspected.
 106. **Only push services are called.** An endpoint must be `https` and at
     most 2,048 bytes, with no user part; its host, as an address or resolved
-    (IPv4 and IPv6), must give only public addresses: never 0/8, 10/8,
-    100.64/10, 127/8, 169.254/16, 172.16/12, 192.168/16, 192.0.0/24,
-    198.18/15, documentation ranges, multicast or reserved, nor `::`, `::1`,
-    fc00::/7, fe80::/10, ff00::/8, 64:ff9b::/96, outside 2000::/3, or an
-    IPv4 address written in IPv6. Checked when saved and again before each
+    (IPv4 and IPv6), must give only public addresses. The refused ranges are
+    one table in `Techat.Push.Endpoint`, from the IANA special-purpose
+    registries, a comment per range: for IPv4 0/8, 10/8, 100.64/10, 127/8,
+    169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.88.99/24 (6to4
+    relays), 192.168/16, 198.18/15, 198.51.100/24, 203.0.113/24, 224/4 and
+    240/4; for IPv6 anything outside 2000::/3 (so `::`, `::1` and IPv4
+    written inside IPv6 other than `::ffff:a.b.c.d`, which is judged as that
+    IPv4 address), 64:ff9b::/96, 64:ff9b:1::/48, 100::/64, all of 2001::/23
+    (Teredo, benchmarking, ORCHID and the rest of the IETF block),
+    2001:db8::/32, 2002::/16 (6to4, refused outright), 3fff::/20,
+    fc00::/7, fe80::/10 and ff00::/8. The audience of a token and the
+    `Host` header write an IPv6 host in brackets and the origin in lower
+    case (`Endpoint.origin/1`, `authority/3`). Checked when saved and again before each
     send, and the send connects to the address checked (with the host name
     for TLS and its certificate check), so a name cannot pass the check and
     then resolve inside. Redirects are never followed: a 3xx is a failure.
@@ -1035,10 +1043,36 @@ Decided in M10 (2026-11-30):
     function per event after it is saved and broadcast
     (`Techat.Push.message_created/2` in `create_message`,
     `Techat.Push.work_ended/1` where a request finishes or fails), which
-    starts a task under `Techat.Push.Tasks`, a `Task.Supervisor` of at most 50
-    at once; past that the event is dropped with a warning, never queued. In
-    the task each person's devices are sent to four at a time, each send with
-    5 seconds to connect, 10 for the answer, 15 in all.
+    hands it to `Techat.Push.Dispatch` and returns. A message that can notify
+    nobody (no mention, not a question, not a direct message) is not handed
+    over at all. Revised in review round 2, after one person's hanging push
+    service, with 60 mentions of them, was shown to crowd others out of one
+    shared pool of 50 tasks:
+    - **Deciding is one process.** `Dispatch` takes events one at a time and
+      applies the rules (decision 108), so a burst waits in its queue rather
+      than taking sending slots; past 10,000 waiting, an event is dropped
+      and counted.
+    - **Sending is fair per person.** `Techat.Push.Outbox` runs at most 50
+      sends at once and at most one per person: a job for someone with a
+      send in flight waits, merging with a waiting job for the same
+      conversation (its count added), and starts when that send ends;
+      people wait in turn for a free slot. One person can hold one slot,
+      never more. Nothing is dropped while fewer than 10,000 people wait;
+      past that, a job is dropped and counted. Drops are logged once a
+      minute with their number, never once per event.
+    - **A hanging device costs one timeout.** Each person's devices are
+      sent to four at a time, each send with 5 seconds to connect, 10 for
+      the answer, 15 in all. A device that times out is put on hold
+      (`Techat.Push.Holds`, in memory): skipped for five minutes, then ten,
+      doubling to an hour, until a send to it succeeds. This is apart from
+      the week of failures that removes a device (decision 112).
+    - **One device's trouble is its own.** Whatever happens sending to one
+      device (a refusal, a timeout, an exception or exit in the client) is
+      caught for that device and recorded as its failure; a device whose
+      stored keys cannot be used is removed at once. The person's other
+      devices still get the push. `Techat.Push.Encryption` refuses a
+      plaintext longer than one record (4,079 bytes) and a key that is not
+      a point on P-256, rather than raising.
 108. **The rules are applied when sending, not when the event happened:** an
     active person (never an agent, never whoever caused it), who may read the
     room now (`Techat.Chat.Access`), is not looking at it, has that kind on,
@@ -1074,7 +1108,11 @@ Decided in M10 (2026-11-30):
     transaction (decision 20), so two at once cannot pass it. An endpoint is
     unique; saving one already saved moves it to the person saving (a browser
     holds one subscription per site). The browser's key must be a point on
-    P-256 and its secret 16 bytes. The name the browser suggests ("Firefox on
+    P-256 and its secret 16 bytes, and it must have been made with the
+    install's public key as it is now: the page sends the key the browser
+    subscribed with, and one from a page loaded before
+    `mix techat.push.keys --rotate` is refused with "Reload the page and
+    turn notifications on again." (review round 2). The name the browser suggests ("Firefox on
     Android") follows the name rule, 40 characters, or is "This browser". A
     404 or 410 removes the device; any other failure, a timeout included,
     counts from the first one, and the device goes after a week of them; a

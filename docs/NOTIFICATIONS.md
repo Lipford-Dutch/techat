@@ -121,8 +121,14 @@ address. techat sends nothing else to anyone.
 - `mix techat.push.keys` prints the public key. `mix techat.push.keys
   --rotate` makes a new pair and removes every device (they were subscribed
   with the old key); each person turns notifications on again.
-- A device the push service reports gone (404 or 410) is removed at once; a
-  device that keeps failing otherwise is removed after a week.
+- A device the push service reports gone (404 or 410), or whose keys cannot
+  be used, is removed at once; a device that keeps failing otherwise is
+  removed after a week. A device whose push service does not answer in time
+  is skipped for five minutes, doubling to an hour, until it answers again.
+- Each person has at most one send in flight, so one person's slow push
+  service never holds up anyone else's notifications.
+- After `--rotate`, a Notifications page that was open before it refuses to
+  turn notifications on until it is reloaded.
 - techat only calls push services: an endpoint must be `https`, and one whose
   name resolves to a private, loopback or link-local address is refused, both
   when it is saved and each time it is sent to. Redirects are not followed.

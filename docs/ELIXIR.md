@@ -116,10 +116,15 @@ connector/                the connector, a separate Go program (M9)
     the last notification went, so a burst makes one. It answers through
     `GenServer.call`, which handles one call at a time, so two events at once
     cannot both decide to send.
-  - `Techat.Push.Tasks` is a `Task.Supervisor`: a supervisor that starts
-    short-lived tasks on request (`Task.Supervisor.start_child/2`) and has a
-    cap on how many run at once. Notifications are sent in those tasks, so
-    the request that posted the message has already answered.
+  - `Techat.Push.Dispatch` (M10) takes each event that may notify someone
+    as a message (`GenServer.cast`, which does not wait for an answer), and
+    works through them one at a time, so posting never waits for it.
+  - `Techat.Push.Outbox` (M10) keeps which people have a send in flight and
+    who waits, and starts each send as a task under `Techat.Push.Tasks`, a
+    `Task.Supervisor`. It watches each task with `Process.monitor/1`, which
+    sends it a `:DOWN` message when the task ends for any reason; that is
+    when the person's next send starts. It also owns the ETS table of
+    devices on hold (`Techat.Push.Holds`).
   - `Techat.Checkpointer` holds no state at all, only a timer: once an hour
     it runs `PRAGMA wal_checkpoint(TRUNCATE)`, which copies SQLite's
     write-ahead log (`techat.db-wal`) into the database file and empties it,
