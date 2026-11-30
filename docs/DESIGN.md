@@ -37,7 +37,10 @@ the names and the rules. Change both in the same PR.
 - A removed message reads "This message was removed." An edited one says
   "edited". A composer error says why and what to do: "Write something
   before sending.", "This message is 10,001 characters. Shorten it to
-  10,000 or fewer and try again."
+  10,000 or fewer and try again.", "You are posting too fast. Wait a few
+  seconds and send again.", "This message has too much nested formatting.
+  Simplify it and send again." Leaving a private room as its last member:
+  "You are the last member. Archive the room instead of leaving it."
 - Errors say what happened and what to do: "Upload is over 25 MB. Try a
   smaller file." "This room has no folder in your connector config, so
   nothing was started." "That email and password do not match. Check both

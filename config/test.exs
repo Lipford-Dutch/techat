@@ -39,3 +39,6 @@ config :phoenix_live_view,
 # Sort query params output of verified routes for robust url comparisons
 config :phoenix,
   sort_verified_routes_query_params: true
+
+# Tests post far faster than a person; the test of the limit sets its own.
+config :techat, Techat.Chat.PostLimiter, per_member: 1_000_000

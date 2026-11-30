@@ -1,0 +1,107 @@
+defmodule Techat.Limiter do
+  @moduledoc """
+  Counts things in fixed time windows in an ETS table, for rate limits. Each
+  limit is its own table, named after the module that uses it
+  (`Techat.Accounts.SignInLimiter`, `Techat.Chat.PostLimiter`), and each
+  table has one owner process from this module, which sweeps old windows
+  once a minute.
+
+  Keys must be small and of fixed size (an id, a hash, an address), never
+  text someone typed. A table has a row cap: when full, a new key is
+  refused as limited rather than stored. Counts are lost on restart.
+
+  The counting happens in the caller with `:ets.update_counter/4`, which is
+  atomic, so two requests at once are both counted.
+  """
+  use GenServer
+
+  @sweep_every :timer.minutes(1)
+
+  @doc """
+  Starts the owner of a table. Options: `:name` (the table and process
+  name) and `:window` (a function returning the window length in seconds,
+  read at each use so tests can change it).
+  """
+  def start_link(opts) do
+    GenServer.start_link(__MODULE__, opts, name: Keyword.fetch!(opts, :name))
+  end
+
+  def child_spec(opts) do
+    %{id: Keyword.fetch!(opts, :name), start: {__MODULE__, :start_link, [opts]}}
+  end
+
+  @doc """
+  The count for `key` in the current window, plus the previous window's when
+  `span` is 2. A span of 2 keeps any stretch of one window's length under the
+  limit, at the cost of being stricter just after a busy window.
+  """
+  def count(table, key, window, span \\ 1) do
+    bucket = bucket(window)
+
+    Enum.reduce((bucket - span + 1)..bucket//1, 0, fn b, acc ->
+      case :ets.lookup(table, {key, b}) do
+        [{_, n}] -> acc + n
+        [] -> acc
+      end
+    end)
+  end
+
+  @doc "True when the key has no row in the current window and the table is full."
+  def refused_as_full?(table, key, window, max_rows) do
+    not :ets.member(table, {key, bucket(window)}) and full?(table, max_rows)
+  end
+
+  @doc """
+  Adds one to the key's current window and returns `:ok`, or `:full`
+  without counting when the table is full and the key new.
+  """
+  def hit(table, key, window, max_rows) do
+    bucket = bucket(window)
+
+    if :ets.member(table, {key, bucket}) or not full?(table, max_rows) do
+      :ets.update_counter(table, {key, bucket}, 1, {{key, bucket}, 0})
+      :ok
+    else
+      :full
+    end
+  end
+
+  @doc "Takes back one `hit/4` in the current window, never below zero."
+  def unhit(table, key, window) do
+    bucket = bucket(window)
+    :ets.update_counter(table, {key, bucket}, {2, -1, 0, 0}, {{key, bucket}, 0})
+    :ok
+  end
+
+  @doc "Forgets every window of a key."
+  def clear(table, key) do
+    :ets.match_delete(table, {{key, :_}, :_})
+    :ok
+  end
+
+  @doc "Forgets every count. For tests."
+  def reset(table), do: :ets.delete_all_objects(table)
+
+  @doc "How many rows the table holds."
+  def size(table), do: :ets.info(table, :size)
+
+  defp full?(table, max_rows), do: size(table) >= max_rows
+  defp bucket(window), do: div(System.system_time(:second), window)
+
+  @impl true
+  def init(opts) do
+    table = Keyword.fetch!(opts, :name)
+    :ets.new(table, [:named_table, :public, :set, write_concurrency: true])
+    Process.send_after(self(), :sweep, @sweep_every)
+    {:ok, %{table: table, window: Keyword.fetch!(opts, :window)}}
+  end
+
+  # Keeps the current and the previous window, which a span of 2 reads.
+  @impl true
+  def handle_info(:sweep, %{table: table, window: window} = state) do
+    oldest_kept = bucket(window.()) - 1
+    :ets.select_delete(table, [{{{:_, :"$1"}, :_}, [{:<, :"$1", oldest_kept}], [true]}])
+    Process.send_after(self(), :sweep, @sweep_every)
+    {:noreply, state}
+  end
+end

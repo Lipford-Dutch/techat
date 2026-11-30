@@ -1,9 +1,11 @@
 defmodule Techat.Names do
   @moduledoc """
   The rule for a name people read: a member's display name and a room's
-  name. It must be there, fit in 80 characters, hold no control characters
+  name. It must be there, fit in 80 characters and 320 bytes (one character
+  can be many bytes when combining marks pile up), hold no control characters
   and no bidi controls (which can make a name display reversed or reorder
-  the text around it), and have at least one letter, digit or symbol.
+  the text around it), and have at least one letter, digit or symbol that
+  is not a filler character (see `Techat.Text`).
   Spaces and zero-width characters are trimmed from the ends; inside a name
   the joiners stay, because emoji and some scripts need them.
   """
@@ -11,6 +13,7 @@ defmodule Techat.Names do
   import Ecto.Changeset
 
   @max 80
+  @max_bytes 320
 
   # Bidi embeddings, overrides and isolates, and the directional marks.
   @direction_marks ~r/[\x{202A}-\x{202E}\x{2066}-\x{2069}\x{200E}\x{200F}\x{061C}]/u
@@ -22,6 +25,11 @@ defmodule Techat.Names do
     |> update_change(field, &trim/1)
     |> validate_required([field], message: "Enter a name.")
     |> validate_length(field, max: @max, message: "Use #{@max} characters or fewer.")
+    |> validate_length(field,
+      max: @max_bytes,
+      count: :bytes,
+      message: "This name is too long to save. Use fewer or simpler characters."
+    )
     |> validate_change(field, fn ^field, name ->
       cond do
         not String.valid?(name) or name =~ ~r/[[:cntrl:]]/u ->
@@ -30,7 +38,7 @@ defmodule Techat.Names do
         name =~ @direction_marks ->
           [{field, "Remove the invisible direction marks."}]
 
-        not (name =~ ~r/[\p{L}\p{N}\p{S}]/u) ->
+        not (Techat.Text.without_invisible(name) =~ ~r/[\p{L}\p{N}\p{S}]/u) ->
           [{field, "Use at least one letter, digit or emoji."}]
 
         true ->

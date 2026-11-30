@@ -88,10 +88,18 @@ connector/                the connector, a separate Go program (M9)
   Each function that acts for someone takes a `%Techat.Accounts.Scope{}`
   (who is acting) and checks access itself.
 - **A GenServer** is a process that holds a little state and answers
-  messages. techat uses one where something must live as long as the app:
-  `Techat.Accounts.SignInLimiter` owns an ETS table (an in-memory table any
-  process can read and update) and clears old counts once a minute. It is
-  started from `Techat.Application`'s list of children.
+  messages. techat uses one where something must live as long as the app,
+  each started from `Techat.Application`'s list of children:
+  - `Techat.Limiter` owns an ETS table (an in-memory table any process can
+    read and update) for one rate limit and clears old counts once a minute.
+    There is one per limit: `Techat.Accounts.SignInLimiter` (failed
+    sign-ins) and `Techat.Chat.PostLimiter` (messages per member). Those
+    two modules hold the rule; the counting is shared.
+  - `Techat.Checkpointer` holds no state at all, only a timer: once an hour
+    it runs `PRAGMA wal_checkpoint(TRUNCATE)`, which copies SQLite's
+    write-ahead log (`techat.db-wal`) into the database file and empties it,
+    so text that was removed or edited does not linger there. If a
+    checkpoint fails it logs a warning and the next hour tries again.
 
 ## Idioms the room page uses
 

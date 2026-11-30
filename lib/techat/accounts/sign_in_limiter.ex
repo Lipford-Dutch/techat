@@ -12,17 +12,16 @@ defmodule Techat.Accounts.SignInLimiter do
   and the table has a row cap: when full, new keys are refused as rate
   limited rather than stored. Counts are lost on restart, which is fine.
 
-  This is a GenServer only so that the table has an owner process that lives
-  as long as the app and sweeps old windows once a minute; the counting itself
-  happens in the caller through `:ets.update_counter/4`, which is atomic.
+  The table and its sweeping are `Techat.Limiter`'s; this module holds the
+  sign-in rule.
   """
-  use GenServer
+
+  alias Techat.Limiter
 
   @table __MODULE__
-  @sweep_every :timer.minutes(1)
 
   @doc false
-  def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
+  def child_spec(_opts), do: Limiter.child_spec(name: @table, window: &window_seconds/0)
 
   @doc "The key for one email from one address. The email is normalised and hashed."
   def pair_key(email, address) when is_binary(email) and is_binary(address) do
@@ -37,15 +36,10 @@ defmodule Techat.Accounts.SignInLimiter do
   Counts nothing. A key the table has no room for counts as limited.
   """
   def check(keys) when is_list(keys) do
-    bucket = bucket()
-    full? = full?()
-
     limited? =
       Enum.any?(keys, fn key ->
-        case :ets.lookup(@table, {key, bucket}) do
-          [{_, count}] -> count >= limit(key)
-          [] -> full?
-        end
+        Limiter.refused_as_full?(@table, key, window_seconds(), max_rows()) or
+          Limiter.count(@table, key, window_seconds()) >= limit(key)
       end)
 
     if limited?, do: {:error, :rate_limited}, else: :ok
@@ -53,49 +47,27 @@ defmodule Techat.Accounts.SignInLimiter do
 
   @doc "Adds one failure to each key, unless the table is full and the key new."
   def fail(keys) when is_list(keys) do
-    bucket = bucket()
-
-    for key <- keys, :ets.member(@table, {key, bucket}) or not full?() do
-      :ets.update_counter(@table, {key, bucket}, 1, {{key, bucket}, 0})
-    end
-
+    for key <- keys, do: Limiter.hit(@table, key, window_seconds(), max_rows())
     :ok
   end
 
   @doc "Forgets a key's failures, after a successful sign-in."
-  def clear(key) do
-    :ets.match_delete(@table, {{key, :_}, :_})
-    :ok
-  end
+  def clear(key), do: Limiter.clear(@table, key)
 
   @doc "Forgets every count. For tests."
-  def reset, do: :ets.delete_all_objects(@table)
+  def reset, do: Limiter.reset(@table)
 
   @doc "How many rows the table holds."
-  def size, do: :ets.info(@table, :size)
+  def size, do: Limiter.size(@table)
 
-  defp full?, do: size() >= config(:max_rows, 100_000)
-  defp bucket, do: div(System.system_time(:second), window_seconds())
+  defp max_rows, do: config(:max_rows, 100_000)
 
   defp limit({:pair, _, _}), do: config(:per_pair, 10)
   defp limit({:address, _}), do: config(:per_address, 50)
-  defp window_seconds, do: config(:window_seconds, 15 * 60)
+  @doc false
+  def window_seconds, do: config(:window_seconds, 15 * 60)
 
   defp config(key, default) do
     :techat |> Application.get_env(__MODULE__, []) |> Keyword.get(key, default)
-  end
-
-  @impl true
-  def init(nil) do
-    :ets.new(@table, [:named_table, :public, :set, write_concurrency: true])
-    Process.send_after(self(), :sweep, @sweep_every)
-    {:ok, nil}
-  end
-
-  @impl true
-  def handle_info(:sweep, state) do
-    :ets.select_delete(@table, [{{{:_, :"$1"}, :_}, [{:<, :"$1", bucket()}], [true]}])
-    Process.send_after(self(), :sweep, @sweep_every)
-    {:noreply, state}
   end
 end

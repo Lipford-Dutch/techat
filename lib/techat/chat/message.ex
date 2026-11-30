@@ -8,6 +8,14 @@ defmodule Techat.Chat.Message do
   import Ecto.Changeset
 
   @body_max 10_000
+  # One character can be many bytes (a letter under a pile of combining
+  # marks), so bytes are capped too.
+  @body_max_bytes 40_000
+  # Rendering deeply nested quotes costs time and HTML out of all proportion
+  # to the text; see docs/PLAN.md section 9.
+  @quote_depth_max 50
+  @html_max_bytes 200_000
+  @too_nested "This message has too much nested formatting. Simplify it and send again."
 
   schema "messages" do
     field :body, :string
@@ -37,7 +45,14 @@ defmodule Techat.Chat.Message do
         not String.valid?(body) or String.contains?(body, <<0>>) ->
           [body: "This message has characters that cannot be saved. Remove them and try again."]
 
-        String.trim(body) == "" ->
+        byte_size(body) > @body_max_bytes ->
+          [
+            body:
+              "This message is too large to save (over #{format_count(@body_max_bytes)} bytes). " <>
+                "Shorten it and try again."
+          ]
+
+        not Techat.Text.visible?(body) ->
           [body: "Write something before sending."]
 
         String.length(body) > @body_max ->
@@ -46,6 +61,9 @@ defmodule Techat.Chat.Message do
               "This message is #{format_count(String.length(body))} characters. " <>
                 "Shorten it to #{format_count(@body_max)} or fewer and try again."
           ]
+
+        quote_depth(body) > @quote_depth_max ->
+          [body: @too_nested]
 
         true ->
           []
@@ -56,12 +74,27 @@ defmodule Techat.Chat.Message do
 
   defp render_html(%{valid?: true} = changeset) do
     case fetch_change(changeset, :body) do
-      {:ok, body} -> put_change(changeset, :body_html, Techat.Chat.Markdown.to_html(body))
-      :error -> changeset
+      {:ok, body} ->
+        html = Techat.Chat.Markdown.to_html(body)
+
+        if byte_size(html) > @html_max_bytes,
+          do: add_error(changeset, :body, @too_nested),
+          else: put_change(changeset, :body_html, html)
+
+      :error ->
+        changeset
     end
   end
 
   defp render_html(changeset), do: changeset
+
+  # The deepest run of quote markers (`>`, with spaces between) at the start of a line.
+  defp quote_depth(body) do
+    ~r/^[ \t]*((?:>[ \t]*)+)/m
+    |> Regex.scan(body, capture: :all_but_first)
+    |> Enum.map(fn [markers] -> markers |> String.graphemes() |> Enum.count(&(&1 == ">")) end)
+    |> Enum.max(fn -> 0 end)
+  end
 
   defp format_count(n) do
     n

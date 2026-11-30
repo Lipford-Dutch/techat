@@ -346,4 +346,199 @@ defmodule Techat.ChatTest do
       assert {:ok, _, _} = Chat.catch_up(scope(sam), room, "x")
     end
   end
+
+  describe "limits on what is typed" do
+    setup %{sam: sam} do
+      %{room: room_fixture(sam, name: "Limits")}
+    end
+
+    # "a" under a million combining accents is one character and 2 MB.
+    defp heavy_char(marks), do: "a" <> String.duplicate("\u0301", marks)
+
+    test "a message is capped in bytes as well as characters", %{sam: sam, room: room} do
+      assert String.length(heavy_char(1_000_000)) == 1
+
+      assert {:error, changeset} =
+               Chat.create_message(scope(sam), room, %{"body" => heavy_char(1_000_000)})
+
+      assert errors_on(changeset).body == [
+               "This message is too large to save (over 40,000 bytes). Shorten it and try again."
+             ]
+
+      assert {:ok, _} =
+               Chat.create_message(scope(sam), room, %{"body" => heavy_char(19_000)})
+
+      message = message_fixture(sam, room, "short")
+
+      assert {:error, _} =
+               Chat.update_message(scope(sam), message.id, %{"body" => heavy_char(30_000)})
+    end
+
+    test "room and member names are capped in bytes", %{sam: sam, room: room} do
+      message = "This name is too long to save. Use fewer or simpler characters."
+      name = heavy_char(400)
+
+      assert {:error, changeset} =
+               Chat.create_room(scope(sam), %{"name" => name, "kind" => "open"})
+
+      assert message in errors_on(changeset).name
+      assert {:error, changeset} = Chat.rename_room(scope(sam), room.id, %{"name" => name})
+      assert message in errors_on(changeset).name
+      assert {:error, changeset} = Techat.Accounts.update_name(scope(sam), %{"name" => name})
+      assert message in errors_on(changeset).name
+    end
+
+    test "an email and a password are capped in bytes", %{owner: owner} do
+      {:ok, _invite, token} = Invites.create_invite(scope(owner))
+
+      attrs =
+        valid_member_attributes(%{
+          "email" => heavy_char(400) <> "@example.com",
+          "password" => String.duplicate("é", 150)
+        })
+
+      assert {:error, changeset} = Invites.accept_invite(token, attrs)
+      assert "This email is too long to save. Use a shorter one." in errors_on(changeset).email
+
+      assert "This password is too long to save. Use fewer or simpler characters." in errors_on(
+               changeset
+             ).password
+
+      # A huge current password is refused without hashing it.
+      refute Techat.Accounts.Member.valid_password?(owner, String.duplicate("x", 1_000_000))
+    end
+
+    test "a body of only blank-looking characters is refused as blank", %{sam: sam, room: room} do
+      for body <- [
+            "\u200B\u200B\u200B",
+            "\u2800\u2800",
+            "\u3164",
+            "\u3000 \u00A0\uFEFF\u2060",
+            "\u0301\u0301"
+          ] do
+        assert {:error, changeset} = Chat.create_message(scope(sam), room, %{"body" => body})
+        assert errors_on(changeset).body == ["Write something before sending."], inspect(body)
+      end
+
+      assert {:ok, _} = Chat.create_message(scope(sam), room, %{"body" => "\u3164 ok"})
+      assert {:ok, _} = Chat.create_message(scope(sam), room, %{"body" => "?"})
+      assert {:ok, _} = Chat.create_message(scope(sam), room, %{"body" => "🚀"})
+    end
+
+    test "a name of only filler characters is refused", %{sam: sam} do
+      assert {:error, changeset} =
+               Chat.create_room(scope(sam), %{"name" => "\u3164\u2800", "kind" => "open"})
+
+      assert errors_on(changeset).name == ["Use at least one letter, digit or emoji."]
+    end
+
+    test "too much nested formatting is refused before or after rendering",
+         %{sam: sam, room: room} do
+      too_nested = "This message has too much nested formatting. Simplify it and send again."
+
+      # Deep quotes are caught before rendering.
+      assert {:error, changeset} =
+               Chat.create_message(scope(sam), room, %{"body" => String.duplicate(">", 10_000)})
+
+      assert errors_on(changeset).body == [too_nested]
+
+      # Within the depth limit, but the HTML would pass 200,000 bytes.
+      line = String.duplicate(">", 50) <> "a\n\nb\n\n"
+      body = String.duplicate(line, div(10_000, byte_size(line)))
+      assert String.length(body) <= 10_000
+      assert {:error, changeset} = Chat.create_message(scope(sam), room, %{"body" => body})
+      assert errors_on(changeset).body == [too_nested]
+
+      # Ordinary nesting is fine.
+      assert {:ok, _} =
+               Chat.create_message(scope(sam), room, %{"body" => ">>> deep\n\n- a\n  - b"})
+    end
+  end
+
+  describe "how fast a member posts" do
+    setup %{sam: sam} do
+      Application.put_env(:techat, Techat.Chat.PostLimiter, per_member: 3, window_seconds: 10)
+
+      on_exit(fn ->
+        Application.put_env(:techat, Techat.Chat.PostLimiter, per_member: 1_000_000)
+      end)
+
+      %{room: room_fixture(sam, name: "Fast")}
+    end
+
+    test "past the limit a post is refused and not saved; others still post",
+         %{sam: sam, rae: rae, room: room} do
+      {:ok, _} = Chat.join_room(scope(rae), room.id)
+
+      for n <- 1..3,
+          do: assert({:ok, _} = Chat.create_message(scope(sam), room, %{"body" => "#{n}"}))
+
+      assert {:error, :too_fast} = Chat.create_message(scope(sam), room, %{"body" => "4"})
+      assert {:error, :too_fast} = Chat.create_message(scope(sam), room, %{"body" => "5"})
+      refute Repo.get_by(Message, body: "4")
+
+      # A refused or invalid post does not use up the allowance of others.
+      assert {:ok, _} = Chat.create_message(scope(rae), room, %{"body" => "rae"})
+    end
+
+    test "posts sent at once cannot pass the limit together", %{sam: sam, room: room} do
+      results =
+        1..10
+        |> Enum.map(fn n ->
+          Task.async(fn -> Chat.create_message(scope(sam), room, %{"body" => "#{n}"}) end)
+        end)
+        |> Enum.map(&Task.await/1)
+
+      assert Enum.count(results, &match?({:ok, _}, &1)) == 3
+      assert Enum.count(results, &(&1 == {:error, :too_fast})) == 7
+    end
+
+    test "a blank post is refused for being blank and does not count", %{sam: sam, room: room} do
+      for _ <- 1..5,
+          do:
+            assert(
+              {:error, %Ecto.Changeset{}} =
+                Chat.create_message(scope(sam), room, %{"body" => " "})
+            )
+
+      assert {:ok, _} = Chat.create_message(scope(sam), room, %{"body" => "real"})
+    end
+  end
+
+  describe "the last member of a private room" do
+    test "cannot leave, and is told to archive instead", %{sam: sam} do
+      room = room_fixture(sam, name: "Solo", kind: "private")
+      assert {:error, :last_member} = Chat.leave_room(scope(sam), room.id)
+      assert Chat.member?(scope(sam), room)
+      assert {:ok, _} = Chat.archive_room(scope(sam), room.id)
+
+      # An open room can always be left; it stays reachable.
+      open = room_fixture(sam, name: "Open solo")
+      assert {:ok, _} = Chat.leave_room(scope(sam), open.id)
+    end
+
+    test "a deactivated member does not count as someone left in the room",
+         %{owner: owner, sam: sam, rae: rae} do
+      room = room_fixture(sam, name: "Pair", kind: "private")
+      {:ok, _} = Chat.add_member(scope(sam), room.id, rae.id)
+      {:ok, _} = Admin.deactivate_member(scope(owner), rae.id)
+      assert {:error, :last_member} = Chat.leave_room(scope(sam), room.id)
+    end
+
+    test "of two last members leaving at once, one is refused", %{sam: sam, rae: rae} do
+      room = room_fixture(sam, name: "Pair", kind: "private")
+      {:ok, _} = Chat.add_member(scope(sam), room.id, rae.id)
+
+      results =
+        [sam, rae]
+        |> Enum.map(fn member ->
+          Task.async(fn -> Chat.leave_room(scope(member), room.id) end)
+        end)
+        |> Enum.map(&Task.await/1)
+
+      assert Enum.count(results, &match?({:ok, _}, &1)) == 1
+      assert Enum.count(results, &(&1 == {:error, :last_member})) == 1
+      assert Repo.aggregate(Techat.Chat.Membership |> where(room_id: ^room.id), :count) == 1
+    end
+  end
 end

@@ -35,17 +35,40 @@ defmodule Techat.Chat.Memberships do
     end
   end
 
-  @doc "Leaves a room. Anyone in a room may leave it."
+  @doc """
+  Leaves a room. Anyone in a room may leave it, except the last active
+  member of a private room (`{:error, :last_member}`): nobody could reach the
+  room after them, so they archive it instead. The count and the delete run
+  in one write transaction, so of two last members leaving at once one is
+  refused.
+  """
   def leave_room(scope, room_id) do
-    with {:ok, room} <- Rooms.get_room_by_id(scope, room_id) do
-      Repo.delete_all(
-        from(m in Membership, where: m.room_id == ^room.id and m.member_id == ^scope.member.id)
-      )
-
+    with {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
+         {:ok, _} <- Repo.transact(fn -> delete_membership(scope, room) end) do
       Events.rooms_changed(scope.member.id)
       # Any page the member has open on the room checks its access again.
       Events.to_room(room.id, {:member_left, scope.member.id})
       {:ok, room}
+    end
+  end
+
+  defp delete_membership(scope, room) do
+    others =
+      from(m in Membership,
+        join: p in Member,
+        on: p.id == m.member_id,
+        where: m.room_id == ^room.id and m.member_id != ^scope.member.id,
+        where: is_nil(p.deactivated_at)
+      )
+
+    if room.kind == "private" and not Repo.exists?(others) do
+      {:error, :last_member}
+    else
+      Repo.delete_all(
+        from(m in Membership, where: m.room_id == ^room.id and m.member_id == ^scope.member.id)
+      )
+
+      {:ok, :left}
     end
   end
 

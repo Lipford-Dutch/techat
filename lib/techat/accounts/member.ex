@@ -65,6 +65,11 @@ defmodule Techat.Accounts.Member do
         message: "Use an email with an @ sign and no spaces."
       )
       |> validate_length(:email, max: 160, message: "Use 160 characters or fewer.")
+      |> validate_length(:email,
+        max: 320,
+        count: :bytes,
+        message: "This email is too long to save. Use a shorter one."
+      )
       |> validate_printable(:email)
 
     if Keyword.get(opts, :validate_unique, true) do
@@ -91,6 +96,12 @@ defmodule Techat.Accounts.Member do
       |> validate_length(:password,
         max: @password_max,
         message: "Use #{@password_max} characters or fewer."
+      )
+      # Bytes too: sign-in refuses a longer password, and hashing a huge one is slow.
+      |> validate_length(:password,
+        max: @password_max,
+        count: :bytes,
+        message: "This password is too long to save. Use fewer or simpler characters."
       )
 
     password = get_change(changeset, :password)
@@ -121,7 +132,8 @@ defmodule Techat.Accounts.Member do
   check, so a wrong email and a wrong password take as long.
   """
   def valid_password?(%__MODULE__{hashed_password: hash}, password)
-      when is_binary(hash) and is_binary(password) and byte_size(password) > 0 do
+      when is_binary(hash) and is_binary(password) and byte_size(password) > 0 and
+             byte_size(password) <= @password_max do
     Pbkdf2.verify_pass(password, hash)
   end
 

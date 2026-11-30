@@ -8,7 +8,7 @@ defmodule Techat.Chat.Messages do
 
   import Ecto.Query, warn: false
   alias Techat.Repo
-  alias Techat.Chat.{Access, Events, Message, Room}
+  alias Techat.Chat.{Access, Events, Message, PostLimiter, Room}
 
   @page_size 50
   @catch_up_limit 500
@@ -107,14 +107,19 @@ defmodule Techat.Chat.Messages do
 
   @doc """
   Posts a message as the acting member. Refused with `{:error, reason}` when
-  they may not post (see `Techat.Chat.Access.check_post/2`), or with a
-  changeset when the body is blank or too long.
+  they may not post (see `Techat.Chat.Access.check_post/2`), with
+  `{:error, :too_fast}` past the rate in `Techat.Chat.PostLimiter`, or with
+  a changeset when the body is blank, too long or too nested.
   """
   def create_message(scope, %Room{} = room, attrs) do
+    changeset = Message.body_changeset(%Message{room_id: room.id}, attrs)
+
     with :ok <- Access.check_post(scope, room),
+         true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
+         :ok <- PostLimiter.hit(scope.member.id),
          {:ok, message} <-
-           %Message{room_id: room.id, author_id: scope.member.id}
-           |> Message.body_changeset(attrs)
+           changeset
+           |> Ecto.Changeset.put_change(:author_id, scope.member.id)
            |> Repo.insert() do
       message = Repo.preload(message, :author)
       Events.to_room(room.id, {:message_created, message})

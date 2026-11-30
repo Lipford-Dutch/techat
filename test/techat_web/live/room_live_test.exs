@@ -273,14 +273,20 @@ defmodule TechatWeb.RoomLiveTest do
             {"edit", %{}},
             {"edit", %{"id" => "not-a-number"}},
             {"edit", %{"id" => %{"a" => 1}}},
+            {"cancel_edit", %{}},
             {"cancel_edit", %{"id" => [1]}},
+            {"save_edit", %{}},
             {"save_edit", %{"message_id" => "x", "message" => "y"}},
             {"save_edit", %{"message_id" => message.id, "message" => %{"body" => [1]}}},
             {"save_edit", %{"message" => %{"body" => "no id"}}},
             {"delete", %{"id" => "99999999999999999999999"}},
             {"delete", %{}},
             {"rename", %{}},
+            {"rename", %{"room" => "x"}},
             {"rename", %{"room" => %{"name" => %{"x" => 1}}}},
+            {"archive", %{}},
+            {"unarchive", %{"x" => [1]}},
+            {"join", %{}},
             {"add_member", %{}},
             {"add_member", %{"member_id" => ["1"]}},
             {"load_older", ["not", "a", "map"]},
@@ -295,6 +301,11 @@ defmodule TechatWeb.RoomLiveTest do
       assert Repo.aggregate(Message, :count) == 1
       {:ok, general} = Chat.get_room(scope(sam), "general")
       assert general.name == "general"
+      assert general.archived_at == nil
+
+      # Leave takes no params, so any shape simply leaves.
+      render_hook(view, "leave", %{"x" => %{}})
+      assert_redirect(view, ~p"/")
     end
 
     test "an archived room shows no composer and refuses a hand-sent post",
@@ -318,6 +329,66 @@ defmodule TechatWeb.RoomLiveTest do
       view |> element("#composer-closed button", "Join room") |> render_click()
       assert has_element?(view, "#composer")
       assert has_element?(view, "#room-list", "Open")
+    end
+  end
+
+  describe "round 2" do
+    test "a failed save_edit of your own message from another room changes nothing here",
+         %{sam_conn: sam_conn, sam: sam} do
+      other = room_fixture(sam, name: "Elsewhere")
+      message = message_fixture(sam, other, "from elsewhere")
+      {:ok, view, _} = live(sam_conn, ~p"/rooms/general")
+
+      # Blank, so the update fails; before the fix its error put the message on this page.
+      render_hook(view, "save_edit", %{"message_id" => message.id, "message" => %{"body" => " "}})
+      refute has_element?(view, "#message-#{message.id}")
+      render_hook(view, "edit", %{"id" => message.id})
+      render_hook(view, "cancel_edit", %{"id" => message.id})
+      refute has_element?(view, "#message-#{message.id}")
+
+      # Nor does a good one, or a delete, act on another room from this page.
+      render_hook(view, "save_edit", %{"message_id" => message.id, "message" => %{"body" => "x"}})
+      render_hook(view, "delete", %{"id" => message.id})
+      stored = Repo.get!(Message, message.id)
+      assert stored.body == "from elsewhere"
+      assert stored.deleted_at == nil
+    end
+
+    test "posting too fast is refused, says so and keeps the text", %{sam_conn: sam_conn} do
+      Application.put_env(:techat, Techat.Chat.PostLimiter, per_member: 2, window_seconds: 10)
+
+      on_exit(fn ->
+        Application.put_env(:techat, Techat.Chat.PostLimiter, per_member: 1_000_000)
+      end)
+
+      {:ok, view, _} = live(sam_conn, ~p"/rooms/general")
+
+      send_message(view, "one")
+      send_message(view, "two")
+      html = send_message(view, "three, too soon")
+
+      assert html =~ "You are posting too fast. Wait a few seconds and send again."
+      assert view |> element("#composer-body") |> render() =~ "three, too soon"
+      refute Repo.get_by(Message, body: "three, too soon")
+    end
+
+    test "a blank-looking message is refused as blank and the text stays", %{sam_conn: sam_conn} do
+      {:ok, view, _} = live(sam_conn, ~p"/rooms/general")
+      html = send_message(view, "\u2800\u3164\u200B")
+      assert html =~ "Write something before sending."
+      assert view |> element("#composer-body") |> render() =~ "\u2800"
+      assert Repo.aggregate(Message, :count) == 0
+    end
+
+    test "the last member of a private room is told to archive instead of leaving",
+         %{sam_conn: sam_conn, sam: sam} do
+      room = room_fixture(sam, name: "Solo", kind: "private")
+      {:ok, view, _} = live(sam_conn, ~p"/rooms/#{room.slug}")
+
+      html = view |> element("button", "Leave room") |> render_click()
+      assert html =~ "You are the last member. Archive the room instead of leaving it."
+      assert has_element?(view, "#room-list", "Solo")
+      assert Chat.member?(scope(sam), room)
     end
   end
 
@@ -451,7 +522,9 @@ defmodule TechatWeb.RoomLiveTest do
       {:ok, view, _} = live(rae_conn, ~p"/rooms/new")
 
       render_hook(view, "validate", %{})
+      render_hook(view, "validate", %{"room" => "x"})
       render_hook(view, "validate", %{"room" => ["x"]})
+      render_hook(view, "create", %{"room" => "x"})
 
       html =
         render_hook(view, "create", %{"room" => %{"name" => %{"a" => 1}, "kind" => ["open"]}})

@@ -382,6 +382,40 @@ Decided in M2 (2026-11-30):
     it first. Seen in about one `mix ecto.migrate` in four on a fresh data
     folder before; none in 40 runs after.
 
+36. **Text is capped in bytes as well as characters.** A character as a
+    person sees it can be megabytes (a letter under a pile of combining
+    accents), so a message body is at most 10,000 characters and 40,000
+    bytes, a name (room or member) 80 characters and 320 bytes, an email 160
+    characters and 320 bytes, and a password 200 bytes, the most sign-in
+    accepts. A body or name must also hold something visible once spaces,
+    zero-width and filler characters (U+3164, U+2800 and the like) are
+    taken out.
+37. **One message's cost is bounded.** Markdown turns a deep run of `>`
+    into nested quotes: 10,000 of them took most of a second to render and
+    made 270 KB of HTML that every member's page then carries. So quote
+    nesting deeper than 50 is refused before rendering, and any body whose
+    HTML would pass 200,000 bytes is refused after it ("This message has
+    too much nested formatting. Simplify it and send again."). Ordinary
+    messages render in well under a millisecond and to a few kilobytes.
+38. **A member posts at most 30 messages in any 10 seconds**
+    (`Techat.Chat.PostLimiter`, configurable), checked in the context so the
+    HTTP API and MCP get it too. A refused send keeps its text and says "You
+    are posting too fast. Wait a few seconds and send again." Counting the
+    previous window as well as the current one keeps any 10-second stretch
+    under the limit. The counting is `Techat.Limiter`, shared with sign-in.
+39. **What "removed" guarantees.** Removing a message clears its text from
+    the table at once (the row stays, marked removed). With `secure_delete`
+    on, SQLite overwrites the old bytes instead of leaving them in free
+    space, and `Techat.Checkpointer` empties the write-ahead log once an
+    hour, so the text is gone from `techat.db` and `techat.db-wal` by the
+    next checkpoint. It is not gone from a backup or copy made before that.
+    The same holds for the earlier text of an edited message.
+40. **The last member of a private room cannot leave it.** Nobody could
+    reach the room after them, so they are told "You are the last member.
+    Archive the room instead of leaving it." Deactivated members do not
+    count as members left. The count and the leave run in one write
+    transaction, so of two last members leaving at once one is refused.
+
 Proposed in planning, open to challenge:
 
 10. **Agents need nothing installed.** The chat serves MCP and HTTP itself, so an

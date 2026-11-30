@@ -338,11 +338,7 @@ defmodule TechatWeb.RoomLive do
   def handle_event("load_older", _params, socket), do: {:noreply, socket}
 
   def handle_event("edit", %{"id" => id}, socket) do
-    scope = socket.assigns.current_scope
-
-    with {:ok, message} <- Chat.get_message(scope, id),
-         true <- message.room_id == socket.assigns.room.id,
-         true <- message.author_id == scope.member.id and is_nil(message.deleted_at) do
+    with {:ok, message} <- own_message_here(socket, id) do
       form = to_form(%{"body" => message.body}, as: :message)
       {:noreply, put_entry(socket, message, editing?: true, edit_form: form)}
     else
@@ -351,36 +347,38 @@ defmodule TechatWeb.RoomLive do
   end
 
   def handle_event("cancel_edit", %{"id" => id}, socket) do
-    case Chat.get_message(socket.assigns.current_scope, id) do
-      {:ok, message} when message.room_id == socket.assigns.room.id ->
-        {:noreply, put_entry(socket, message)}
-
-      _ ->
-        {:noreply, socket}
+    case own_message_here(socket, id) do
+      {:ok, message} -> {:noreply, put_entry(socket, message)}
+      _ -> {:noreply, socket}
     end
   end
 
   def handle_event("save_edit", %{"message_id" => id} = params, socket) do
-    scope = socket.assigns.current_scope
-    attrs = message_params(params)
+    with {:ok, message} <- own_message_here(socket, id) do
+      case Chat.update_message(socket.assigns.current_scope, message.id, message_params(params)) do
+        {:ok, _message} ->
+          {:noreply, socket}
 
-    case Chat.update_message(scope, id, attrs) do
-      {:ok, _message} ->
-        {:noreply, socket}
+        {:error, %Ecto.Changeset{} = changeset} ->
+          form = to_form(Map.put(changeset, :action, :update), as: :message)
+          {:noreply, put_entry(socket, message, editing?: true, edit_form: form)}
 
-      {:error, %Ecto.Changeset{data: message} = changeset} ->
-        form = to_form(Map.put(changeset, :action, :update), as: :message)
-        {:noreply, put_entry(socket, message, editing?: true, edit_form: form)}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, refusal(reason))}
+        {:error, reason} ->
+          {:noreply, put_flash(socket, :error, refusal(reason))}
+      end
+    else
+      _ -> {:noreply, socket}
     end
   end
 
   def handle_event("delete", %{"id" => id}, socket) do
-    case Chat.delete_message(socket.assigns.current_scope, id) do
-      {:ok, _message} -> {:noreply, socket}
-      {:error, reason} -> {:noreply, put_flash(socket, :error, refusal(reason))}
+    with {:ok, message} <- own_message_here(socket, id) do
+      case Chat.delete_message(socket.assigns.current_scope, message.id) do
+        {:ok, _message} -> {:noreply, socket}
+        {:error, reason} -> {:noreply, put_flash(socket, :error, refusal(reason))}
+      end
+    else
+      _ -> {:noreply, socket}
     end
   end
 
@@ -496,6 +494,22 @@ defmodule TechatWeb.RoomLive do
     end
   end
 
+  # The one way an event's message id becomes a message: it must be the
+  # acting member's own, in the room on screen, and not removed. Anything
+  # else is ignored. The context checks access again when it acts.
+  defp own_message_here(socket, id) do
+    %{current_scope: scope, room: room} = socket.assigns
+
+    with {:ok, message} <- Chat.get_message(scope, id),
+         true <- message.room_id == room.id,
+         true <- message.author_id == scope.member.id,
+         true <- is_nil(message.deleted_at) do
+      {:ok, message}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
   # Puts a message's entry back in the stream, laid out against the message before it.
   defp put_entry(socket, message, extra \\ []) do
     %{current_scope: scope, zone: zone} = socket.assigns
@@ -517,6 +531,10 @@ defmodule TechatWeb.RoomLive do
     end
   end
 
+  defp refusal(:last_member),
+    do: "You are the last member. Archive the room instead of leaving it."
+
+  defp refusal(:too_fast), do: "You are posting too fast. Wait a few seconds and send again."
   defp refusal(:archived), do: "This room is archived, so it is read-only."
   defp refusal(:not_joined), do: "Join this room to post in it."
   defp refusal(:not_allowed), do: "Only the room's creator or the owner can do that."
