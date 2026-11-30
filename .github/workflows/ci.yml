@@ -48,4 +48,15 @@ jobs:
           restore-keys: |
             mix-${{ runner.os }}-${{ runner.arch }}-
 
+      # Go (pinned in mise.toml, installed above) for the connector.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/Library/Caches/go-build
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'connector/go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ runner.arch }}-
+
       - run: bash scripts/accept.sh
