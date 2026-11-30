@@ -118,6 +118,14 @@ window.addEventListener("phx:thread:closed", e => {
   if (target) target.focus()
 })
 
+// A profile photo that fails to load is removed, so the initials under it
+// show. A listener here, not an onerror attribute: the
+// Content-Security-Policy allows no inline handler. Load errors do not
+// bubble, so it listens while they travel down.
+document.addEventListener("error", e => {
+  if (e.target instanceof HTMLImageElement && e.target.hasAttribute("data-avatar-photo")) e.target.remove()
+}, true)
+
 // Copies a one-time link from a read-only field (the members page).
 window.addEventListener("techat:copy", e => {
   const field = e.target

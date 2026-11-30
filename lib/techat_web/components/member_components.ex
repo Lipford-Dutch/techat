@@ -23,8 +23,10 @@ defmodule TechatWeb.MemberComponents do
   A member's avatar: their photo, cropped to a circle by the browser, or
   their initials on a tint picked from their id, so it stays the same
   everywhere. The initials sit under the photo, so they show when there is
-  no photo or it fails to load. Sizes: `small` (24px, a thread's latest
-  replier), `sidebar` (32px), `message` (36px) and `profile` (64px). With
+  no photo or it fails to load (`assets/js/app.js` removes a photo that
+  fails: the Content-Security-Policy allows no inline handler). Sizes:
+  `small` (24px, a thread's latest replier), `sidebar` (32px), `message`
+  (36px) and `profile` (64px). With
   `decorative`, screen readers skip it, for when the
   name is printed beside it.
   """
@@ -63,7 +65,7 @@ defmodule TechatWeb.MemberComponents do
         alt=""
         loading="lazy"
         class="absolute inset-0 size-full rounded-full object-cover"
-        onerror="this.remove()"
+        data-avatar-photo
       />
     </span>
     """
