@@ -33,7 +33,7 @@ export TECHAT_IMAGE="$image" TECHAT_PORT="$port"
 export TECHAT_SUBNET="10.47.$((100 + $$ % 100)).0/24"
 export PHX_HOST=localhost TECHAT_TRUSTED_PROXIES=""
 
-compose() { docker compose -p "$project" -f compose.yml "$@"; }
+compose() { docker compose --progress quiet -p "$project" -f compose.yml "$@"; }
 
 cleanup() {
   compose down --volumes --remove-orphans >/dev/null 2>&1 || true
@@ -43,6 +43,8 @@ cleanup() {
   rm -rf "$scratch"
 }
 trap cleanup EXIT
+# Any command that fails outside a check still says where.
+trap 'echo "docker-check: FAIL: the command at line $LINENO failed" >&2' ERR
 
 fail() {
   echo "docker-check: FAIL: $1" >&2
@@ -99,6 +101,9 @@ published="$(docker port "$container" "$port/tcp")"
 [ "$published" = "127.0.0.1:$port" ] || fail "the port is published on $published, not loopback only"
 docker run --rm --entrypoint sh "$image" -c 'test ! -e /app/.git && ! command -v gcc && ! command -v git && ! command -v mix' >/dev/null ||
   fail "the image holds .git, a compiler, git or mix"
+found="$(docker run --rm --entrypoint sh "$image" -c \
+  "find / -xdev \\( -name .env -o -name '*.db' -o -name secret_key_base -o -name push_keys.json -o -name '*.pem' -path '/app/*' \\) -print 2>/dev/null; true")"
+[ -z "$found" ] || fail "the image holds a secret or a database: $found"
 [ "$(compose exec -T techat stat -c '%U' /app/bin/techat)" = "root" ] || fail "the app's user owns the code"
 
 step "the secret is made once, kept in the data folder (0600), and kept across restarts"
