@@ -1,6 +1,6 @@
 # techat — Build Plan
 
-Status: **M0 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
+Status: **M0 and M1 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
 the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
@@ -152,6 +152,7 @@ daisyUI 5.5.20 as `config/config.exs` and `mix.exs` name them. Generated with
 | Package | Why |
 |---|---|
 | Phoenix, Phoenix LiveView, Ecto and the rest of what `mix phx.new` generates | The framework as generated |
+| `pbkdf2_elixir` (2.3, with `comeonin`) | Password hashing for `phx.gen.auth`, which needs one of bcrypt, Argon2 or PBKDF2. PBKDF2 runs on Erlang's own `:crypto`, so unlike the other two it needs no C compiler on Linux, macOS or in Docker (M1) |
 | `ecto_sqlite3` (0.26.0) | SQLite for Ecto, so there is no database server to run. One writer at a time, which suits one small server; tests cannot use the async sandbox |
 | Source Sans 3 and JetBrains Mono (SIL Open Font License) | The two typefaces in `docs/DESIGN.md`, kept as woff2 files under `priv/static/fonts` so no page depends on an outside font service |
 | A Markdown renderer with HTML sanitising | Messages are Markdown; rendering untrusted text safely is not worth hand-rolling |
@@ -293,6 +294,35 @@ Decided on 2026-11-30:
     using precompiled Erlang on both runners (builds.hex.pm on Ubuntu 24.04,
     which the workflow pins because there is no build for a newer Ubuntu yet;
     erlef/otp_builds on macOS) and refusing a source build.
+
+Decided in M1 (2026-11-30):
+
+19. **Accounts start from `phx.gen.auth`** (`Accounts Member members`,
+    LiveView), with everything that needs email removed: magic links,
+    confirmation, email change and "forgot password" by email. There is no
+    open sign-up route; people join by invite link only, and the owner makes
+    a one-time reset link for someone who forgot their password.
+20. **Every transaction takes SQLite's write lock when it begins**
+    (`default_transaction_mode: :immediate`). A check and the write that
+    depends on it (one first owner, the last active owner) then cannot
+    interleave with another request. "Only once" for invite and reset links
+    is a conditional update or delete that only one request can win.
+21. **Sessions last 30 days without use.** The session token is stored in
+    the database and marked used at most once a day; the cookie is signed,
+    HttpOnly, SameSite=Lax and also lasts 30 days. There is no separate
+    "remember me" cookie.
+22. **Sign-in is limited per email (10) and per address (50) in 15-minute
+    windows**, counted in ETS by `Techat.Accounts.SignInLimiter`. Counts reset
+    on restart. Behind a tunnel or proxy every request comes from the proxy's
+    address, so the per-email limit is the one that holds; M12 decides
+    whether to trust a forwarded address.
+23. **The owner's pages answer 404 to anyone else**, and the context
+    functions under them answer `{:error, :not_found}`, so a member learns
+    nothing about what exists. The owner cannot deactivate themselves.
+24. **Avatars without a photo** show initials on one of six theme tints
+    picked from the member's id (`docs/DESIGN.md` §6).
+25. **Times on the members page are UTC** for now; showing each person's
+    local time arrives with messages in M2.
 
 Proposed in planning, open to challenge:
 

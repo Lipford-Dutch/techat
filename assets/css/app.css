@@ -96,15 +96,21 @@
 :root, [data-theme="light"] {
   --tc-line: #ddd9d2; --tc-line-strong: #8b867e; --tc-ink-muted: #5f5a53;
   --tc-mention-tint: #fbe6dc; --tc-agent-tint: #e3ebf5; --tc-waiting-tint: #fbf0d9;
+  --tc-avatar-1: #efe0c8; --tc-avatar-2: #d9e7d3; --tc-avatar-3: #f3d9dc;
+  --tc-avatar-4: #e2daf0; --tc-avatar-5: #d3e9e6; --tc-avatar-6: #efe4bd;
 }
 [data-theme="dark"] {
   --tc-line: #35323a; --tc-line-strong: #6f6a75; --tc-ink-muted: #a7a19a;
   --tc-mention-tint: #3b2018; --tc-agent-tint: #1f2b3b; --tc-waiting-tint: #3a2d10;
+  --tc-avatar-1: #433726; --tc-avatar-2: #2b3d2c; --tc-avatar-3: #4a2a31;
+  --tc-avatar-4: #372d48; --tc-avatar-5: #21403f; --tc-avatar-6: #423a1e;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --tc-line: #35323a; --tc-line-strong: #6f6a75; --tc-ink-muted: #a7a19a;
     --tc-mention-tint: #3b2018; --tc-agent-tint: #1f2b3b; --tc-waiting-tint: #3a2d10;
+    --tc-avatar-1: #433726; --tc-avatar-2: #2b3d2c; --tc-avatar-3: #4a2a31;
+    --tc-avatar-4: #372d48; --tc-avatar-5: #21403f; --tc-avatar-6: #423a1e;
   }
 }
 
@@ -131,6 +137,12 @@
   --color-mention-tint: var(--tc-mention-tint);
   --color-agent-tint: var(--tc-agent-tint);
   --color-waiting-tint: var(--tc-waiting-tint);
+  --color-avatar-1: var(--tc-avatar-1);
+  --color-avatar-2: var(--tc-avatar-2);
+  --color-avatar-3: var(--tc-avatar-3);
+  --color-avatar-4: var(--tc-avatar-4);
+  --color-avatar-5: var(--tc-avatar-5);
+  --color-avatar-6: var(--tc-avatar-6);
   --font-sans: "Source Sans 3", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
@@ -171,3 +183,8 @@
 [data-phx-session], [data-phx-teleported-src] { display: contents }
 
 /* This file is for your main application CSS */
+
+/* A row in the sidebar's account menu: icon and label, surface-300 on hover. */
+.sidebar-link {
+  @apply flex items-center gap-2 rounded-md px-2 py-2 text-body hover:bg-base-300;
+}

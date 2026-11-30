@@ -83,3 +83,14 @@ if (process.env.NODE_ENV === "development") {
   })
 }
 
+
+// Copies a one-time link from a read-only field (the members page).
+window.addEventListener("techat:copy", e => {
+  const field = e.target
+  field.select()
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(field.value)
+  } else {
+    document.execCommand("copy")
+  }
+})

@@ -13,7 +13,10 @@ connector alone is Go. "Done" for v1 is every row marked v1 in
 ## Status
 M0 done (2026-11-30): the generated Phoenix app on SQLite, the toolchain pinned
 in `mise.toml`, the starting theme and fonts, CI on Linux and macOS, and a
-passing `scripts/accept.sh`. Next is M1 (accounts). Issues #1 to #13 are M0 to M12.
+passing `scripts/accept.sh`. M1 done (2026-11-30): accounts from
+`phx.gen.auth` without email, the first-run owner and `mix techat.owner`,
+invite and reset links, the members and profile pages, the avatar and the app
+layout. Next is M2 (rooms and live messages). Issues #1 to #13 are M0 to M12.
 
 ## Commands
 ```bash
@@ -22,6 +25,7 @@ mix setup                # deps, database, Tailwind and esbuild
 mix phx.server           # http://localhost:4000
 mix test
 mix format
+mix techat.owner --name N --email E   # first owner on a headless install; password on stdin
 bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 ```
 

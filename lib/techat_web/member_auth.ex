@@ -1,0 +1,171 @@
+defmodule TechatWeb.MemberAuth do
+  @moduledoc """
+  Sessions in the browser: the plugs and LiveView hooks that find the signed-in
+  member, send a fresh install to `/setup`, require a member or the owner, and
+  sign in and out.
+  """
+  use TechatWeb, :verified_routes
+
+  import Plug.Conn
+  import Phoenix.Controller
+
+  alias Techat.Accounts
+  alias Techat.Accounts.{Admin, Scope}
+
+  # A session in use is marked used at most once a day; that mark is what
+  # keeps it alive for another 30 days.
+  @touch_after_seconds 24 * 60 * 60
+
+  @doc "Starts a new session for the member and sends them on."
+  def sign_in_member(conn, member) do
+    token = Accounts.generate_session_token(member)
+    return_to = get_session(conn, :member_return_to)
+
+    conn
+    |> renew_session()
+    |> put_token_in_session(token)
+    |> redirect(to: return_to || ~p"/")
+  end
+
+  @doc "Ends the session and disconnects its LiveViews."
+  def sign_out_member(conn) do
+    if token = get_session(conn, :member_token) do
+      Accounts.delete_session_token(token)
+      Accounts.disconnect([token])
+    end
+
+    conn
+    |> renew_session()
+    |> redirect(to: ~p"/sign-in")
+  end
+
+  # Renews the session id and clears it, against session fixation.
+  defp renew_session(conn) do
+    delete_csrf_token()
+
+    conn
+    |> configure_session(renew: true)
+    |> clear_session()
+  end
+
+  defp put_token_in_session(conn, token) do
+    conn
+    |> put_session(:member_token, token)
+    |> put_session(:live_socket_id, Accounts.session_topic(token))
+  end
+
+  @doc "Plug: assigns `current_scope` from the session, nil member when signed out."
+  def fetch_current_scope_for_member(conn, _opts) do
+    with token when is_binary(token) <- get_session(conn, :member_token),
+         {member, used_at} <- Accounts.get_member_by_session_token(token) do
+      conn
+      |> assign(:current_scope, Scope.for_member(member))
+      |> maybe_touch_session(token, used_at)
+    else
+      _ -> assign(conn, :current_scope, nil)
+    end
+  end
+
+  defp maybe_touch_session(conn, token, used_at) do
+    if DateTime.diff(DateTime.utc_now(), used_at) >= @touch_after_seconds do
+      Accounts.touch_session_token(token)
+      # Writing the session again sends the cookie again, with a fresh max age.
+      put_session(conn, :member_token, token)
+    else
+      conn
+    end
+  end
+
+  @doc "Plug: on an install with no members, every page goes to `/setup`."
+  def redirect_to_setup_if_needed(conn, _opts) do
+    if conn.request_path != "/setup" and Accounts.setup_needed?() do
+      conn |> redirect(to: ~p"/setup") |> halt()
+    else
+      conn
+    end
+  end
+
+  @doc "Plug: pages for signed-in members are never stored by the browser or a proxy."
+  def no_store(conn, _opts), do: put_resp_header(conn, "cache-control", "no-store")
+
+  @doc "Plug: sends a signed-out visitor to sign in, remembering where they were going."
+  def require_authenticated_member(conn, _opts) do
+    if conn.assigns.current_scope do
+      conn
+    else
+      conn
+      |> maybe_store_return_to()
+      |> redirect(to: ~p"/sign-in")
+      |> halt()
+    end
+  end
+
+  @doc "Plug: sends a signed-in member away from sign-in and the like."
+  def redirect_if_member_is_authenticated(conn, _opts) do
+    if conn.assigns.current_scope do
+      conn |> redirect(to: ~p"/") |> halt()
+    else
+      conn
+    end
+  end
+
+  defp maybe_store_return_to(%{method: "GET"} = conn) do
+    put_session(conn, :member_return_to, current_path(conn))
+  end
+
+  defp maybe_store_return_to(conn), do: conn
+
+  @doc """
+  LiveView hooks:
+
+    * `:require_authenticated` - assigns `current_scope` and `session_token`,
+      or sends the visitor to sign in.
+    * `:require_owner` - also requires an active owner; anyone else gets 404.
+    * `:redirect_if_authenticated` - for sign-in and the like.
+    * `:require_setup` - `/setup` answers 404 once any member exists.
+  """
+  def on_mount(:require_authenticated, _params, session, socket) do
+    socket = mount_current_scope(socket, session)
+
+    if socket.assigns.current_scope do
+      {:cont, socket}
+    else
+      {:halt, Phoenix.LiveView.redirect(socket, to: sign_in_or_setup())}
+    end
+  end
+
+  def on_mount(:require_owner, _params, _session, socket) do
+    if Admin.owner?(socket.assigns.current_scope),
+      do: {:cont, socket},
+      else: raise(TechatWeb.NotFoundError)
+  end
+
+  def on_mount(:redirect_if_authenticated, _params, session, socket) do
+    socket = mount_current_scope(socket, session)
+
+    cond do
+      socket.assigns.current_scope -> {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/")}
+      Accounts.setup_needed?() -> {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/setup")}
+      true -> {:cont, socket}
+    end
+  end
+
+  def on_mount(:require_setup, _params, _session, socket) do
+    if Accounts.setup_needed?(), do: {:cont, socket}, else: raise(TechatWeb.NotFoundError)
+  end
+
+  defp sign_in_or_setup do
+    if Accounts.setup_needed?(), do: ~p"/setup", else: ~p"/sign-in"
+  end
+
+  defp mount_current_scope(socket, session) do
+    socket
+    |> Phoenix.Component.assign_new(:session_token, fn -> session["member_token"] end)
+    |> Phoenix.Component.assign_new(:current_scope, fn ->
+      case Accounts.get_member_by_session_token(session["member_token"]) do
+        {member, _used_at} -> Scope.for_member(member)
+        nil -> nil
+      end
+    end)
+  end
+end

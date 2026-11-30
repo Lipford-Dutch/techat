@@ -1,5 +1,8 @@
 import Config
 
+# Only in tests, remove the complexity from the password hashing algorithm
+config :pbkdf2_elixir, :rounds, 1
+
 # The data folder when TECHAT_DATA is unset: a folder under the system temp
 # dir, one per checkout so two checkouts never share a test database.
 checkout_id = :erlang.phash2(Path.expand("..", __DIR__))

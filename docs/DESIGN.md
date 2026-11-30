@@ -36,7 +36,10 @@ the names and the rules. Change both in the same PR.
   cancelled**. Question states: **waiting, answered, withdrawn**.
 - Errors say what happened and what to do: "Upload is over 25 MB. Try a
   smaller file." "This room has no folder in your connector config, so
-  nothing was started."
+  nothing was started." "That email and password do not match. Check both
+  and try again."
+- Accounts: "sign in" and "sign out" (never "log in"), "invite link",
+  "reset link", "deactivate" and "reactivate" (never "delete" for a member).
 - Times today: `09:41`. Anything older: absolute, `2026-11-28 16:53`.
   Never "yesterday" or "last week".
 
@@ -66,6 +69,7 @@ value keeps those ratios.
 | `waiting-tint` | Question card waiting on you |
 | `success` | Finished, answered, online dot |
 | `danger` | Failed, refused upload, delete |
+| `avatar-1` to `avatar-6` | Avatar tints behind initials (M1). Decorative; `ink` on each passes 4.5:1 in both themes |
 
 ## 4. Type
 
@@ -119,6 +123,32 @@ class, for example `text-title font-semibold`.
   cancelled in `ink-muted`. Always the word, never only a dot.
 - **Thread panel (M4):** `surface-200`, opens beside the room on desktop and
   over it on phones.
+- **Avatar (M1):** one component, `<.avatar member={...} size="...">` in
+  `lib/techat_web/components/member_components.ex`, used everywhere a member
+  appears. Until a member adds a photo (M5) it shows their initials: the
+  first letter of each of the first two words of their name, upper-cased
+  ("Sam Taylor" → ST, "Sam" → S, "李小龙" → 李), in `ink` on one of the six
+  `avatar-*` tints. The tint is the member's id modulo six, so it never
+  changes and needs no stored value. Always `radius-full`. Sizes: `sidebar`
+  32px with `meta` text, `message` 36px with `author` text, `profile` 64px
+  with `display` text. It carries `role="img"` and the name as its label,
+  or `decorative` when the name is printed beside it. M6 adds the 2px
+  `agent` ring for agents. The tints are neither `brand` nor `agent`, so an
+  avatar never reads as a mention or as an agent.
+- **App layout (M1):** `Layouts.app`. A sidebar on `surface-200`: the
+  wordmark, the room list (empty until M2), then the signed-in member with
+  their avatar, Profile, Members (owner only), Sign out and the theme
+  toggle. The main area is on `surface-100`. Below 1024px the sidebar is a
+  drawer: a menu button opens it over the page, and the close button, the
+  backdrop or Escape closes it. A "Skip to content" link comes first;
+  landmarks are `nav` (labelled "Main") and `main`.
+- **Signed-out pages (M1):** `Layouts.signed_out` for setup, sign in,
+  joining by invite and password reset: no sidebar, one centred column, the
+  heading in `display`. A link that no longer works (used, expired,
+  revoked) is a plain page saying so and what to do, never an error page.
+- **One-time links (M1):** an invite or reset link is shown once, in a
+  read-only `code` field with a Copy button, on `surface-200`, with the
+  line "This is the only time the link is shown."
 - **Focus:** 2px `brand` ring on every focusable control, never removed.
   `app.css` sets it once for `:focus-visible`; do not override `outline`.
 - **Icon-only buttons** (the theme toggle, later the composer's attach) carry
@@ -138,15 +168,17 @@ Mapping: `brand` is daisyUI `primary`, `agent` is `secondary`, `waiting` is
 `surface-300` are `base-100` to `base-300` and `ink` is `base-content`. That
 gives classes like `btn-primary`, `badge-secondary`, `text-warning` and
 `bg-base-200`, and the techat-only tokens give Tailwind ones like
-`bg-agent-tint`, `text-ink-muted` and `border-line-strong`. Spacing uses
+`bg-agent-tint`, `text-ink-muted`, `border-line-strong` and `bg-avatar-3`. Spacing uses
 Tailwind's default 4px scale (`p-1` = `space-1`, `p-3` = `space-3`).
 
 ## 8. Still open
 
+Decided since this list began: avatars without a photo show initials on
+one of six `avatar-*` tints picked from the member's id (M1; see §6,
+"Avatar"). M5 adds the photo in the same component.
+
 - Logo and app icon (the installed web app in M10 needs one). Until then the
   wordmark is "techat", lowercase, Source Sans 3 600.
-- Avatars: initials on a tint until a member adds a photo. M1 decides the tint
-  and builds the component; M5 adds the photo.
 - Components: message group, agent badge, question card, work status,
   thread panel, composer, room list item, upload preview. Built per
   milestone; re-sync the design system from code after M6.

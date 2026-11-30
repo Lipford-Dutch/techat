@@ -93,9 +93,10 @@ mix test
 
 echo "== live checks"
 
-# M0: `mix setup` then `mix phx.server` serves the home page with a scratch
+# M0: `mix setup` then `mix phx.server` serves the first page with a scratch
 # data folder; the database lands there; neither the page nor the built CSS
 # names another host; the built CSS carries the theme colors and both fonts.
+# (Since M1 a fresh install sends / to /setup, so /setup is that first page.)
 live_data="$scratch/live-data"
 marker="$scratch/started"
 touch "$marker"
@@ -110,8 +111,10 @@ wait_for_http "$base/healthz" 120 "$scratch/server.log"
 stray="$(find . \( -path ./deps -o -path ./_build \) -prune -o -name '*.db' -newer "$marker" -print)"
 [ -z "$stray" ] || fail "a database was created outside TECHAT_DATA: $stray"
 
-curl -fsS -o "$scratch/home.html" -w '%{http_code}' "$base/" | grep -q '^200$' || fail "/ did not answer 200"
-grep -q 'techat' "$scratch/home.html" || fail "/ does not name techat"
+[ "$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$base/")" = "302 $base/setup" ] ||
+  fail "/ on a fresh install did not go to /setup"
+curl -fsS -o "$scratch/home.html" -w '%{http_code}' "$base/setup" | grep -q '^200$' || fail "/setup did not answer 200"
+grep -q 'techat' "$scratch/home.html" || fail "/setup does not name techat"
 curl -fsS -o "$scratch/app.css" "$base/assets/css/app.css" || fail "the built CSS was not served"
 
 # CSS comments (licence banners) are not fetches, so drop them before looking.
@@ -127,7 +130,54 @@ for font in source-sans-3/SourceSans3VF-Upright.woff2 jetbrains-mono/JetBrainsMo
 done
 stop_app
 
-# M1: an unauthenticated request to a room is redirected to sign-in.
+# M1: on its own scratch install, `mix techat.owner` creates the owner with
+# one line of output and a second run exits 1; signed out, a signed-in page
+# goes to sign-in; a wrong password is refused; signing in works and the page
+# answers 200; signing out ends the session; /setup is 404.
+m1_data="$scratch/m1-data"
+m1_env() { MIX_ENV=dev TECHAT_DATA="$m1_data" "$@"; }
+m1_env mix compile >/dev/null
+m1_env mix ecto.create --quiet
+m1_env mix ecto.migrate --quiet
+owner_password="accept-check-password"
+printf '%s\n' "$owner_password" |
+  m1_env mix techat.owner --name "Accept Owner" --email owner@example.com >"$scratch/owner.out" ||
+  fail "mix techat.owner did not create the owner: $(cat "$scratch/owner.out")"
+[ "$(wc -l <"$scratch/owner.out" | tr -d ' ')" = "1" ] || fail "mix techat.owner printed more than one line"
+grep -q '^Created the owner Accept Owner' "$scratch/owner.out" || fail "mix techat.owner said: $(cat "$scratch/owner.out")"
+if printf '%s\n' "$owner_password" |
+  m1_env mix techat.owner --name "Second" --email second@example.com >/dev/null 2>&1; then
+  fail "a second mix techat.owner did not exit 1"
+fi
+
+port="$(free_port)"
+base="http://127.0.0.1:$port"
+start_app "$m1_data" "$port" "$scratch/m1-server.log"
+wait_for_http "$base/healthz" 120 "$scratch/m1-server.log"
+
+jar="$scratch/m1-cookies"
+# visit ARGS...: one request with the cookie jar; prints "STATUS REDIRECT_URL".
+visit() { curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' -b "$jar" -c "$jar" "$@"; }
+# csrf PATH: the CSRF token from a page's meta tag, with the cookie jar.
+csrf() { curl -sS -b "$jar" -c "$jar" "$base$1" | sed -n 's/.*name="csrf-token" content="\([^"]*\)".*/\1/p' | head -n 1; }
+# sign_in PASSWORD: posts the sign-in form as the owner.
+sign_in() {
+  visit -X POST --data-urlencode "_csrf_token=$(csrf /sign-in)" \
+    --data-urlencode "member[email]=owner@example.com" \
+    --data-urlencode "member[password]=$1" "$base/sign-in"
+}
+
+[ "$(visit "$base/")" = "302 $base/sign-in" ] || fail "signed out, / did not go to sign-in"
+[ "$(sign_in wrong-password-here)" = "302 $base/sign-in" ] || fail "a wrong password was not sent back to sign-in"
+[ "$(visit "$base/")" = "302 $base/sign-in" ] || fail "a wrong password signed in"
+[ "$(sign_in "$owner_password")" = "302 $base/" ] || fail "the owner could not sign in"
+[ "$(visit "$base/")" = "200 " ] || fail "signed in, / did not answer 200"
+[ "$(visit -X POST --data-urlencode "_csrf_token=$(csrf /)" --data "_method=delete" "$base/sign-out")" = "302 $base/sign-in" ] ||
+  fail "sign out did not go to sign-in"
+[ "$(visit "$base/")" = "302 $base/sign-in" ] || fail "after sign out, / did not go to sign-in"
+[ "$(visit "$base/setup" | cut -d' ' -f1)" = "404" ] || fail "/setup did not answer 404 after setup"
+stop_app
+
 # M6: post and read through the API with an agent token; ask and answer a
 #     question; a missing token or a token for another room is refused.
 # M7: the MCP endpoint lists its tools to a client with a valid token.

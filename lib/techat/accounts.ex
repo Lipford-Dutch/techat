@@ -1,0 +1,233 @@
+defmodule Techat.Accounts do
+  @moduledoc """
+  People and their sessions: the first-run owner, sign-in, sessions, a
+  member's own profile and password resets. The owner's actions on other
+  members are in `Techat.Accounts.Admin`, invites in `Techat.Accounts.Invites`.
+  """
+
+  import Ecto.Query, warn: false
+  alias Techat.Repo
+  alias Techat.Accounts.{Member, MemberToken, Scope, SignInLimiter}
+
+  ## First run
+
+  @doc "True while the install has no members, so the first visit creates the owner."
+  def setup_needed?, do: not Repo.exists?(Member)
+
+  @doc "A changeset for the setup, invite and registration forms."
+  def change_registration(attrs \\ %{}) do
+    Member.registration_changeset(%Member{}, attrs, hash_password: false, validate_unique: false)
+  end
+
+  @doc """
+  Creates the owner on an install with no members. Two calls at once create
+  one owner: the check and the insert run in one write transaction.
+  """
+  def create_first_owner(attrs) do
+    changeset = Member.registration_changeset(%Member{role: "owner"}, attrs)
+
+    if changeset.valid? do
+      Repo.transact(fn ->
+        if setup_needed?(), do: Repo.insert(changeset), else: {:error, :already_set_up}
+      end)
+    else
+      {:error, Map.put(changeset, :action, :insert)}
+    end
+  end
+
+  ## Sign-in
+
+  @doc """
+  Checks an email and password. Every attempt counts toward the limits per
+  email and per address. A wrong email and a wrong password give the same
+  answer and take the same time.
+  """
+  def sign_in(email, password, address) when is_binary(email) and is_binary(password) do
+    email = String.trim(email)
+
+    with :ok <- SignInLimiter.hit([{:email, String.downcase(email)}, {:address, address}]) do
+      member = if valid_lookup?(email), do: Repo.get_by(Member, email: email, kind: "person")
+      password = if byte_size(password) <= 200, do: password
+
+      cond do
+        not Member.valid_password?(member, password) -> {:error, :invalid}
+        not Member.active?(member) -> {:error, :deactivated}
+        true -> {:ok, member}
+      end
+    end
+  end
+
+  def sign_in(_email, _password, _address), do: {:error, :invalid}
+
+  defp valid_lookup?(email), do: byte_size(email) <= 160 and String.valid?(email)
+
+  ## Sessions
+
+  @doc "Starts a session for the member and returns its token."
+  def generate_session_token(%Member{} = member) do
+    {token, record} = MemberToken.build_session_token(member)
+    Repo.insert!(record)
+    token
+  end
+
+  @doc """
+  The active member holding a session token used in the last 30 days, as
+  `{member, used_at}`, or nil.
+  """
+  def get_member_by_session_token(token) when is_binary(token) do
+    token |> MemberToken.session_member_query() |> Repo.one()
+  end
+
+  def get_member_by_session_token(_), do: nil
+
+  @doc "Marks a session token as used now, so it lasts another 30 days."
+  def touch_session_token(token) do
+    now = DateTime.utc_now(:second)
+    Repo.update_all(from(t in MemberToken, where: t.token == ^token), set: [used_at: now])
+    :ok
+  end
+
+  @doc "Ends one session."
+  def delete_session_token(token) do
+    Repo.delete_all(from(t in MemberToken, where: t.token == ^token and t.context == "session"))
+    :ok
+  end
+
+  @doc "The PubSub topic a session's LiveViews listen on, so ending it disconnects them."
+  def session_topic(token), do: "member_sessions:" <> Base.url_encode64(token)
+
+  @doc false
+  # Deletes a member's sessions, except `keep`, and disconnects their open
+  # LiveViews. Runs inside the caller's transaction; disconnects after it.
+  def end_sessions(member_id, keep \\ nil) do
+    query = from(t in MemberToken, where: t.member_id == ^member_id and t.context == "session")
+    query = if keep, do: where(query, [t], t.token != ^keep), else: query
+    {_, tokens} = Repo.delete_all(select(query, [t], t.token))
+    tokens
+  end
+
+  @doc false
+  def disconnect(tokens) do
+    for token <- tokens do
+      Phoenix.PubSub.broadcast(Techat.PubSub, session_topic(token), %Phoenix.Socket.Broadcast{
+        topic: session_topic(token),
+        event: "disconnect",
+        payload: %{}
+      })
+    end
+
+    :ok
+  end
+
+  ## Own profile
+
+  @doc "A changeset for the member's own name."
+  def change_name(%Scope{member: member}, attrs \\ %{}), do: Member.name_changeset(member, attrs)
+
+  @doc "Changes the acting member's own display name."
+  def update_name(%Scope{member: member}, attrs) do
+    member |> Member.name_changeset(attrs) |> Repo.update()
+  end
+
+  @doc "A changeset for the password form, for live feedback."
+  def change_password(%Scope{member: member}, attrs \\ %{}) do
+    Member.password_changeset(member, attrs, hash_password: false)
+  end
+
+  @doc """
+  Changes the acting member's own password when `attrs["current_password"]`
+  is right, and ends their other sessions. `keep_token` is the session in use.
+  """
+  def update_password(%Scope{member: member}, keep_token, attrs) do
+    current_password = attrs["current_password"]
+    changeset = Member.password_changeset(member, attrs)
+
+    cond do
+      not Member.valid_password?(member, current_password) ->
+        {:error,
+         changeset
+         |> Ecto.Changeset.add_error(:current_password, "That is not your current password.")
+         |> Map.put(:action, :update)}
+
+      not changeset.valid? ->
+        {:error, Map.put(changeset, :action, :update)}
+
+      true ->
+        with {:ok, {member, tokens}} <-
+               Repo.transact(fn ->
+                 with {:ok, member} <- Repo.update(changeset) do
+                   {:ok, {member, end_sessions(member.id, keep_token)}}
+                 end
+               end) do
+          disconnect(tokens)
+          {:ok, member}
+        end
+    end
+  end
+
+  ## Password reset by link
+
+  @doc "The active member a reset link belongs to, or nil when it is used, expired or wrong."
+  def get_member_by_reset_token(encoded) do
+    with {:ok, query} <- MemberToken.reset_token_query(encoded),
+         %MemberToken{} = record <- Repo.one(query),
+         %Member{} = member <- Repo.get(Member, record.member_id),
+         true <- Member.active?(member) do
+      member
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Sets a new password with a reset link. The link works once; using it ends
+  every session the member had.
+  """
+  def reset_password(encoded, attrs) do
+    case get_member_by_reset_token(encoded) do
+      nil ->
+        {:error, :invalid_link}
+
+      member ->
+        changeset = Member.password_changeset(member, attrs)
+
+        if changeset.valid? do
+          {:ok, query} = MemberToken.reset_token_query(encoded)
+
+          result =
+            Repo.transact(fn ->
+              # Deleting the token is the "only once": of two requests at once,
+              # one deletes it and the other finds nothing to delete.
+              case Repo.delete_all(query) do
+                {1, _} ->
+                  {:ok, member} = Repo.update(changeset)
+                  {:ok, {member, end_sessions(member.id)}}
+
+                _ ->
+                  {:error, :invalid_link}
+              end
+            end)
+
+          with {:ok, {member, tokens}} <- result do
+            disconnect(tokens)
+            {:ok, member}
+          end
+        else
+          {:error, Map.put(changeset, :action, :update)}
+        end
+    end
+  end
+
+  @doc false
+  # An id from a form or a URL: a positive integer, or {:error, :not_found}.
+  def parse_id(id) when is_integer(id) and id > 0, do: {:ok, id}
+
+  def parse_id(id) when is_binary(id) do
+    case Integer.parse(id) do
+      {int, ""} when int > 0 and int < 9_223_372_036_854_775_807 -> {:ok, int}
+      _ -> {:error, :not_found}
+    end
+  end
+
+  def parse_id(_), do: {:error, :not_found}
+end
