@@ -723,9 +723,11 @@ defmodule Techat.PushTest do
 
       FakePush.subscribe(push, sam, "/push/sam")
 
-      # Lee's push service takes every request and answers after a minute.
+      # Lee's push service takes every request and answers only after three
+      # seconds, ten times the client's limit here (a minute in the report
+      # this reproduces; shorter so the test does not wait at its end).
       FakePush.respond(push, fn
-        %{path: "/push/lee-" <> _} -> receive do: (:never -> 201), after: (60_000 -> 201)
+        %{path: "/push/lee-" <> _} -> receive do: (:never -> 201), after: (3_000 -> 201)
         _ -> 201
       end)
 
