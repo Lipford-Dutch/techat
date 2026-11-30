@@ -47,17 +47,5 @@ defmodule TechatWeb.Api.FallbackController do
   end
 
   def call(conn, {:error, reason}) when is_atom(reason),
-    do: Errors.send_error(conn, 422, Atom.to_string(reason), refusal(reason))
-
-  defp refusal(:archived), do: "This room is archived, so it is read-only."
-  defp refusal(:not_in_room), do: "The person asked must be an active person in this room."
-
-  defp refusal(:owner_not_in_room),
-    do: "Nobody was named, and this agent's owner is not in the room. Name someone with to."
-
-  defp refusal(:blank), do: "Give q some words to search for."
-  defp refusal(:too_long), do: "q is too long. Use 200 characters or fewer."
-  defp refusal(:closed), do: "This question is already answered or withdrawn."
-  defp refusal(:key_reused), do: "This Idempotency-Key was used for another kind of request."
-  defp refusal(_), do: "The request was refused."
+    do: Errors.send_error(conn, 422, Atom.to_string(reason), Errors.refusal(reason))
 end

@@ -1,6 +1,6 @@
 defmodule TechatWeb.Api.AgentAuth do
   @moduledoc """
-  Plugs for `/api`: `authenticate_agent/2` finds the agent from
+  Plugs for `/api` (and `authenticate_agent/2` for `/mcp` too): `authenticate_agent/2` finds the agent from
   `Authorization: Bearer tca_...` (the only place a token is accepted) and
   assigns `current_scope` and `token_id`, or answers 401; `rate_limit/2`
   counts the request against the agent's limits
