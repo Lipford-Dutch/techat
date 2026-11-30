@@ -285,7 +285,8 @@ and four builds), then the live checks a unit test cannot express. For time (the
 is under two minutes), the connector's gate, the dev-environment build and the test
 suite run side by side, and the live checks share one scratch install and one
 running server (first run and `/setup` are its first minutes, before the owner
-exists); only the restore, which replaces everything, has its own. The fixtures for several checks are made in one
+exists); only the backup and restore, which replace everything and run beside
+the rest, have an install of their own. The fixtures for several checks are made in one
 `mix run`, because each boot of the app costs one to three seconds. It starts the
 app on a scratch port with a scratch data folder, signs in,
 posts through the HTTP API with an agent token and reads the message back, asks a

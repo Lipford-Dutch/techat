@@ -4,11 +4,11 @@
 # flags. Live checks are added by the milestone that makes them true.
 #
 # Shape, for time (the rule is under four minutes; the aim is under two):
-# the connector's gate, the dev build and the test suite run side by side in
-# the background, and the live checks share one scratch install and one running
-# server (a block that needs a fresh install, such as first run or a restore,
-# says so). Fixtures for several blocks are made by one `mix run`, because each
-# boot of the app costs one to three seconds.
+# the connector's gate, the dev build, the test suite and the backup and
+# restore checks run in the background beside the live checks, which share
+# one scratch install and one running server. Only the restore needs an
+# install of its own. Fixtures for several blocks are made by one `mix run`,
+# because each boot of the app costs one to three seconds.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -19,6 +19,7 @@ if ! command -v mix >/dev/null 2>&1 && command -v mise >/dev/null 2>&1; then
 fi
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/techat-accept.XXXXXX")"
+owner_password="accept-check-password"
 app_pid=""
 app_log=""
 connector_pid=""
@@ -69,6 +70,14 @@ stop_jobs() {
   for pid in $job_pids; do
     kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
+    # The job's own programs (mix, go) may outlive it a moment: wait for the
+    # whole group, so nothing writes into the scratch folder as it is removed.
+    tries=0
+    while kill -0 -- "-$pid" 2>/dev/null && [ "$tries" -lt 25 ]; do
+      sleep 0.2
+      tries=$((tries + 1))
+    done
+    kill -KILL -- "-$pid" 2>/dev/null || true
   done
   job_pids=" "
 }
@@ -106,6 +115,83 @@ connector_gate() {
     CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" \
       go build -trimpath -o "$scratch/bin/techat-connector-${target%/*}-${target#*/}" .
   done
+}
+
+# M12: on its own scratch install (a restore replaces everything, and the
+# counts below are exact) with an owner, a photo and a message, while the
+# server runs: `mix techat.backup` writes a backup readable by its owner
+# only, holding the manifest, the database, the photo and the secret but not
+# the upload temp folder. `mix techat.restore` refuses while the server
+# runs; once it stops, it restores, keeping what it replaced; the message
+# posted after the backup is gone, the earlier one and the photo are back.
+# (Refusals of overwrites and of damaged archives are in
+# test/techat/backup_test.exs; scripts/docker-check.sh does all of this
+# again through the Docker image and techatctl.) Few mix runs, for time.
+#
+# It runs in the background, from the start of the live checks (it shares nothing
+# with them: its own data folder, server and port), and is collected at the end.
+m12_checks() {
+  # Its own server: stop it however this job ends (a failure, or the script's trap).
+  app_pid=""
+  trap 'stop_app' EXIT
+  m12_data="$scratch/m12-data"
+  m12_env() { MIX_ENV=dev TECHAT_DATA="$m12_data" "$@"; }
+  # m12_run CODE: Elixir with the app started as a command starts it.
+  m12_run() { m12_env mix run --no-start -e "Techat.Release.start(); $1"; }
+  mkdir -p "$m12_data"
+  printf 'a secret' >"$m12_data/secret_key_base"
+  # post BODY: a message in general from the owner, through the context.
+  m12_post='
+    alias Techat.{Chat, Repo}
+    alias Techat.Accounts.{Member, Scope}
+    scope = Scope.for_member(Repo.get_by!(Member, email: "owner@example.com"))
+    {:ok, room} = Chat.get_room(scope, "general")
+    {:ok, _} = Chat.create_message(scope, room, %{"body" => System.fetch_env!("M12_BODY")})
+  '
+  M12_BODY="Written before the backup" M12_PASSWORD="$owner_password" m12_env mix run --no-start -e '
+    Techat.Release.migrate()
+    Techat.Release.start()
+    {:ok, _} = Techat.Release.create_owner("Backup Owner", "owner@example.com", System.fetch_env!("M12_PASSWORD"))
+    owner = Techat.Repo.get_by!(Techat.Accounts.Member, email: "owner@example.com")
+    path = Path.join(Techat.Data.dir!(), "photo.png")
+    File.write!(path, <<0x89, "PNG\r\n", 0x1A, "\n", 13::32, "IHDR", 8::32, 8::32, 8, 6, 0, 0, 0, 0::32, 0::32, "IEND", 0xAE, 0x42, 0x60, 0x82>>)
+    {:ok, _} = Techat.Uploads.set_photo(Techat.Accounts.Scope.for_member(owner), owner.id, %{path: path, name: "me.png"})
+    File.rm!(path)
+  '"$m12_post" >/dev/null 2>&1 || fail "could not make the owner, a message and a photo for the M12 checks"
+  photo_file="$(cd "$m12_data" && ls uploads/*/*/*)"
+
+  port="$(free_port)"
+  base="http://127.0.0.1:$port"
+  app_log="$scratch/m12-server.log"
+  start_app "$m12_data" "$port" "$app_log"
+  wait_for_http "$base/healthz" 120 "$app_log"
+  mkdir -p "$m12_data/tmp" && printf 'half' >"$m12_data/tmp/pending-file"
+
+  backup="$scratch/m12-backup.tar.gz"
+  m12_env mix techat.backup "$backup" >"$scratch/m12.out" 2>&1 || fail "mix techat.backup failed: $(cat "$scratch/m12.out")"
+  grep -q '^Backed up 1 member, 1 room, 1 message and 1 upload to ' "$scratch/m12.out" ||
+    fail "mix techat.backup said: $(cat "$scratch/m12.out")"
+  [ "$(ls -l "$backup" | cut -c1-10)" = "-rw-------" ] || fail "the backup is readable by others"
+  tar -tzf "$backup" >"$scratch/m12.list" || fail "the backup is not a .tar.gz"
+  for want in manifest.json techat.db "$photo_file" secret_key_base; do
+    grep -qx -- "$want" "$scratch/m12.list" || fail "the backup lacks $want"
+  done
+  grep -q '^tmp/' "$scratch/m12.list" && fail "the backup holds the upload temp folder"
+
+  M12_BODY="Written after the backup" m12_run "$m12_post" >/dev/null 2>&1 || fail "could not post after the backup"
+  m12_env mix techat.restore "$backup" --force >"$scratch/m12.out" 2>&1 && fail "restore ran while the server was serving"
+  grep -q 'techat is running' "$scratch/m12.out" || fail "restore while serving said: $(cat "$scratch/m12.out")"
+  stop_app
+  m12_env mix techat.restore "$backup" --force >"$scratch/m12.out" 2>&1 || fail "mix techat.restore failed: $(cat "$scratch/m12.out")"
+  grep -q '^Restored 1 member, 1 room, 1 message and 1 upload' "$scratch/m12.out" ||
+    fail "mix techat.restore said: $(cat "$scratch/m12.out")"
+  kept="$(sed -n 's/^What it replaced is in \(.*\)\.$/\1/p' "$scratch/m12.out")"
+  [ -n "$kept" ] && [ -f "$kept/techat.db" ] || fail "restore kept no copy of what it replaced"
+  m12_run 'IO.puts(Techat.Repo.query!("SELECT body FROM messages ORDER BY id").rows |> List.flatten() |> Enum.join("|"))' 2>/dev/null |
+    tail -n 1 >"$scratch/m12.bodies"
+  [ "$(cat "$scratch/m12.bodies")" = "Written before the backup" ] ||
+    fail "after the restore the messages are: $(cat "$scratch/m12.bodies")"
+  [ -f "$m12_data/$photo_file" ] || fail "the photo is not back after the restore"
 }
 
 # --- gate --------------------------------------------------------------------
@@ -208,6 +294,9 @@ base="http://127.0.0.1:$port"
 app_log="$scratch/server.log"
 start_app "$live_data" "$port" "$app_log"
 wait_for_http "$base/healthz" 120 "$app_log"
+# M12's checks, on an install of their own, run beside the rest (see above).
+start_job "$scratch/m12.log" m12_checks
+m12_job=$job_pid
 
 [ "$(curl -fsS "$base/healthz")" = "ok" ] || fail "/healthz did not answer ok"
 [ -f "$live_data/techat.db" ] || fail "no database in TECHAT_DATA"
@@ -237,7 +326,6 @@ done
 # 1; signed out, a signed-in page goes to sign-in; a wrong password is
 # refused; signing in works and the page answers 200; signing out ends the
 # session; /setup is 404.
-owner_password="accept-check-password"
 printf '%s\n' "$owner_password" |
   live_env mix techat.owner --name "Accept Owner" --email owner@example.com >"$scratch/owner.out" ||
   fail "mix techat.owner did not create the owner: $(cat "$scratch/owner.out")"
@@ -725,76 +813,11 @@ stray="$(find . \( -path ./deps -o -path ./_build \) -prune -o -type f -path '*/
   grep -E '/[0-9a-f]{32}(-[0-9a-f]+\.tmp)?$' || true)"
 [ -z "$stray" ] || fail "a file was stored under uploads/ outside TECHAT_DATA: $stray"
 
-# M12: on its own scratch install (a restore replaces everything, and the
-# counts below are exact) with an owner, a photo and a message, while the
-# server runs: `mix techat.backup` writes a backup readable by its owner
-# only, holding the manifest, the database, the photo and the secret but not
-# the upload temp folder. `mix techat.restore` refuses while the server
-# runs; once it stops, it restores, keeping what it replaced; the message
-# posted after the backup is gone, the earlier one and the photo are back.
-# (Refusals of overwrites and of damaged archives are in
-# test/techat/backup_test.exs; scripts/docker-check.sh does all of this
-# again through the Docker image and techatctl.) Few mix runs, for time.
-m12_data="$scratch/m12-data"
-m12_env() { MIX_ENV=dev TECHAT_DATA="$m12_data" "$@"; }
-# m12_run CODE: Elixir with the app started as a command starts it.
-m12_run() { m12_env mix run --no-start -e "Techat.Release.start(); $1"; }
-mkdir -p "$m12_data"
-printf 'a secret' >"$m12_data/secret_key_base"
-# post BODY: a message in general from the owner, through the context.
-m12_post='
-  alias Techat.{Chat, Repo}
-  alias Techat.Accounts.{Member, Scope}
-  scope = Scope.for_member(Repo.get_by!(Member, email: "owner@example.com"))
-  {:ok, room} = Chat.get_room(scope, "general")
-  {:ok, _} = Chat.create_message(scope, room, %{"body" => System.fetch_env!("M12_BODY")})
-'
-M12_BODY="Written before the backup" M12_PASSWORD="$owner_password" m12_env mix run --no-start -e '
-  Techat.Release.migrate()
-  Techat.Release.start()
-  {:ok, _} = Techat.Release.create_owner("Backup Owner", "owner@example.com", System.fetch_env!("M12_PASSWORD"))
-  owner = Techat.Repo.get_by!(Techat.Accounts.Member, email: "owner@example.com")
-  path = Path.join(Techat.Data.dir!(), "photo.png")
-  File.write!(path, <<0x89, "PNG\r\n", 0x1A, "\n", 13::32, "IHDR", 8::32, 8::32, 8, 6, 0, 0, 0, 0::32, 0::32, "IEND", 0xAE, 0x42, 0x60, 0x82>>)
-  {:ok, _} = Techat.Uploads.set_photo(Techat.Accounts.Scope.for_member(owner), owner.id, %{path: path, name: "me.png"})
-  File.rm!(path)
-'"$m12_post" >/dev/null 2>&1 || fail "could not make the owner, a message and a photo for the M12 checks"
-photo_file="$(cd "$m12_data" && ls uploads/*/*/*)"
-
-port="$(free_port)"
-base="http://127.0.0.1:$port"
-app_log="$scratch/m12-server.log"
-start_app "$m12_data" "$port" "$app_log"
-wait_for_http "$base/healthz" 120 "$app_log"
-mkdir -p "$m12_data/tmp" && printf 'half' >"$m12_data/tmp/pending-file"
-
-backup="$scratch/m12-backup.tar.gz"
-m12_env mix techat.backup "$backup" >"$scratch/m12.out" 2>&1 || fail "mix techat.backup failed: $(cat "$scratch/m12.out")"
-grep -q '^Backed up 1 member, 1 room, 1 message and 1 upload to ' "$scratch/m12.out" ||
-  fail "mix techat.backup said: $(cat "$scratch/m12.out")"
-[ "$(ls -l "$backup" | cut -c1-10)" = "-rw-------" ] || fail "the backup is readable by others"
-tar -tzf "$backup" >"$scratch/m12.list" || fail "the backup is not a .tar.gz"
-for want in manifest.json techat.db "$photo_file" secret_key_base; do
-  grep -qx -- "$want" "$scratch/m12.list" || fail "the backup lacks $want"
-done
-grep -q '^tmp/' "$scratch/m12.list" && fail "the backup holds the upload temp folder"
-
-M12_BODY="Written after the backup" m12_run "$m12_post" >/dev/null 2>&1 || fail "could not post after the backup"
-m12_env mix techat.restore "$backup" --force >"$scratch/m12.out" 2>&1 && fail "restore ran while the server was serving"
-grep -q 'techat is running' "$scratch/m12.out" || fail "restore while serving said: $(cat "$scratch/m12.out")"
-stop_app
-m12_env mix techat.restore "$backup" --force >"$scratch/m12.out" 2>&1 || fail "mix techat.restore failed: $(cat "$scratch/m12.out")"
-grep -q '^Restored 1 member, 1 room, 1 message and 1 upload' "$scratch/m12.out" ||
-  fail "mix techat.restore said: $(cat "$scratch/m12.out")"
-kept="$(sed -n 's/^What it replaced is in \(.*\)\.$/\1/p' "$scratch/m12.out")"
-[ -n "$kept" ] && [ -f "$kept/techat.db" ] || fail "restore kept no copy of what it replaced"
-m12_run 'IO.puts(Techat.Repo.query!("SELECT body FROM messages ORDER BY id").rows |> List.flatten() |> Enum.join("|"))' 2>/dev/null |
-  tail -n 1 >"$scratch/m12.bodies"
-[ "$(cat "$scratch/m12.bodies")" = "Written before the backup" ] ||
-  fail "after the restore the messages are: $(cat "$scratch/m12.bodies")"
-[ -f "$m12_data/$photo_file" ] || fail "the photo is not back after the restore"
-
-# The test suite, started above, has been running beside the live checks.
+# The backup and restore checks, started above, have been running beside the
+# live checks, as has the test suite.
+echo "== backup and restore"
+collect_job "the M12 checks (backup and restore)" "$m12_job" "$scratch/m12.log"
+cat "$scratch/m12.log"
 echo "== test suite"
 collect_job "mix test" "$test_job" "$scratch/test.log"
 cat "$scratch/test.log"
