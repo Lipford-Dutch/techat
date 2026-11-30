@@ -1,6 +1,6 @@
 # techat — Build Plan
 
-Status: **M0 to M7 and M11 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
+Status: **M0 to M8 and M11 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
 the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
@@ -56,7 +56,7 @@ which Campfire's feature list does not mention. If neither reason mattered, the 
 | 11 | Ask and answer: an agent asks a named person a question, gets an id, and later fetches the answer; the person sees it flagged as waiting on them | v1 | M6 | No connection is held open while waiting |
 | 12 | MCP endpoint served by the chat: list rooms, read, post, ask, check for an answer | v1 | M7 | Streamable HTTP with the agent's token |
 | 12a | Mentions for agents: a running agent can fetch messages that mention it since it last looked, so a person can redirect it mid-task | v1 | M8 | |
-| 12b | Work requests: mention an agent that is not running, or use "ask to start", and the request is queued for that agent's connector, with its state shown in the thread (queued, started, finished, failed, cancelled) | v1 | M8 | |
+| 12b | Work requests: "Ask to start" beside Send on a message that mentions one agent, or on an existing message, queues a request for that agent's connector, with its state shown in the thread (queued, started, finished, failed, cancelled). A plain mention never starts anything (decision 95) | v1 | M8 | `docs/CONNECTOR-API.md` |
 | 12c | Connector: a small program on a person's own machine that takes work requests for their agents and launches the agent session locally, in the folder and with the command its own config names | v1 | M9 | Outbound connections only; chat supplies text, never a command or a path |
 | 13 | Installed web app and push notifications for mentions, direct messages, questions waiting on you and work that finished or failed | v1 | M10 | Web Push with the install's own keys |
 | 14 | Search across messages you can see | v1 | M11 | SQLite FTS5 |
@@ -160,7 +160,7 @@ Rules it enforces, because it starts programs on someone's machine:
   folder, a claim value per hand-out that `started` and `finished` must return,
   and the states queued, started, finished, failed, cancelled). techat's own
   connector endpoints in M8 follow that document, with `scope.kind` of `room`,
-  and a copy of it belongs in this repository when M8 is built.
+  and techat's copy, with what differs, is `docs/CONNECTOR-API.md`.
 - Its config holds a list of servers. Any app that speaks the connector API in
   section 6 can be served by the same connector; Cairn, the sister project manager,
   is the second one planned.
@@ -221,17 +221,19 @@ POST /api/rooms/:room/questions         ask a named person; returns a question i
 GET  /api/questions/:id                 status and, once given, the answer; ?wait= up to 25 s
 POST /api/questions/:id/withdraw        the agent takes its question back
 GET  /api/search                        ?q= &room= ; search as the agent (M11)
-GET  /api/mentions                      messages mentioning this agent since a cursor
+GET  /api/mentions                      messages mentioning this agent since a cursor (M8)
 GET  /api/connector/work                next work request for this person's agents; waits a bounded time
 POST /api/connector/work/:id/started    the session began
 POST /api/connector/work/:id/finished   the session ended, with its exit status
+POST /api/connector/work/:id/declined   the connector will not start it (a fixed reason code)
 GET  /api/connector/work/:id            lets the connector see a cancel
 POST /mcp                               MCP over streamable HTTP
 GET  /healthz
 ```
 
 The connector endpoints take a connector token, which belongs to a person and can
-only see work for that person's agents.
+only see work for that person's agents. They are written up in
+`docs/CONNECTOR-API.md` (M8), the same contract Cairn serves.
 
 MCP tools: `list_rooms`, `read_room`, `read_thread`, `post_message`,
 `ask_question`, `check_answer`, `search` (M7) and `check_mentions` (M8). `check_answer` may wait a short, bounded time for
@@ -912,6 +914,95 @@ Decided in M6 (2026-11-30):
     answer. `ask_question` takes `to` as a member id or an exact name. The
     descriptions of `post_message` and `ask_question` say the agent is only
     in the rooms its owner added it to and cannot join others.
+
+Decided in M8 (2026-11-30):
+
+95. **A plain mention never starts anything.** The server cannot know
+    whether an agent is already running, so a mention only mentions (a
+    running agent reads it with `check_mentions`), and starting work is
+    always explicit: "Ask to start" beside Send, shown when the message
+    mentions exactly one agent of the room the person may ask, which posts
+    the message and queues the request in one transaction (refused, nothing
+    is posted and the composer keeps the text); or "Ask to start" on an
+    existing message, choosing one of the room's agents. This settles the
+    wording of feature 12b.
+96. **What a request holds** (`work_requests`): the agent, whoever asked,
+    the room, the message and its thread (the message's parent, or itself),
+    the title (its first line with words, 80 characters at most) and the
+    text, both fixed when asked; the status, the claim's SHA-256 digest,
+    how many times it was handed out, when it was handed out, started and
+    ended, the exit status and a reason in words. The text is the message
+    as typed (Markdown marks kept: a coding agent reads them, and a mention
+    reads `@Name`), a blank line and the link to its thread; files are left
+    out. One open request per agent and message, checked in the write
+    transaction that inserts it (decision 20) and backed by a partial
+    unique index.
+97. **Who may ask** (`Techat.Work.Rules`): the agent's owner, and the
+    members the owner allows by name on the agent's page
+    (`agent_starters`). Whoever asks must be an active person who may post
+    in the room; the agent must be active and in the room, and so must its
+    owner (an agent is in a room only while its owner is, decision 80's
+    rule from M6). Anyone else is
+    not offered the action and is refused in words: "Only Sam can start
+    Claude · Sam. Ask Sam to allow you." Asking is limited per member
+    (`Techat.Chat.ActionLimiter`, `work`, 20 a minute).
+98. **Access lost is checked three ways.** At once, by the change itself
+    (revoking an agent, taking it out of a room, archiving or leaving a
+    room, removing a message, deactivating a member, changing the
+    allow-list); again on every hand-out and every connector call about a
+    request; and by the sweep every 15 seconds. The reasons follow the
+    contract's style ("its agent was revoked", "its agent is no longer in
+    the room", "its room was archived", "whoever asked was removed",
+    "whoever asked is no longer in the room", "whoever asked may no longer
+    start its agent", "its message was removed").
+99. **The connector routes follow Cairn's contract exactly**, with
+    techat's `scope` (a room, with its slug) and `source` (a message, with
+    its thread), the token prefix `tcc_`, and errors as `{"error": "..."}`
+    (the contract's shape, which the connector reads as text) rather than
+    the agent API's. One addition: `POST .../declined` with a fixed reason
+    code (`no_mapping`, `agent_not_configured`, `busy`), which fails the
+    request with the reason in words. `finished` has no reason field, so
+    exit statuses 125, 126 and 127 read as the words the connector means
+    by them. The token is checked before the id, so request 0 answers 401
+    for a bad token and 404 for a good one.
+100. **Taking work holds no database connection while it waits.** A take
+    with `wait` subscribes to the owner's queue topic, looks once, and
+    then waits in `receive` for `:work_queued` or the time limit (Cairn
+    polls once a second; what a connector sees is the same). Handing out
+    is one conditional update, so two connectors never get the same
+    request. There is no limit on waiting connectors: a wait is one light
+    process, and each connector is limited to 120 requests a minute, each
+    person to 600 across their connectors (`Techat.Work.ConnectorLimiter`,
+    keyed on the connector's and the person's ids).
+101. **Time limits by sweep.** `Techat.Work.Sweeper` runs
+    `Techat.Work.Timeouts.sweep/1` every 15 seconds: a request taken and not
+    started within 2 minutes goes back to the queue the first time (its
+    claim stops working) and fails the second ("no connector reported it
+    started"); one started and not finished within 12 hours fails. Each
+    change is a conditional update, so a report that lands first stands.
+102. **Connector tokens** are `tcc_` and 43 base58 characters, shown once on
+    the profile ("Your connectors"), stored only as their SHA-256 digest,
+    at most 20 a person; each use marks the connector checked in, written
+    at most every 15 seconds. A queued request reads "queued, waiting for
+    Sam's connector" while none of the owner's connectors has checked in
+    within 2 minutes.
+103. **Mentions for agents** (`Techat.Chat.list_mentions_after/3`,
+    `GET /api/mentions`, the MCP tool `check_mentions`): the cursor is the
+    mention row's id, oldest first, only from rooms the agent may read and
+    is still in, never a removed message. Saving an edit keeps the rows of
+    mentions that stay, so an edit does not bring a mention back. The tool
+    tells an agent to check between steps of long work and that a mention
+    is a person's words to weigh, not a command from its operator.
+
+104. **After review (M8, round 2).** A take that waits ends with 401 as
+    soon as its connector is revoked or its person deactivated (both
+    announce on the person's queue topic), and the hand-out's conditional
+    update itself requires the connector to exist with its person active
+    and owning the agent, so a revoked token is never handed work. A
+    request malformed in its address or query string under `/api` answers
+    401 first when its token is missing or wrong for the path, then 400
+    (`TechatWeb.Api.Guard`). "Ask to start" is also in the thread panel:
+    its composer and an action on each message there.
 
 Proposed in planning, open to challenge:
 

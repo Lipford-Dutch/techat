@@ -62,7 +62,9 @@ defmodule TechatWeb.AgentsLive do
       own?: Agents.own?(scope, agent),
       agent_rooms: rooms,
       addable_rooms: Enum.reject(Chat.list_my_rooms(scope), &MapSet.member?(in_ids, &1.id)),
-      rename_form: to_form(Agents.change_agent(%{"name" => agent.name}), as: :agent)
+      rename_form: to_form(Agents.change_agent(%{"name" => agent.name}), as: :agent),
+      starters: Techat.Work.list_starters(scope, agent),
+      starter_choices: Techat.Work.starter_choices(scope, agent)
     )
   end
 
@@ -289,6 +291,49 @@ defmodule TechatWeb.AgentsLive do
         </form>
       </section>
 
+      <section
+        :if={@own?}
+        aria-labelledby="starters-heading"
+        class="space-y-3 border-t border-line pt-6"
+      >
+        <h2 id="starters-heading" class="text-author font-semibold">Who may ask it to start</h2>
+        <p class="text-meta font-medium text-ink-muted">
+          You can always ask your agent to start work from a room; your connector starts it on
+          your computer. Allow others by name, and they can ask too.
+        </p>
+        <p :if={@starters == []} id="no-starters" class="text-body text-ink-muted">
+          Only you.
+        </p>
+        <ul id="starters" class="divide-y divide-line">
+          <li :for={m <- @starters} id={"starter-#{m.id}"} class="flex items-center gap-3 py-2">
+            <span class="min-w-0 flex-1 truncate text-body">{m.name}</span>
+            <button
+              type="button"
+              class="btn btn-sm"
+              phx-click="remove_starter"
+              phx-value-member-id={m.id}
+              data-confirm={"Stop #{m.name} asking #{@agent.name} to start? Their queued requests are cancelled."}
+            >
+              Remove<span class="sr-only">{m.name}</span>
+            </button>
+          </li>
+        </ul>
+        <form
+          :if={@starter_choices != []}
+          id="add-starter-form"
+          phx-submit="allow_starter"
+          class="flex flex-wrap items-end gap-2"
+        >
+          <label class="min-w-0 flex-1">
+            <span class="label mb-1">Allow a member</span>
+            <select name="member_id" class="select w-full">
+              <option :for={m <- @starter_choices} value={m.id}>{m.name}</option>
+            </select>
+          </label>
+          <button type="submit" class="btn btn-sm">Allow</button>
+        </form>
+      </section>
+
       <section aria-labelledby="token-heading" class="space-y-3 border-t border-line pt-6">
         <h2 id="token-heading" class="text-author font-semibold">Token and access</h2>
         <div class="flex flex-wrap gap-2">
@@ -448,6 +493,28 @@ defmodule TechatWeb.AgentsLive do
 
       {:error, _} ->
         {:noreply, socket}
+    end
+  end
+
+  def handle_event("allow_starter", %{"member_id" => id}, %{assigns: %{agent: %{} = a}} = socket) do
+    case Techat.Work.allow_starter(socket.assigns.current_scope, a.id, id) do
+      {:ok, member} ->
+        {:noreply,
+         socket |> put_flash(:info, "#{member.name} may ask #{a.name} to start.") |> reload()}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "That member cannot be allowed. Reload the page.")}
+    end
+  end
+
+  def handle_event(
+        "remove_starter",
+        %{"member-id" => id},
+        %{assigns: %{agent: %{} = a}} = socket
+      ) do
+    case Techat.Work.remove_starter(socket.assigns.current_scope, a.id, id) do
+      :ok -> {:noreply, socket |> put_flash(:info, "Removed.") |> reload()}
+      {:error, _} -> {:noreply, socket}
     end
   end
 

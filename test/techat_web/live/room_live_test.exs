@@ -465,8 +465,10 @@ defmodule TechatWeb.RoomLiveTest do
       ids = message_ids(view)
       assert length(ids) == 50
       # Both renders (plain HTML, then connected) together; since M3 this
-      # includes the sidebar's unread counts and the room's member list.
-      assert queries < 60, "opening the room ran #{queries} queries"
+      # includes the sidebar's unread counts and the room's member list, and
+      # since M8 the agents the member may ask to start and the messages'
+      # work requests (one query for the page, not one per message).
+      assert queries < 70, "opening the room ran #{queries} queries"
       assert has_element?(view, "#messages li", "Message number 500")
       refute has_element?(view, "#messages li", "Message number 450")
       refute has_element?(view, "#room-start")

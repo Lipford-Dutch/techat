@@ -59,6 +59,7 @@ defmodule Techat.Chat.Memberships do
       Events.rooms_changed(scope.member.id)
       # Any page the member has open on the room checks its access again.
       Events.to_room(room.id, {:member_left, scope.member.id})
+      Techat.Work.recheck(:room_id, room.id)
       {:ok, room}
     end
   end

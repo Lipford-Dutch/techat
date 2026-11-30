@@ -181,6 +181,7 @@ defmodule Techat.Chat.Rooms do
     with {:ok, room} <- managed_room(scope, room_id),
          {:ok, room} <- room |> Ecto.Changeset.change(archived_at: value) |> Repo.update() do
       announce(room)
+      if value, do: Techat.Work.recheck(:room_id, room.id)
       {:ok, room}
     end
   end

@@ -12,9 +12,10 @@ defmodule TechatWeb.RoomLive do
 
   alias Techat.Chat
   alias TechatWeb.{FormParams, MessageEntries, MessageEvents, MessageFiles, ThreadPanel, Times}
-  alias TechatWeb.UploadComponents
+  alias TechatWeb.{UploadComponents, WorkComponents}
 
   import TechatWeb.ThreadComponents
+  import TechatWeb.WorkComponents, only: [work_status: 1, start_action: 1, agent_chooser: 1]
 
   # Someone who stops typing is shown as typing for this long (shorter in tests).
   @typing_ms Application.compile_env(:techat, :typing_ms, 5_000)
@@ -46,6 +47,7 @@ defmodule TechatWeb.RoomLive do
          socket
          |> assign(zone: zone || "Etc/UTC", composer_error: nil, editing_ids: MapSet.new())
          |> assign(composer: to_form(Chat.change_message(), as: :message))
+         |> assign(chooser: nil)
          |> MessageFiles.allow(:files)
          |> assign(focused?: connect["focused"] != false, typing: %{}, typing_sent_at: nil)
          |> assign(marked_id: nil, read_upto: nil, flush_timer: nil)
@@ -85,6 +87,7 @@ defmodule TechatWeb.RoomLive do
       can_manage?: Chat.can_manage?(scope, room),
       addable: Chat.list_addable_members(scope, room),
       room_members: Chat.list_room_members(scope, room),
+      startable_agents: Techat.Work.startable_agents(scope, room),
       rename_form: to_form(Chat.change_rename(room), as: :room)
     )
   end
@@ -292,9 +295,13 @@ defmodule TechatWeb.RoomLive do
               edit_form={entry.edit_form}
               answer_path={thread_path(@room, entry.message)}
             >
-              <:action :let={message}><.reply_action room={@room} message={message} /></:action>
+              <:action :let={message}>
+                <.reply_action room={@room} message={message} />
+                <.start_action :if={@startable_agents != []} message={message} />
+              </:action>
               <:footer :let={message}>
                 <UploadComponents.attachments message={message} />
+                <.work_status message={message} viewer_id={@current_scope.member.id} />
                 <.thread_footer room={@room} message={message} zone={@zone} />
               </:footer>
             </.message>
@@ -316,6 +323,12 @@ defmodule TechatWeb.RoomLive do
       </div>
 
       <.typing_line typing={@typing} />
+      <.agent_chooser
+        :if={@chooser && @chooser.place == :room && @can_post?}
+        message={@chooser.message}
+        agents={@startable_agents}
+        error={@chooser.error}
+      />
       <%= cond do %>
         <% @can_post? -> %>
           <.composer
@@ -325,6 +338,7 @@ defmodule TechatWeb.RoomLive do
             members={mention_choices(@room_members, @current_scope.member.id)}
             search={search_completion?(@room_members)}
             drop_target={@uploads.files.ref}
+            startable={Enum.map(@startable_agents, & &1.id)}
           >
             <:above><UploadComponents.chosen_files upload={@uploads.files} /></:above>
             <:beside><UploadComponents.attach_button upload={@uploads.files} /></:beside>
@@ -355,6 +369,8 @@ defmodule TechatWeb.RoomLive do
           members={mention_choices(@room_members, @current_scope.member.id)}
           search={search_completion?(@room_members)}
           upload={@uploads.reply_files}
+          startable={@startable_agents}
+          chooser={@chooser && @chooser.place != :room && @chooser}
         />
       </:aside>
     </Layouts.app>
@@ -587,7 +603,14 @@ defmodule TechatWeb.RoomLive do
     %{current_scope: scope, room: room} = socket.assigns
     attrs = message_params(params)
 
-    case MessageFiles.send(socket, :files, &Chat.create_message(scope, room, attrs, &1)) do
+    # "Ask to start" sends with `intent=start`: the message and its work
+    # request are saved together, or neither is.
+    post =
+      if params["intent"] == "start",
+        do: &Techat.Work.post_and_ask(scope, room, attrs, &1),
+        else: &Chat.create_message(scope, room, attrs, &1)
+
+    case MessageFiles.send(socket, :files, post) do
       {:ok, _message} when not socket.assigns.following? ->
         # This page stops short of the newest message, so the one just sent is
         # not on it: open the room at its latest.
@@ -614,6 +637,54 @@ defmodule TechatWeb.RoomLive do
       {:error, reason} ->
         {:noreply,
          assign(socket, composer: to_form(attrs, as: :message), composer_error: refusal(reason))}
+    end
+  end
+
+  ## Work requests
+
+  # "Ask to start" on a message opens the chooser of agents above the composer.
+  def handle_event("choose_agent", %{"id" => id}, socket) do
+    case message_shown(socket, id) do
+      {:ok, message, place} when socket.assigns.startable_agents != [] ->
+        {:noreply, assign(socket, chooser: %{message: message, place: place, error: nil})}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_chooser", _params, socket), do: {:noreply, assign(socket, chooser: nil)}
+
+  def handle_event("ask_to_start", %{"message_id" => id, "agent_id" => agent_id}, socket) do
+    scope = socket.assigns.current_scope
+
+    with {:ok, message, _place} <- message_shown(socket, id),
+         {:ok, request} <- Techat.Work.ask_to_start(scope, message.id, agent_id) do
+      {:noreply,
+       socket
+       |> assign(chooser: nil)
+       |> put_flash(:info, "Asked #{TechatWeb.MemberComponents.label(request.agent)} to start.")}
+    else
+      {:error, reason} ->
+        message = WorkComponents.refusal(reason)
+
+        case socket.assigns.chooser do
+          %{} = chooser -> {:noreply, assign(socket, chooser: %{chooser | error: message})}
+          nil -> {:noreply, put_flash(socket, :error, message)}
+        end
+    end
+  end
+
+  def handle_event("cancel_work", %{"id" => id}, socket) do
+    case Techat.Work.cancel(socket.assigns.current_scope, id) do
+      {:ok, _request} ->
+        {:noreply, put_flash(socket, :info, "Work request cancelled.")}
+
+      {:error, :closed} ->
+        {:noreply, put_flash(socket, :error, "That work request already ended.")}
+
+      {:error, _} ->
+        {:noreply, socket}
     end
   end
 
@@ -912,6 +983,26 @@ defmodule TechatWeb.RoomLive do
     end
   end
 
+  # A message an "Ask to start" event names: one in the room's list, or a
+  # reply in the open thread, through the helper every message event uses.
+  defp message_shown(socket, id) do
+    %{current_scope: scope, room: room} = socket.assigns
+
+    case MessageEvents.message_here(scope, room, id) do
+      {:ok, message} ->
+        {:ok, message, :room}
+
+      _ ->
+        with %{parent: %{id: parent_id}} <- socket.assigns[:thread],
+             {:ok, message} <-
+               MessageEvents.message_here(scope, room, id, {:thread, parent_id}) do
+          {:ok, message, :thread}
+        else
+          _ -> {:error, :not_found}
+        end
+    end
+  end
+
   # An event's message id, through the helper the thread panel shares.
   defp own_message_here(socket, id) do
     MessageEvents.own_message(socket.assigns.current_scope, socket.assigns.room, id)
@@ -954,10 +1045,15 @@ defmodule TechatWeb.RoomLive do
   end
 
   defp refusal(reason) do
-    if MessageFiles.refusal?(reason),
-      do: UploadComponents.refusal(reason),
-      else: plain_refusal(reason)
+    cond do
+      MessageFiles.refusal?(reason) -> UploadComponents.refusal(reason)
+      work_refusal?(reason) -> WorkComponents.refusal(reason)
+      true -> plain_refusal(reason)
+    end
   end
+
+  defp work_refusal?({:not_allowed, _agent}), do: true
+  defp work_refusal?(reason), do: reason in [:one_agent, :agent_not_in_room, :already_asked]
 
   defp plain_refusal(:last_member),
     do: "You are the last member. Archive the room instead of leaving it."

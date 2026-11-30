@@ -272,9 +272,57 @@ class, for example `text-title font-semibold`.
   anyone's agent, the rooms it is in that they can read, each with Remove,
   and Revoke; only an agent's owner adds it to rooms. A revoked agent's page says so and offers
   nothing.
-- **Work request status (M8):** a `meta` line in the thread: queued and
-  started in `waiting`, finished in `success`, failed in `danger`,
-  cancelled in `ink-muted`. Always the word, never only a dot.
+- **Work request status (M8):** `.work-status` in the component
+  reference. One line per request under the message it is about, in the
+  room and in the thread panel (at most the five newest per message):
+  first the state (`.work-status work-status--<state>`): `meta` at 600
+  weight, a 14px icon (a clock for queued, a play circle for started, a
+  check for finished, a cross for failed, a minus for cancelled), "Work
+  request:" for screen readers and always the word. Queued and started in
+  `waiting`, finished in `success`, failed in `danger`, cancelled in
+  `ink-muted`. Then "· work request for" in `meta` `ink-muted` and the
+  agent badge (icon and hidden "Agent:", as everywhere). Failed and cancelled add the
+  reason after a colon ("failed: ended with exit status 2"). A queued
+  request that none of the owner's connectors has asked for in 2 minutes
+  reads "queued, waiting for Sam's connector". Whoever asked and the
+  agent's owner see a ghost "Cancel" button (asking first) while it is
+  queued or started. It updates live for everyone with the room open.
+  Built in `work_components.ex`.
+- **Ask to start (M8):** a person asks an agent to start work only on
+  purpose; a mention alone never does. In the composer, "Ask to start" (a
+  small `btn` with a play icon, beside the send button) shows when the
+  text mentions exactly one of the room's agents that the viewer may ask;
+  it sends the message and queues the request together, and when that is
+  refused nothing is sent and the reason shows under the box like any
+  failed send ("Only Sam can start Claude · Sam. Ask Sam to allow you.").
+  Among a message's actions, a play icon labelled "Ask an agent to start
+  work on this message" opens the chooser above the composer: on
+  `surface-200`, `radius-md`, a `line` border, the title in `meta` 600,
+  the message's first line in `ink-muted`, the agents as radio buttons,
+  each labelled by its agent badge (the first chosen and focused), "Ask
+  to start" (`btn-primary`) and "Cancel"; Escape
+  closes it and a refusal shows under it in `danger`. The thread panel has
+  the same: the button beside its Send and the action on the parent and
+  each reply, with the chooser above the panel's composer. Neither is offered
+  to someone who may not ask any agent in the room.
+- **Work page (M8):** `/work`, "Work" in the sidebar under "Questions" (a
+  play-circle icon). The requests you asked for and those for your
+  agents, newest first, 30 a page ("Newer requests", "Older requests"):
+  each with its status line (the state word and reason as above), the
+  title in `body`, the agent with its badge, "asked by Lee", "in <room>"
+  and the time in `meta` `ink-muted`, then "Open thread" and, while it is
+  open and yours to stop, "Cancel". Live. Empty, it says how to ask.
+- **Connectors and who may start (M8):** on the profile, "Your
+  connectors": a name field and "Make a connector token", the token once
+  in the one-time pattern (`.one-time` in the component reference:
+  `surface-200`, `radius-md`, `space-4` padding, at most 520px, the token
+  in a `code` field with Copy beside it; "This is the only time the token
+  is shown."),
+  then each connector with its name, "Last checked in <time>" or "Has not
+  checked in yet." and Revoke (`btn-error btn-outline`, asking first). On
+  an agent's page, for its owner, "Who may ask it to start": "Only you."
+  or the allowed members, each with Remove (asking first; their queued
+  requests are cancelled), and "Allow a member" (a `select` and Allow).
 - **Upload preview (M5):** under a message or reply, after its text
   (`.upload` and `.upload--image` in `docs/design/components-reference.css`).
   An image (PNG, JPEG, GIF, WebP) is a 240 by 150px box (`space-1` above,
@@ -475,5 +523,6 @@ Avatars without a photo show initials on one of six `avatar-*` tints picked
 from the member's id (M1); M5 added the photo in the same component. The
 logo and app icon are chosen (see §6, "Logo and app icon").
 
-- Still to build: the work request status line (M8, §6), with the words
-  queued, started, finished, failed and cancelled.
+- Built in M8: the work request status line, "Ask to start" in the
+  composer and on a message, the Work page, "Your connectors" on the
+  profile and the allow-list on an agent's page (§6).

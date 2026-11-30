@@ -106,6 +106,12 @@ defmodule TechatWeb.ThreadComponents do
   attr :search, :boolean, default: false, doc: "ask the server who `@` offers, for a big room"
   attr :upload, :any, default: nil, doc: "the composer's files, `@uploads.reply_files`"
 
+  attr :startable, :list,
+    default: [],
+    doc: "the agents the viewer may ask to start (M8): the reply action and composer button"
+
+  attr :chooser, :map, default: nil, doc: "the open agent chooser for a reply (M8), or nil"
+
   def thread_panel(assigns) do
     ~H"""
     <aside
@@ -165,8 +171,16 @@ defmodule TechatWeb.ThreadComponents do
             zone={@zone}
           >
             <.message message={@thread.parent} viewer_id={@viewer_id} scope="thread">
+              <:action :let={message}>
+                <TechatWeb.WorkComponents.start_action :if={@startable != []} message={message} />
+              </:action>
               <:footer :let={message}>
                 <TechatWeb.UploadComponents.attachments message={message} prefix="thread" />
+                <TechatWeb.WorkComponents.work_status
+                  message={message}
+                  viewer_id={@viewer_id}
+                  dom="thread-"
+                />
               </:footer>
             </.message>
           </.message_group>
@@ -193,8 +207,16 @@ defmodule TechatWeb.ThreadComponents do
               edit_form={entry.edit_form}
               scope="thread"
             >
+              <:action :let={message}>
+                <TechatWeb.WorkComponents.start_action :if={@startable != []} message={message} />
+              </:action>
               <:footer :let={message}>
                 <TechatWeb.UploadComponents.attachments message={message} prefix="thread" />
+                <TechatWeb.WorkComponents.work_status
+                  message={message}
+                  viewer_id={@viewer_id}
+                  dom="thread-"
+                />
               </:footer>
             </.message>
           </.message_group>
@@ -217,8 +239,15 @@ defmodule TechatWeb.ThreadComponents do
         </p>
       </div>
 
+      <TechatWeb.WorkComponents.agent_chooser
+        :if={@can_post and @chooser}
+        message={@chooser.message}
+        agents={@startable}
+        error={@chooser.error}
+      />
       <.thread_composer
         :if={@can_post}
+        startable={Enum.map(@startable, & &1.id)}
         form={@thread.form}
         error={@thread.error}
         members={@members}
@@ -293,6 +322,7 @@ defmodule TechatWeb.ThreadComponents do
   attr :members, :list, default: []
   attr :search, :boolean, default: false
   attr :upload, :any, default: nil
+  attr :startable, :list, default: []
 
   defp thread_composer(assigns) do
     ~H"""
@@ -332,12 +362,26 @@ defmodule TechatWeb.ThreadComponents do
           data-mention-box="thread-mention-box"
           data-members={JSON.encode!(@members)}
           data-search={to_string(@search)}
+          data-startable={JSON.encode!(@startable)}
+          data-start-button="thread-composer-start"
           aria-autocomplete="list"
           aria-haspopup="listbox"
           aria-expanded="false"
           aria-describedby="thread-composer-error"
           class="max-h-60 min-h-[2.25rem] flex-1 resize-none bg-transparent px-1 py-1.5 text-body outline-none focus-visible:outline-none"
         >{Phoenix.HTML.Form.normalize_value("textarea", @form[:body].value)}</textarea>
+        <button
+          :if={@startable != []}
+          id="thread-composer-start"
+          type="submit"
+          name="intent"
+          value="start"
+          class="btn btn-sm whitespace-nowrap"
+          hidden
+          phx-mounted={JS.ignore_attributes(["hidden"])}
+        >
+          <.icon name="hero-play" class="size-4" /> Ask to start
+        </button>
         <button type="submit" class="btn btn-primary btn-sm btn-square" aria-label="Send">
           <.icon name="hero-paper-airplane" class="size-4" />
         </button>

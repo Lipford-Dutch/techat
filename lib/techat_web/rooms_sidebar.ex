@@ -140,6 +140,11 @@ defmodule TechatWeb.RoomsSidebar do
     if socket.assigns[:questions_listener], do: {:cont, socket}, else: {:halt, socket}
   end
 
+  # A work request changed; only the Work page listens.
+  defp handle_info({:work_changed, _id}, socket) do
+    if socket.assigns[:work_listener], do: {:cont, socket}, else: {:halt, socket}
+  end
+
   defp handle_info(:threads_changed, socket) do
     socket =
       assign(

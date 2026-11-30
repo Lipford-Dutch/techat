@@ -4,7 +4,9 @@ defmodule Techat.Chat.ActionLimiter do
   say they are typing (at most 10 in any 10 seconds, across all their
   windows), look up members for `@` completion (30 in any 10 seconds) and
   start or reopen a direct message (at most 20 in any 60 seconds), and add
-  an agent or make it a new token (`agent`, at most 20 in any 60 seconds).
+  an agent or make it a new token (`agent`, at most 20 in any 60 seconds),
+  ask an agent to start work (`work`, 20 in 60 seconds) and make a
+  connector token (`connector`, 20 in 60 seconds).
   Set per action under this module in the config, as
   `limits: [typing: {count, seconds}, direct: {count, seconds}]`. The table
   is a `Techat.Limiter`, keyed by action and member id only.
@@ -14,7 +16,14 @@ defmodule Techat.Chat.ActionLimiter do
 
   @table __MODULE__
   @max_rows 100_000
-  @defaults [typing: {10, 10}, search: {30, 10}, direct: {20, 60}, agent: {20, 60}]
+  @defaults [
+    typing: {10, 10},
+    search: {30, 10},
+    direct: {20, 60},
+    agent: {20, 60},
+    work: {20, 60},
+    connector: {20, 60}
+  ]
   # The sweeper keeps two of its windows; the longest limit sets it.
   @sweep_window 60
 

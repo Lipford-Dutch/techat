@@ -5,18 +5,29 @@ defmodule TechatWeb.Api.Errors do
   malformed request, 401 for a missing, unknown or revoked token, 404 for
   anything the agent may not see, 413 for a body over 64 KB, 422 for a
   refused value and 429 when rate limited.
+
+  The connector routes (`/api/connector`) answer in their contract's
+  shape instead, `{"error": "..."}` (`docs/CONNECTOR-API.md`), because the
+  connector reads the message as text.
   """
   import Plug.Conn
 
   @doc "Sends the error and halts the connection."
   def send_error(conn, status, code, message) do
-    body = Jason.encode!(%{error: %{code: code, message: message}})
+    body =
+      if connector_path?(conn),
+        do: Jason.encode!(%{error: message}),
+        else: Jason.encode!(%{error: %{code: code, message: message}})
 
     conn
     |> put_resp_content_type("application/json")
     |> send_resp(status, body)
     |> halt()
   end
+
+  @doc "True for a path under `/api/connector`."
+  def connector_path?(%Plug.Conn{path_info: ["api", "connector" | _]}), do: true
+  def connector_path?(_conn), do: false
 
   @doc "400: the request is not what the API takes."
   def bad_request(
@@ -26,8 +37,11 @@ defmodule TechatWeb.Api.Errors do
       do: send_error(conn, 400, "bad_request", message)
 
   @doc "404, for anything missing or not the agent's to see."
-  def not_found(conn),
-    do: send_error(conn, 404, "not_found", "Nothing is there, or this agent may not see it.")
+  def not_found(conn) do
+    if connector_path?(conn),
+      do: send_error(conn, 404, "not_found", "No such work request for this connector's agents."),
+      else: send_error(conn, 404, "not_found", "Nothing is there, or this agent may not see it.")
+  end
 
   @doc "What a refusal from a context means, in a sentence an agent can act on."
   def refusal(:archived), do: "This room is archived, so it is read-only."

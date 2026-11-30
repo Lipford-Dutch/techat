@@ -87,8 +87,8 @@ defmodule TechatWeb.Api.ReviewRound1Test do
         assert error!(conn, 400) == "bad_request"
       end
 
-      # Without a token too: the guard runs before anything else.
-      assert error!(get_api(nil, "/api/rooms?q=%C3%28"), 400) == "bad_request"
+      # Without a token: JSON too, and the token is answered first (M8 review).
+      assert error!(get_api(nil, "/api/rooms?q=%C3%28"), 401) == "unauthorized"
       assert error!(get_api(token, "/api/rooms/%FF/messages"), 400) == "bad_request"
     end
 

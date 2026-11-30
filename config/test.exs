@@ -57,3 +57,10 @@ config :phoenix,
 # Tests post far faster than a person; the test of the limit sets its own.
 config :techat, Techat.Chat.PostLimiter, per_member: 1_000_000
 config :techat, Techat.Search.SearchLimiter, per_member: 1_000_000
+
+# Tests run the work sweep themselves (`Techat.Work.sweep/1`).
+config :techat, Techat.Work.Sweeper, every: :timer.hours(24)
+
+# Tests ask agents to start work far faster than a person.
+config :techat, Techat.Chat.ActionLimiter,
+  limits: [work: {1_000_000, 60}, connector: {1_000_000, 60}]

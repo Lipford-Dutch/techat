@@ -39,7 +39,7 @@ defmodule TechatWeb.Layouts do
 
   attr :current_page, :atom,
     default: nil,
-    doc: "a sidebar page on screen (`:mentions`, `:questions`, `:search`)"
+    doc: "a sidebar page on screen (`:mentions`, `:questions`, `:work`, `:search`)"
 
   attr :fill, :boolean, default: false, doc: "the page fills the main area itself (a room)"
   slot :inner_block, required: true
@@ -86,6 +86,17 @@ defmodule TechatWeb.Layouts do
                 count={Map.get(@sidebar, :questions, 0)}
                 current={@current_page == :questions}
               />
+            </li>
+            <li>
+              <.link
+                id="work-link"
+                navigate={~p"/work"}
+                class={["sidebar-link", @current_page == :work && "bg-base-300 font-semibold"]}
+                aria-current={if @current_page == :work, do: "page"}
+              >
+                <.icon name="hero-play-circle" class="size-5" />
+                <span class="min-w-0 flex-1 truncate">Work</span>
+              </.link>
             </li>
             <li>
               <.link id="threads-link" navigate={~p"/threads"} class="sidebar-link">

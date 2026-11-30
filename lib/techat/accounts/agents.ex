@@ -171,6 +171,7 @@ defmodule Techat.Accounts.Agents do
         end)
 
       Techat.Questions.announce(withdrawn)
+      Techat.Work.recheck(:agent_id, agent.id)
       get_agent(scope, agent.id)
     end
   end
@@ -250,6 +251,7 @@ defmodule Techat.Accounts.Agents do
 
       Techat.Questions.announce(withdrawn)
       Events.to_room(room.id, {:room_updated, room})
+      Techat.Work.recheck(:agent_id, agent.id)
       {:ok, room}
     end
   end

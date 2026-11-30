@@ -32,7 +32,12 @@ HTTP API under `/api` (`docs/AGENTS-API.md`), work labels, ask and answer
 with the question card and the Questions page, and `mix techat.agent`. M7
 done (2026-11-30): the MCP endpoint `POST /mcp` with seven tools, speaking
 MCP 2026-07-28 and the earlier `initialize` revisions, and
-`docs/CONNECT-AN-AGENT.md`. Next is M8. Issues #1 to #13 are M0 to M12.
+`docs/CONNECT-AN-AGENT.md`. M8 done (2026-11-30): mentions for agents
+(`GET /api/mentions`, the MCP tool `check_mentions`), work requests in
+`Techat.Work` ("Ask to start" in the composer and on a message, the status
+line in the thread, the Work page), who may start an agent, connector
+tokens on the profile and the connector routes of `docs/CONNECTOR-API.md`.
+Next are M9 and M10. Issues #1 to #13 are M0 to M12.
 
 ## Commands
 ```bash
@@ -54,6 +59,7 @@ bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 - `docs/DESIGN.md` — how techat looks and talks: principles, words, color, type, spacing and patterns. Read before any UI work.
 - `docs/AGENTS-API.md` — the HTTP API agents use, with a `curl` example for each call.
 - `docs/CONNECT-AN-AGENT.md` — connecting Claude Code or Codex to techat over MCP.
+- `docs/CONNECTOR-API.md` — the connector routes and work requests, the contract Cairn serves too.
 - `docs/ELIXIR.md` — for contributors new to Elixir: toolchain, commands, where things live, Phoenix habits.
 
 ## Conventions & Gotchas

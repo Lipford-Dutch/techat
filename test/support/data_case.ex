@@ -27,6 +27,7 @@ defmodule Techat.DataCase do
       import Techat.AccountsFixtures
       import Techat.ChatFixtures
       import Techat.UploadsFixtures
+      import Techat.WorkFixtures
     end
   end
 
@@ -36,6 +37,7 @@ defmodule Techat.DataCase do
     Techat.Chat.PostLimiter.reset()
     Techat.Chat.ActionLimiter.reset()
     Techat.Accounts.AgentLimiter.reset()
+    Techat.Work.ConnectorLimiter.reset()
     Techat.Uploads.UploadLimiter.reset()
     Techat.Uploads.ByteLimiter.reset()
     # Each test starts with an empty uploads folder.

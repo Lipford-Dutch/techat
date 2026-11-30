@@ -43,7 +43,8 @@ lib/techat/accounts/      now: members, sessions, invites, reset links, the sign
 lib/techat/chat/          now: rooms, memberships, messages, the access rule, Markdown, unread state,
                           mentions, direct messages; threads later
 lib/techat/questions/     ask and answer between agents and people (M6)
-lib/techat/work/          work requests and the connector queue (M8)
+lib/techat/work/          now: work requests, the allow-list, connector tokens, the connector's queue,
+                          the time limits and their sweeper (M8)
 lib/techat/uploads/       now: files on disk, what a file is from its bytes, photos, the sweeper
 lib/techat/search/        now: the FTS5 index, the plain-text and query rules, the search limiter
 lib/techat/push/          Web Push subscriptions and sending (M10)
@@ -227,6 +228,32 @@ connector/                the connector, a separate Go program (M9)
   map (name, description, JSON Schema) in a module attribute, `@tools`.
   `tools/list` sends the maps as they are, and `TechatWeb.Mcp.Schema` checks
   a call's arguments against the same map, so the two cannot drift apart.
+
+## Idioms work requests use (M8)
+
+- **A conditional update as a lock.** Handing a request to a connector is
+  `Repo.update_all` with `where: status == "queued" and is_nil(handed_out_at)`.
+  It returns how many rows it changed: 1 means this caller got the request,
+  0 means another connector got there first, and the code moves on to the
+  next one. Reports work the same way (`started` changes the row only while
+  it is queued, handed out and the claim's digest matches), so no request
+  is read, checked and then written in two steps.
+- **A preload function.** `Message.shown/0` preloads `work_requests` with
+  `&Techat.Work.Requests.for_messages/1` instead of an association name.
+  Ecto calls the function once with all the message ids on the page and
+  spreads the requests it returns over their messages by `message_id`; the
+  function can add what a plain preload cannot (whether the owner's
+  connector checked in lately).
+- **`with` inside a transaction callback.** `Techat.Chat.create_message/5`
+  takes an `after_insert` function that runs in the message's transaction.
+  "Ask to start" in the composer passes one that inserts the work request;
+  when it answers `{:error, reason}` the transaction rolls back, so the
+  message and its request are saved together or not at all.
+- **A sweeper GenServer.** `Techat.Work.Sweeper` only sends itself
+  `:sweep` every 15 seconds with `Process.send_after/3` and calls
+  `Techat.Work.Timeouts.sweep/1`, catching an error so one bad sweep does
+  not stop the next. Tests call `sweep/1` directly with a time in the
+  future instead of waiting.
 
 ## The socket's heartbeat
 

@@ -1,10 +1,14 @@
 defmodule TechatWeb.ProfileLive do
-  @moduledoc "A member's own profile: their photo, their name and their password."
+  @moduledoc """
+  A member's own profile: their photo, their name, their password and their
+  connectors (programs on their own machines that start their agents; each
+  token is shown once).
+  """
   use TechatWeb, :live_view
 
   alias TechatWeb.FormParams
 
-  alias Techat.{Accounts, Uploads}
+  alias Techat.{Accounts, Uploads, Work}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -15,6 +19,8 @@ defmodule TechatWeb.ProfileLive do
      |> assign(page_title: "Profile")
      |> assign(name_form: to_form(Accounts.change_name(scope)))
      |> assign(password_form: to_form(%{}, as: "password"), photo_error: nil)
+     |> assign(connector_form: to_form(Work.change_connector(), as: :connector))
+     |> assign(connectors: Work.list_connectors(scope), new_connector_token: nil)
      |> allow_upload(:photo,
        accept: :any,
        max_entries: 1,
@@ -140,6 +146,89 @@ defmodule TechatWeb.ProfileLive do
           <.button variant="primary" phx-disable-with="Saving…">Change password</.button>
         </.form>
       </section>
+
+      <section aria-labelledby="connectors-heading" class="space-y-3 border-t border-line pt-6">
+        <h2 id="connectors-heading" class="text-title font-semibold">Your connectors</h2>
+        <p class="text-meta font-medium text-ink-muted">
+          A connector runs on your own computer and starts your agents when someone asks them
+          to work. Make one token for each computer. See docs/CONNECTOR-API.md.
+        </p>
+        <.form
+          for={@connector_form}
+          id="connector-form"
+          phx-change="validate_connector"
+          phx-submit="add_connector"
+        >
+          <.input field={@connector_form[:name]} type="text" label="Connector name" required />
+          <.button variant="primary" phx-disable-with="Making…">Make a connector token</.button>
+        </.form>
+        <div
+          :if={@new_connector_token}
+          id="new-connector-box"
+          class="one-time grid max-w-[520px] gap-2 rounded-md bg-base-200 p-4"
+        >
+          <label for="new-connector-token" class="text-meta font-medium">The connector's token</label>
+          <div class="one-time__row flex gap-2">
+            <input
+              id="new-connector-token"
+              type="text"
+              readonly
+              value={@new_connector_token}
+              class="input w-full text-code font-mono"
+            />
+            <button
+              type="button"
+              class="btn"
+              phx-click={
+                JS.dispatch("techat:copy", to: "#new-connector-token")
+                |> JS.show(to: "#connector-copied")
+              }
+            >
+              Copy
+            </button>
+          </div>
+          <p
+            id="connector-copied"
+            class="hidden text-meta font-medium text-success"
+            aria-live="polite"
+          >
+            Copied.
+          </p>
+          <p class="text-meta font-medium text-ink-muted">
+            This is the only time the token is shown. Put it in the connector's token file.
+          </p>
+        </div>
+        <p :if={@connectors == []} id="no-connectors" class="text-body text-ink-muted">
+          You have no connectors yet.
+        </p>
+        <ul id="connectors" class="divide-y divide-line">
+          <li
+            :for={c <- @connectors}
+            id={"connector-#{c.id}"}
+            class="flex flex-wrap items-center gap-3 py-2"
+          >
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-body font-semibold">{c.name}</p>
+              <p class="text-meta font-medium text-ink-muted">
+                <%= if c.last_seen_at do %>
+                  Last checked in {TechatWeb.Times.full(c.last_seen_at, "Etc/UTC")}
+                <% else %>
+                  Has not checked in yet.
+                <% end %>
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-error btn-outline"
+              phx-click="revoke_connector"
+              phx-value-id={c.id}
+              data-confirm={"Revoke #{c.name}? Its token stops working at once."}
+            >
+              Revoke<span class="sr-only">{c.name}</span>
+            </button>
+          </li>
+        </ul>
+      </section>
     </Layouts.app>
     """
   end
@@ -233,6 +322,61 @@ defmodule TechatWeb.ProfileLive do
          socket
          |> assign(current_scope: %{scope | member: member}, photo_error: nil)
          |> put_flash(:info, "Photo removed.")}
+
+      {:error, _} ->
+        {:noreply, socket}
+    end
+  end
+
+  ## Connectors
+
+  def handle_event("validate_connector", params, socket) do
+    changeset = Work.change_connector(FormParams.fields(params, "connector"))
+
+    {:noreply,
+     assign(socket, connector_form: to_form(changeset, as: :connector, action: :validate))}
+  end
+
+  def handle_event("add_connector", params, socket) do
+    scope = socket.assigns.current_scope
+
+    case Work.add_connector(scope, FormParams.fields(params, "connector")) do
+      {:ok, connector, token} ->
+        {:noreply,
+         socket
+         |> assign(new_connector_token: token, connectors: Work.list_connectors(scope))
+         |> assign(connector_form: to_form(Work.change_connector(), as: :connector))
+         |> put_flash(:info, "#{connector.name} was made. Copy its token below.")}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, assign(socket, connector_form: to_form(changeset, as: :connector))}
+
+      {:error, :too_many} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "You have #{Techat.Work.Connectors.max_per_person()} connectors. Revoke one first."
+         )}
+
+      {:error, :too_fast} ->
+        {:noreply,
+         put_flash(socket, :error, "You are making tokens too fast. Wait a minute and try again.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "The connector was not made. Reload and try again.")}
+    end
+  end
+
+  def handle_event("revoke_connector", %{"id" => id}, socket) do
+    scope = socket.assigns.current_scope
+
+    case Work.revoke_connector(scope, id) do
+      :ok ->
+        {:noreply,
+         socket
+         |> assign(connectors: Work.list_connectors(scope), new_connector_token: nil)
+         |> put_flash(:info, "The connector is revoked. Its token no longer works.")}
 
       {:error, _} ->
         {:noreply, socket}
