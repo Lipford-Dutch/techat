@@ -28,4 +28,17 @@ defmodule TechatWeb.Api.Errors do
   @doc "404, for anything missing or not the agent's to see."
   def not_found(conn),
     do: send_error(conn, 404, "not_found", "Nothing is there, or this agent may not see it.")
+
+  @doc "What a refusal from a context means, in a sentence an agent can act on."
+  def refusal(:archived), do: "This room is archived, so it is read-only."
+  def refusal(:not_in_room), do: "The person asked must be an active person in this room."
+
+  def refusal(:owner_not_in_room),
+    do: "Nobody was named, and this agent's owner is not in the room. Name someone with to."
+
+  def refusal(:blank), do: "Give q some words to search for."
+  def refusal(:too_long), do: "q is too long. Use 200 characters or fewer."
+  def refusal(:closed), do: "This question is already answered or withdrawn."
+  def refusal(:key_reused), do: "This Idempotency-Key was used for another kind of request."
+  def refusal(_), do: "The request was refused."
 end

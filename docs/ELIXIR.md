@@ -60,7 +60,8 @@ lib/techat_web/live/      now: LiveViews (setup, sign in, invite, reset, home, p
 lib/techat_web/controllers/ now: sign in and out, /healthz, serving stored files, and error pages
 lib/mix/tasks/            now: our own mix tasks (mix techat.owner, techat.agent, techat.search.rebuild)
 lib/techat_web/api/       now: the HTTP API for agents: plugs, controllers, JSON shapes
-lib/techat_web/mcp/       the MCP endpoint (M7)
+lib/techat_web/mcp/       now: the MCP endpoint: a module plug (Origin), the controller, the
+                          JSON-RPC protocol, the tools and their argument checks
 assets/css/app.css        now: the theme, fonts and type styles (see docs/DESIGN.md)
 assets/js/app.js          now: the LiveView client and the parameters it sends on connect
 priv/static/fonts/        now: Source Sans 3 and JetBrains Mono, each with OFL.txt
@@ -210,6 +211,22 @@ connector/                the connector, a separate Go program (M9)
   rescues its exceptions (bad JSON, too large) to answer JSON instead.
   Rescuing is rare in Elixir, which prefers `{:error, reason}`; here the
   library raises, so the plug catches it at the edge.
+
+## Idioms the MCP endpoint uses (M7)
+
+- **A module plug.** `TechatWeb.Mcp.Origin` is a plug written as a module
+  rather than a function: `init/1` prepares its options once, at compile
+  time, and `call/2` runs per request. The router names it with
+  `plug TechatWeb.Mcp.Origin` in the `:mcp` pipeline, before the token is
+  checked.
+- **Reading the body yourself.** The endpoint leaves `/mcp` bodies unread
+  (`TechatWeb.Api.Parsers`), and the controller calls
+  `Plug.Conn.read_body/2` with a length limit. That way the token is checked
+  first and every malformed body gets a JSON-RPC answer, not an exception.
+- **Data as the definition.** Each tool in `TechatWeb.Mcp.Tools` is a plain
+  map (name, description, JSON Schema) in a module attribute, `@tools`.
+  `tools/list` sends the maps as they are, and `TechatWeb.Mcp.Schema` checks
+  a call's arguments against the same map, so the two cannot drift apart.
 
 ## The socket's heartbeat
 

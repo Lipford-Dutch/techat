@@ -482,7 +482,64 @@ python3 -c 'import sys; sys.stdout.write("{\"body\": \"" + "x" * 66000 + "\"}")'
 stop_app
 grep -qF -- "$secret" "$scratch/m6-server.log" && fail "the agent token reached the server log"
 
-# M7: the MCP endpoint lists its tools to a client with a valid token.
+# M7: on its own scratch install with an owner and an agent in general:
+# curl speaks MCP to POST /mcp with the agent's token, as a client would:
+# initialize (answered with a protocol version), the initialized
+# notification (202), then tools/list, which names all seven tools; the same
+# request without a token is a JSON 401; a foreign Origin is a 403; GET is a
+# 405; and the token is not in the server's log.
+m7_data="$scratch/m7-data"
+m7_env() { MIX_ENV=dev TECHAT_DATA="$m7_data" "$@"; }
+m7_env mix ecto.create --quiet
+m7_env mix ecto.migrate --quiet
+printf '%s\n' "$owner_password" |
+  m7_env mix techat.owner --name "MCP Owner" --email owner@example.com >/dev/null ||
+  fail "mix techat.owner did not create the owner for the M7 checks"
+m7_env mix techat.agent add --owner owner@example.com --name "MCP Agent" >"$scratch/m7-agent.out" ||
+  fail "mix techat.agent add failed for the M7 checks"
+mcp_token="$(cat "$scratch/m7-agent.out")"
+m7_env mix run -e '
+  alias Techat.Repo
+  alias Techat.Accounts.{Agents, Member, Scope}
+  owner = Scope.for_member(Repo.get_by!(Member, email: "owner@example.com"))
+  agent = Repo.get_by!(Member, name: "MCP Agent", kind: "agent")
+  {:ok, _} = Agents.add_to_room(owner, agent.id, Repo.get_by!(Techat.Chat.Room, slug: "general").id)
+' >/dev/null 2>&1 || fail "could not add the agent to general for the M7 checks"
+
+port="$(free_port)"
+base="http://127.0.0.1:$port"
+start_app "$m7_data" "$port" "$scratch/m7-server.log"
+wait_for_http "$base/healthz" 120 "$scratch/m7-server.log"
+
+# mcp BODY [CURL ARGS...]: one JSON-RPC message to /mcp; the response goes to
+# $scratch/mcp.json and the status is printed.
+mcp() {
+  body="$1"
+  shift
+  curl -sS -o "$scratch/mcp.json" -w '%{http_code}' -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' -d "$body" "$@" "$base/mcp"
+}
+auth="Authorization: Bearer $mcp_token"
+
+[ "$(mcp '{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "accept", "version": "1"}}}' -H "$auth")" = "200" ] ||
+  fail "initialize did not answer 200: $(cat "$scratch/mcp.json")"
+grep -q '"protocolVersion":"2025-11-25"' "$scratch/mcp.json" || fail "initialize did not answer the protocol version"
+[ "$(mcp '{"jsonrpc": "2.0", "method": "notifications/initialized"}' -H "$auth" -H 'MCP-Protocol-Version: 2025-11-25')" = "202" ] ||
+  fail "the initialized notification did not answer 202"
+[ "$(mcp '{"jsonrpc": "2.0", "id": 2, "method": "tools/list"}' -H "$auth" -H 'MCP-Protocol-Version: 2025-11-25')" = "200" ] ||
+  fail "tools/list did not answer 200"
+tools="$(python3 -c 'import json, sys
+print(" ".join(t["name"] for t in json.load(open(sys.argv[1]))["result"]["tools"]))' "$scratch/mcp.json")"
+[ "$tools" = "list_rooms read_room read_thread post_message ask_question check_answer search" ] ||
+  fail "tools/list did not name the seven tools: $tools"
+[ "$(mcp '{"jsonrpc": "2.0", "id": 3, "method": "tools/list"}' -H 'MCP-Protocol-Version: 2025-11-25')" = "401" ] &&
+  grep -q '"code":"unauthorized"' "$scratch/mcp.json" || fail "tools/list without a token was not a JSON 401"
+[ "$(mcp '{"jsonrpc": "2.0", "id": 4, "method": "tools/list"}' -H "$auth" -H 'Origin: https://evil.example')" = "403" ] ||
+  fail "a foreign Origin was not refused"
+[ "$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$base/mcp")" = "405" ] || fail "GET /mcp did not answer 405"
+stop_app
+grep -qF -- "${mcp_token#tca_}" "$scratch/m7-server.log" && fail "the agent token reached the server log"
+
 # M8: a work request goes from queued to finished through the connector API.
 # M9: go vet and go test in connector/; the built connector takes a queued
 #     request to finished with a harmless test command.

@@ -5,7 +5,8 @@ defmodule TechatWeb.Api.Parsers do
   a body over 64 KB is refused before any of it is parsed (by its
   `Content-Length`, and while reading when there is none), and a malformed
   body answers a JSON 400 rather than an exception. The path and query
-  string were checked first, by `TechatWeb.Api.Guard`.
+  string were checked first, by `TechatWeb.Api.Guard`. `/mcp` is left
+  unread for its controller.
   """
   @behaviour Plug
 
@@ -46,6 +47,11 @@ defmodule TechatWeb.Api.Parsers do
     _ in [Plug.Parsers.ParseError, Plug.Parsers.BadEncodingError, Plug.Conn.InvalidQueryError] ->
       Errors.bad_request(conn, "The request body or query string is not valid. Send JSON.")
   end
+
+  # `/mcp` reads its own body (`TechatWeb.Mcp.Controller`), after the token
+  # is checked, so it can answer every malformed body in JSON-RPC.
+  def call(%Plug.Conn{path_info: ["mcp" | _]} = conn, _opts),
+    do: Phoenix.Controller.put_format(conn, "json")
 
   def call(conn, opts), do: Plug.Parsers.call(conn, opts.pages)
 

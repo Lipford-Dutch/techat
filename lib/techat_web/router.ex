@@ -32,6 +32,15 @@ defmodule TechatWeb.Router do
     plug :rate_limit
   end
 
+  # The MCP endpoint for agents: the same token and 401 as /api, and any
+  # Origin must be this app's own. The controller reads the body and counts
+  # the request against the token's limits once it knows what it is.
+  pipeline :mcp do
+    plug :no_store
+    plug TechatWeb.Mcp.Origin
+    plug :authenticate_agent
+  end
+
   # Signed-in pages. `:require_authenticated_member` guards the first HTTP
   # request; the live_session hook guards the WebSocket and live navigation.
   scope "/", TechatWeb do
@@ -110,6 +119,17 @@ defmodule TechatWeb.Router do
     get "/questions/:id", QuestionController, :show
     post "/questions/:id/withdraw", QuestionController, :withdraw
     get "/search", SearchController, :index
+  end
+
+  scope "/mcp", TechatWeb.Mcp do
+    pipe_through :mcp
+
+    post "/", Controller, :create
+  end
+
+  # GET, DELETE and the rest: 405, with or without a token.
+  scope "/mcp", TechatWeb.Mcp do
+    match :*, "/", Controller, :not_allowed
   end
 
   # Anything else under /api, signed in or not, is the same JSON 404.
