@@ -25,7 +25,7 @@ fi
 # The one place Playwright's version is pinned (the Browser workflow reads it).
 PLAYWRIGHT_VERSION=1.65.2
 
-scratch="$(mktemp -d)"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/techat-browser.XXXXXX")"
 shots="${BROWSER_CHECK_SCREENSHOTS:-$scratch/screenshots}"
 app_pid=""
 status=1
