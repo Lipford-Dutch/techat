@@ -61,6 +61,29 @@ screenshots stay in the scratch folder it prints. The `Browser` workflow
 runs the same script on pull requests that change what the browser runs.
 Anything new a browser does needs a check here.
 
+## How changes are checked
+
+Four workflows run on a pull request, each only when the pull request
+touches the paths that matter to it, and the ones marked so only once the
+pull request is out of draft:
+
+| Workflow | What it runs | When |
+|---|---|---|
+| `CI` | `scripts/accept.sh` on Ubuntu: format, compile and tests with warnings as errors, the connector's tests, then the live checks | Any change except one only to `docs/`, Markdown files, `mkdocs.yml`, `requirements-docs.txt` or the Docs workflow; not on a draft |
+| `Browser` | `scripts/browser-check.sh` in Chromium | Changes under `assets/`, `lib/techat_web/`, `scripts/browser*` or its workflow; not on a draft |
+| `Docker` | `scripts/docker-check.sh`: the image, compose, `techatctl`, backup and restore | Changes to the `Dockerfile`, `.dockerignore`, `compose.yml`, `mix.exs`, `mix.lock`, `VERSION`, `config/prod.exs`, `config/runtime.exs`, `rel/`, the release and backup code, the script or its workflow; not on a draft |
+| `Docs` | `mkdocs build --strict` | Changes under `docs/`, to `mkdocs.yml`, `requirements-docs.txt`, `README.md` or its workflow |
+
+macOS is not run on pull requests. A maintainer starts `CI` by hand on a
+branch (`gh workflow run CI --ref <branch>`), which adds a macOS run, once
+before each release.
+
+Nothing on GitHub requires any of these to pass, or to have run, before a
+pull request is merged into `main`: there is no branch protection or ruleset
+today. The gate is the reviewer, who reads the whole diff, checks that the
+workflows above passed and, for a change none of them covers, runs the
+scripts by hand.
+
 ## Working on these docs
 
 The site you are reading is built from `docs/` by MkDocs. The guide pages are
