@@ -71,6 +71,7 @@ docker compose exec techat techatctl help   # the same commands in the release
 bash scripts/docker-check.sh          # the image, compose, techatctl, backup and restore; needs Docker
 (cd connector && go test ./...)       # the connector's tests
 bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
+bash scripts/browser-check.sh   # every page in Chromium via Playwright (uvx); needs uv; the Browser workflow runs this
 ```
 
 ## Pointers

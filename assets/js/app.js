@@ -58,6 +58,29 @@ topbar.config({barColors: {0: brand}, shadowColor: "transparent"})
 window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
 window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
 
+// When the server closes the socket on purpose (code 1000), LiveView waits
+// a random 5 to 10 seconds and reloads, showing "Connection lost" meanwhile.
+// The server does that when this session ends (sign-out elsewhere, a new
+// password, deactivation): then this page now answers with a redirect, so
+// reload at once and the server sends us to sign-in. Anything else (a
+// restart, a deploy, no answer) is left to LiveView's own delay.
+// A close this page asked for, as on leaving it, is clean and not checked;
+// this is registered before connecting so it runs before LiveView's own
+// handler, which disconnects (and so marks the close clean) as it starts.
+let checkingSession = false
+const phxSocket = liveSocket.getSocket()
+phxSocket.onClose(async event => {
+  if (event?.code !== 1000 || phxSocket.closeWasClean || checkingSession) return
+  checkingSession = true
+  try {
+    const response = await fetch(window.location.href, {redirect: "manual", cache: "no-store"})
+    if (response.type === "opaqueredirect") return window.location.reload()
+  } catch (_error) {
+    // The server is not answering; LiveView's reload will try later.
+  }
+  checkingSession = false
+})
+
 // connect if there are any LiveViews on the page
 liveSocket.connect()
 
@@ -117,6 +140,14 @@ window.addEventListener("phx:thread:closed", e => {
   const target = document.getElementById(`thread-link-${id}`) || document.getElementById(`reply-in-thread-${id}`)
   if (target) target.focus()
 })
+
+// A profile photo that fails to load is removed, so the initials under it
+// show. A listener here, not an onerror attribute: the
+// Content-Security-Policy allows no inline handler. Load errors do not
+// bubble, so it listens while they travel down.
+document.addEventListener("error", e => {
+  if (e.target instanceof HTMLImageElement && e.target.hasAttribute("data-avatar-photo")) e.target.remove()
+}, true)
 
 // Copies a one-time link from a read-only field (the members page).
 window.addEventListener("techat:copy", e => {

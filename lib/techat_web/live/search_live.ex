@@ -139,6 +139,7 @@ defmodule TechatWeb.SearchLive do
             type="search"
             name="q"
             value={@query}
+            phx-mounted={@query == "" && JS.focus()}
             maxlength={Search.max_chars()}
             autocomplete="off"
             placeholder="Search messages"

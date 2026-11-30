@@ -36,6 +36,16 @@ defmodule TechatWeb.SearchLiveTest do
       assert has_element?(view, "#search-form input#search-q[type=search][name=q]")
     end
 
+    test "with no words its box takes focus when the page opens (the / key lands there)", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(conn, ~p"/search")
+      assert has_element?(view, "#search-q[phx-mounted*=focus]")
+
+      {:ok, view, _html} = live(conn, ~p"/search?q=hello")
+      refute has_element?(view, "#search-q[phx-mounted]")
+    end
+
     test "shows results as message groups with the room, the time and marked words", %{
       conn: conn,
       sam: sam,

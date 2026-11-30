@@ -1,0 +1,64 @@
+name: Browser
+
+# The real-browser check (scripts/browser-check.sh): Chromium driven by
+# Playwright against the app on a scratch install. It runs on pull requests
+# that change what the browser runs, and by hand.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "assets/**"
+      - "lib/techat_web/**"
+      - "scripts/browser*"
+      - ".github/workflows/browser.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: browser-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: browser-check
+    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MISE_ERLANG_COMPILE: "false"
+      BROWSER_CHECK_SCREENSHOTS: ${{ github.workspace }}/browser-check-screenshots
+    steps:
+      - uses: actions/checkout@v7
+
+      # The Erlang, Elixir and Go versions pinned in mise.toml.
+      - uses: jdx/mise-action@v5
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            deps
+            _build
+          key: mix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'mix.lock') }}
+          restore-keys: |
+            mix-${{ runner.os }}-${{ runner.arch }}-
+
+      - uses: astral-sh/setup-uv@v6
+
+      # Playwright's own Chromium and the system libraries it needs, at the
+      # version the script pins.
+      - name: Install Chromium for Playwright
+        run: |
+          version="$(sed -n 's/^PLAYWRIGHT_VERSION=//p' scripts/browser-check.sh)"
+          uvx --with "playwright==$version" python -m playwright install --with-deps chromium
+
+      # The script fetches and builds what it needs itself.
+      - run: bash scripts/browser-check.sh
+
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: browser-check-screenshots
+          path: browser-check-screenshots
+          if-no-files-found: ignore

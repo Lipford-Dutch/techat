@@ -3,6 +3,10 @@ defmodule Techat.Chat.MarkdownTest do
 
   alias Techat.Chat.Markdown
 
+  test "a single line break stays a line break" do
+    assert Markdown.to_html("first line\nsecond line") =~ ~r{first line<br\s*/?>\s*second line}
+  end
+
   test "a script tag is shown as text, never run" do
     html = Markdown.to_html("hi <script>alert(1)</script>")
     refute html =~ "<script"

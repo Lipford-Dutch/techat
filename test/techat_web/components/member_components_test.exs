@@ -27,7 +27,10 @@ defmodule TechatWeb.MemberComponentsTest do
     assert html =~ ~s(src="/photos/42")
     assert html =~ "object-cover"
     assert html =~ "rounded-full"
-    assert html =~ ~s{onerror="this.remove()"}
+    # app.js removes it if it fails; an inline onerror would be blocked by
+    # the Content-Security-Policy, so there is none.
+    assert html =~ "data-avatar-photo"
+    refute html =~ ~r/<img[^>]* on[a-z]+=/
     # The initials stay underneath for when the photo fails to load.
     assert html =~ "RL"
   end

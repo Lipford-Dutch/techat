@@ -288,6 +288,24 @@ test command pick it up and report it finished, and confirms a request with no t
 another room is refused. LiveView behaviour is covered by LiveView tests; two
 clients in one room are simulated in tests, not by hand.
 
+`scripts/browser-check.sh` is the second half, for what only a browser does
+(decision 139). It starts the app on a scratch install and drives Chromium
+with Playwright for Python, run through `uvx` with the version pinned in the
+script: up to three people in their own browser contexts (one in another
+time zone, one at phone width), from the first-run setup page through rooms,
+history, unread, mentions, direct messages, presence and typing, threads,
+uploads, search, agents and work requests, the theme, the keyboard, the
+installed app and notifications (sent to a stand-in push service on
+loopback), to a session ended by sign-out elsewhere and by deactivation.
+Every page it loads must reach the connected state with no uncaught error,
+no console error, no failed script, style or font, no Content-Security-Policy
+violation and no request to another host; two settings break those rules on
+purpose to prove the check fails. It builds what it needs itself from a
+clean clone, and ends `browser-check: ok, N of N checks`, failing when fewer
+ran than are defined; on a failure it prints the pages' console and keeps
+screenshots. The Browser workflow runs it on pull requests that touch
+`assets/`, `lib/techat_web/` or the script. `accept.sh` stays browser-free.
+
 ## 9. Decisions
 
 Decided on 2026-11-28:
@@ -1299,7 +1317,6 @@ Decided in M12 (2026-11-30):
     answer the CSRF token alone then. Before this every page's live
     connection failed in a browser, which LiveView tests, having no
     browser, could not see.
-
 137. **A setting that cannot work stops the start** in `config/runtime.exs`,
     with one sentence naming the variable and a correct example: a
     `PHX_HOST` with a scheme, port or path; a `PHX_SCHEME` other than http
@@ -1317,6 +1334,38 @@ Decided in M12 (2026-11-30):
     trace; exit 2 with the usage on standard error for no command, an
     unknown one, wrong arguments or `--help`. `techatctl help` prints the
     usage on standard output and exits 0.
+139. **A real-browser check** (`scripts/browser-check.sh`,
+    `scripts/browser_check.py`), because decision 136 showed that LiveView
+    tests cannot see the browser's half. Playwright for Python through
+    `uvx`, pinned once in the script, so the repo gains no Node, no
+    `package.json` and no dependency in `mix.exs`; the system Chromium when
+    there is one, Playwright's own in CI. It waits on conditions, never on
+    fixed sleeps, and checks every page it loads for a connected LiveView,
+    uncaught errors, console errors, failed assets, CSP violations and
+    other hosts. The browser's push subscription is stubbed in the page, so
+    its push service is never reached; the subscription points at a
+    stand-in push service the check runs on loopback, which the dev server
+    may send to only when `TECHAT_BROWSER_CHECK_PUSH=1` is set. Only
+    `config/dev.exs` reads that variable (it turns on the `allow_loopback`
+    the tests use), so a release or `MIX_ENV=prod` cannot honour it.
+    Its first runs found and fixed: a line break typed with Shift+Enter
+    showed as a space (Markdown's soft break; `Techat.Chat.Markdown` now
+    renders it as a line break); loading older history moved the view by
+    the height of the first message's name and day line, and a new message
+    while scrolled up pushed the view down by its own height (the room's
+    and the thread's scroll hooks now keep the message at the top of the
+    view in place); the `/` key opened search with nothing focused (its
+    box now takes focus when the page opens empty); and a profile photo
+    that failed to load never gave way to the initials, because its inline
+    `onerror` was blocked by our own Content-Security-Policy (a listener
+    in `app.js` does it now). A page whose session was ended (deactivation,
+    sign-out elsewhere, a new password) showed "Connection lost. Trying to
+    reconnect…" for 5 to 10 seconds, LiveView's reload jitter after a
+    socket the server closed, before it went to sign-in. Now, when the
+    server closes the socket on purpose, `app.js` asks for the page once:
+    if the answer is a redirect, the session is over and the page reloads
+    at once, to sign-in; a restart or deploy still gets LiveView's delay.
+    The check holds it to three seconds.
 
 Proposed in planning, open to challenge:
 

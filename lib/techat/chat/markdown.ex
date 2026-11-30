@@ -5,6 +5,8 @@ defmodule Techat.Chat.Markdown do
   host), links open in a new tab with `rel="noopener noreferrer nofollow"`,
   and only http, https and mailto links survive. The output then goes
   through MDEx's sanitiser, so nothing outside its allowlist reaches a page.
+  A single line break (Shift+Enter in the composer) stays a line break, as
+  people expect in chat, rather than joining the lines as Markdown would.
   `render/2` also marks `@name` mentions of the given members (see
   `Techat.Chat.Mentions`); mentions in code are left as text.
   """
@@ -52,7 +54,11 @@ defmodule Techat.Chat.Markdown do
       |> MDEx.parse_document!(@parse)
       |> MDEx.traverse_and_update(&image_to_link/1)
       |> MDEx.traverse_and_update(&restore_outside_text(&1, refs))
-      |> MDEx.to_html!(render: [escape: true], syntax_highlight: nil, sanitize: @sanitize)
+      |> MDEx.to_html!(
+        render: [escape: true, hardbreaks: true],
+        syntax_highlight: nil,
+        sanitize: @sanitize
+      )
 
     {html, ids} = Mentions.unmark(html, refs)
     {html, ids, capped?}
