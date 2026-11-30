@@ -15,10 +15,10 @@ Docker image runs. A development checkout (`mix phx.server`) uses
 
 | Variable | Default | What it does |
 |---|---|---|
-| `PHX_HOST` | `localhost` | The bare host name people type to reach techat, for example `chat.example.com`: no `https://`, no port and no path (any of those stops the start). Every link techat writes (invites, reset links, the links in the API and for connectors) is built from it, never from the request, and the live connection accepts pages from this address only. |
+| `PHX_HOST` | `localhost` | The bare host name people type to reach techat, for example `chat.example.com`: no `https://`, no port and no path (any of those stops the start). Every link techat writes (invites, reset links, the links in the API and for connectors) is built from it, never from the request, and the live connection and `/mcp` accept pages from this address only: the same scheme, host and port. When it is this machine (`localhost`, `127.0.0.1` or `::1`), the other two spellings on the same port are accepted too, so `http://127.0.0.1:4000` works on an install at `http://localhost:4000`. |
 | `PHX_SCHEME` | `https`, or `http` when `PHX_HOST` is `localhost`, `127.0.0.1` or `::1` | Whether the public address is `https` or `http`. Leave it unset unless you serve plain `http` on a name other than this machine's own, which is not recommended. |
 | `PORT` | `4000` | The port techat listens on, from 1 to 65535. In Docker it is also the port published on the host's loopback (`TECHAT_PORT` in `.env` sets both). |
-| `TECHAT_ALLOWED_ORIGINS` | empty | More origins whose pages may open the live connection, comma-separated, each written in full: `https://chat2.example.com`. Only needed when the same install answers on a second name. |
+| `TECHAT_ALLOWED_ORIGINS` | empty | More origins whose pages may open the live connection and use `/mcp`, comma-separated, each written in full: `https://chat2.example.com`. Only needed when the same install answers on a second name. |
 
 When the public address is `https`:
 
@@ -69,8 +69,15 @@ container on that network is trusted with
 | `TECHAT_MAX_PHOTO_MB` | `5` | A member's photo (PNG, JPEG or WebP). |
 | `TECHAT_MAX_UPLOAD_MB_PER_HOUR` | `500` | Everything one member uploads in any hour, counted when each upload starts. |
 
-Each must be a whole number from 1 to 10000. A member may also store at
-most 100 files in any 10 minutes.
+| `TECHAT_MAX_RESTORE_GB` | `100` | The most a restore may unpack, in gigabytes, a whole number from 1 to 100000. |
+
+The upload limits must each be a whole number from 1 to 10000. A member
+may also store at most 100 files in any 10 minutes.
+
+A restore adds up the sizes the backup's files declare before it unpacks
+anything, and refuses one larger than `TECHAT_MAX_RESTORE_GB` or than the
+free space on the data folder's disk less 256 MB. While it unpacks, it
+stops if more arrives than the backup declared.
 
 Uploaded files and members' photos are kept in `uploads/` in the data
 folder, never among the web server's public files, and served only to

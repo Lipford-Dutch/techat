@@ -147,14 +147,80 @@ defmodule Techat.AccountsTest do
       end
     end
 
-    test "the limiter table cannot pass its cap" do
-      Application.put_env(:techat, SignInLimiter, max_rows: 5)
+    test "the limiter table cannot pass its cap and its allowance" do
+      Application.put_env(:techat, SignInLimiter, max_rows: 5, reserve_rows: 4)
       on_exit(fn -> Application.delete_env(:techat, SignInLimiter) end)
 
       results = for i <- 1..20, do: Accounts.sign_in("x#{i}@example.com", "nope", "10.1.0.#{i}")
 
-      assert SignInLimiter.size() <= 5
+      assert SignInLimiter.size() <= 9
       assert {:error, :rate_limited} in results
+    end
+
+    test "a full table: a pair that never failed still signs in, from a new address too" do
+      Application.put_env(:techat, SignInLimiter, max_rows: 6, reserve_rows: 4)
+      on_exit(fn -> Application.delete_env(:techat, SignInLimiter) end)
+
+      # Someone fills the table in this window with failures from many places.
+      for i <- 1..3, do: Accounts.sign_in("x#{i}@example.com", "nope", "10.2.0.#{i}")
+      assert SignInLimiter.size() == 6
+
+      # Nothing can be evicted (every row is this window's): a new address
+      # with no account behind its guess is refused...
+      assert {:error, :rate_limited} =
+               Accounts.sign_in(String.duplicate("a", 200), "x", "10.2.9.9")
+
+      # ...but a pair that has never failed is not, and its failure is counted.
+      assert {:error, :invalid} = Accounts.sign_in("sam@example.com", "nope", "10.2.1.1")
+      assert SignInLimiter.size() == 8
+      assert {:ok, _} = Accounts.sign_in("sam@example.com", valid_member_password(), "10.2.1.2")
+    end
+
+    test "a full table evicts the oldest window's rows before refusing anyone" do
+      Application.put_env(:techat, SignInLimiter, max_rows: 5, reserve_rows: 0)
+      on_exit(fn -> Application.delete_env(:techat, SignInLimiter) end)
+
+      # Five rows from the window before this one.
+      previous = div(System.system_time(:second), SignInLimiter.window_seconds()) - 1
+
+      for i <- 1..5,
+          do:
+            :ets.insert(SignInLimiter, {{SignInLimiter.address_key("10.3.0.#{i}"), previous}, 3})
+
+      assert SignInLimiter.size() == 5
+
+      assert {:error, :invalid} =
+               Accounts.sign_in(String.duplicate("a", 200), "x", "10.3.9.9")
+
+      assert SignInLimiter.size() == 1
+      assert [{{{:address, "10.3.9.9"}, _}, 1}] = :ets.tab2list(SignInLimiter)
+    end
+
+    test "IPv6 addresses count by their /64; IPv4 by the single address" do
+      for i <- 1..50 do
+        host = Integer.to_string(i, 16)
+
+        assert {:error, :invalid} =
+                 Accounts.sign_in("x#{i}@example.com", "nope", "2001:db8:1:2::#{host}")
+      end
+
+      # Another address in the same /64 is over the limit; the next /64 is not.
+      assert {:error, :rate_limited} =
+               Accounts.sign_in(
+                 "sam@example.com",
+                 valid_member_password(),
+                 "2001:db8:1:2:ffff::9"
+               )
+
+      assert {:ok, _} =
+               Accounts.sign_in("sam@example.com", valid_member_password(), "2001:db8:1:3::1")
+
+      assert SignInLimiter.address_key("2001:db8:1:2:aaaa:bbbb:cccc:dddd") ==
+               SignInLimiter.address_key("2001:0db8:0001:0002::1")
+
+      assert SignInLimiter.address_key("10.0.0.1") != SignInLimiter.address_key("10.0.0.2")
+      # An IPv4 address written as IPv6 is that IPv4 address.
+      assert SignInLimiter.address_key("::ffff:10.0.0.1") == SignInLimiter.address_key("10.0.0.1")
     end
 
     test "is limited per address, across emails" do

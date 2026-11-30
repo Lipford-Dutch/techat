@@ -67,6 +67,19 @@ defmodule Techat.Limiter do
     end
   end
 
+  @doc """
+  Deletes every row of a window before the current one and returns how many
+  it deleted. Only for a table read with a span of 1, which never reads
+  them (`Techat.Accounts.SignInLimiter`).
+  """
+  def evict_old(table, window) do
+    current = bucket(window)
+    :ets.select_delete(table, [{{{:_, :"$1"}, :_}, [{:<, :"$1", current}], [true]}])
+  end
+
+  @doc "True when the key has a row in the current window."
+  def row?(table, key, window), do: :ets.member(table, {key, bucket(window)})
+
   @doc "Takes back `amount` of a `hit/5` in the current window, never below zero."
   def unhit(table, key, window, amount \\ 1) do
     bucket = bucket(window)

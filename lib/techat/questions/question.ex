@@ -16,6 +16,9 @@ defmodule Techat.Questions.Question do
     field :closed_at, :utc_datetime_usec
     # Set when it was withdrawn for the agent rather than by it.
     field :withdrawn_reason, :string
+    # Set on read: false when the asking agent may no longer read the room,
+    # so its texts and the answer's author are withheld.
+    field :room_available, :boolean, virtual: true, default: true
 
     timestamps(type: :utc_datetime_usec)
   end

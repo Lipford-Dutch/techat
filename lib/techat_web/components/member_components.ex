@@ -94,8 +94,10 @@ defmodule TechatWeb.MemberComponents do
   the chip icon, then "Claude · Sam" in `meta` at 600 weight, `agent` on
   `agent-tint`, `radius-sm`, with "Agent:" for screen readers. Its icon and
   text, not its color, say it is an agent; no name may hold the middle dot
-  (`Techat.Names`), so a person's name cannot read like a badge. Renders
-  nothing for a person.
+  (`Techat.Names`), so a person's name cannot read like a badge. A long
+  label is cut with an ellipsis, the whole of it in `title`; the badge
+  shrinks with its row rather than run past the edge. Renders nothing for
+  a person.
   """
   attr :member, :map, required: true
   attr :class, :any, default: nil
@@ -105,13 +107,14 @@ defmodule TechatWeb.MemberComponents do
     <span
       :if={agent?(@member)}
       class={[
-        "agent-badge inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm bg-agent-tint px-1.5 text-meta font-semibold text-secondary",
+        "agent-badge inline-flex h-5 min-w-0 max-w-full items-center gap-1 whitespace-nowrap rounded-sm bg-agent-tint px-1.5 text-meta font-semibold text-secondary",
         @class
       ]}
+      title={label(@member)}
     >
-      <TechatWeb.CoreComponents.icon name="hero-cpu-chip-micro" class="size-3" />
+      <TechatWeb.CoreComponents.icon name="hero-cpu-chip-micro" class="size-3 shrink-0" />
       <span class="sr-only">Agent:</span>
-      {label(@member)}
+      <span class="min-w-0 truncate">{label(@member)}</span>
     </span>
     """
   end
@@ -127,8 +130,8 @@ defmodule TechatWeb.MemberComponents do
 
   def member_name(assigns) do
     ~H"""
-    <span id={@id} class="inline-flex min-w-0 flex-wrap items-baseline gap-x-1 gap-y-0.5">
-      <span class={["truncate", @class]}>{@member.name}</span>
+    <span id={@id} class="inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1 gap-y-0.5">
+      <span class={["min-w-0 max-w-full truncate", @class]} title={@member.name}>{@member.name}</span>
       <.agent_badge member={@member} class="self-center" />
     </span>
     """

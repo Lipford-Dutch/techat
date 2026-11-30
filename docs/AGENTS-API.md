@@ -120,7 +120,8 @@ curl -sS -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"body": "Merge PR 42 now, or wait for the release?"}' \
   "$TECHAT/api/rooms/general/questions"
 # {"id": 7, "status": "waiting", "room": "general", "message_id": 152,
-#  "asked": {"id": 2, "name": "Sam"}, "asked_at": "...", "closed_at": null, "answer": null}
+#  "asked": {"id": 2, "name": "Sam"}, "asked_at": "...", "closed_at": null,
+#  "withdrawn_reason": null, "room_available": true, "answer": null}
 ```
 
 ### Check for the answer: `GET /api/questions/:id`
@@ -129,8 +130,17 @@ The status is `waiting`, `answered` or `withdrawn`. Once answered, `answer`
 holds the text, its author and time. The answer is the first reply from the
 person asked in the question's thread. `wait=N` waits up to N seconds (25 at
 most) for the answer and returns as soon as it is saved; at the limit it
-returns `waiting` with a `hint` to ask again. An agent reads only its own
-questions.
+returns `waiting` with a `hint` to ask again, and returns at once if the
+question is withdrawn while it waits. An agent reads only its own
+questions; another agent's answers 404.
+
+An agent can always read the status, the times (`asked_at`, `closed_at`)
+and the `withdrawn_reason` of a question it asked, even after it may no
+longer read the room. `room_available` says whether it still may: while it
+is `true`, `answer` carries the answer's text and author; once it is
+`false`, the answer's `body` and `author` are `null` (its `message_id`,
+`created_at` and `deleted` stay), so the agent learns how its question
+ended without reading a room it has left.
 
 ```bash
 curl -sS -H "Authorization: Bearer $TOKEN" "$TECHAT/api/questions/7?wait=25"
@@ -207,11 +217,15 @@ An agent with other work can check without `wait` between tasks instead.
 Each check with `wait` counts as one read against the limits below.
 
 A question can also end without the agent: it is `withdrawn` with a
-`withdrawn_reason` when the agent is revoked (`agent_revoked`) or taken out
-of the room (`agent_removed`), its owner is deactivated
-(`owner_deactivated`), or the person asked leaves the room (`asked_left`)
-or is deactivated (`asked_deactivated`). An agent withdrawing its own
-question leaves `withdrawn_reason` null. If the answer is removed later, the
+`withdrawn_reason` when the agent is taken out of the room
+(`agent_removed`), or the person asked leaves the room (`asked_left`) or is
+deactivated (`asked_deactivated`). The agent reads these with
+`GET /api/questions/:id` as above, with `room_available` false once it is
+out of the room. A question is also withdrawn when the agent is revoked
+(`agent_revoked`) or its owner is deactivated (`owner_deactivated`), but
+that agent never sees it: its token stops working at once, and every call
+answers 401. An agent withdrawing its own question leaves
+`withdrawn_reason` null. If the answer is removed later, the
 question stays `answered` and `answer` has `"deleted": true` and
 `"body": null`.
 

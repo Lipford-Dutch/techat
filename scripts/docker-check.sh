@@ -82,16 +82,36 @@ sign_in() {
   [ "$(visit "$base/rooms/general")" = "200" ] || fail "signing in did not open the room"
 }
 
-step "build the image"
-compose build --quiet techat
+version="$(tr -d '[:space:]' < VERSION)"
+
+step "build the image (techat $version)"
+compose build --quiet --build-arg TECHAT_VERSION="$version" techat
 size="$(docker image inspect -f '{{.Size}}' "$image")"
 echo "image $image: $((size / 1000000)) MB"
+label="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")"
+[ "$label" = "$version" ] || fail "the image's version label is \"$label\", not $version"
 
 step "start it with compose on port $port"
 compose up -d --quiet-pull techat
 container="$(compose ps -q techat)"
 wait_healthy "$container"
 [ "$(curl -fsS "$base/healthz")" = "ok" ] || fail "/healthz did not answer ok"
+
+# socket ORIGIN [HOST]: the status of a WebSocket handshake to the live socket.
+socket() {
+  curl -sS -o /dev/null -w '%{http_code}' --http1.1 --max-time 3 -H "Host: ${2:-127.0.0.1:$port}" \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H "Origin: $1" \
+    "$base/live/websocket?vsn=2.0.0" 2>/dev/null || true
+}
+
+step "on localhost, the live socket takes the loopback spellings on its port, and nothing else"
+for origin in "http://localhost:$port" "http://127.0.0.1:$port" "http://[::1]:$port"; do
+  [ "$(socket "$origin")" = "101" ] || fail "the live socket refused $origin"
+done
+for origin in "http://127.0.0.1:$((port + 1))" "https://127.0.0.1:$port" "http://evil.example"; do
+  [ "$(socket "$origin")" = "403" ] || fail "the live socket accepted $origin"
+done
 
 step "the container runs as an unprivileged user, its port on loopback only"
 uid="$(compose exec -T techat id -u)"
@@ -122,6 +142,7 @@ case "$token" in tca_*) ;; *) fail "techatctl agent add did not print a token" ;
 ctl agent list | grep -q "	Check Agent	owner@example.com	active" || fail "techatctl agent list did not list the agent"
 ctl search rebuild | grep -q '^Indexed 0 messages' || fail "techatctl search rebuild failed"
 ctl help | grep -q 'backup FILE' || fail "techatctl help did not list the commands"
+[ "$(ctl version)" = "$version" ] || fail "techatctl version did not print $version"
 # status ARGS...: techatctl's exit status, and its standard output and error.
 status() {
   st=0
@@ -170,8 +191,10 @@ step "sign in with curl; post and read through the API with the agent's token"
 sign_in
 [ "$(visit "$base/photos/$photo_id")" = "200" ] || fail "the photo was not served"
 cp "$scratch/page.html" "$scratch/photo-before"
-[ "$(api -H 'Content-Type: application/json' -d '{"body": "Written before the backup", "work_label": "check"}' \
-  "$base/api/rooms/general/messages")" = "201" ] || fail "posting through the API did not answer 201"
+# The JSON body in a variable, never inside "$( )": bash 3.2 brace-expands
+# a "{a, b}" there and sends broken JSON.
+body='{"body": "Written before the backup", "work_label": "check"}'
+[ "$(api -H 'Content-Type: application/json' -d "$body" "$base/api/rooms/general/messages")" = "201" ] || fail "posting through the API did not answer 201"
 [ "$(api "$base/api/rooms/general/messages")" = "200" ] || fail "reading through the API did not answer 200"
 grep -q '"body":"Written before the backup"' "$scratch/api.json" || fail "the message did not read back"
 
@@ -190,8 +213,8 @@ ctl backup /data/kept.tar.gz >/dev/null || fail "techatctl backup FILE failed"
 [ "$(compose exec -T techat stat -c '%a' /data/kept.tar.gz)" = "600" ] || fail "a backup file is readable by others"
 
 step "change the data"
-[ "$(api -H 'Content-Type: application/json' -d '{"body": "Written after the backup"}' \
-  "$base/api/rooms/general/messages")" = "201" ] || fail "posting after the backup failed"
+body='{"body": "Written after the backup"}'
+[ "$(api -H 'Content-Type: application/json' -d "$body" "$base/api/rooms/general/messages")" = "201" ] || fail "posting after the backup failed"
 elixir '
   alias Techat.Repo
   alias Techat.Accounts.{Member, Scope}
@@ -209,9 +232,12 @@ compose stop techat >/dev/null
 compose run --rm -T --no-deps techat techatctl restore - <"$scratch/backup.tar.gz" >"$scratch/restore.out" 2>&1 &&
   fail "restore over existing data ran without --force"
 grep -q 'pass --force' "$scratch/restore.out" || fail "restore without --force said: $(cat "$scratch/restore.out")"
-compose run --rm -T --no-deps techat techatctl restore - --force <"$scratch/backup.tar.gz" >"$scratch/restore.out" 2>&1 ||
-  fail "restore failed: $(cat "$scratch/restore.out")"
-grep -q '^Restored 2 members, 1 room, 1 message and 1 upload' "$scratch/restore.out" ||
+compose run --rm -T --no-deps techat techatctl restore - --force <"$scratch/backup.tar.gz" \
+  >"$scratch/restore.out" 2>"$scratch/restore.err" ||
+  fail "restore failed: $(cat "$scratch/restore.out" "$scratch/restore.err")"
+# Only the documented lines: nothing at all on standard error.
+[ ! -s "$scratch/restore.err" ] || fail "a successful restore wrote to standard error: $(cat "$scratch/restore.err")"
+grep -q "^Restored 2 members, 1 room, 1 message and 1 upload from a backup made by techat $version at " "$scratch/restore.out" ||
   fail "restore said: $(cat "$scratch/restore.out")"
 grep -q 'What it replaced is in /data/before-restore-' "$scratch/restore.out" || fail "restore kept no copy of what it replaced"
 compose start techat >/dev/null
@@ -248,15 +274,10 @@ grep -i '^content-security-policy:' "$scratch/headers" | grep -q "manifest-src '
   fail "plain HTTP behind the tunnel did not answer 200 (a redirect would loop)"
 [ "$(curl -sS -o /dev/null -w '%{http_code}' "$base/dev/dashboard")" = "404" ] || fail "the LiveDashboard is in the release"
 
-# socket ORIGIN: the status of a WebSocket handshake to the live socket.
-socket() {
-  curl -sS -o /dev/null -w '%{http_code}' --http1.1 --max-time 3 -H 'Host: chat.example.com' \
-    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
-    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H "Origin: $1" \
-    "$base/live/websocket?vsn=2.0.0" 2>/dev/null || true
-}
-[ "$(socket https://chat.example.com)" = "101" ] || fail "the live socket refused the public origin"
-[ "$(socket https://evil.example.org)" = "403" ] || fail "the live socket accepted another origin"
+[ "$(socket https://chat.example.com chat.example.com)" = "101" ] || fail "the live socket refused the public origin"
+[ "$(socket https://evil.example.org chat.example.com)" = "403" ] || fail "the live socket accepted another origin"
+[ "$(socket "http://127.0.0.1:$port" chat.example.com)" = "403" ] ||
+  fail "on a public name the live socket accepted a loopback origin"
 
 step "a setting that cannot work stops the start, naming the variable"
 st=0

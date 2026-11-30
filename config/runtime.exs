@@ -85,6 +85,11 @@ config :techat, Techat.Uploads,
   max_photo_mb: upload_mb.("TECHAT_MAX_PHOTO_MB", 5),
   max_upload_mb_per_hour: upload_mb.("TECHAT_MAX_UPLOAD_MB_PER_HOUR", 500)
 
+# The most a restore may unpack, in GB (decimal): an archive whose entries
+# declare more is refused before anything is written (Techat.Backup).
+config :techat, Techat.Backup,
+  max_restore_gb: whole_number.("TECHAT_MAX_RESTORE_GB", 100, 1, 100_000, 100)
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :techat, TechatWeb.Endpoint,
@@ -196,8 +201,10 @@ if config_env() == :prod do
   public_port = if scheme == "https", do: 443, else: port
   https? = scheme == "https"
 
-  # The live socket accepts pages from the public address only, plus any
-  # listed in TECHAT_ALLOWED_ORIGINS (full origins, comma-separated).
+  # The live socket and /mcp accept pages from the public address only (and,
+  # when that is this machine, its other loopback spellings), plus any
+  # listed in TECHAT_ALLOWED_ORIGINS (full origins, comma-separated):
+  # scheme, host and port must all match (TechatWeb.Origins).
   extra_origins =
     System.get_env("TECHAT_ALLOWED_ORIGINS", "")
     |> String.split(",", trim: true)
@@ -215,16 +222,14 @@ if config_env() == :prod do
       end
     end)
 
-  own_origin = if https?, do: "https://#{host}", else: "http://#{host}:#{port}"
-
   # Cookies are Secure and HSTS is sent when the public address is https.
   # There is no redirect to https: the proxy or tunnel does that, and a
   # redirect here would loop behind one that speaks plain HTTP to the app.
-  config :techat, secure_cookies: https?, hsts: https?
+  config :techat, secure_cookies: https?, hsts: https?, allowed_origins: extra_origins
 
   config :techat, TechatWeb.Endpoint,
     url: [host: host, port: public_port, scheme: scheme],
-    check_origin: [own_origin | extra_origins],
+    check_origin: {TechatWeb.Origins, :allowed?, []},
     http: [
       # Enable IPv6 and bind on all interfaces: in a container, the port is
       # published on loopback only (see compose.yml).

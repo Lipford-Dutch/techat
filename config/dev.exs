@@ -19,7 +19,9 @@ config :techat, TechatWeb.Endpoint,
   # Binding to loopback ipv4 address prevents access from other machines.
   # Change to `ip: {0, 0, 0, 0}` to allow access from other machines.
   http: [ip: {127, 0, 0, 1}],
-  check_origin: false,
+  # The same origin rule as a release (TechatWeb.Origins): the public
+  # address, http://localhost:PORT, and its loopback spellings.
+  check_origin: {TechatWeb.Origins, :allowed?, []},
   code_reloader: true,
   debug_errors: true,
   secret_key_base: "A9m7xnsHQyhkrJsdMyoTKB+XO3d/4mnlSorkXXnNcuWhSKEEt3GvH5ZUwlOV8zgj",

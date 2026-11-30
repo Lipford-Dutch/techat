@@ -2,7 +2,10 @@ name: Release
 
 # Runs when a maintainer pushes a version tag (v1.0.0), or by hand for a tag
 # that already exists. Never on a pull request, so no pull request ever
-# runs with the token that can publish.
+# runs with the token that can publish. The first job checks the tag
+# (scripts/release-tag.sh): a version tag that exists and matches the
+# VERSION file, or nothing runs; `latest` moves only to the highest
+# release, never to an older one or a pre-release.
 on:
   push:
     tags: ["v*"]
@@ -24,8 +27,27 @@ env:
   TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
+  tag:
+    name: check the tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      latest: ${{ steps.check.outputs.latest }}
+    steps:
+      # The default branch's script and every tag, so a ref given by hand
+      # cannot bring its own checker.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.repository.default_branch }}
+
+      - id: check
+        run: bash scripts/release-tag.sh "$TAG" | tee -a "$GITHUB_OUTPUT"
+
   connector:
     name: connector binaries
+    needs: tag
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -33,7 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
+          ref: refs/tags/${{ env.TAG }}
 
       # Go as mise.toml pins it, and nothing else.
       - uses: jdx/mise-action@v5
@@ -43,7 +65,6 @@ jobs:
       - name: Build for Linux and macOS, amd64 and arm64
         working-directory: connector
         run: |
-          case "$TAG" in v[0-9]*) ;; *) echo "not a version tag: $TAG" >&2; exit 1 ;; esac
           mkdir -p ../dist
           for os in linux darwin; do
             for arch in amd64 arm64; do
@@ -58,12 +79,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          flags=()
+          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
           gh release view "$TAG" >/dev/null 2>&1 ||
-            gh release create "$TAG" --verify-tag --title "$TAG" --notes "techat $TAG. See docs/DEPLOY.md to install or update."
+            gh release create "$TAG" --verify-tag "${flags[@]}" --title "$TAG" --notes "techat $TAG. See docs/DEPLOY.md to install or update."
           gh release upload "$TAG" dist/* --clobber
 
   image:
     name: Docker image
+    needs: tag
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -72,7 +96,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
+          ref: refs/tags/${{ env.TAG }}
 
       # arm64 is built under emulation on the amd64 runner.
       - uses: docker/setup-qemu-action@v4
@@ -90,12 +114,16 @@ jobs:
           images: ghcr.io/${{ github.repository_owner }}/techat
           tags: |
             type=raw,value=${{ env.TAG }}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ needs.tag.outputs.latest == 'true' }}
+          labels: |
+            org.opencontainers.image.version=${{ needs.tag.outputs.version }}
 
       - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: |
+            TECHAT_VERSION=${{ needs.tag.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

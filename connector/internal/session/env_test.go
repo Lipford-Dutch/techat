@@ -44,6 +44,43 @@ func TestSourceURLAllowsOnlyPlainCharacters(t *testing.T) {
 	}
 }
 
+func TestSourceURLOnThisMachineInAnotherLoopbackSpelling(t *testing.T) {
+	envFor := func(serverURL, u string) map[string]string {
+		env, _ := Env(nil, serverURL, api.Work{ID: "1", SourceURL: u}, "m", nil, nil)
+		m := map[string]string{}
+		for _, kv := range env {
+			k, v, _ := strings.Cut(kv, "=")
+			m[k] = v
+		}
+		return m
+	}
+	same := [][2]string{
+		{"http://127.0.0.1:4000", "http://localhost:4000/rooms/web/threads/8"},
+		{"http://localhost:4000", "http://127.0.0.1:4000/rooms/web/threads/8"},
+		{"http://localhost:4000", "http://[::1]:4000/rooms/web/threads/8"},
+		{"http://[::1]:4000", "http://localhost:4000/rooms/web/threads/8"},
+		{"http://localhost", "http://127.0.0.1/rooms/web/threads/8"},
+	}
+	for _, c := range same {
+		if got := envFor(c[0], c[1])["CONNECTOR_SOURCE_URL"]; got != c[1] {
+			t.Errorf("server %s: %s was left unset", c[0], c[1])
+		}
+	}
+	other := [][2]string{
+		{"http://127.0.0.1:4000", "http://localhost:4001/rooms/web"},
+		{"http://127.0.0.1:4000", "https://localhost:4000/rooms/web"},
+		{"http://127.0.0.1:4000", "http://127.0.0.2:4000/rooms/web"},
+		{"http://127.0.0.1:4000", "http://localhost.evil.example:4000/rooms/web"},
+		{"https://chat.example.com", "https://127.0.0.1/rooms/web"},
+		{"http://localhost:4000", "http://localhost:4000@evil.example/rooms/web"},
+	}
+	for _, c := range other {
+		if got, ok := envFor(c[0], c[1])["CONNECTOR_SOURCE_URL"]; ok {
+			t.Errorf("server %s: %s was accepted as %s", c[0], c[1], got)
+		}
+	}
+}
+
 func TestPatternsMatchTheDocs(t *testing.T) {
 	m, rejected := envOf(t, api.Work{ID: "41", ScopeKind: "room", ScopeID: "3", ScopeSlug: "web-site-2", Thread: "88"})
 	want := map[string]string{"TECHAT_URL": server, "TECHAT_ROOM": "web-site-2", "TECHAT_THREAD": "88", "TECHAT_WORK_ID": "41",

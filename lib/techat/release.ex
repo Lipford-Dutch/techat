@@ -31,6 +31,7 @@ defmodule Techat.Release do
     backup FILE                         back up the data folder to FILE (- for standard output)
     restore FILE [--force]              restore a backup (- for standard input); stop techat first
     migrate                             run database migrations
+    version                             the version of techat this is
   """
 
   @doc """
@@ -88,10 +89,14 @@ defmodule Techat.Release do
   defp command(["restore", file]) when file != "", do: restore(file, false)
   defp command(["restore", file, "--force"]) when file != "", do: restore(file, true)
   defp command(["migrate"]), do: migrate()
+  defp command(["version"]), do: {:ok, version()}
   defp command(["help"]), do: {:ok, String.trim_trailing(@usage)}
   defp command(_args), do: usage()
 
   defp usage, do: {:usage, String.trim_trailing(@usage)}
+
+  @doc "This techat's version, from the VERSION file through `mix.exs`."
+  def version, do: to_string(Application.spec(@app, :vsn))
 
   # Every one of `names` given once as `--name value`, and nothing else.
   defp options(args, names) do

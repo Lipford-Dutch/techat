@@ -383,7 +383,7 @@ Decided in M1 (2026-11-30):
     that address. There is no count per email alone, so nobody can lock a
     member out from somewhere else. The email is keyed by a SHA-256 hash, an
     email over 160 bytes is refused before it becomes a key, and the table has
-    a row cap (100,000) past which new keys are refused as rate limited.
+    a row cap (100,000); decision 143 says what happens when it is full.
     A deactivated account with the right password gets the same answer as a
     wrong password. Counts reset on restart.
 23. **The owner's pages answer 404 to anyone else**, and the context
@@ -1373,6 +1373,67 @@ Decided in M12 (2026-11-30):
     if the answer is a redirect, the session is over and the page reloads
     at once, to sign-in; a restart or deploy still gets LiveView's delay.
     The check holds it to three seconds.
+140. **An agent always learns how its own question ended.** The read of an
+    agent's own question no longer goes through the room's access rule:
+    its status, times and `withdrawn_reason` are always there, and
+    `room_available` says whether the answer's text and author may be
+    shown. Before this, an agent taken out of a room, or asked by someone
+    who then left, got 404 and kept checking for ever. A revoked agent, or
+    one whose owner was deactivated, still sees nothing: its token is dead.
+141. **The release workflow checks its tag first.** One job runs
+    `scripts/release-tag.sh` from the default branch: the tag must look
+    like `v1.2.3` (with an optional pre-release suffix), exist in the
+    repository and match the `VERSION` file at that tag, or nothing is
+    built. The connector and the image both need that job. `latest` is
+    added only when the tag is the highest release by version order, never
+    for an older tag or a pre-release; `scripts/release-tag-test.sh`
+    (run by `accept.sh`) checks it against a scratch repository. Before
+    this, the image job had no check and always moved `latest`, so a
+    branch name or an older tag started by hand replaced it.
+142. **Restore prints only its own lines.** A backup's database is a
+    `VACUUM INTO` copy, in rollback-journal mode; the restore's pool of two
+    connections both tried to switch it to WAL as they connected, and the
+    loser logged "database is locked" before the restore went on to
+    succeed. `Techat.Repo.init/2` now switches any database not yet in WAL
+    mode, alone, before the pool opens (it already did for the empty file
+    `mix ecto.create` leaves).
+143. **The sign-in limiter, revised.** An IPv6 address counts by its /64
+    (one network hands a machine any address in it), an IPv4 address by
+    itself, an IPv4 address written as IPv6 as that IPv4 address. When the
+    table reaches its cap (100,000 rows), the rows of earlier windows are
+    evicted first, since a sign-in count reads only the current window; a
+    new key is refused as rate limited only if none can be evicted. Above
+    the cap is a small allowance (1,000 rows) that only a sign-in whose
+    email has never failed from that address may use, so someone who fills
+    the table in one window does not lock out the owner signing in as
+    usual; their failures are still counted there. Only when the allowance
+    is full too is such a sign-in refused, so a failure is never left
+    uncounted. Before this, a full table refused every new pair, the
+    owner's included.
+144. **One origin rule for the live socket and `/mcp`** (`TechatWeb.Origins`):
+    scheme, host and port must match the public address or an origin in
+    `TECHAT_ALLOWED_ORIGINS`; when the public host is this machine
+    (`localhost`, `127.0.0.1`, `::1`), the other loopback spellings on the
+    same port match too. Development uses the same rule. Before this, a
+    page opened at `http://127.0.0.1:4000` on an install at
+    `http://localhost:4000` never went live and said nothing, and `/mcp`
+    compared the host alone. A page whose socket keeps failing while the
+    server answers `/healthz`, opened at another origin than the public
+    address, now says in "Connection lost" where to open it.
+145. **Long names never push a page sideways.** A name, a room name or an
+    agent badge in a row is cut with an ellipsis, its whole text in
+    `title`; rows that are grids use `grid-cols-1` and flex children that
+    hold text `min-width: 0`. The browser check gives a member, an agent
+    and a room the longest allowed one-word names and loads every page at
+    320 and 390 wide.
+146. **Screen readers.** The message lists of a room and a thread are
+    `role="log"` with `aria-relevant="additions"`; they are rendered quiet
+    (`aria-live="off"`) and speak a second after they settle, and loading
+    older messages, a reconnect or the first render quiets them again, so
+    history is never read out as new. The sidebar's "Rooms" and "Direct
+    messages" are labels of its sections, not headings, so each page's h1
+    is its first heading.
+<!-- decisions-next -->
 
 Proposed in planning, open to challenge:
 
@@ -1403,3 +1464,12 @@ Nothing is open.
 - Before a release tag: a sceptical review of main from a fresh session on each
   shipping platform, one labelled issue per confirmed bug, each fixed with a test.
 - GitHub issues are the record of what is planned and what is done.
+- **Cutting a release.** The version is one fact, the `VERSION` file at the
+  repo root (`1.0.0`, or `1.1.0-rc1` for a pre-release); `mix.exs` reads it,
+  so the app, `techatctl version`, every backup's manifest and the image's
+  `org.opencontainers.image.version` label all say the same. To release:
+  bump `VERSION` in a pull request and merge it; then tag that commit on
+  `main` with `v` plus the file's content and push the tag
+  (`git tag v1.1.0 && git push origin v1.1.0`). The release workflow
+  refuses a tag that does not match `VERSION` at that commit, and moves the
+  image's `latest` only when the tag is the highest release (decision 141).

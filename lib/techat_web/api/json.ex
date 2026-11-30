@@ -58,7 +58,20 @@ defmodule TechatWeb.Api.JSON do
       asked_at: iso(q.inserted_at),
       closed_at: iso(q.closed_at),
       withdrawn_reason: q.withdrawn_reason,
+      room_available: q.room_available,
       answer: answer(q)
+    }
+  end
+
+  # The agent may no longer read the room: the answer's time stays, its
+  # text and author do not.
+  defp answer(%Question{status: "answered", room_available: false, answer: %Message{} = a}) do
+    %{
+      message_id: a.id,
+      body: nil,
+      deleted: Message.deleted?(a),
+      author: nil,
+      created_at: iso(a.inserted_at)
     }
   end
 

@@ -4,7 +4,8 @@ defmodule Techat.MixProject do
   def project do
     [
       app: :techat,
-      version: "0.1.0",
+      # One fact: the VERSION file at the repo root (docs/PLAN.md section 10).
+      version: "VERSION" |> File.read!() |> String.trim(),
       elixir: "~> 1.17",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,

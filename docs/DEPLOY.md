@@ -69,13 +69,15 @@ well as `linux/amd64`).
 
 ### Get techat
 
-Clone the repository and pick the version to run. A tag is a released
-version; `main` is the newest code.
+Clone the repository. A fresh clone is on `main`, the newest code, and
+that is a fine place to stay. To run a released version instead, list the
+tags that exist and check one out:
 
 ```bash
 git clone https://github.com/Lipford-Dutch/techat.git
 cd techat
-git checkout v1.0.0                 # or stay on main
+git tag --list 'v*'                 # the released versions; empty before the first release
+# git checkout <a tag from that list>   # optional: otherwise you stay on main
 ```
 
 ### Start it
@@ -147,6 +149,7 @@ out of it):
 | `techatctl backup FILE` | Backs up everything; `-` writes to standard output |
 | `techatctl restore FILE [--force]` | Restores a backup; `-` reads standard input. Stop techat first |
 | `techatctl migrate` | Runs the database migrations (techat also runs them at each start) |
+| `techatctl version` | Prints the version of techat this is, like `1.0.0` |
 | `techatctl help` | Lists the commands |
 
 Each exits 0 when it worked, 1 with one sentence on standard error when it
@@ -350,11 +353,14 @@ messages and 9 uploads to standard output.`
 
 ### Update
 
-From a clone, check out the new version and rebuild:
+From a clone, update `main`, or check out a newer released tag, and
+rebuild:
 
 ```bash
+git rev-parse HEAD > backups/before-update.commit   # where you were, for a roll back
 git fetch --tags
-git checkout v1.1.0
+git tag --list 'v*'                 # what has been released
+git pull                            # on main; or: git checkout <the newer tag>
 docker compose up -d --build
 docker compose ps                   # "healthy" again
 ```
@@ -377,7 +383,7 @@ Go back to the old version and restore the backup taken before the update.
 The restore replaces everything written since that backup.
 
 ```bash
-git checkout v1.0.0                 # or set the old TECHAT_IMAGE in .env
+git checkout "$(cat backups/before-update.commit)"   # or set the old TECHAT_IMAGE in .env
 docker compose build techat         # skip with released images: docker compose pull techat
 docker compose stop techat
 docker compose run --rm -T techat techatctl restore - --force < backups/before-update.tar.gz
@@ -438,7 +444,7 @@ curl http://127.0.0.1:4100/healthz  # ok
 ```
 
 It prints what it restored, for example `Restored 6 members, 4 rooms, 312
-messages and 9 uploads from a backup made by techat v1.0.0 at ...`. Open
+messages and 9 uploads from a backup made by techat 1.0.0 at ...`. Open
 `http://localhost:4100` (through `ssh -L 4100:127.0.0.1:4100` from your
 computer), sign in with your usual account and check that recent messages
 and files are there. Then remove the drill and everything it made:

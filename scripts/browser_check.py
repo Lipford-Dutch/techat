@@ -594,6 +594,34 @@ def thread_open(run):
     expect(run.lee.page.locator(f"#thread-link-{parent_id}")).to_contain_text("1 reply")
 
 
+# Enter pressed while an input method is composing (Japanese, Chinese,
+# Korean...) picks the candidate; it must not send. The page gets the same
+# events a browser's input method sends: compositionstart, then a keydown
+# for Enter flagged isComposing.
+COMPOSING_ENTER = """box => {
+  box.dispatchEvent(new CompositionEvent("compositionstart", {bubbles: true, data: ""}))
+  box.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", code: "Enter", keyCode: 229,
+    isComposing: true, bubbles: true, cancelable: true}))
+  box.dispatchEvent(new CompositionEvent("compositionend", {bubbles: true, data: ""}))
+}"""
+
+
+@check("composer: Enter while an input method is composing sends nothing, in the room and the thread")
+def composing(run):
+    page = run.owner.page
+    for composer, items in (("#composer-body", "#messages > li"), ("#thread-composer-body", "#thread-replies > li")):
+        box = page.locator(composer)
+        box.fill("composing, not sent")
+        box.evaluate(COMPOSING_ENTER)
+        expect(box).to_have_value("composing, not sent")
+        # A real Enter afterwards sends: once it has arrived, the composing
+        # Enter, had it sent, would have arrived before it.
+        box.fill(f"sent after composing in {composer}")
+        box.press("Enter")
+        expect(page.locator(items, has_text=f"sent after composing in {composer}")).to_have_count(1)
+        expect(page.locator(items, has_text="composing, not sent")).to_have_count(0)
+
+
 @check('threads: "also send to the room" reaches the room for another person')
 def thread_also_in_room(run):
     page = run.owner.page
@@ -1159,6 +1187,137 @@ def deactivate(run):
     expect(other.get_by_role("alert").first).to_be_visible()
 
 
+# --- long names, the accessibility tree, the origin hint ------------------
+
+# The longest allowed one-word names (Techat.Names: 80 characters), in a
+# wide letter: a member, an agent of Ada's, and a room, with everything a
+# page lists made with them. Prints the room's slug, a thread's parent and
+# the agent's id as JSON.
+LONG = 80
+SEED_LONG_NAMES = """
+Techat.Release.start()
+alias Techat.{Chat, Questions, Repo}
+alias Techat.Accounts.{Agents, Member, Scope}
+ada = Repo.get_by!(Member, email: "ada@example.com")
+ada_scope = Scope.for_member(ada)
+long =
+  %%Member{role: "member"}
+  |> Member.registration_changeset(%%{"name" => "M" <> String.duplicate("W", %(n)d),
+       "email" => "long@example.com", "password" => "browser check password"})
+  |> Repo.insert!()
+Techat.Chat.Memberships.join_default_rooms(long)
+long_scope = Scope.for_member(long)
+{:ok, room} = Chat.create_room(long_scope, %%{"name" => "R" <> String.duplicate("W", %(n)d), "kind" => "open"})
+{:ok, _} = Chat.join_room(ada_scope, room.id)
+{:ok, agent, _token} = Agents.add_agent(ada_scope, %%{"name" => "A" <> String.duplicate("W", %(n)d)})
+{:ok, _} = Agents.add_to_room(ada_scope, agent.id, room.id)
+agent_scope = Scope.for_member(Repo.preload(agent, :owner))
+{:ok, parent} = Chat.create_message(long_scope, room, %%{"body" => "@Ada Owner overflowcheck from a long name"})
+{:ok, _} = Chat.create_message(ada_scope, room, %%{"body" => "overflowcheck reply", "parent_id" => parent.id})
+{:ok, _} = Chat.create_message(long_scope, room, %%{"body" => "overflowcheck long reply", "parent_id" => parent.id})
+{:ok, _} = Chat.create_message(agent_scope, room, %%{"body" => "overflowcheck agent reply", "parent_id" => parent.id, "work_label" => String.duplicate("w", 40)})
+{:ok, _} = Chat.create_message(agent_scope, room, %%{"body" => "overflowcheck agent post", "work_label" => String.duplicate("w", 40)})
+{:ok, _} = Questions.ask(agent_scope, room, %%{"body" => "overflowcheck question?"})
+IO.puts(Jason.encode!(%%{slug: room.slug, parent: parent.id, agent: agent.id}))
+""" % {"n": LONG - 1}
+
+# Every element whose right edge passes the window, by its tag, id and class.
+PAST_THE_EDGE = """() => Array.from(document.querySelectorAll('.agent-badge'))
+  .filter(el => el.getClientRects().length > 0)
+  .filter(el => el.getBoundingClientRect().right > window.innerWidth + 0.5)
+  .map(el => el.textContent.trim().slice(0, 40))"""
+
+
+@check("long names: no page scrolls sideways at 320 or 390 wide, and no agent badge runs past the edge")
+def long_names(run):
+    seeded = json.loads(mix_run(SEED_LONG_NAMES).strip().splitlines()[-1])
+    room = f"/rooms/{seeded['slug']}"
+    # A work request for the long-named agent, asked from the composer.
+    page = run.owner.goto(room)
+    box = page.locator("#composer-body")
+    box.press_sequentially("@A" + "W" * 10)
+    expect(page.locator("#mention-box-list [role=option]")).to_have_count(1)
+    box.press("Enter")  # picks the agent from the list
+    box.press_sequentially(" overflowcheck work")
+    expect(page.locator("#composer-start")).to_be_visible()
+    page.locator("#composer-start").click()
+    expect(box).to_have_value("")
+    paths = [room, f"{room}/threads/{seeded['parent']}", "/agents", f"/agents/{seeded['agent']}",
+             "/direct/new", "/members", "/mentions", "/threads", "/questions", "/work",
+             "/search?q=overflowcheck", "/profile", "/settings/notifications"]
+    page = run.owner.page
+    try:
+        for width in (320, 390):
+            page.set_viewport_size({"width": width, "height": 800})
+            for path in paths:
+                run.owner.goto(path)
+                no_sideways_overflow(page, f"{path} at {width}")
+                past = page.evaluate(PAST_THE_EDGE)
+                ensure(not past, f"on {path} at {width}, agent badges run past the edge: {past}")
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+    run.state["long_room"] = room
+
+
+def headings(snapshot):
+    """The headings of an aria snapshot, in order, as (level, name)."""
+    found = re.findall(r'- heading "([^"]*)" \[level=(\d)\]', snapshot)
+    return [(int(level), name) for name, level in found]
+
+
+@check("accessibility: one h1 per page, before any other heading; the message lists are logs; the badge says Agent")
+def accessibility_tree(run):
+    _, thread = run.state["thread"]
+    for path in (ROOM, thread, "/agents", "/members", "/mentions", "/threads", "/questions", "/work",
+                 "/search", "/profile", "/settings/notifications", "/direct/new"):
+        page = run.owner.goto(path)
+        found = headings(page.locator("body").aria_snapshot())
+        ones = [h for h in found if h[0] == 1]
+        ensure(len(ones) == 1, f"{path} has {len(ones)} level-1 headings: {found}")
+        ensure(found[0][0] == 1, f"on {path} the first heading is {found[0]}, not the page's h1")
+    page = run.owner.goto(thread)
+    expect(page.get_by_role("log", name="Messages")).to_have_count(1)
+    expect(page.get_by_role("log", name="Replies")).to_have_count(1)
+    for name in ("Messages", "Replies"):
+        log = page.get_by_role("log", name=name)
+        ensure(log.get_attribute("aria-relevant") == "additions", f"the {name} log announces more than additions")
+        expect(log).to_have_attribute("aria-live", "polite")
+    badge = page.locator("#messages .agent-badge").first
+    ensure("Agent" in badge.aria_snapshot(), f"the agent badge reads {badge.aria_snapshot()!r}")
+    # Loading older messages quiets the log while they arrive.
+    page = run.owner.goto("/rooms/history")
+    log = page.get_by_role("log", name="Messages")
+    expect(log).to_have_attribute("aria-live", "polite")
+    page.get_by_role("button", name="Load older messages").click()
+    expect(log).to_have_attribute("aria-live", "off")
+    expect(log).to_have_attribute("aria-live", "polite")
+
+
+@check("origin: a page opened at an address the install does not expect says where; a loopback spelling goes live")
+def origin_hint(run):
+    port = urllib.parse.urlsplit(run.base).port
+    # Not watched: its refused socket is the point, and its host is not ours.
+    context = run.browser.new_context()
+    try:
+        page = context.new_page()
+        page.goto(f"http://{ORIGIN_CHECK_HOST}:{port}/sign-in")
+        hint = page.locator("#origin-hint")
+        expect(hint).to_be_visible(timeout=20_000)
+        expect(hint).to_contain_text(run.base)
+        expect(page.locator("#origin-hint-link")).to_have_attribute("href", run.base + "/sign-in")
+        page = context.new_page()
+        page.goto(f"http://127.0.0.1:{port}/sign-in")
+        connected(page)
+        expect(page.locator("#origin-hint")).to_be_hidden()
+    finally:
+        context.close()
+
+
+# Another name for this machine, resolved by the browser alone, so a page can
+# be opened at an address the install does not expect.
+ORIGIN_CHECK_HOST = "origin-check.test"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", required=True)
@@ -1171,7 +1330,7 @@ def main():
     with sync_playwright() as p:
         # The system browser when named, else Playwright's full Chromium build:
         # its smaller "headless shell" says notifications are always denied.
-        options = {"headless": True}
+        options = {"headless": True, "args": [f"--host-resolver-rules=MAP {ORIGIN_CHECK_HOST} 127.0.0.1"]}
         if os.environ.get("CHROMIUM"):
             options["executable_path"] = os.environ["CHROMIUM"]
         else:

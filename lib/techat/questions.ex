@@ -179,11 +179,25 @@ defmodule Techat.Questions do
   @doc """
   The acting agent's own question, with its message, the person asked and,
   once answered, the answer and its author. Anyone else's is
-  `{:error, :not_found}`, as is one in a room the agent can no longer read.
+  `{:error, :not_found}`. An agent always reads the status, times and
+  withdrawn reason of its own question; once it may no longer read the
+  room, `room_available` is false and the texts and the answer's author are
+  not loaded (see `TechatWeb.Api.JSON.question/1`).
   """
   def get_question(scope, id) do
     with {:ok, question} <- get_own(scope, id) do
-      {:ok, Repo.preload(question, [:asked, :room, message: :author, answer: [author: :owner]])}
+      if readable?(scope, question) do
+        {:ok, Repo.preload(question, [:asked, :room, message: :author, answer: [author: :owner]])}
+      else
+        {:ok, %{Repo.preload(question, [:asked, :room, :answer]) | room_available: false}}
+      end
+    end
+  end
+
+  defp readable?(scope, %Question{room_id: room_id}) do
+    case Repo.get(Room, room_id) do
+      %Room{} = room -> Access.check_read(scope, room) == :ok
+      nil -> false
     end
   end
 
@@ -232,13 +246,13 @@ defmodule Techat.Questions do
     end
   end
 
-  defp get_own(%Scope{member: %Member{kind: "agent", id: me}} = scope, id) do
+  # The agent's own question, whether or not it may still read the room:
+  # it must be able to learn that its question ended (decision 140).
+  defp get_own(%Scope{member: %Member{kind: "agent", id: me}}, id) do
     with {:ok, id} <- Techat.Accounts.parse_id(id),
          %Question{} = question <-
            Repo.one(from(q in Question, where: q.id == ^id and q.agent_id == ^me)) ||
-             {:error, :not_found},
-         %Room{} = room <- Repo.get(Room, question.room_id),
-         :ok <- Access.check_read(scope, room) do
+             {:error, :not_found} do
       {:ok, question}
     end
   end

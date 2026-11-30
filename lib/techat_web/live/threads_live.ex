@@ -54,7 +54,9 @@ defmodule TechatWeb.ThreadsLive do
         >
           <div class="min-w-0 flex-1 space-y-1">
             <p class="flex flex-wrap items-center gap-x-2 text-meta font-medium text-ink-muted">
-              <span>{parent.room.name}</span>
+              <span class="min-w-0 max-w-full truncate" title={parent.room.name}>
+                {parent.room.name}
+              </span>
               <span aria-hidden="true">·</span>
               <.member_name member={parent.author} />
               <span :if={unread?} class="badge badge-primary badge-sm">Unread replies</span>

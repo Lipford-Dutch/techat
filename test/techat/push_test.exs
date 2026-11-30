@@ -752,7 +752,12 @@ defmodule Techat.PushTest do
       # Sam's direct message arrives promptly.
       assert_receive {:push_request, %{path: "/push/sam"}}, 3_000
 
-      outcomes = for _ <- 1..61, do: assert_receive({:push_done, o}, 10_000) && o
+      outcomes =
+        for _ <- 1..61 do
+          assert_receive {:push_done, o}, 10_000
+          o
+        end
+
       results = List.flatten(outcomes)
       assert length(results) == 61
       assert Enum.all?(results, &match?({_, _, {:queued, _}}, &1))
@@ -762,7 +767,13 @@ defmodule Techat.PushTest do
       # jobs skip them instead of waiting again.
       for _ <- 1..10, do: assert_receive({:push_request, %{path: "/push/lee-" <> _}}, 5_000)
       lee_id = lee.id
-      sent = for _ <- 1..60, do: assert_receive({:push_sent, ^lee_id, _, s}, 10_000) && s
+
+      sent =
+        for _ <- 1..60 do
+          assert_receive {:push_sent, ^lee_id, _, s}, 10_000
+          s
+        end
+
       assert Enum.count(List.flatten(sent), &(&1 == {:error, :timeout})) == 10
       assert Enum.count(List.flatten(sent), &(&1 == :on_hold)) == 590
       refute_received {:push_request, %{path: "/push/lee-" <> _}}

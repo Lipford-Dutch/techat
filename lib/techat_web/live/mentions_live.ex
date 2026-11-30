@@ -58,7 +58,10 @@ defmodule TechatWeb.MentionsLive do
         >
           <div class="flex flex-wrap items-baseline gap-x-2">
             <.member_name member={message.author} class="text-author font-semibold" />
-            <span class="text-meta font-medium text-ink-muted">
+            <span
+              class="min-w-0 max-w-full truncate text-meta font-medium text-ink-muted"
+              title={room_label(message.room, @current_scope)}
+            >
               in {room_label(message.room, @current_scope)}
             </span>
             <time
@@ -74,7 +77,8 @@ defmodule TechatWeb.MentionsLive do
           </div>
           <.link
             navigate={open_path(message)}
-            class="text-meta font-medium text-primary underline"
+            class="block max-w-full truncate text-meta font-medium text-primary underline"
+            title={"Open in #{room_label(message.room, @current_scope)}"}
           >
             Open in {room_label(message.room, @current_scope)}
           </.link>

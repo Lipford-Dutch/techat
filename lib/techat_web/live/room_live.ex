@@ -280,7 +280,7 @@ defmodule TechatWeb.RoomLive do
         data-last-read={@last_read_id}
       >
         <p :if={@more?} class="py-2 text-center text-meta font-medium text-ink-muted">
-          <button type="button" class="btn btn-ghost btn-xs" phx-click="load_older">
+          <button type="button" class="btn btn-ghost btn-xs" phx-click="load_older" data-loads-older>
             Load older messages
           </button>
         </p>
@@ -291,7 +291,16 @@ defmodule TechatWeb.RoomLive do
         >
           This is the start of {@room_label}.
         </p>
-        <ol id="messages" phx-update="stream" data-room-id={@room.id} aria-label="Messages">
+        <ol
+          id="messages"
+          phx-update="stream"
+          phx-hook="LiveLog"
+          data-room-id={@room.id}
+          role="log"
+          aria-live="off"
+          aria-relevant="additions"
+          aria-label="Messages"
+        >
           <.message_group
             :for={{dom_id, entry} <- @streams.messages}
             id={dom_id}
@@ -409,6 +418,8 @@ defmodule TechatWeb.RoomLive do
           this.el.addEventListener("scroll", () => {
             if (this.el.scrollTop < 200 && this.el.dataset.more === "true" && !this.loading) {
               this.loading = true
+              // The log stays quiet while older messages arrive (LiveLog in app.js).
+              document.getElementById("messages")?.dispatchEvent(new Event("techat:loading-older"))
               this.pushEvent("load_older", {}, () => { this.loading = false })
             }
           })

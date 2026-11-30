@@ -13,6 +13,9 @@ ARG DEBIAN_VERSION=trixie-20261123-slim
 
 ARG BUILDER_IMAGE="hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
 ARG RUNNER_IMAGE="debian:${DEBIAN_VERSION}"
+# techat's own version, from the VERSION file; the release workflow and
+# scripts/docker-check.sh pass it, and the build fails if they disagree.
+ARG TECHAT_VERSION=""
 
 # --- build -------------------------------------------------------------------
 FROM ${BUILDER_IMAGE} AS builder
@@ -28,7 +31,12 @@ ENV MIX_ENV=prod
 
 RUN mix local.hex --force && mix local.rebar --force
 
-COPY mix.exs mix.lock ./
+ARG TECHAT_VERSION
+# mix.exs reads its version from VERSION.
+COPY mix.exs mix.lock VERSION ./
+RUN if [ -n "$TECHAT_VERSION" ] && [ "$TECHAT_VERSION" != "$(cat VERSION)" ]; then \
+      echo "TECHAT_VERSION=$TECHAT_VERSION but VERSION says $(cat VERSION)" >&2; exit 1; \
+    fi
 RUN mix deps.get --only $MIX_ENV
 RUN mkdir config
 # Compile-time config first, so changing runtime.exs reuses this layer.
@@ -49,6 +57,9 @@ RUN mix release
 
 # --- run ---------------------------------------------------------------------
 FROM ${RUNNER_IMAGE}
+ARG TECHAT_VERSION
+LABEL org.opencontainers.image.title="techat" \
+      org.opencontainers.image.version="${TECHAT_VERSION}"
 
 # Only what the release needs: the C++ runtime and OpenSSL for Erlang and its
 # native libraries, ncurses and SCTP (which Erlang's socket library loads at

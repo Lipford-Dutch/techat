@@ -50,13 +50,15 @@ defmodule TechatWeb.WorkLive do
         agents show here too.
       </p>
       <ol id="work-requests" class="divide-y divide-line" aria-label="Work requests">
-        <li :for={r <- @requests} id={"work-#{r.id}"} class="grid gap-1 py-3">
+        <li :for={r <- @requests} id={"work-#{r.id}"} class="grid grid-cols-1 gap-1 py-3">
           <p><WorkComponents.state r={r} /></p>
           <p class="text-body break-words">{r.title}</p>
           <div class="flex flex-wrap items-baseline gap-x-2 text-meta font-medium text-ink-muted">
             <.member_name member={r.agent} class="text-meta font-semibold text-base-content" />
-            <span>asked by {r.requester.name}</span>
-            <span>in {r.room.name}</span>
+            <span class="min-w-0 max-w-full truncate" title={r.requester.name}>
+              asked by {r.requester.name}
+            </span>
+            <span class="min-w-0 max-w-full truncate" title={r.room.name}>in {r.room.name}</span>
             <time datetime={Times.iso(r.inserted_at)} title={Times.full(r.inserted_at, @zone)}>
               {Times.short(r.inserted_at, @zone, DateTime.utc_now())}
             </time>
