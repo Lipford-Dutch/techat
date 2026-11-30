@@ -1,0 +1,224 @@
+defmodule Techat.Push.Subscriptions do
+  @moduledoc """
+  A person's devices that may be sent notifications, and their settings.
+  Each function takes the person acting and works only on their own rows:
+  someone else's device answers `{:error, :not_found}`, as one that does not
+  exist. Agents have no devices.
+  """
+
+  import Ecto.Query, warn: false
+  alias Techat.Repo
+  alias Techat.Accounts.{Member, Scope}
+  alias Techat.Push.{Endpoint, Settings, Subscription}
+
+  @max_per_person 10
+  # A run of failed sends this long removes the device.
+  @failing_for_seconds 7 * 24 * 60 * 60
+
+  @doc "The most devices one person may have."
+  def max_per_person, do: @max_per_person
+
+  @doc "The acting person's devices, oldest first."
+  def list(%Scope{member: %Member{kind: "person", id: me}}) do
+    from(s in Subscription,
+      where: s.member_id == ^me,
+      order_by: [asc: s.id],
+      limit: @max_per_person
+    )
+    |> Repo.all()
+  end
+
+  def list(_scope), do: []
+
+  @doc "The acting person's device with this endpoint, or nil."
+  def get_by_endpoint(%Scope{member: %Member{kind: "person", id: me}}, endpoint)
+      when is_binary(endpoint) do
+    Repo.one(from(s in Subscription, where: s.member_id == ^me and s.endpoint == ^endpoint))
+  end
+
+  def get_by_endpoint(_scope, _endpoint), do: nil
+
+  @doc "One of the acting person's devices: `{:ok, subscription}` or `{:error, :not_found}`."
+  def get(%Scope{member: %Member{kind: "person", id: me}}, id) do
+    with {:ok, id} <- Techat.Accounts.parse_id(id),
+         %Subscription{} = s <- Repo.get_by(Subscription, id: id, member_id: me) do
+      {:ok, s}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  def get(_scope, _id), do: {:error, :not_found}
+
+  @doc """
+  Saves this browser for the acting person, from what the browser's push
+  manager gives: `"endpoint"`, `"keys"` (`"p256dh"` and `"auth"`, URL-safe
+  Base64) and a suggested `"name"`. An endpoint saved before, by anyone, is
+  moved to this person (a browser holds one subscription per site).
+  `{:ok, subscription}`, or `{:error, reason}`: `:invalid` for a malformed
+  subscription, `:private_address` or `:unresolved` for an endpoint that is
+  not a push service techat will call, `:too_many` past
+  #{@max_per_person} devices, `:too_fast` past the per-member limit.
+  """
+  def subscribe(%Scope{member: %Member{kind: "person", id: me}} = scope, attrs)
+      when is_map(attrs) do
+    with true <- Techat.Chat.Access.active?(scope) || {:error, :not_found},
+         {:ok, endpoint, p256dh, auth} <- parse(attrs),
+         {:ok, _} <- Endpoint.check(endpoint),
+         :ok <- Techat.Chat.ActionLimiter.hit(:push, me) do
+      name = suggested_name(attrs["name"])
+
+      Repo.transact(fn ->
+        Repo.delete_all(from(s in Subscription, where: s.endpoint == ^endpoint))
+        count = Repo.aggregate(from(s in Subscription, where: s.member_id == ^me), :count)
+
+        if count >= @max_per_person do
+          {:error, :too_many}
+        else
+          Repo.insert(%Subscription{
+            member_id: me,
+            endpoint: endpoint,
+            p256dh: p256dh,
+            auth: auth,
+            name: name
+          })
+        end
+      end)
+    end
+  end
+
+  def subscribe(_scope, _attrs), do: {:error, :not_found}
+
+  defp parse(%{"endpoint" => endpoint, "keys" => %{"p256dh" => p256dh, "auth" => auth}})
+       when is_binary(endpoint) and is_binary(p256dh) and is_binary(auth) and
+              byte_size(endpoint) <= 2_048 and byte_size(p256dh) <= 200 and
+              byte_size(auth) <= 100 do
+    with {:ok, p256dh} <- decode(p256dh),
+         {:ok, auth} <- decode(auth),
+         true <- byte_size(auth) == 16 and valid_point?(p256dh) do
+      {:ok, endpoint, p256dh, auth}
+    else
+      _ -> {:error, :invalid}
+    end
+  end
+
+  defp parse(_attrs), do: {:error, :invalid}
+
+  defp decode(text),
+    do: text |> String.trim_trailing("=") |> Base.url_decode64(padding: false)
+
+  # A browser's key must be a point on P-256, or nothing can be encrypted to it.
+  defp valid_point?(<<4, _::binary-64>> = point) do
+    {_public, private} = :crypto.generate_key(:ecdh, :prime256v1)
+    _ = :crypto.compute_key(:ecdh, point, private, :prime256v1)
+    true
+  rescue
+    _ -> false
+  end
+
+  defp valid_point?(_), do: false
+
+  defp suggested_name(name) do
+    changeset = Subscription.name_changeset(%Subscription{}, %{"name" => name})
+    if changeset.valid?, do: Ecto.Changeset.get_field(changeset, :name), else: "This browser"
+  end
+
+  @doc "A changeset for renaming a device."
+  def change_name(subscription \\ %Subscription{}, attrs \\ %{}),
+    do: Subscription.name_changeset(subscription, attrs)
+
+  @doc "Renames one of the acting person's devices: `{:ok, subscription}`, a changeset or `:not_found`."
+  def rename(scope, id, attrs) do
+    with {:ok, subscription} <- get(scope, id) do
+      subscription |> Subscription.name_changeset(attrs) |> Repo.update()
+    end
+  end
+
+  @doc "Removes one of the acting person's devices: `:ok` or `{:error, :not_found}`."
+  def remove(%Scope{member: %Member{kind: "person", id: me}}, id) do
+    with {:ok, id} <- Techat.Accounts.parse_id(id),
+         {1, _} <-
+           Repo.delete_all(from(s in Subscription, where: s.id == ^id and s.member_id == ^me)) do
+      :ok
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  def remove(_scope, _id), do: {:error, :not_found}
+
+  @doc "Removes every device of every person, as replacing the keys needs. Returns how many."
+  def remove_all do
+    {count, _} = Repo.delete_all(Subscription)
+    count
+  end
+
+  @doc false
+  # Every device of one member, for sending.
+  def for_member(member_id),
+    do: Repo.all(from(s in Subscription, where: s.member_id == ^member_id, order_by: [asc: s.id]))
+
+  @doc false
+  # A send went through: the device was used now and is not failing.
+  def sent(%Subscription{id: id}) do
+    now = DateTime.utc_now(:second)
+
+    Repo.update_all(from(s in Subscription, where: s.id == ^id),
+      set: [last_used_at: now, failing_since: nil, failures: 0]
+    )
+
+    :ok
+  end
+
+  @doc false
+  # The push service says the device is gone (404 or 410): remove it.
+  def gone(%Subscription{id: id}) do
+    Repo.delete_all(from(s in Subscription, where: s.id == ^id))
+    :ok
+  end
+
+  @doc false
+  # Any other failure counts; the device goes once it has failed for a week.
+  def failed(%Subscription{id: id}, now \\ DateTime.utc_now(:second)) do
+    Repo.update_all(from(s in Subscription, where: s.id == ^id and is_nil(s.failing_since)),
+      set: [failing_since: now]
+    )
+
+    Repo.update_all(from(s in Subscription, where: s.id == ^id), inc: [failures: 1])
+    cutoff = DateTime.add(now, -@failing_for_seconds)
+
+    Repo.delete_all(from(s in Subscription, where: s.id == ^id and s.failing_since <= ^cutoff))
+
+    :ok
+  end
+
+  ## Settings
+
+  @doc "The acting person's settings; every kind on when they have changed nothing."
+  def settings(%Scope{member: %Member{id: me}}), do: settings_for(me)
+
+  @doc false
+  def settings_for(member_id),
+    do: Repo.get_by(Settings, member_id: member_id) || %Settings{member_id: member_id}
+
+  @doc "A changeset for the settings form."
+  def change_settings(%Settings{} = settings, attrs \\ %{}),
+    do: Settings.changeset(settings, attrs)
+
+  @doc "Saves the acting person's settings: `{:ok, settings}` or a changeset."
+  # One row per person, written as an upsert so two saves at once both land.
+  def update_settings(%Scope{member: %Member{kind: "person"}} = scope, attrs)
+      when is_map(attrs) do
+    changeset = scope |> settings() |> Settings.changeset(attrs)
+
+    with {:ok, settings} <- Ecto.Changeset.apply_action(changeset, :update) do
+      Repo.insert(Ecto.put_meta(%{settings | id: nil}, state: :built),
+        on_conflict: {:replace, Settings.kinds() ++ [:show_text]},
+        conflict_target: :member_id,
+        returning: true
+      )
+    end
+  end
+
+  def update_settings(_scope, _attrs), do: {:error, :not_found}
+end

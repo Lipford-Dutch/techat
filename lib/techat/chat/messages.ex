@@ -207,6 +207,7 @@ defmodule Techat.Chat.Messages do
       message = Repo.preload(message, @preload)
       Events.message(:message_created, message)
       Events.activity(room.id, :created, message)
+      Techat.Push.message_created(room, message)
 
       if message.parent_id do
         Threads.parent_changed(message.parent_id)

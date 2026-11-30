@@ -10,6 +10,8 @@ defmodule Techat.Application do
     TechatWeb.RemoteIp.configure(Application.get_env(:techat, :trusted_proxies))
     # Files left mid-upload by the last run are of no use now.
     Techat.Uploads.Storage.reset_pending!()
+    # The install's own push keys, made on the first start.
+    Techat.Push.Keys.ensure!()
 
     children = [
       TechatWeb.Telemetry,
@@ -30,6 +32,8 @@ defmodule Techat.Application do
       Techat.Search.SearchLimiter,
       Techat.Work.ConnectorLimiter,
       Techat.Work.Sweeper,
+      Techat.Push.Throttle,
+      {Task.Supervisor, name: Techat.Push.Tasks, max_children: 50},
       Techat.Checkpointer,
       # Start to serve requests, typically the last entry
       TechatWeb.Endpoint

@@ -63,4 +63,8 @@ config :techat, Techat.Work.Sweeper, every: :timer.hours(24)
 
 # Tests ask agents to start work far faster than a person.
 config :techat, Techat.Chat.ActionLimiter,
-  limits: [work: {1_000_000, 60}, connector: {1_000_000, 60}]
+  limits: [work: {1_000_000, 60}, connector: {1_000_000, 60}, push: {1_000_000, 60}]
+
+# Notifications are sent only by the tests about them, which turn this on
+# and point it at a fake push service on loopback.
+config :techat, Techat.Push, enabled: false, allow_loopback: true

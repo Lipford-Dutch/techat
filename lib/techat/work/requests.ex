@@ -230,6 +230,7 @@ defmodule Techat.Work.Requests do
     if count == 1 do
       request = Repo.get!(Request, request.id) |> Repo.preload(:agent)
       Events.announce(request)
+      Techat.Push.work_ended(request)
       {:ok, request}
     else
       :stale
