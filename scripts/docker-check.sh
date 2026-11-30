@@ -191,8 +191,10 @@ step "sign in with curl; post and read through the API with the agent's token"
 sign_in
 [ "$(visit "$base/photos/$photo_id")" = "200" ] || fail "the photo was not served"
 cp "$scratch/page.html" "$scratch/photo-before"
-[ "$(api -H 'Content-Type: application/json' -d '{"body": "Written before the backup", "work_label": "check"}' \
-  "$base/api/rooms/general/messages")" = "201" ] || fail "posting through the API did not answer 201"
+# The JSON body in a variable, never inside "$( )": bash 3.2 brace-expands
+# a "{a, b}" there and sends broken JSON.
+body='{"body": "Written before the backup", "work_label": "check"}'
+[ "$(api -H 'Content-Type: application/json' -d "$body" "$base/api/rooms/general/messages")" = "201" ] || fail "posting through the API did not answer 201"
 [ "$(api "$base/api/rooms/general/messages")" = "200" ] || fail "reading through the API did not answer 200"
 grep -q '"body":"Written before the backup"' "$scratch/api.json" || fail "the message did not read back"
 
@@ -211,8 +213,8 @@ ctl backup /data/kept.tar.gz >/dev/null || fail "techatctl backup FILE failed"
 [ "$(compose exec -T techat stat -c '%a' /data/kept.tar.gz)" = "600" ] || fail "a backup file is readable by others"
 
 step "change the data"
-[ "$(api -H 'Content-Type: application/json' -d '{"body": "Written after the backup"}' \
-  "$base/api/rooms/general/messages")" = "201" ] || fail "posting after the backup failed"
+body='{"body": "Written after the backup"}'
+[ "$(api -H 'Content-Type: application/json' -d "$body" "$base/api/rooms/general/messages")" = "201" ] || fail "posting after the backup failed"
 elixir '
   alias Techat.Repo
   alias Techat.Accounts.{Member, Scope}
