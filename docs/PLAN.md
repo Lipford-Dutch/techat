@@ -323,6 +323,9 @@ Decided on 2026-11-30:
     using precompiled Erlang on both runners (builds.hex.pm on Ubuntu 24.04,
     which the workflow pins because there is no build for a newer Ubuntu yet;
     erlef/otp_builds on macOS) and refusing a source build.
+    Since 2026-11-30 pull requests run on Ubuntu only: the hosted macOS runners
+    were failing to start. The macOS job runs when the workflow is started by
+    hand, once before a release.
 
 Decided in M1 (2026-11-30):
 
