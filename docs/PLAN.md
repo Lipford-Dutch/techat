@@ -343,33 +343,44 @@ Decided in M1 (2026-11-30):
 
 Decided in M2 (2026-11-30):
 
-26. **`general` is made by the migration** that creates rooms, as an open
+28. **`general` is made by the migration** that creates rooms, as an open
     room marked `join_by_default`, with no creator (so only the owner renames
     or archives it). Every new person joins each room marked that way when
     they are created: the first owner, `mix techat.owner` and everyone who
     joins by invite. Only `general` is marked at the start.
-27. **One access rule, in `Techat.Chat.Access`.** Any active member may read
+29. **One access rule, in `Techat.Chat.Access`.** Any active member may read
     an open room, joined or not, so "Browse rooms" can show one before you
     join; posting needs membership. A private room is readable only by its
     members, and a non-member gets the same `{:error, :not_found}` (and the
     same 404 page) as for a room that does not exist. A deactivated member
     can read and post nowhere; their memberships and messages stay.
-28. **Slugs are made once from the name** (accents dropped, then lowercase
+30. **Slugs are made once from the name** (accents dropped, then lowercase
     letters, digits and hyphens, at most 40 characters, `room` when nothing
     is left) and never change on a rename. A taken slug gets `-2`, `-3` and
     so on; `new` is reserved because `/rooms/new` is a page. The slug is
     picked and the room inserted in one write transaction, with a unique
     index behind it.
-29. **Messages render to HTML once, when saved** (`messages.body_html`), so a
+31. **Messages render to HTML once, when saved** (`messages.body_html`), so a
     page of history is never re-parsed. A removed message keeps its row with
     the body and HTML cleared. History pages by message id, 50 at a time.
-30. **A reconnecting room page says the newest message it holds** (a connect
+32. **A reconnecting room page says the newest message it holds** (a connect
     parameter), and is sent the page up to it and everything after, up to
     500; past that it gets the newest page. A message that arrives twice is
     shown once.
-31. **After sign-in a member lands in the room they last had open**
+33. **After sign-in a member lands in the room they last had open**
     (`memberships.last_viewed_at`, so it follows them across devices), else
     `general`, else their first room.
+
+34. **Room names follow the display-name rule** (decision 27), which now
+    lives in one module, `Techat.Names`, used by `Member` and `Room`.
+35. **A new database is switched to WAL before the pool opens**
+    (`Techat.Repo.init/2`). `mix ecto.create` leaves an empty file, and WAL
+    mode is only stored once the file has a header, so the pool's first
+    connections all tried to switch it at once; SQLite refuses the loser
+    without waiting (waiting could deadlock), and the pool logged "database
+    is locked … failed to connect" and reconnected. One connection now does
+    it first. Seen in about one `mix ecto.migrate` in four on a fresh data
+    folder before; none in 40 runs after.
 
 Proposed in planning, open to challenge:
 

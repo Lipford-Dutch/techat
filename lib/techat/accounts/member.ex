@@ -9,9 +9,6 @@ defmodule Techat.Accounts.Member do
 
   @password_min 12
 
-  # Bidi embeddings, overrides and isolates, and the directional marks: they
-  # can make a name display reversed or reorder the text around it.
-  @direction_marks ~r/[\x{202A}-\x{202E}\x{2066}-\x{2069}\x{200E}\x{200F}\x{061C}]/u
   # PBKDF2 hashes any length, but a cap keeps a huge password from tying up a request.
   @password_max 200
 
@@ -56,21 +53,8 @@ defmodule Techat.Accounts.Member do
     |> validate_password(opts)
   end
 
-  defp validate_name(changeset) do
-    changeset
-    |> update_change(:name, &trim_name/1)
-    |> validate_required([:name], message: "Enter a name.")
-    |> validate_length(:name, max: 80, message: "Use 80 characters or fewer.")
-    |> validate_printable(:name)
-    |> validate_change(:name, fn :name, name ->
-      cond do
-        not String.valid?(name) -> []
-        name =~ @direction_marks -> [name: "Remove the invisible direction marks."]
-        not (name =~ ~r/[\p{L}\p{N}\p{S}]/u) -> [name: "Use at least one letter, digit or emoji."]
-        true -> []
-      end
-    end)
-  end
+  # The shared rule for names people read (Techat.Names).
+  defp validate_name(changeset), do: Techat.Names.validate(changeset, :name)
 
   defp validate_email(changeset, opts) do
     changeset =
@@ -118,23 +102,6 @@ defmodule Techat.Accounts.Member do
     else
       changeset
     end
-  end
-
-  # Zero-width characters at either end make a name look empty or padded.
-  # Inside a name the joiners stay: emoji and some scripts need them.
-  defp trim_name(value) when is_binary(value) do
-    if String.valid?(value), do: strip_zero_width(value), else: value
-  end
-
-  defp trim_name(value), do: value
-
-  defp strip_zero_width(value) do
-    value
-    |> String.trim()
-    |> String.replace(
-      ~r/^[\s\x{200B}\x{200C}\x{200D}\x{FEFF}]+|[\s\x{200B}\x{200C}\x{200D}\x{FEFF}]+$/u,
-      ""
-    )
   end
 
   defp trim(value) when is_binary(value), do: String.trim(value)

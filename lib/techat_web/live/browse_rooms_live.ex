@@ -116,4 +116,7 @@ defmodule TechatWeb.BrowseRoomsLive do
       {:error, _} -> {:noreply, load(socket)}
     end
   end
+
+  # A hand-made event with an unknown name or a wrong shape changes nothing.
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
 end

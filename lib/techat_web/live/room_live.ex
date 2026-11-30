@@ -7,7 +7,7 @@ defmodule TechatWeb.RoomLive do
   use TechatWeb, :live_view
 
   alias Techat.Chat
-  alias TechatWeb.{MessageEntries, Times}
+  alias TechatWeb.{FormParams, MessageEntries, Times}
 
   @impl true
   def mount(%{"slug" => slug}, _session, socket) do
@@ -406,7 +406,9 @@ defmodule TechatWeb.RoomLive do
     end
   end
 
-  def handle_event("rename", %{"room" => attrs}, socket) do
+  def handle_event("rename", params, socket) do
+    attrs = FormParams.fields(params, "room")
+
     case Chat.rename_room(socket.assigns.current_scope, socket.assigns.room.id, attrs) do
       {:ok, room} ->
         {:noreply, socket |> assign_room(room) |> put_flash(:info, "Room renamed.")}
@@ -439,6 +441,9 @@ defmodule TechatWeb.RoomLive do
         {:noreply, put_flash(socket, :error, refusal(reason))}
     end
   end
+
+  # A hand-made event with an unknown name or a wrong shape changes nothing.
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   defp room_action(socket, fun, done) do
     case fun.(socket.assigns.current_scope, socket.assigns.room.id) do
@@ -502,10 +507,8 @@ defmodule TechatWeb.RoomLive do
   defp loaded?(%{assigns: %{oldest: %{id: oldest_id}}}, message), do: message.id >= oldest_id
   defp loaded?(_socket, _message), do: false
 
-  defp message_params(%{"message" => %{"body" => body}}) when is_binary(body),
-    do: %{"body" => body}
-
-  defp message_params(_params), do: %{"body" => ""}
+  defp message_params(params),
+    do: %{"body" => Map.get(FormParams.fields(params, "message"), "body", "")}
 
   defp first_error(changeset) do
     case changeset.errors do

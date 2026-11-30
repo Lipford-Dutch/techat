@@ -7,7 +7,6 @@ defmodule Techat.Chat.Room do
   use Ecto.Schema
   import Ecto.Changeset
 
-  @name_max 80
   @slug_max 40
 
   schema "rooms" do
@@ -36,17 +35,8 @@ defmodule Techat.Chat.Room do
     |> validate_name()
   end
 
-  defp validate_name(changeset) do
-    changeset
-    |> update_change(:name, &if(is_binary(&1), do: String.trim(&1), else: &1))
-    |> validate_required([:name], message: "Enter a name.")
-    |> validate_length(:name, max: @name_max, message: "Use #{@name_max} characters or fewer.")
-    |> validate_change(:name, fn :name, value ->
-      if not String.valid?(value) or String.match?(value, ~r/[[:cntrl:]]/u),
-        do: [name: "Remove the control characters."],
-        else: []
-    end)
-  end
+  # The same rule as a member's display name (Techat.Names).
+  defp validate_name(changeset), do: Techat.Names.validate(changeset, :name)
 
   @doc """
   The slug for a name: lowercase letters, digits and hyphens, at most

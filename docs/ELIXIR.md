@@ -134,7 +134,7 @@ them: the interval is `heartbeatIntervalMs` in the Phoenix JavaScript client
 server side is the socket's `timeout` (default 60 seconds) on the
 `socket "/live"` line in `lib/techat_web/endpoint.ex`. When the connection
 drops anyway, the client reconnects and the room page catches up from the
-database (see `docs/PLAN.md` §9, decision 30).
+database (see `docs/PLAN.md` §9, decision 32).
 
 ## Phoenix habits worth keeping
 

@@ -260,15 +260,41 @@ defmodule TechatWeb.RoomLiveTest do
       assert has_element?(view, "#message-#{message.id}", "Sam's words")
     end
 
-    test "malformed events answer without crashing", %{sam_conn: sam_conn} do
+    test "hand-sent events with missing keys or the wrong shapes leave the room page alive",
+         %{sam_conn: sam_conn, sam: sam, general: general} do
+      message = message_fixture(sam, general, "keep me")
       {:ok, view, _} = live(sam_conn, ~p"/rooms/general")
-      render_hook(view, "send", %{})
-      render_hook(view, "send", %{"message" => %{"body" => %{"nested" => "x"}}})
-      render_hook(view, "edit", %{"id" => "not-a-number"})
-      render_hook(view, "delete", %{"id" => "99999999999999999999999"})
-      render_hook(view, "save_edit", %{"message_id" => "x", "message" => "y"})
+
+      for {event, params} <- [
+            {"send", %{}},
+            {"send", %{"message" => "text"}},
+            {"send", %{"message" => %{"body" => %{"nested" => "x"}}}},
+            {"send", %{"message" => %{"body" => ["a", "b"]}}},
+            {"edit", %{}},
+            {"edit", %{"id" => "not-a-number"}},
+            {"edit", %{"id" => %{"a" => 1}}},
+            {"cancel_edit", %{"id" => [1]}},
+            {"save_edit", %{"message_id" => "x", "message" => "y"}},
+            {"save_edit", %{"message_id" => message.id, "message" => %{"body" => [1]}}},
+            {"save_edit", %{"message" => %{"body" => "no id"}}},
+            {"delete", %{"id" => "99999999999999999999999"}},
+            {"delete", %{}},
+            {"rename", %{}},
+            {"rename", %{"room" => %{"name" => %{"x" => 1}}}},
+            {"add_member", %{}},
+            {"add_member", %{"member_id" => ["1"]}},
+            {"load_older", ["not", "a", "map"]},
+            {"no_such_event", %{"x" => 1}}
+          ] do
+        render_hook(view, event, params)
+      end
+
       assert Process.alive?(view.pid)
-      assert Repo.aggregate(Message, :count) == 0
+      assert has_element?(view, "#composer", "Write something before sending.")
+      assert Repo.get!(Message, message.id).body == "keep me"
+      assert Repo.aggregate(Message, :count) == 1
+      {:ok, general} = Chat.get_room(scope(sam), "general")
+      assert general.name == "general"
     end
 
     test "an archived room shows no composer and refuses a hand-sent post",
@@ -403,6 +429,59 @@ defmodule TechatWeb.RoomLiveTest do
   end
 
   describe "rooms" do
+    test "browse rooms survives hand-sent events of the wrong shape", %{rae_conn: rae_conn} do
+      {:ok, view, _} = live(rae_conn, ~p"/rooms")
+
+      for {event, params} <- [
+            {"join", %{}},
+            {"join", %{"id" => %{"a" => 1}}},
+            {"join", %{"id" => ["1"]}},
+            {"leave", %{"id" => "x"}},
+            {"leave", %{}},
+            {"no_such_event", %{}}
+          ] do
+        render_hook(view, event, params)
+      end
+
+      assert Process.alive?(view.pid)
+      assert has_element?(view, "#open-rooms")
+    end
+
+    test "new room survives hand-sent events of the wrong shape", %{rae_conn: rae_conn} do
+      {:ok, view, _} = live(rae_conn, ~p"/rooms/new")
+
+      render_hook(view, "validate", %{})
+      render_hook(view, "validate", %{"room" => ["x"]})
+
+      html =
+        render_hook(view, "create", %{"room" => %{"name" => %{"a" => 1}, "kind" => ["open"]}})
+
+      assert html =~ "Enter a name."
+      render_hook(view, "create", %{})
+      render_hook(view, "no_such_event", %{})
+
+      assert Process.alive?(view.pid)
+      assert Repo.aggregate(Techat.Chat.Room, :count) == 1
+    end
+
+    test "a room name follows the same rule as a member's name", %{sam_conn: sam_conn} do
+      {:ok, view, _} = live(sam_conn, ~p"/rooms/new")
+
+      for {name, error} <- [
+            {"ops" <> <<0x202E::utf8>> <> "evil", "Remove the invisible direction marks."},
+            {"!!! ...", "Use at least one letter, digit or emoji."},
+            {"\u200B\u200B", "Enter a name."}
+          ] do
+        html = view |> form("#new-room-form", room: %{name: name}) |> render_submit()
+        assert html =~ error, name
+      end
+
+      {:error, {:live_redirect, %{to: "/rooms/ops"}}} =
+        view |> form("#new-room-form", room: %{name: "\u200B ops \uFEFF"}) |> render_submit()
+
+      assert Repo.get_by!(Techat.Chat.Room, slug: "ops").name == "ops"
+    end
+
     test "create a private room, add a member by name; the sidebar follows live",
          %{sam_conn: sam_conn, rae_conn: rae_conn, rae: rae} do
       {:ok, rae_view, _} = live(rae_conn, ~p"/rooms/general")

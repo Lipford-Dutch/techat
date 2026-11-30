@@ -3,6 +3,7 @@ defmodule TechatWeb.NewRoomLive do
   use TechatWeb, :live_view
 
   alias Techat.Chat
+  alias TechatWeb.FormParams
 
   @impl true
   def mount(_params, _session, socket) do
@@ -66,12 +67,16 @@ defmodule TechatWeb.NewRoomLive do
   end
 
   @impl true
-  def handle_event("validate", %{"room" => params}, socket) do
+  def handle_event("validate", params, socket) do
+    params = FormParams.fields(params, "room")
+
     {:noreply,
      assign(socket, form: to_form(Chat.change_room(params), action: :validate, as: :room))}
   end
 
-  def handle_event("create", %{"room" => params}, socket) do
+  def handle_event("create", params, socket) do
+    params = FormParams.fields(params, "room")
+
     case Chat.create_room(socket.assigns.current_scope, params) do
       {:ok, room} ->
         {:noreply, push_navigate(socket, to: ~p"/rooms/#{room.slug}")}
@@ -84,4 +89,7 @@ defmodule TechatWeb.NewRoomLive do
          put_flash(socket, :error, "The room was not created. Reload the page and try again.")}
     end
   end
+
+  # A hand-made event with an unknown name or a wrong shape changes nothing.
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
 end
