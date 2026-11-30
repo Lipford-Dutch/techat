@@ -45,12 +45,14 @@ M12 done (2026-11-30): the release with `Techat.Release` and `techatctl`, the Do
 image and `compose.yml`, backup and restore (`Techat.Backup`), production
 settings behind a proxy or tunnel (`docs/CONFIG.md`), the release workflow
 for the connector and the image, `docs/DEPLOY.md` and
-`scripts/docker-check.sh`. v1 is feature-complete. What remains is
-outside the repo: the maintainers' first real deployment from
-`docs/DEPLOY.md` (the host, its name, the tunnel and the Cloudflare rule),
-the first `v*` tag and release, making the ghcr.io package public, the macOS
-CI run and the sceptical review before that tag, and the first test with two
-people (`docs/DEPLOY.md` section 6). Issues #1 to #13 are M0 to M12.
+`scripts/docker-check.sh`. v1 is feature-complete. Since then: a real-browser check
+(`scripts/browser-check.sh`), the documentation site (`mkdocs.yml`), a faster
+`scripts/accept.sh`, and round 1 of the sceptical review of main with its fixes
+(#33, #35, #36 and #37 closed; #34, whether GitHub should require checks before
+a merge, is open for the maintainers). What remains is outside the repo: the
+first `v*` tag and release (`VERSION` holds 1.0.0), making the ghcr.io package
+public, one macOS run of CI started by hand, and the first test with two people
+(`docs/DEPLOY.md` section 6). Issues #1 to #13 are M0 to M12.
 
 ## Commands
 ```bash
