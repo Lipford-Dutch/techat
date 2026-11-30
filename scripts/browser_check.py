@@ -9,12 +9,14 @@ Every wait is on a condition, with a 10 second default.
 """
 
 import argparse
+import http.server
 import json
 import os
 import re
 import struct
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import urllib.error
@@ -209,6 +211,23 @@ def setup_owner(run):
     page.wait_for_url(re.compile(r"/rooms/general$"))
     connected(page)
     expect(page.locator("#signed-in-member")).to_contain_text(owner.name)
+    self_tests(page)
+
+
+def self_tests(page):
+    """What every page is checked for, proved by doing it on purpose: each
+    environment variable makes this first room page do one thing no page may
+    do, so the check must fail here. The outside request goes to a closed
+    port on loopback, so nothing leaves the machine."""
+    if os.environ.get("BROWSER_CHECK_INJECT_OUTSIDE_REQUEST") == "1":
+        with page.expect_request(lambda r: "browser-check-outside" in r.url):
+            page.evaluate("""() => {
+              const img = new Image()
+              img.src = "http://127.0.0.1:9/browser-check-outside.png"
+              document.body.append(img) }""")
+    if os.environ.get("BROWSER_CHECK_INJECT_CONSOLE_ERROR") == "1":
+        with page.expect_console_message(lambda m: m.type == "error"):
+            page.evaluate("() => console.error('browser-check self-test: an injected console error')")
 
 
 @check("sign out, then a wrong password is refused and the right one signs in")
@@ -1001,35 +1020,96 @@ def installed_app(run):
     ensure(scope == run.base + "/", f"the service worker's scope is {scope}")
 
 
-# The push manager in the page, stubbed so no push service is ever reached:
-# subscribe hands back a made-up subscription at an address that does not
-# resolve (`.invalid`), which the server must refuse to save.
+class PushStandIn:
+    """A stand-in push service on a loopback port: answers 201 to every POST
+    and keeps what it was sent. The app may send to it only because the
+    browser check sets TECHAT_BROWSER_CHECK_PUSH (read by config/dev.exs)."""
+
+    def __init__(self):
+        received = self.received = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                headers = {k.lower(): v for k, v in self.headers.items()}
+                received.append({"path": self.path, "headers": headers, "size": len(body)})
+                self.send_response(201)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.endpoint = f"http://127.0.0.1:{self.server.server_address[1]}/push"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def wait_for(self, count):
+        """Waits until it has been sent `count` notifications; returns the last."""
+        deadline = time.monotonic() + TIMEOUT_MS / 1000
+        while len(self.received) < count:
+            ensure(time.monotonic() < deadline, f"the stand-in push service got {len(self.received)} of {count}")
+            time.sleep(0.05)
+        return self.received[count - 1]
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+# The push manager in the page, stubbed so the browser's own push service
+# is never reached: subscribe hands back a subscription at the stand-in's
+# address, with a real P-256 key and auth secret made in the page, so the
+# server can encrypt to it.
 STUB_PUSH = """
-(() => {
+(endpoint => {
   let current = null
-  const fake = () => ({
-    endpoint: "https://push.invalid/browser-check",
-    options: {applicationServerKey: null},
-    toJSON() { return {endpoint: this.endpoint, keys: {p256dh: "BNcR", auth: "tBHI"}} },
-    unsubscribe: async () => { current = null; window.__pushUnsubscribed = true; return true },
-  })
-  PushManager.prototype.subscribe = async function () { current = fake(); window.__pushSubscribed = true; return current }
+  const text = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "")
+  PushManager.prototype.subscribe = async function (options) {
+    const pair = await crypto.subtle.generateKey({name: "ECDH", namedCurve: "P-256"}, true, ["deriveBits"])
+    const p256dh = text(await crypto.subtle.exportKey("raw", pair.publicKey))
+    const auth = text(crypto.getRandomValues(new Uint8Array(16)))
+    current = {
+      endpoint: `${endpoint}/${crypto.randomUUID()}`,
+      options: {userVisibleOnly: true, applicationServerKey: options.applicationServerKey},
+      toJSON() { return {endpoint: this.endpoint, keys: {p256dh, auth}} },
+      unsubscribe: async () => { current = null; window.__pushUnsubscribed = true; return true },
+    }
+    return current
+  }
   PushManager.prototype.getSubscription = async function () { return current }
-})()
+})(%s)
 """
 
 
-@check("notifications page: reacts to a granted and a denied permission (subscribe stubbed)")
+@check("notifications: a device is saved, gets a test, is renamed and removed (push stubbed, stand-in service)")
 def notifications(run):
     context = run.lee.context
-    context.add_init_script(STUB_PUSH)
+    context.add_init_script(STUB_PUSH % json.dumps(run.push.endpoint))
     context.grant_permissions(["notifications"])
     page = run.lee.goto("/settings/notifications")
-    expect(page.locator("#device-state")).to_have_text("Notifications are off on this device.")
+    state = page.locator("#device-state")
+    expect(state).to_have_text("Notifications are off on this device.")
     page.locator("#turn-on").click()
-    page.wait_for_function("() => window.__pushSubscribed && window.__pushUnsubscribed")
-    expect(page.locator("#device-error")).not_to_be_empty()
+    expect(state).to_contain_text("Notifications are on for this device")
+    device = page.locator("#devices > li")
+    expect(device).to_have_count(1)
+    expect(device).to_contain_text("This device")
+    page.locator("#send-test").click()
+    sent = run.push.wait_for(1)
+    headers = sent["headers"]
+    ensure(headers.get("content-encoding") == "aes128gcm" and headers.get("authorization", "").startswith("vapid ")
+           and sent["size"] > 0, f"the stand-in got {sent}")
+    device.get_by_role("button", name="Rename").click()
+    device.get_by_label("Device name").fill("Browser check laptop")
+    device.get_by_role("button", name="Save name").click()
+    expect(device).to_contain_text("Browser check laptop")
+    expect(state).to_have_text("Notifications are on for this device (Browser check laptop).")
+    device.get_by_role("button", name="Remove").click()
     expect(page.locator("#no-devices")).to_be_visible()
+    page.wait_for_function("() => window.__pushUnsubscribed === true")
+    expect(state).to_have_text("Notifications are off on this device.")
     context.clear_permissions()
     page = run.lee.new_page()
     page.add_init_script("Object.defineProperty(Notification, 'permission', {get: () => 'denied'})")
@@ -1039,16 +1119,39 @@ def notifications(run):
     page.close()
 
 
-@check("deactivation: the person's open page is disconnected and sent to sign-in")
+# A page whose session ended goes to sign-in within this many seconds,
+# rather than LiveView's 5 to 10 second reload after "Connection lost".
+SESSION_END_S = 3
+
+
+def sent_to_sign_in(page, started):
+    """The page reaches sign-in within SESSION_END_S of `started`."""
+    left = SESSION_END_S - (time.monotonic() - started)
+    page.wait_for_url(re.compile(r"/sign-in$"), timeout=max(left, 0.1) * 1000)
+    took = time.monotonic() - started
+    ensure(took <= SESSION_END_S, f"the page took {took:.1f}s to reach sign-in")
+    connected(page)
+
+
+@check("session end: signing out in another tab sends the open page to sign-in within 3 s")
+def sign_out_elsewhere(run):
+    page = run.lee.goto(ROOM)
+    other = run.lee.goto(ROOM, run.lee.new_page())
+    started = time.monotonic()
+    other.get_by_role("link", name="Sign out").click()
+    other.wait_for_url(re.compile(r"/sign-in$"))
+    sent_to_sign_in(page, started)
+    other.close()
+
+
+@check("session end: deactivation sends the person's open page to sign-in within 3 s")
 def deactivate(run):
     other = run.kai.goto(ROOM)
     page = run.owner.goto("/members")
+    started = time.monotonic()
     page.locator("#members li", has_text="Kai Moss").get_by_role("button", name=re.compile("^Deactivate")).click()
     expect(page.locator("#members li", has_text="Kai Moss")).to_contain_text("deactivated")
-    # LiveView reloads a page the server closed on purpose after a random 5
-    # to 10 seconds (its reload jitter), so this one wait is longer.
-    other.wait_for_url(re.compile(r"/sign-in$"), timeout=20_000)
-    connected(other)
+    sent_to_sign_in(other, started)
     other.get_by_label("Email").fill(run.kai.email)
     other.get_by_label("Password").fill(PASSWORD)
     other.get_by_role("button", name="Sign in").click()
@@ -1080,21 +1183,30 @@ def main():
         run.lee = Person(run, "lee", "Lee Park", "lee@example.com", timezone_id="Asia/Kolkata")
         run.kai = Person(run, "kai", "Kai Moss", "kai@example.com")
 
-        name = "start"
+        run.push = PushStandIn()
+
+        name, passed = "start", 0
         try:
             for name, fn in CHECKS:
                 t = time.monotonic()
                 fn(run)
                 run.clean()
+                passed += 1
                 print(f"ok   {name} ({time.monotonic() - t:.1f}s)", flush=True)
                 if args.only and args.only in name:
                     break
         except Exception as error:  # noqa: BLE001 - every failure is reported the same way
             report(run, name, error)
             browser.close()
+            run.push.close()
             sys.exit(1)
         browser.close()
-    print(f"browser-check: ok ({time.monotonic() - started:.0f}s)")
+        run.push.close()
+    # Every check defined must have run and passed; --only is never a pass.
+    if passed != len(CHECKS):
+        print(f"browser-check: FAIL: {passed} of {len(CHECKS)} checks ran and passed", file=sys.stderr)
+        sys.exit(1)
+    print(f"browser-check: ok, {passed} of {len(CHECKS)} checks ({time.monotonic() - started:.0f}s)")
 
 
 def report(run, name, error):

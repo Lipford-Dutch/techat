@@ -46,11 +46,6 @@ jobs:
 
       - uses: astral-sh/setup-uv@v6
 
-      - run: mix setup
-        env:
-          MIX_ENV: dev
-          TECHAT_DATA: ${{ runner.temp }}/setup-data
-
       # Playwright's own Chromium and the system libraries it needs, at the
       # version the script pins.
       - name: Install Chromium for Playwright
@@ -58,6 +53,7 @@ jobs:
           version="$(sed -n 's/^PLAYWRIGHT_VERSION=//p' scripts/browser-check.sh)"
           uvx --with "playwright==$version" python -m playwright install --with-deps chromium
 
+      # The script fetches and builds what it needs itself.
       - run: bash scripts/browser-check.sh
 
       - uses: actions/upload-artifact@v5

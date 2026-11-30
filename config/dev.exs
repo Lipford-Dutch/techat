@@ -71,3 +71,10 @@ config :phoenix_live_view,
   debug_attributes: true,
   # Enable helpful, but potentially expensive runtime checks
   enable_expensive_runtime_checks: true
+
+# The browser check (scripts/browser-check.sh) runs a stand-in push service
+# on loopback and sets this variable, so notifications can be sent to it.
+# Only this file reads it: a release and MIX_ENV=prod never load dev.exs.
+if System.get_env("TECHAT_BROWSER_CHECK_PUSH") == "1" do
+  config :techat, Techat.Push, allow_loopback: true
+end

@@ -13,6 +13,10 @@
 # (BROWSER_CHECK_SCREENSHOTS names one, as CI does); everything else it
 # made is removed. `--only TEXT` stops after the check whose name
 # has TEXT in it.
+#
+# Self-tests, which must make the check fail on its first page:
+#   BROWSER_CHECK_INJECT_OUTSIDE_REQUEST=1  the page requests another host
+#   BROWSER_CHECK_INJECT_CONSOLE_ERROR=1    the page logs a console error
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -50,9 +54,20 @@ export CHROMIUM="${CHROMIUM:-}"
 data="$scratch/data"
 mkdir -p "$data"
 export MIX_ENV=dev TECHAT_DATA="$data"
+
+# Everything the dev server needs, from a clean clone: dependencies, the
+# code, Tailwind and esbuild with the built assets, and the scratch database.
+echo "browser-check: fetching and building (MIX_ENV=dev)"
+mix deps.get >/dev/null
 mix compile >/dev/null
+mix assets.setup >/dev/null
+mix assets.build >/dev/null
 mix ecto.create --quiet
 mix ecto.migrate --quiet
+
+# Lets the dev server send notifications to the check's stand-in push
+# service on loopback (config/dev.exs; nothing else reads it).
+export TECHAT_BROWSER_CHECK_PUSH=1
 
 # A small limit, so the oversize check sends a small file.
 export TECHAT_MAX_UPLOAD_MB=1
