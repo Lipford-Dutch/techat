@@ -372,6 +372,10 @@ defmodule TechatWeb.AgentsLive do
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, add_form: to_form(changeset, as: :agent))}
 
+      {:error, :too_fast} ->
+        {:noreply,
+         put_flash(socket, :error, "You are adding agents too fast. Wait a minute and try again.")}
+
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "The agent was not added. Reload and try again.")}
     end
@@ -411,6 +415,10 @@ defmodule TechatWeb.AgentsLive do
          |> reload()
          |> assign(new_token: token)
          |> put_flash(:info, "New token made. The old one no longer works.")}
+
+      {:error, :too_fast} ->
+        {:noreply,
+         put_flash(socket, :error, "You are making tokens too fast. Wait a minute and try again.")}
 
       {:error, _} ->
         {:noreply, socket}

@@ -41,6 +41,13 @@ defmodule Techat.Accounts.AgentsTest do
       assert {:error, _} = Agents.add_agent(scope(sam), %{"name" => String.duplicate("x", 81)})
     end
 
+    test "a person adds agents and makes tokens at most 20 times a minute", %{sam: sam} do
+      {agent, _} = agent_fixture(sam)
+      for _ <- 1..19, do: assert({:ok, _} = Agents.new_token(scope(sam), agent.id))
+      assert {:error, :too_fast} = Agents.new_token(scope(sam), agent.id)
+      assert {:error, :too_fast} = Agents.add_agent(scope(sam), %{"name" => "One more"})
+    end
+
     test "an agent cannot add agents", %{sam: sam} do
       {agent, _} = agent_fixture(sam)
       assert {:error, :not_found} = Agents.add_agent(scope(agent), %{"name" => "Sub"})

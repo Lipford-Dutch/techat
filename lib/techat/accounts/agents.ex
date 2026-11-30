@@ -23,13 +23,16 @@ defmodule Techat.Accounts.Agents do
   @doc """
   Adds an agent owned by the acting person, with its first token. Returns
   `{:ok, agent, token}`; the token is shown once and never again.
+  `{:error, :too_fast}` past the rate in `Techat.Chat.ActionLimiter`
+  (adding agents and making tokens share it).
   """
   def add_agent(%Scope{} = scope, attrs) do
     changeset =
       Member.agent_changeset(%Member{kind: "agent", owner_id: scope.member.id}, attrs)
 
     with true <- acting_person?(scope) || {:error, :not_found},
-         true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)} do
+         true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
+         :ok <- Techat.Chat.ActionLimiter.hit(:agent, scope.member.id) do
       Repo.transact(fn ->
         with {:ok, agent} <- Repo.insert(changeset) do
           {token, record} = AgentToken.build(agent)
@@ -133,7 +136,8 @@ defmodule Techat.Accounts.Agents do
   old one stops working at once. Returns `{:ok, token}`, shown once.
   """
   def new_token(scope, id) do
-    with {:ok, agent} <- own_active(scope, id) do
+    with {:ok, agent} <- own_active(scope, id),
+         :ok <- Techat.Chat.ActionLimiter.hit(:agent, scope.member.id) do
       Repo.transact(fn ->
         delete_tokens(agent.id)
         {token, record} = AgentToken.build(agent)
@@ -181,7 +185,8 @@ defmodule Techat.Accounts.Agents do
       from(r in Room,
         join: m in Membership,
         on: m.room_id == r.id and m.member_id == ^agent.id,
-        order_by: [asc: fragment("lower(?)", r.name), asc: r.id]
+        order_by: [asc: fragment("lower(?)", r.name), asc: r.id],
+        limit: @list_limit
       )
       |> Repo.all()
     else

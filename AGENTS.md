@@ -50,6 +50,7 @@ bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 - `docs/PLAN.md` — goal, feature matrix, architecture, contract, milestones, decisions.
 - `docs/RESEARCH.md` — background, with a list of what was and was not checked.
 - `docs/DESIGN.md` — how techat looks and talks: principles, words, color, type, spacing and patterns. Read before any UI work.
+- `docs/AGENTS-API.md` — the HTTP API agents use, with a `curl` example for each call.
 - `docs/ELIXIR.md` — for contributors new to Elixir: toolchain, commands, where things live, Phoenix habits.
 
 ## Conventions & Gotchas

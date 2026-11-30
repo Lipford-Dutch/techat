@@ -757,6 +757,8 @@ Decided in M6 (2026-11-30):
     deactivates the agent (its messages stay, with the badge), deletes its
     token and withdraws its waiting questions, in one transaction. The
     owner's Members page lists people only; agents are on the Agents page.
+    Adding agents and making new tokens share a per-person limit of 20 in
+    any minute (`Techat.Chat.ActionLimiter`, action `agent`).
 81. **A work label is for agents only**: up to 40 characters and 160 bytes,
     the name rule otherwise, blank means none. A person's post never
     carries one, whatever a hand-sent event says: the context drops it. A
