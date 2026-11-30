@@ -304,13 +304,20 @@ defmodule TechatWeb.ThreadComponents do
             this.el.scrollTop = this.el.scrollHeight
           }
         },
+        // Away from the bottom, the reply at the top of the view stays put
+        // whatever is added above or below it (its bottom edge is the anchor,
+        // as in the room's list).
         beforeUpdate() {
-          this.fromBottom = this.el.scrollHeight - this.el.scrollTop
-          this.atBottom = this.fromBottom - this.el.clientHeight < 80
+          this.atBottom = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 80
+          const top = this.el.getBoundingClientRect().top
+          const first = Array.from(this.el.querySelectorAll("#thread-parent > li, #thread-replies > li"))
+            .find(li => li.getBoundingClientRect().bottom > top)
+          this.anchor = first && {id: first.id, bottom: first.getBoundingClientRect().bottom}
         },
         updated() {
+          const anchor = this.anchor && document.getElementById(this.anchor.id)
           if (this.atBottom) this.el.scrollTop = this.el.scrollHeight
-          else this.el.scrollTop = this.el.scrollHeight - this.fromBottom
+          else if (anchor) this.el.scrollTop += anchor.getBoundingClientRect().bottom - this.anchor.bottom
         }
       }
     </script>

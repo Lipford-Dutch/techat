@@ -413,13 +413,21 @@ defmodule TechatWeb.RoomLive do
             }
           })
         },
+        // Away from the bottom, the message at the top of the view stays put
+        // whatever is added above or below it. Its bottom edge is the anchor:
+        // the first message of a page loses its name and day line when older
+        // ones join its group, which changes its top.
         beforeUpdate() {
-          this.fromBottom = this.el.scrollHeight - this.el.scrollTop
-          this.atBottom = this.fromBottom - this.el.clientHeight < 80
+          this.atBottom = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 80
+          const top = this.el.getBoundingClientRect().top
+          const first = Array.from(this.el.querySelectorAll("#messages > li"))
+            .find(li => li.getBoundingClientRect().bottom > top)
+          this.anchor = first && {id: first.id, bottom: first.getBoundingClientRect().bottom}
         },
         updated() {
+          const anchor = this.anchor && document.getElementById(this.anchor.id)
           if (this.atBottom) this.toBottom()
-          else this.el.scrollTop = this.el.scrollHeight - this.fromBottom
+          else if (anchor) this.el.scrollTop += anchor.getBoundingClientRect().bottom - this.anchor.bottom
         },
         reconnected() { if (this.atBottom !== false) this.toBottom() },
         destroyed() {
