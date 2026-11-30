@@ -56,3 +56,4 @@ config :phoenix,
 
 # Tests post far faster than a person; the test of the limit sets its own.
 config :techat, Techat.Chat.PostLimiter, per_member: 1_000_000
+config :techat, Techat.Search.SearchLimiter, per_member: 1_000_000

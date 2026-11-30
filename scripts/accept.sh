@@ -303,6 +303,52 @@ stray="$(find . \( -path ./deps -o -path ./_build \) -prune -o -type f -path '*/
   grep -E '/[0-9a-f]{32}(-[0-9a-f]+\.tmp)?$' || true)"
 [ -z "$stray" ] || fail "a file was stored under uploads/ outside TECHAT_DATA: $stray"
 
+# M11: on its own scratch install with an owner and one message, signed in
+# with curl: /search?q=hello answers 200 and marks the word, a lone quote
+# answers 200 (not 500) and says what to type, search needs sign-in, and
+# `mix techat.search.rebuild` exits 0, says how many it indexed, and leaves
+# search finding the same message.
+m11_data="$scratch/m11-data"
+m11_env() { MIX_ENV=dev TECHAT_DATA="$m11_data" "$@"; }
+m11_env mix ecto.create --quiet
+m11_env mix ecto.migrate --quiet
+printf '%s\n' "$owner_password" |
+  m11_env mix techat.owner --name "Search Owner" --email owner@example.com >/dev/null ||
+  fail "mix techat.owner did not create the owner for the M11 checks"
+m11_env mix run -e '
+  alias Techat.{Chat, Repo}
+  alias Techat.Accounts.{Member, Scope}
+  scope = Scope.for_member(Repo.get_by!(Member, email: "owner@example.com"))
+  {:ok, room} = Chat.get_room(scope, "general")
+  {:ok, _} = Chat.create_message(scope, room, %{"body" => "hello from the **search** check"})
+' >/dev/null 2>&1 || fail "could not post the message for the M11 checks"
+
+port="$(free_port)"
+base="http://127.0.0.1:$port"
+start_app "$m11_data" "$port" "$scratch/m11-server.log"
+wait_for_http "$base/healthz" 120 "$scratch/m11-server.log"
+
+jar="$scratch/m11-signed-out"
+[ "$(visit "$base/search?q=hello")" = "302 $base/sign-in" ] || fail "signed out, /search did not go to sign-in"
+jar="$scratch/m11-cookies"
+[ "$(sign_in "$owner_password")" = "302 $base/" ] || fail "the owner could not sign in for the M11 checks"
+[ "$(visit "$base/search?q=hello")" = "200 " ] || fail "/search?q=hello did not answer 200"
+curl -sS -b "$jar" -o "$scratch/search.html" "$base/search?q=hello"
+grep -q '<mark>hello</mark>' "$scratch/search.html" || fail "/search?q=hello did not mark the word"
+[ "$(visit "$base/search?q=%22")" = "200 " ] || fail "/search?q=%22 (a lone quote) did not answer 200"
+curl -sS -b "$jar" "$base/search?q=%22" | grep -q 'Type a word or a phrase' ||
+  fail "a lone quote was not told what to type"
+[ "$(visit "$base/search?q=hello+OR+*+NEAR(a)+body:x")" = "200 " ] || fail "search syntax in the query did not answer 200"
+curl -sS -D - -o /dev/null -b "$jar" "$base/search?q=hello" | tr -d '\r' |
+  grep -qi '^cache-control: no-store' || fail "/search may be stored"
+
+m11_env mix techat.search.rebuild >"$scratch/rebuild.out" || fail "mix techat.search.rebuild did not exit 0"
+[ "$(cat "$scratch/rebuild.out")" = "Indexed 1 message." ] ||
+  fail "mix techat.search.rebuild said: $(cat "$scratch/rebuild.out")"
+curl -sS -b "$jar" "$base/search?q=hello" | grep -q '<mark>hello</mark>' ||
+  fail "after a rebuild, /search?q=hello did not find the message"
+stop_app
+
 # M6: post and read through the API with an agent token; ask and answer a
 #     question; a missing token or a token for another room is refused.
 # M7: the MCP endpoint lists its tools to a client with a valid token.

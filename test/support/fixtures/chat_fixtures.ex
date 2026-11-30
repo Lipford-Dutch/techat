@@ -45,7 +45,8 @@ defmodule Techat.ChatFixtures do
         }
       end
 
-    Repo.insert_all(Message, rows)
+    # SQLite takes at most 32,766 values in one statement.
+    rows |> Enum.chunk_every(4_000) |> Enum.each(&Repo.insert_all(Message, &1))
     :ok
   end
 end

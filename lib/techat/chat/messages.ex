@@ -13,6 +13,7 @@ defmodule Techat.Chat.Messages do
   alias Techat.Repo
   alias Techat.Chat.{Access, Events, Mentions, Message, PostLimiter, Room, Threads}
   alias Techat.Uploads
+  alias Techat.Search.Index
 
   # What every message shown comes with: its author, the latest replier of
   # its thread, who it mentions, and its files.
@@ -20,6 +21,7 @@ defmodule Techat.Chat.Messages do
 
   @page_size 50
   @catch_up_limit 500
+  @around 25
 
   @doc "How many messages one page of history holds."
   def page_size, do: @page_size
@@ -42,6 +44,44 @@ defmodule Techat.Chat.Messages do
         |> Repo.all()
 
       {:ok, messages |> Enum.take(limit) |> Enum.reverse(), length(messages) > limit}
+    end
+  end
+
+  @doc """
+  The page of history around one message, oldest first, as `{:ok, messages,
+  older?, newer?}`: up to #{@around} messages before it, itself, and up to
+  #{@around} after it. `older?` and `newer?` say whether more remain on each
+  side. `{:error, :not_found}` when the message is not in this room. A search
+  result opens the room here.
+  """
+  def list_messages_around(scope, %Room{} = room, id) do
+    with :ok <- Access.check_read(scope, room),
+         {:ok, id} <- parse_cursor(id),
+         true <- Repo.exists?(from(m in room_query(room.id), where: m.id == ^id)) do
+      older =
+        from(m in room_query(room.id),
+          where: m.id <= ^id,
+          order_by: [desc: m.id],
+          limit: ^(@around + 1),
+          preload: :author
+        )
+        |> Repo.all()
+
+      newer =
+        from(m in room_query(room.id),
+          where: m.id > ^id,
+          order_by: [asc: m.id],
+          limit: ^(@around + 1),
+          preload: :author
+        )
+        |> Repo.all()
+
+      {:ok, Enum.reverse(Enum.take(older, @around)) ++ Enum.take(newer, @around),
+       length(older) > @around, length(newer) > @around}
+    else
+      false -> {:error, :not_found}
+      {:error, :bad_cursor} -> {:error, :not_found}
+      error -> error
     end
   end
 
@@ -180,7 +220,8 @@ defmodule Techat.Chat.Messages do
       with :ok <- Access.check_post(scope, room),
            {:ok, parent} <- reply_parent(scope, room, attrs),
            changeset = Ecto.Changeset.put_change(changeset, :author_id, scope.member.id),
-           {:ok, message} <- insert(scope, parent, changeset, attrs) do
+           {:ok, message} <- insert(scope, parent, changeset, attrs),
+           :ok <- Index.put(message) do
         Mentions.put_mentions(message, message.mention_ids)
         Uploads.insert_attachments!(message, scope.member.id, stored)
         {:ok, message}
@@ -225,9 +266,11 @@ defmodule Techat.Chat.Messages do
     end
   end
 
-  # An unchanged body keeps the mentions it has.
+  # An unchanged body keeps the mentions it has. The search index is updated
+  # in the same transaction.
   defp update_with_mentions(changeset) do
-    with {:ok, message} <- Repo.update(changeset) do
+    with {:ok, message} <- Repo.update(changeset),
+         :ok <- Index.put(message) do
       if Ecto.Changeset.changed?(changeset, :body),
         do: Mentions.put_mentions(message, message.mention_ids)
 
@@ -257,6 +300,7 @@ defmodule Techat.Chat.Messages do
             )
             |> Repo.update!()
 
+          :ok = Index.delete(removed.id)
           if removed.parent_id, do: Threads.recount(removed.parent_id)
           {removed, Uploads.delete_attachment_rows!(removed.id)}
         end)

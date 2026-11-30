@@ -212,3 +212,18 @@
   @apply bg-mention-tint;
   & .mention { @apply bg-transparent; }
 }
+
+/* A matched word in a search result and the message a result opens at
+   (docs/DESIGN.md section 6, "Search results"). A match is marked by weight
+   and an underline in brand, never by color alone. */
+mark {
+  @apply bg-transparent font-semibold text-inherit underline decoration-primary decoration-2 underline-offset-2;
+}
+@keyframes search-hit {
+  from { background-color: color-mix(in oklab, var(--color-primary) 20%, transparent); }
+  to { background-color: transparent; }
+}
+.search-hit > div { animation: search-hit 3s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .search-hit > div { animation: none; background-color: color-mix(in oklab, var(--color-primary) 20%, transparent); }
+}

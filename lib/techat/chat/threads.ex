@@ -59,6 +59,60 @@ defmodule Techat.Chat.Threads do
     end
   end
 
+  @around 12
+
+  @doc """
+  The replies around one reply, oldest first, as `{:ok, replies, older?,
+  newer?}`: up to #{@around} before it, itself, and up to #{@around} after. A
+  search result that is a reply opens its thread here. `{:error,
+  :not_found}` when the id is not a reply of this thread.
+  """
+  def list_replies_around(scope, %Message{} = parent, id) do
+    with %Room{} = room <- Repo.get(Room, parent.room_id) || {:error, :not_found},
+         :ok <- Access.check_read(scope, room),
+         {:ok, id} <- Techat.Accounts.parse_id(id),
+         true <-
+           Repo.exists?(from(m in Message, where: m.id == ^id and m.parent_id == ^parent.id)) do
+      replies = from(m in Message, where: m.parent_id == ^parent.id, preload: :author)
+
+      older =
+        Repo.all(
+          from(m in replies, where: m.id <= ^id, order_by: [desc: m.id], limit: ^(@around + 1))
+        )
+
+      newer =
+        Repo.all(
+          from(m in replies, where: m.id > ^id, order_by: [asc: m.id], limit: ^(@around + 1))
+        )
+
+      {:ok, Enum.reverse(Enum.take(older, @around)) ++ Enum.take(newer, @around),
+       length(older) > @around, length(newer) > @around}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  @doc """
+  The replies after `after_id`, oldest first, as `{:ok, replies, more?}`, at
+  most #{@page_size}: what is left of a thread opened part way through.
+  """
+  def list_replies_after(scope, %Message{} = parent, after_id) do
+    with %Room{} = room <- Repo.get(Room, parent.room_id) || {:error, :not_found},
+         :ok <- Access.check_read(scope, room),
+         {:ok, after_id} <- Techat.Accounts.parse_id(after_id) do
+      replies =
+        from(m in Message,
+          where: m.parent_id == ^parent.id and m.id > ^after_id,
+          order_by: [asc: m.id],
+          limit: ^(@page_size + 1),
+          preload: :author
+        )
+        |> Repo.all()
+
+      {:ok, Enum.take(replies, @page_size), length(replies) > @page_size}
+    end
+  end
+
   @doc false
   # Saves a reply inside the transaction `Techat.Chat.create_message/3`
   # opened, after its checks: the reply, the parent's count and latest

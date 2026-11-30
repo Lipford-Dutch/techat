@@ -25,7 +25,8 @@ following and unread replies, `/threads` and the sidebar's count. M3 done
 page, direct messages, who is here and "is typing". M5 done (2026-11-30):
 file and image uploads in rooms, direct messages and thread replies by
 picker, drop and paste, previews, downloads served safely to those who may
-read the room, and profile photos. Next is M11. Issues #1 to #13 are M0 to
+read the room, and profile photos. M11 done (2026-11-30): search with SQLite FTS5, the `/search` page and
+`/rooms/:slug?at=` to open a room at a message. Issues #1 to #13 are M0 to
 M12.
 
 ## Commands
@@ -36,6 +37,7 @@ mix phx.server           # http://localhost:4000
 mix test
 mix format
 mix techat.owner --name N --email E   # first owner on a headless install; password on stdin
+mix techat.search.rebuild             # drop and rebuild the search index from the messages
 bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 ```
 

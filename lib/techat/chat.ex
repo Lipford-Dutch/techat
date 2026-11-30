@@ -85,6 +85,7 @@ defmodule Techat.Chat do
 
   defdelegate list_messages(scope, room, opts \\ []), to: Messages
   defdelegate list_messages_after(scope, room, after_id), to: Messages
+  defdelegate list_messages_around(scope, room, id), to: Messages
   defdelegate catch_up(scope, room, last_id), to: Messages
   defdelegate messages_page_size, to: Messages, as: :page_size
   defdelegate get_message(scope, id), to: Messages
@@ -98,6 +99,8 @@ defmodule Techat.Chat do
 
   defdelegate get_thread(scope, room, id), to: Threads
   defdelegate list_replies(scope, parent, opts \\ []), to: Threads
+  defdelegate list_replies_around(scope, parent, id), to: Threads
+  defdelegate list_replies_after(scope, parent, after_id), to: Threads
   defdelegate replies_page_size, to: Threads, as: :page_size
   defdelegate follow_thread(scope, message_id), to: Threads
   defdelegate unfollow_thread(scope, message_id), to: Threads

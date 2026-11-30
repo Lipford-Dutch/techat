@@ -292,6 +292,41 @@ class, for example `text-title font-semibold`.
   replies. You follow a thread when you start it (someone replies to your
   message) or reply in it; your own replies never count as unread, and
   replying marks the thread read up to your reply.
+- **Search (M11):** the page `/search` in the main area: a heading in
+  `title`, one `search` input with a `btn-primary` "Search" button, then "In
+  this room" and "From" as two selects (`select`, 12px `meta` labels), side
+  by side where there is room and stacked at 360px. Results are message groups
+  (the same component as a room, one group each, no day separator because
+  each shows its own date and time) with a `meta` line "in # Plans" and the
+  message as typed in `body`, `whitespace-pre-wrap`. A match is a `<mark>`:
+  semibold with a 2px `brand` underline, no background, never color alone. A
+  long message shows about 300 characters around its first match between
+  ellipses. A reply shows "in # Plans · replied to a thread" (the thread wording from M4).
+  Under each result a `brand` link in the
+  thread-line style (`.thread-link`: `text-code font-semibold`, underlined on
+  hover) reading "Open in room" and, for a reply, "Open in thread". The input
+  and selects are 36px high like the reference `.input` and `.button`, with a
+  `line-strong` border, `surface-100` fill and `ink-muted` placeholder. Paging is
+  "Newer results" and "Older results" buttons with "Page 2". Empty and error
+  states are one `body` line in `ink-muted`: "Type the words to look for. Put
+  quotes around a phrase, like "launch plan".", "Type a word or a phrase to
+  search for.", "That search is too long. Use up to 200 characters and 12
+  words.", "You are searching too fast. Wait a few seconds and try again.",
+  "No messages match "…" here. Check the spelling, or try fewer words." The
+  sidebar has "Search messages" under "Browse rooms"; the `/` key opens the
+  page, or focuses its box, unless a field has focus.
+- **Search and the rest of the app (M11):** a mention in a result is the
+  room's chip; a direct message shows the other members' names where a room
+  shows its name; the "From" select lists active members, then "Former
+  members" for deactivated ones with messages the member can read. The
+  sidebar's "Search messages" is a `sidebar-link` like Mentions and Threads
+  (`bg-base-300 font-semibold` and `aria-current="page"` on its own page).
+- **Opened from a result (M11):** the room page scrolls the message to the
+  middle and fades a `brand` wash (20%) behind it over three seconds
+  (`search-hit` in `app.css`), a still wash under reduced motion. The page
+  then says "These are older messages." with "Load newer messages" and "Go to
+  the latest". A reply opens its thread panel the same way ("These are older
+  replies.", "Load newer replies", "Go to the latest").
 - **Avatar (M1):** one component, `<.avatar member={...} size="...">` in
   `lib/techat_web/components/member_components.ex`, used everywhere a member
   appears. Until a member adds a photo (M5) it shows their initials: the

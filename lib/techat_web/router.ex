@@ -46,6 +46,7 @@ defmodule TechatWeb.Router do
       live "/rooms/:slug", RoomLive, :show
       live "/rooms/:slug/threads/:message_id", RoomLive, :thread
       live "/threads", ThreadsLive
+      live "/search", SearchLive
     end
 
     live_session :owner,

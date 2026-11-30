@@ -109,6 +109,28 @@ Rules:
 - SQLite is the only database; uploads live on disk under the data folder. The
   search index is a rebuildable cache, built with FTS5 through plain SQL because
   the Ecto adapter has no helpers for it.
+- Search (M11) is `Techat.Search`, over one FTS5 table, `messages_fts`: its
+  rowid is the message's id and its one column the message's plain text (the
+  words a reader sees, not the Markdown marks or a link's address). Writes to
+  a message and to the index happen in the same transaction, from the
+  functions in `Techat.Chat.Messages`; there are no triggers. The tokenizer is
+  `unicode61 remove_diacritics 2`, which for a person searching means:
+  - capital letters and accents do not matter: `cafe` finds "Café", `CAFÉ`
+    finds "cafe";
+  - a word is a run of letters and digits, and anything else splits words:
+    "don't" is `don` and `t`, "x-y" is `x` and `y`, and an address like
+    `a.example.org` is four words. Typing the same thing finds it, since the
+    query is cut up the same way;
+  - there is no stemming and no typo tolerance: `run` does not find
+    "running", and a word is matched whole, never by its start;
+  - a script written without spaces (Chinese, Japanese, Thai) is one word per
+    unbroken run, so only the whole run matches, not a part of it;
+  - what is typed is only words and "quoted phrases", all of which must be
+    present. `OR`, `NEAR`, `*`, `-`, `:` and brackets are plain characters,
+    never FTS5 syntax.
+  Results are newest first, 20 a page, from the rooms the searcher may read at
+  that moment (the rule in `Techat.Chat.Access`, joined in the query itself).
+  The index is a rebuildable cache: `mix techat.search.rebuild`.
 - Clients must survive a dropped connection. Proxies and tunnels close idle
   WebSockets, so the socket keeps a heartbeat and a reconnecting client catches
   up from the database.
@@ -621,6 +643,82 @@ Decided in M5 (2026-11-30):
     image's EXIF data, which can hold where it was taken (row 16a, Later).
     A deactivated member's photo and files stay available to the members who
     could already see them.
+
+Decided in M11 (2026-11-30):
+
+66. **The index is written by the code that writes the message**, in the same
+    transaction (`Techat.Chat.Messages` calls `Techat.Search.Index`), not by
+    database triggers: a message saved without its index entry, or the other
+    way round, is not possible, and the rule can be read in Elixir. A removed
+    message leaves the index; an edited one is replaced. The FTS5
+    `secure-delete` option is on, so the words of a removed message are
+    overwritten in the index as decision 39 does for the table.
+67. **Search reads what the access rule reads.** The query joins
+    `Techat.Chat.Access.readable_rooms/1` (decision 29), so it covers an open
+    room the member has not joined and an archived room they may still read,
+    and never a private room they have left or were removed from, whatever was
+    indexed earlier. Nothing is filtered after the query. A deactivated member
+    finds nothing.
+68. **A query is words and quoted phrases, nothing more.** Each term is cut to
+    its letters and digits and written back in double quotes for FTS5, so
+    syntax cannot be injected or raise. A query with no word left, or over 200
+    characters, 1,000 bytes or 12 terms, gets a message saying what to type
+    instead of results. A member searches at most 20 times in any 10 seconds
+    (`Techat.Search.SearchLimiter`, the shared limiter).
+69. **A result shows the message as typed, with the matched words marked**,
+    not its rendered Markdown: the text is escaped first, piece by piece, and
+    `<mark>` is put around the escaped pieces by `TechatWeb.SearchHighlight`.
+    Nothing from FTS5 (`snippet`, `highlight`) is ever treated as HTML. A long
+    message is cut to about 300 characters around its first match.
+70. **A result opens its room at the message**: `/rooms/:slug?at=<id>`, the
+    same address the mentions page uses. A message with at most 500 newer ones
+    opens the page up to it and everything after (the reconnect page, so the
+    room keeps following new messages). A message further back opens the page
+    around it (25 each side), which stops short of the newest message, so new
+    messages are not added to it (they would sit after a gap); it offers "Load
+    newer messages" and "Go to the latest", and sending a message goes to the
+    latest. Either way the message is scrolled to the middle and marked for
+    three seconds. An `at` that names no message in the room is ignored.
+71. **Messages from before the index existed** are indexed by the migration
+    that creates it, in batches of 250, with the same plain-text rule and the
+    same statement the app uses afterwards (`Techat.Search.Index`), so an
+    upgraded install needs no manual step. `mix techat.search.rebuild` is for
+    an index that has drifted, or after a restore.
+72. **Search covers threads.** A reply is a message, so it is indexed, found,
+    edited and removed like one, whether it was sent only to its thread or also
+    to the room. A result that is a reply says "replied to a thread" and opens
+    `/rooms/:slug/threads/:parent_id?at=<reply id>`: the panel loads up to 12
+    replies either side of it, scrolls to it and marks it, and, like a room
+    opened at a message (decision 70), does not append new replies after a gap
+    until "Load newer replies".
+73. **Performance is checked by a tagged test.** `mix test --include
+    performance` builds 22,000 messages (about three seconds) and times
+    searches; the default run and `scripts/accept.sh` leave it out and keep the
+    query-plan test, which is instant.
+74. **Search and mentions (M3).** The message body is stored as typed, so the
+    index holds the `@name` a person wrote and a search for a mentioned
+    member's name finds the message. The chat's private-use mention marks
+    exist only while Markdown is parsed; any a person types are removed before
+    indexing (as before rendering), so no mark reaches the index or a page. A
+    result draws a mention as the chip the room shows, found the same way the
+    chat finds mentions (`Techat.Chat.Mentions.resolve/2`, on the shown
+    excerpt and the members the message mentions).
+75. **Search and direct messages.** A direct message is a room, so the access
+    rule covers it: its members find its messages and nobody else does. The
+    "In this room" filter offers only the member's own rooms and direct
+    messages (the sidebar's lists) and a room named in the address, and
+    `Chat.room_label/2` names a direct message in the filter and on results
+    (it checks access, so an outsider never gets the other members' names). A
+    room filter the member may not read answers like one that does not exist.
+76. **Former members.** A deactivated member's old messages stay searchable
+    and can be filtered by author. The "From" filter lists active members and,
+    under "Former members", deactivated ones who wrote a message the searcher
+    can read; none is listed for a message the searcher could not see.
+77. **Files are not searched in v1.** A message that is only files has an
+    empty body, so it is indexed as empty and no words find it; a file's name
+    is not indexed either, and neither are its contents. A message with text
+    and files is found by its text. A result shows the author's photo, as
+    every message does, through the one `<.avatar>` component.
 
 Proposed in planning, open to challenge:
 

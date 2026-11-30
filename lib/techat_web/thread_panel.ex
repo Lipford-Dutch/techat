@@ -42,12 +42,16 @@ defmodule TechatWeb.ThreadPanel do
 
   ## Opening and closing
 
-  defp handle_params(%{"message_id" => id}, _uri, %{assigns: %{live_action: :thread}} = socket) do
+  defp handle_params(
+         %{"message_id" => id} = params,
+         _uri,
+         %{assigns: %{live_action: :thread}} = socket
+       ) do
     %{current_scope: scope, room: room} = socket.assigns
 
     case Chat.get_thread(scope, room, id) do
       {:ok, parent} ->
-        {:cont, open(socket, parent)}
+        {:cont, open(socket, parent, params["at"])}
 
       {:error, _} ->
         if connected?(socket) do
@@ -63,9 +67,11 @@ defmodule TechatWeb.ThreadPanel do
 
   defp handle_params(_params, _uri, socket), do: {:cont, assign(socket, thread: nil)}
 
-  defp open(socket, parent) do
+  # `at` is a reply a search result names: the thread then opens around it
+  # and, while it stops short of the newest reply, does not append new ones.
+  defp open(socket, parent, at) do
     scope = socket.assigns.current_scope
-    {:ok, replies, more?} = Chat.list_replies(scope, parent)
+    {replies, more?, focus, latest?} = replies_for(scope, parent, at)
     if connected?(socket), do: Chat.mark_thread_read(scope, parent)
 
     socket
@@ -75,6 +81,9 @@ defmodule TechatWeb.ThreadPanel do
         following?: Chat.following?(scope, parent),
         more?: more?,
         oldest_id: replies |> List.first() |> then(&(&1 && &1.id)),
+        newest_id: replies |> List.last() |> then(&(&1 && &1.id)),
+        focus: focus,
+        latest?: latest?,
         form: blank_form(),
         error: nil
       }
@@ -83,6 +92,17 @@ defmodule TechatWeb.ThreadPanel do
       reset: true,
       dom_id: &"thread-reply-#{&1.id}"
     )
+  end
+
+  defp replies_for(scope, parent, at) do
+    with at when is_binary(at) <- at,
+         {:ok, replies, older?, newer?} <- Chat.list_replies_around(scope, parent, at) do
+      {replies, older?, String.to_integer(at), not newer?}
+    else
+      _ ->
+        {:ok, replies, more?} = Chat.list_replies(scope, parent)
+        {replies, more?, nil, true}
+    end
   end
 
   defp blank_form, do: to_form(%{"body" => "", "also_in_room" => "false"}, as: :reply)
@@ -119,6 +139,11 @@ defmodule TechatWeb.ThreadPanel do
     }
 
     case MessageFiles.send(socket, :reply_files, &Chat.create_message(scope, room, attrs, &1)) do
+      {:ok, _reply} when not thread.latest? ->
+        # This page stops short of the newest reply, so the new one is not on
+        # it: open the thread at its latest.
+        push_patch(socket, to: ~p"/rooms/#{room.slug}/threads/#{thread.parent.id}")
+
       {:ok, _reply} ->
         # The reply itself arrives through the room's topic.
         socket
@@ -222,6 +247,18 @@ defmodule TechatWeb.ThreadPanel do
     end
   end
 
+  defp thread_event("load_newer", _params, %{assigns: %{thread: %{latest?: false} = t}} = socket) do
+    case Chat.list_replies_after(socket.assigns.current_scope, t.parent, t.newest_id || 0) do
+      {:ok, [_ | _] = replies, more?} ->
+        socket
+        |> stream(:thread_replies, Enum.map(replies, &entry(socket, &1)), [])
+        |> put_thread(latest?: not more?, newest_id: List.last(replies).id)
+
+      _ ->
+        put_thread(socket, latest?: true)
+    end
+  end
+
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   defp thread_event(_action, _params, socket), do: socket
 
@@ -237,16 +274,16 @@ defmodule TechatWeb.ThreadPanel do
   ## Live updates
 
   defp handle_info({:reply_created, reply}, socket) do
-    if open?(socket, reply.parent_id) do
-      Chat.mark_thread_read(socket.assigns.current_scope, socket.assigns.thread.parent)
-      {:halt, stream_insert(socket, :thread_replies, entry(socket, reply))}
-    else
+    if open?(socket, reply.parent_id) and not socket.assigns.thread.latest? do
+      # Not after a gap: "Load newer replies" brings it.
       {:halt, socket}
+    else
+      reply_created(reply, socket)
     end
   end
 
   defp handle_info({event, reply}, socket) when event in [:reply_updated, :reply_deleted] do
-    if open?(socket, reply.parent_id),
+    if open?(socket, reply.parent_id) and shown?(socket.assigns.thread, reply),
       do: {:halt, stream_insert(socket, :thread_replies, entry(socket, reply))},
       else: {:halt, socket}
   end
@@ -264,6 +301,24 @@ defmodule TechatWeb.ThreadPanel do
   end
 
   defp handle_info(_message, socket), do: {:cont, socket}
+
+  defp reply_created(reply, socket) do
+    if open?(socket, reply.parent_id) do
+      Chat.mark_thread_read(socket.assigns.current_scope, socket.assigns.thread.parent)
+
+      {:halt,
+       socket
+       |> stream_insert(:thread_replies, entry(socket, reply))
+       |> put_thread(newest_id: max(socket.assigns.thread.newest_id || 0, reply.id))}
+    else
+      {:halt, socket}
+    end
+  end
+
+  # A thread opened part way through holds only some replies; a change to one
+  # that is not on screen is not drawn.
+  defp shown?(%{latest?: true}, _reply), do: true
+  defp shown?(%{newest_id: newest}, reply), do: reply.id <= (newest || 0)
 
   defp open?(%{assigns: %{thread: %{parent: %{id: id}}}}, id), do: true
   defp open?(_socket, _id), do: false
