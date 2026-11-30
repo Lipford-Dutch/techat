@@ -21,6 +21,16 @@ defmodule TechatWeb.FormParams do
 
   def fields(_params, _key), do: %{}
 
+  @doc "A top-level text param, or \"\" when it is missing or not text (a list, a map)."
+  def text(params, key) when is_map(params) do
+    case Map.get(params, key) do
+      value when is_binary(value) -> value
+      _ -> ""
+    end
+  end
+
+  def text(_params, _key), do: ""
+
   @doc """
   The `page` of a paged list's params: a string of at most five digits
   above 0, else 1. A list, a map or anything else a visitor sends is 1.

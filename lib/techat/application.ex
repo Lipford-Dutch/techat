@@ -26,6 +26,7 @@ defmodule Techat.Application do
       Techat.Uploads.UploadLimiter,
       Techat.Uploads.ByteLimiter,
       Techat.Uploads.Sweeper,
+      Techat.Search.SearchLimiter,
       Techat.Checkpointer,
       # Start to serve requests, typically the last entry
       TechatWeb.Endpoint

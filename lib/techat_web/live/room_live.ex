@@ -51,7 +51,9 @@ defmodule TechatWeb.RoomLive do
          |> assign(marked_id: nil, read_upto: nil, flush_timer: nil)
          |> assign(last_read_id: shown_marker(scope, room, connect["last_read_id"]))
          |> assign_room(room)
-         |> load_history(params["at"])
+         # `?at=` opens the room's list at a message; on a thread's address it
+         # belongs to the panel.
+         |> load_history(if(socket.assigns.live_action == :show, do: params["at"]))
          |> mark_read()
          |> flush_read()
          |> ThreadPanel.attach()}
@@ -97,11 +99,42 @@ defmodule TechatWeb.RoomLive do
     end
   end
 
-  # The newest page; or, opened at a message (from the mentions page), the
-  # page up to it and what follows; or, for a client that reconnects holding
-  # messages, the page up to its newest one and everything it missed since.
+  # The newest page; or, opened at a message (a search result or the mentions
+  # page), the page up to it and what follows, or, when that message is too
+  # far back for that, the page around it (which stops short of the newest
+  # message); or, for a client that reconnects holding messages, the page up
+  # to its newest one and everything it missed since.
   defp load_history(socket, at) do
-    %{current_scope: scope, room: room, zone: zone} = socket.assigns
+    zone = socket.assigns.zone
+    {messages, more?, focus_id, following?} = history(socket, at)
+
+    socket
+    |> assign(oldest: List.first(messages), newest: List.last(messages), more?: more?)
+    |> assign(focus_id: focus_id, following?: following?)
+    |> stream(:messages, with_new_line(MessageEntries.build(messages, nil, zone), socket),
+      reset: true,
+      dom_id: &"message-#{&1.id}"
+    )
+  end
+
+  defp history(socket, at) do
+    %{current_scope: scope, room: room} = socket.assigns
+    connect = get_connect_params(socket) || %{}
+    reconnecting? = connect["last_message_id"] not in [nil, ""]
+
+    {messages, more?} = newest_history(socket, at)
+    focus_id = focus_in(messages, at)
+
+    with true <- is_binary(at) and is_nil(focus_id) and not reconnecting?,
+         {:ok, around, older?, newer?} <- Chat.list_messages_around(scope, room, at) do
+      {around, older?, focus_in(around, at), not newer?}
+    else
+      _ -> {messages, more?, focus_id, true}
+    end
+  end
+
+  defp newest_history(socket, at) do
+    %{current_scope: scope, room: room} = socket.assigns
 
     result =
       case get_connect_params(socket) do
@@ -116,28 +149,21 @@ defmodule TechatWeb.RoomLive do
       end
 
     # Access can end between finding the room and reading it.
-    {messages, more?} =
-      case result do
-        {:ok, messages, more?} -> {messages, more?}
-        {:error, _} -> raise TechatWeb.NotFoundError
-      end
+    case result do
+      {:ok, messages, more?} -> {messages, more?}
+      {:error, _} -> raise TechatWeb.NotFoundError
+    end
+  end
 
-    focus_id =
-      with true <- is_binary(at),
-           {:ok, id} <- Techat.Accounts.parse_id(at),
-           true <- Enum.any?(messages, &(&1.id == id)) do
-        id
-      else
-        _ -> nil
-      end
-
-    socket
-    |> assign(oldest: List.first(messages), newest: List.last(messages), more?: more?)
-    |> assign(focus_id: focus_id)
-    |> stream(:messages, with_new_line(MessageEntries.build(messages, nil, zone), socket),
-      reset: true,
-      dom_id: &"message-#{&1.id}"
-    )
+  # The id `at` names, when that message is in the page.
+  defp focus_in(messages, at) do
+    with true <- is_binary(at),
+         {:ok, id} <- Techat.Accounts.parse_id(at),
+         true <- Enum.any?(messages, &(&1.id == id)) do
+      id
+    else
+      _ -> nil
+    end
   end
 
   # The "New" line goes above the first message by someone else that the
@@ -273,6 +299,19 @@ defmodule TechatWeb.RoomLive do
             </.message>
           </.message_group>
         </ol>
+        <p
+          :if={!@following?}
+          id="room-not-latest"
+          class="flex flex-wrap items-center gap-2 px-3 py-4 text-meta font-medium text-ink-muted"
+        >
+          These are older messages.
+          <button type="button" class="btn btn-ghost btn-xs" phx-click="load_newer">
+            Load newer messages
+          </button>
+          <.link navigate={~p"/rooms/#{@room.slug}"} class="btn btn-ghost btn-xs">
+            Go to the latest
+          </.link>
+        </p>
       </div>
 
       <.typing_line typing={@typing} />
@@ -319,14 +358,20 @@ defmodule TechatWeb.RoomLive do
       </:aside>
     </Layouts.app>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".MessageList">
-      // Opens at the newest message, asks for older pages near the top, keeps
-      // your place when they arrive, and follows new messages while you are
-      // at the bottom.
+      // Opens at the newest message (or at the one a search result or mention named),
+      // asks for older pages near the top, keeps your place when they
+      // arrive, and follows new messages while you are at the bottom.
       export default {
         mounted() {
           const target = this.el.dataset.focus && document.getElementById(`message-${this.el.dataset.focus}`)
-          if (target) target.scrollIntoView({block: "center"})
-          else this.toBottom()
+          if (target) {
+            // Opened at a message (a search result, a mention): in view, marked for a moment.
+            target.scrollIntoView({block: "center"})
+            target.classList.add("search-hit")
+            setTimeout(() => target.classList.remove("search-hit"), 3000)
+          } else {
+            this.toBottom()
+          }
           // Read state follows whether this window has focus.
           this.onFocus = () => this.pushEvent("window_focus", {focused: document.hasFocus() && !document.hidden})
           window.addEventListener("focus", this.onFocus)
@@ -534,6 +579,11 @@ defmodule TechatWeb.RoomLive do
     attrs = message_params(params)
 
     case MessageFiles.send(socket, :files, &Chat.create_message(scope, room, attrs, &1)) do
+      {:ok, _message} when not socket.assigns.following? ->
+        # This page stops short of the newest message, so the one just sent is
+        # not on it: open the room at its latest.
+        {:noreply, push_navigate(socket, to: ~p"/rooms/#{room.slug}")}
+
       {:ok, message} ->
         # The message itself arrives through the room's topic, like everyone else's.
         {:noreply,
@@ -593,6 +643,33 @@ defmodule TechatWeb.RoomLive do
     {:noreply,
      socket |> MessageFiles.cancel(:files, params["ref"]) |> assign(composer_error: nil)}
   end
+
+  # Reading older messages (opened from a search result): the page after the
+  # newest one on screen. When it reaches the end, new messages follow again.
+  def handle_event(
+        "load_newer",
+        _params,
+        %{assigns: %{following?: false, newest: newest}} = socket
+      )
+      when not is_nil(newest) do
+    %{current_scope: scope, room: room, zone: zone} = socket.assigns
+
+    case Chat.list_messages_after(scope, room, newest.id) do
+      {:ok, [], _} ->
+        {:noreply, assign(socket, following?: true)}
+
+      {:ok, messages, more?} ->
+        {:noreply,
+         socket
+         |> stream(:messages, MessageEntries.build(messages, newest, zone))
+         |> assign(newest: List.last(messages), following?: not more?)}
+
+      {:error, _} ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("load_newer", _params, socket), do: {:noreply, socket}
 
   def handle_event("edit", %{"id" => id}, socket) do
     with {:ok, message} <- own_message_here(socket, id) do
@@ -758,7 +835,7 @@ defmodule TechatWeb.RoomLive do
   def handle_info({:message_created, message}, socket) do
     %{newest: newest, zone: zone} = socket.assigns
 
-    if newest && message.id <= newest.id do
+    if (newest != nil and message.id <= newest.id) or not socket.assigns.following? do
       {:noreply, socket}
     else
       entry = MessageEntries.entry(message, newest, zone)
@@ -842,7 +919,9 @@ defmodule TechatWeb.RoomLive do
   defp editing(socket, id, true), do: update(socket, :editing_ids, &MapSet.put(&1, id))
   defp editing(socket, id, false), do: update(socket, :editing_ids, &MapSet.delete(&1, id))
 
-  defp loaded?(%{assigns: %{oldest: %{id: oldest_id}}}, message), do: message.id >= oldest_id
+  defp loaded?(%{assigns: %{oldest: %{id: oldest_id}, newest: %{id: newest_id}}}, message),
+    do: message.id >= oldest_id and message.id <= newest_id
+
   defp loaded?(_socket, _message), do: false
 
   defp message_params(params),

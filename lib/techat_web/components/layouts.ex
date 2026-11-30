@@ -36,7 +36,11 @@ defmodule TechatWeb.Layouts do
     doc: "who is here, by member id (`TechatWeb.PresenceHook` assigns it)"
 
   attr :current_room_id, :integer, default: nil, doc: "the room on screen, marked in the sidebar"
-  attr :current_page, :atom, default: nil, doc: "a sidebar page on screen (`:mentions`)"
+
+  attr :current_page, :atom,
+    default: nil,
+    doc: "a sidebar page on screen (`:mentions`, `:search`)"
+
   attr :fill, :boolean, default: false, doc: "the page fills the main area itself (a room)"
   slot :inner_block, required: true
   slot :aside, doc: "a panel beside the main area of a `fill` page (the thread panel)"
@@ -88,6 +92,19 @@ defmodule TechatWeb.Layouts do
                   count={@threads_unread}
                   label="with unread replies"
                 />
+              </.link>
+            </li>
+            <li>
+              <.link
+                id="search-link"
+                navigate={~p"/search"}
+                class={["sidebar-link", @current_page == :search && "bg-base-300 font-semibold"]}
+                aria-current={if @current_page == :search, do: "page"}
+                aria-keyshortcuts="/"
+                phx-hook=".SearchKey"
+              >
+                <.icon name="hero-document-magnifying-glass" class="size-5" />
+                <span class="min-w-0 flex-1 truncate">Search messages</span>
               </.link>
             </li>
           </ul>
@@ -217,6 +234,25 @@ defmodule TechatWeb.Layouts do
           clearInterval(this.timer)
           this.events.forEach(e => window.removeEventListener(e, this.onActivity))
         }
+      }
+    </script>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".SearchKey">
+      // The / key opens search, or focuses its box when already there, unless
+      // a field has focus (then it types a slash).
+      export default {
+        mounted() {
+          this.onKey = event => {
+            const target = event.target
+            const typing = target instanceof HTMLElement &&
+              (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+            if (event.key !== "/" || typing || event.ctrlKey || event.metaKey || event.altKey) return
+            event.preventDefault()
+            const box = document.getElementById("search-q")
+            if (box) box.focus(); else this.el.click()
+          }
+          window.addEventListener("keydown", this.onKey)
+        },
+        destroyed() { window.removeEventListener("keydown", this.onKey) }
       }
     </script>
     """

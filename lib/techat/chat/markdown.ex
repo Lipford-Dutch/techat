@@ -31,6 +31,9 @@ defmodule Techat.Chat.Markdown do
     }
   ]
 
+  @doc "The parsed document of a Markdown body, as `MDEx` nodes."
+  def document(markdown) when is_binary(markdown), do: MDEx.parse_document!(markdown, @parse)
+
   @doc "Safe HTML for a Markdown body."
   def to_html(markdown) when is_binary(markdown), do: markdown |> render([]) |> elem(0)
 

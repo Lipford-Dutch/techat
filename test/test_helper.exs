@@ -1,4 +1,5 @@
-ExUnit.start()
+# Tests tagged :performance take seconds; run them with `mix test --include performance`.
+ExUnit.start(exclude: [:performance])
 Ecto.Adapters.SQL.Sandbox.mode(Techat.Repo, :manual)
 
 # When TECHAT_DATA is unset, tests use this checkout's own folder under the

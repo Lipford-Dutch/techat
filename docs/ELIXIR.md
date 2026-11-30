@@ -23,7 +23,7 @@ Nothing else is needed: Tailwind and esbuild come as standalone binaries that
 |---|---|
 | `mix setup` | Fetches dependencies, creates the database, downloads and runs Tailwind and esbuild |
 | `mix phx.server` | Serves the app at http://localhost:4000 and reloads it as you edit |
-| `mix test` | Runs the test suite |
+| `mix test` | Runs the test suite (`--include performance` adds the slow search timing test) |
 | `mix format` | Formats the code; CI fails on unformatted code |
 | `iex -S mix` | An interactive shell with the app loaded (`iex -S mix phx.server` also serves it) |
 | `bash scripts/accept.sh` | The acceptance: format check, warnings-as-errors compile, tests, then live checks against a running server |
@@ -38,25 +38,27 @@ Marked **now** where the folder exists today; the rest arrive with the
 milestone in `docs/PLAN.md` §7.
 
 ```
-lib/techat/               the core: contexts that hold every rule (now: Accounts, Chat, Data, Health, Repo, Uploads)
+lib/techat/               the core: contexts that hold every rule (now: Accounts, Chat, Data, Health, Repo, Search, Uploads)
 lib/techat/accounts/      now: members, sessions, invites, reset links, the sign-in limiter
 lib/techat/chat/          now: rooms, memberships, messages, the access rule, Markdown, unread state,
                           mentions, direct messages; threads later
 lib/techat/questions/     ask and answer between agents and people (M6)
 lib/techat/work/          work requests and the connector queue (M8)
 lib/techat/uploads/       now: files on disk, what a file is from its bytes, photos, the sweeper
-lib/techat/search/        FTS5 index and queries (M11)
+lib/techat/search/        now: the FTS5 index, the plain-text and query rules, the search limiter
 lib/techat/push/          Web Push subscriptions and sending (M10)
 lib/techat_web/           now: router, endpoint, layouts, MemberAuth (sessions in the browser),
-                          a room, browse rooms, new room, mentions, new direct message)
-lib/techat_web/controllers/ now: sign in and out, /healthz, serving stored files, and error pages
+                          RoomsSidebar (the sidebar: rooms, direct messages, unread counts),
+                          PresenceHook (who is here), Times (formats times), MessageEntries,
+                          SearchHighlight (marks matched words, escaped first)
+lib/techat_web/channels/  now: Presence (Phoenix Presence, who is online)
 lib/techat_web/components/ now: function components; the room page's parts each have a file
                           (message, message group, composer, room list, uploads) so later milestones can
                           plug in through their slots without editing the same lines
 lib/techat_web/live/      now: LiveViews (setup, sign in, invite, reset, home, profile, members,
-                          a room, browse rooms, new room, mentions, new direct message)
+                          a room, browse rooms, new room, mentions, new direct message, search)
 lib/techat_web/controllers/ now: sign in and out, /healthz, serving stored files, and error pages
-lib/mix/tasks/            now: our own mix tasks (mix techat.owner)
+lib/mix/tasks/            now: our own mix tasks (mix techat.owner, mix techat.search.rebuild)
 lib/techat_web/api/       HTTP API controllers for agents (M6)
 lib/techat_web/mcp/       the MCP endpoint (M7)
 assets/css/app.css        now: the theme, fonts and type styles (see docs/DESIGN.md)
@@ -95,8 +97,9 @@ connector/                the connector, a separate Go program (M9)
   - `Techat.Limiter` owns an ETS table (an in-memory table any process can
     read and update) for one rate limit and clears old counts once a minute.
     There is one per limit: `Techat.Accounts.SignInLimiter` (failed
-    sign-ins) and `Techat.Chat.PostLimiter` (messages per member). Those
-    two modules hold the rule; the counting is shared.
+    sign-ins), `Techat.Chat.PostLimiter` (messages per member) and
+    `Techat.Search.SearchLimiter` (searches per member). Those modules hold
+    the rule; the counting is shared.
   - `Techat.Uploads.UploadLimiter` (files per member in 10 minutes) and
     `Techat.Uploads.ByteLimiter` (bytes per member in an hour) are two more
     limits through the same `Techat.Limiter`; the byte limit adds the
@@ -162,6 +165,23 @@ connector/                the connector, a separate Go program (M9)
   and the newest message the page holds each time a LiveView joins; the
   LiveView reads them with `get_connect_params/1` (nil on the first,
   plain-HTML render).
+
+## Idioms search uses
+
+- **`Repo.transact/1`.** Runs a function in one database transaction and
+  undoes it if the function returns `{:error, _}`. `Techat.Chat.Messages` saves
+  a message and its search entry inside one, so they succeed or fail together.
+- **A table with no schema.** The search index is a SQLite virtual table, not
+  an Ecto schema, so the query names it as a string:
+  `from(f in "messages_fts", ...)`. Plain SQL (`Repo.query!/2`) writes to it
+  and a migration creates it.
+- **`subquery/1`.** `join: r in subquery(Access.readable_rooms(scope))` joins
+  the access rule itself into the search query, so the database only ever
+  returns messages from rooms the member may read.
+- **Escape, then mark.** `TechatWeb.SearchHighlight` returns `{:safe, iodata}`,
+  Phoenix's "already safe HTML" marker. It escapes each piece of the message
+  first and only then wraps matched words in `<mark>`, so a message can never
+  inject markup.
 
 ## The socket's heartbeat
 

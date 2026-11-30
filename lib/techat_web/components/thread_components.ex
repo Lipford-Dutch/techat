@@ -155,6 +155,7 @@ defmodule TechatWeb.ThreadComponents do
         id="thread-scroller"
         class="min-h-0 flex-1 overflow-y-auto px-2 py-2"
         phx-hook=".ThreadScroller"
+        data-at={@thread.focus}
       >
         <ol id="thread-parent" aria-label="Thread parent">
           <.message_group
@@ -197,6 +198,22 @@ defmodule TechatWeb.ThreadComponents do
             </.message>
           </.message_group>
         </ol>
+        <p
+          :if={!@thread.latest?}
+          id="thread-not-latest"
+          class="flex flex-wrap items-center gap-2 px-3 py-3 text-meta font-medium text-ink-muted"
+        >
+          These are older replies.
+          <button type="button" class="btn btn-ghost btn-xs" phx-click="thread_load_newer">
+            Load newer replies
+          </button>
+          <.link
+            patch={~p"/rooms/#{@room.slug}/threads/#{@thread.parent.id}"}
+            class="btn btn-ghost btn-xs"
+          >
+            Go to the latest
+          </.link>
+        </p>
       </div>
 
       <.thread_composer
@@ -243,10 +260,20 @@ defmodule TechatWeb.ThreadComponents do
       }
     </script>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".ThreadScroller">
-      // Opens at the newest reply and follows new ones while you are at the
-      // bottom; older replies loaded above keep your place.
+      // Opens at the newest reply (or the one a search result named, marked
+      // for a moment) and follows new ones while you are at the bottom; older
+      // replies loaded above keep your place.
       export default {
-        mounted() { this.el.scrollTop = this.el.scrollHeight },
+        mounted() {
+          const target = this.el.dataset.at && document.getElementById(`thread-reply-${this.el.dataset.at}`)
+          if (target) {
+            target.scrollIntoView({block: "center"})
+            target.classList.add("search-hit")
+            setTimeout(() => target.classList.remove("search-hit"), 3000)
+          } else {
+            this.el.scrollTop = this.el.scrollHeight
+          }
+        },
         beforeUpdate() {
           this.fromBottom = this.el.scrollHeight - this.el.scrollTop
           this.atBottom = this.fromBottom - this.el.clientHeight < 80
