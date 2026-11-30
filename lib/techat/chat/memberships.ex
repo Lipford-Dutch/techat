@@ -25,10 +25,12 @@ defmodule Techat.Chat.Memberships do
 
   @doc """
   Joins an open room that is not archived. Joining twice is harmless. A
-  private room cannot be joined this way; someone in it adds you.
+  private room cannot be joined this way; someone in it adds you. An agent
+  never joins by itself: its owner adds it (`Techat.Accounts.Agents`).
   """
   def join_room(scope, room_id) do
-    with {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
+    with true <- Access.person?(scope) || {:error, :not_found},
+         {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
          true <- room.kind == "open" || {:error, :not_found},
          true <- not Room.archived?(room) || {:error, :archived} do
       insert_membership(room.id, scope.member.id)
@@ -42,10 +44,14 @@ defmodule Techat.Chat.Memberships do
   member of a private room (`{:error, :last_member}`): nobody could reach the
   room after them, so they archive it instead. The count and the delete run
   in one write transaction, so of two last members leaving at once one is
-  refused. Nobody leaves a direct message (`{:error, :direct}`).
+  refused. Nobody leaves a direct message (`{:error, :direct}`). A person
+  who leaves takes the agents they own out of the room with them, so an
+  agent is never in a room its owner cannot see. An agent leaves only when
+  its owner removes it.
   """
   def leave_room(scope, room_id) do
-    with {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
+    with true <- Access.person?(scope) || {:error, :not_found},
+         {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
          true <- not Room.direct?(room) || {:error, :direct},
          {:ok, _} <- Repo.transact(fn -> delete_membership(scope, room) end) do
       Events.rooms_changed(scope.member.id)
@@ -61,14 +67,19 @@ defmodule Techat.Chat.Memberships do
         join: p in Member,
         on: p.id == m.member_id,
         where: m.room_id == ^room.id and m.member_id != ^scope.member.id,
-        where: is_nil(p.deactivated_at)
+        where: is_nil(p.deactivated_at) and p.kind == "person"
       )
 
     if room.kind == "private" and not Repo.exists?(others) do
       {:error, :last_member}
     else
+      leaving =
+        from(a in Member, where: a.owner_id == ^scope.member.id, select: a.id)
+        |> Repo.all()
+        |> then(&[scope.member.id | &1])
+
       Repo.delete_all(
-        from(m in Membership, where: m.room_id == ^room.id and m.member_id == ^scope.member.id)
+        from(m in Membership, where: m.room_id == ^room.id and m.member_id in ^leaving)
       )
 
       {:ok, :left}
@@ -76,11 +87,13 @@ defmodule Techat.Chat.Memberships do
   end
 
   @doc """
-  Adds an active person to a private room. Only someone already in the room
-  may, and not while it is archived.
+  Adds an active person to a private room. Only a person already in the room
+  may, and not while it is archived. Agents are added by their owner
+  (`Techat.Accounts.Agents.add_to_room/3`).
   """
   def add_member(scope, room_id, member_id) do
-    with {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
+    with true <- Access.person?(scope) || {:error, :not_found},
+         {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
          true <- room.kind == "private" || {:error, :not_found},
          :ok <- Access.check_post(scope, room),
          {:ok, member_id} <- Techat.Accounts.parse_id(member_id),
@@ -159,7 +172,8 @@ defmodule Techat.Chat.Memberships do
         on: ms.member_id == m.id and ms.room_id == ^room.id,
         where: is_nil(m.deactivated_at),
         order_by: [asc: fragment("lower(?)", m.name), asc: m.id],
-        limit: @addable_limit
+        limit: @addable_limit,
+        preload: :owner
       )
       |> Repo.all()
     else
@@ -187,7 +201,8 @@ defmodule Techat.Chat.Memberships do
         where: is_nil(m.deactivated_at) and m.id != ^scope.member.id,
         where: fragment("? LIKE ? ESCAPE '\\'", m.name, ^pattern),
         order_by: [asc: fragment("lower(?)", m.name), asc: m.id],
-        limit: @search_limit
+        limit: @search_limit,
+        preload: :owner
       )
       |> Repo.all()
     else
@@ -223,7 +238,10 @@ defmodule Techat.Chat.Memberships do
     end
   end
 
-  defp insert_membership(room_id, member_id) do
+  @doc false
+  # Puts a member in a room, read up to its newest message. Joining twice is
+  # harmless. Callers check who may.
+  def insert_membership(room_id, member_id) do
     last_read = Repo.one(Unread.newest_id_query(room_id))
 
     Repo.insert!(

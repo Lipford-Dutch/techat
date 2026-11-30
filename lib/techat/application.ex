@@ -23,6 +23,7 @@ defmodule Techat.Application do
       Techat.Accounts.SignInLimiter,
       Techat.Chat.PostLimiter,
       Techat.Chat.ActionLimiter,
+      Techat.Accounts.AgentLimiter,
       Techat.Uploads.UploadLimiter,
       Techat.Uploads.ByteLimiter,
       Techat.Uploads.Sweeper,

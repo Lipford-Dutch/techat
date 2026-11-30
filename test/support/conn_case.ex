@@ -24,11 +24,15 @@ defmodule TechatWeb.ConnCase do
     end
   end
 
-  setup tags do
+  setup tags, do: setup_case(tags)
+
+  @doc "The sandbox, fresh limiters and an empty uploads folder; returns `conn`."
+  def setup_case(tags) do
     Techat.DataCase.setup_sandbox(tags)
     Techat.Accounts.SignInLimiter.reset()
     Techat.Chat.PostLimiter.reset()
     Techat.Chat.ActionLimiter.reset()
+    Techat.Accounts.AgentLimiter.reset()
     Techat.Uploads.UploadLimiter.reset()
     Techat.Uploads.ByteLimiter.reset()
     # Each test starts with an empty uploads folder.

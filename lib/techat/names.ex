@@ -19,14 +19,21 @@ defmodule Techat.Names do
   @direction_marks ~r/[\x{202A}-\x{202E}\x{2066}-\x{2069}\x{200E}\x{200F}\x{061C}]/u
   @edge_blanks ~r/^[\s\x{200B}\x{200C}\x{200D}\x{FEFF}]+|[\s\x{200B}\x{200C}\x{200D}\x{FEFF}]+$/u
 
-  @doc "Trims and validates the name in `field` of a changeset."
-  def validate(changeset, field) do
+  @doc """
+  Trims and validates the name in `field` of a changeset. `max:` sets a
+  shorter limit in characters (a work label's 40); the byte cap is four
+  times it.
+  """
+  def validate(changeset, field, opts \\ []) do
+    max = Keyword.get(opts, :max, @max)
+    max_bytes = if max == @max, do: @max_bytes, else: max * 4
+
     changeset
     |> update_change(field, &trim/1)
     |> validate_required([field], message: "Enter a name.")
-    |> validate_length(field, max: @max, message: "Use #{@max} characters or fewer.")
+    |> validate_length(field, max: max, message: "Use #{max} characters or fewer.")
     |> validate_length(field,
-      max: @max_bytes,
+      max: max_bytes,
       count: :bytes,
       message: "This name is too long to save. Use fewer or simpler characters."
     )

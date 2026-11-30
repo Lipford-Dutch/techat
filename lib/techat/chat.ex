@@ -84,14 +84,14 @@ defmodule Techat.Chat do
   ## Messages
 
   defdelegate list_messages(scope, room, opts \\ []), to: Messages
-  defdelegate list_messages_after(scope, room, after_id), to: Messages
+  defdelegate list_messages_after(scope, room, after_id, opts \\ []), to: Messages
   defdelegate list_messages_around(scope, room, id), to: Messages
   defdelegate catch_up(scope, room, last_id), to: Messages
   defdelegate messages_page_size, to: Messages, as: :page_size
   defdelegate get_message(scope, id), to: Messages
   defdelegate previous_message(scope, message), to: Messages
   defdelegate change_message(attrs \\ %{}), to: Messages
-  defdelegate create_message(scope, room, attrs, files \\ []), to: Messages
+  defdelegate create_message(scope, room, attrs, files \\ [], after_insert \\ nil), to: Messages
   defdelegate update_message(scope, id, attrs), to: Messages
   defdelegate delete_message(scope, id), to: Messages
 

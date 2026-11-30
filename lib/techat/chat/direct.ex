@@ -27,7 +27,8 @@ defmodule Techat.Chat.Direct do
   active member, `:too_fast` past the rate in `Techat.Chat.ActionLimiter`.
   """
   def start_direct(%Scope{member: %Member{id: me}} = scope, other_ids) when is_list(other_ids) do
-    with true <- Access.active?(scope) || {:error, :not_found},
+    # A direct message is between people; agents never start or join one.
+    with true <- (Access.person?(scope) and Access.active?(scope)) || {:error, :not_found},
          # A long list is refused before anything is parsed or looked up.
          true <- length(other_ids) <= 2 * @max_members || {:error, :too_many},
          :ok <- Techat.Chat.ActionLimiter.hit(:direct, me),
@@ -102,7 +103,12 @@ defmodule Techat.Chat.Direct do
 
   defp active(ids),
     do:
-      Repo.all(from(m in Member, where: m.id in ^ids and is_nil(m.deactivated_at), select: m.id))
+      Repo.all(
+        from(m in Member,
+          where: m.id in ^ids and m.kind == "person" and is_nil(m.deactivated_at),
+          select: m.id
+        )
+      )
 
   defp random_slug,
     do: :crypto.strong_rand_bytes(8) |> Base.encode32(case: :lower, padding: false)
@@ -125,11 +131,11 @@ defmodule Techat.Chat.Direct do
 
   def list_my_direct(_scope), do: []
 
-  @doc "Active members someone may start a direct message with: everyone else, by name."
+  @doc "Active people someone may start a direct message with: everyone else, by name."
   def list_direct_choices(%Scope{member: %Member{id: me}} = scope) do
-    if Access.active?(scope) do
+    if Access.person?(scope) and Access.active?(scope) do
       from(m in Member,
-        where: m.id != ^me and is_nil(m.deactivated_at),
+        where: m.id != ^me and m.kind == "person" and is_nil(m.deactivated_at),
         order_by: [asc: fragment("lower(?)", m.name), asc: m.id],
         limit: @list_limit
       )

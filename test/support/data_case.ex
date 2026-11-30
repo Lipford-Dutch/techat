@@ -35,6 +35,7 @@ defmodule Techat.DataCase do
     Techat.Accounts.SignInLimiter.reset()
     Techat.Chat.PostLimiter.reset()
     Techat.Chat.ActionLimiter.reset()
+    Techat.Accounts.AgentLimiter.reset()
     Techat.Uploads.UploadLimiter.reset()
     Techat.Uploads.ByteLimiter.reset()
     # Each test starts with an empty uploads folder.

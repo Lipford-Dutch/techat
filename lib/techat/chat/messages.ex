@@ -15,9 +15,8 @@ defmodule Techat.Chat.Messages do
   alias Techat.Uploads
   alias Techat.Search.Index
 
-  # What every message shown comes with: its author, the latest replier of
-  # its thread, who it mentions, and its files.
-  @preload [:author, :last_replier, :uploads, mentions: :member]
+  # What every message shown comes with (see `Message.shown/0`).
+  @preload Message.shown()
 
   @page_size 50
   @catch_up_limit 500
@@ -90,19 +89,21 @@ defmodule Techat.Chat.Messages do
   more?}`, at most #{@catch_up_limit}: what a client that reconnects has
   missed. `more?` is true when there were more than that.
   """
-  def list_messages_after(scope, %Room{} = room, after_id) do
+  def list_messages_after(scope, %Room{} = room, after_id, opts \\ []) do
+    limit = min(Keyword.get(opts, :limit, @catch_up_limit), @catch_up_limit)
+
     with :ok <- Access.check_read(scope, room),
          {:ok, after_id} <- parse_cursor(after_id) do
       messages =
         from(m in room_query(room.id),
           where: m.id > ^after_id,
           order_by: [asc: m.id],
-          limit: ^(@catch_up_limit + 1),
+          limit: ^(limit + 1),
           preload: ^@preload
         )
         |> Repo.all()
 
-      {:ok, Enum.take(messages, @catch_up_limit), length(messages) > @catch_up_limit}
+      {:ok, Enum.take(messages, limit), length(messages) > limit}
     end
   end
 
@@ -174,8 +175,14 @@ defmodule Techat.Chat.Messages do
   saved in one transaction that checks access again, so a room archived or
   left a moment ago refuses it; then it is broadcast. Mentions are resolved
   against the room's members other than the author.
+
+  An agent's message may carry a `"work_label"`
+  (`Techat.Chat.Message.work_label_changeset/2`); a person's never does,
+  whatever the attrs say. `after_insert`, for other contexts
+  (`Techat.Questions`), runs inside the transaction once the message is
+  saved and must answer `{:ok, _}` or roll it back with `{:error, _}`.
   """
-  def create_message(scope, %Room{} = room, attrs, files \\ []) do
+  def create_message(scope, %Room{} = room, attrs, files \\ [], after_insert \\ nil) do
     changeset =
       Message.body_changeset(
         %Message{room_id: room.id},
@@ -183,6 +190,7 @@ defmodule Techat.Chat.Messages do
         &Mentions.candidates(room.id, scope.member.id, &1),
         files?: files != []
       )
+      |> work_label(scope, attrs)
 
     with :ok <- Access.check_post(scope, room),
          {:ok, _parent} <- reply_parent(scope, room, attrs),
@@ -192,7 +200,10 @@ defmodule Techat.Chat.Messages do
          :ok <- hit_post_limit(scope, files),
          {:ok, files} <- Uploads.describe_all(files),
          {:ok, message} <-
-           Uploads.with_stored(files, &insert_message(scope, room, changeset, attrs, &1)) do
+           Uploads.with_stored(
+             files,
+             &insert_message(scope, room, changeset, attrs, &1, after_insert)
+           ) do
       message = Repo.preload(message, @preload)
       Events.message(:message_created, message)
       Events.activity(room.id, :created, message)
@@ -200,9 +211,29 @@ defmodule Techat.Chat.Messages do
       if message.parent_id do
         Threads.parent_changed(message.parent_id)
         Mentions.follow_mentioned(message, message.mention_ids)
+        Techat.Questions.after_reply(message)
       end
 
       {:ok, message}
+    end
+  end
+
+  defp work_label(changeset, %{member: %{kind: "agent"}}, attrs),
+    do: Message.work_label_changeset(changeset, attrs)
+
+  defp work_label(changeset, _scope, _attrs), do: changeset
+
+  @doc false
+  # Sends a message out again as `:message_updated`, as the database has it
+  # now: a question card that closed shows its new state.
+  def reannounce(message_id) do
+    case Repo.get(Message, message_id) do
+      %Message{} = message ->
+        message = Repo.preload(message, @preload)
+        Events.message(:message_updated, message)
+
+      nil ->
+        :ok
     end
   end
 
@@ -215,13 +246,14 @@ defmodule Techat.Chat.Messages do
   end
 
   # The checks run again under the write lock (decision 47).
-  defp insert_message(scope, room, changeset, attrs, stored) do
+  defp insert_message(scope, room, changeset, attrs, stored, after_insert) do
     Repo.transact(fn ->
       with :ok <- Access.check_post(scope, room),
            {:ok, parent} <- reply_parent(scope, room, attrs),
            changeset = Ecto.Changeset.put_change(changeset, :author_id, scope.member.id),
            {:ok, message} <- insert(scope, parent, changeset, attrs),
-           :ok <- Index.put(message) do
+           :ok <- Index.put(message),
+           {:ok, _} <- if(after_insert, do: after_insert.(message), else: {:ok, nil}) do
         Mentions.put_mentions(message, message.mention_ids)
         Uploads.insert_attachments!(message, scope.member.id, stored)
         {:ok, message}

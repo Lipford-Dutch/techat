@@ -29,12 +29,14 @@ defmodule Techat.Accounts.Admin do
   def owner?(_), do: false
 
   @doc """
-  One page of members, by name, as `{:ok, members, more?}`. Pages start at 1.
+  One page of people, by name, as `{:ok, members, more?}`. Pages start at
+  1. Agents are listed on the agents page (`Techat.Accounts.Agents`).
   """
   def list_members(scope, page \\ 1) when is_integer(page) and page > 0 do
     if owner?(scope) do
       members =
         from(m in Member,
+          where: m.kind == "person",
           order_by: [asc: m.name, asc: m.id],
           limit: ^(@page_size + 1),
           offset: ^((page - 1) * @page_size)

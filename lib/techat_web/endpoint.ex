@@ -48,10 +48,9 @@ defmodule TechatWeb.Endpoint do
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
-  plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
-    pass: ["*/*"],
-    json_decoder: Phoenix.json_library()
+  # Plug.Parsers as generated for pages; under /api, JSON only, at most
+  # 64 KB, and every malformed request answered in JSON.
+  plug TechatWeb.Api.Parsers
 
   plug Plug.MethodOverride
   plug Plug.Head

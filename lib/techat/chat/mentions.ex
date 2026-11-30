@@ -263,7 +263,7 @@ defmodule Techat.Chat.Mentions do
           where: ^before == 0 or m.id < ^before,
           order_by: [desc: m.id],
           limit: ^(@page_size + 1),
-          preload: [:author, mentions: :member, room: :members]
+          preload: [author: :owner, mentions: :member, room: :members]
         )
         |> Repo.all()
 

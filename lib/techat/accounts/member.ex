@@ -1,8 +1,9 @@
 defmodule Techat.Accounts.Member do
   @moduledoc """
-  A member of the chat: a person now, an agent from M6. People sign in with
-  an email (used only as the sign-in name; nothing is ever sent to it) and a
-  password.
+  A member of the chat: a person or an agent. People sign in with an email
+  (used only as the sign-in name; nothing is ever sent to it) and a
+  password. An agent has no email and no password: it belongs to the person
+  who added it (`owner`) and acts with a token (`Techat.Accounts.Agents`).
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -22,6 +23,8 @@ defmodule Techat.Accounts.Member do
     field :deactivated_at, :utc_datetime
     # Set through Techat.Uploads, never cast from a form.
     belongs_to :photo, Techat.Uploads.Upload
+    # The person who added an agent; nil for a person.
+    belongs_to :owner, __MODULE__
 
     timestamps(type: :utc_datetime)
   end
@@ -36,6 +39,13 @@ defmodule Techat.Accounts.Member do
     |> validate_name()
     |> validate_email(opts)
     |> validate_password(opts)
+  end
+
+  @doc "A changeset for a new agent: its name. The owner is set by the caller."
+  def agent_changeset(member, attrs) do
+    member
+    |> cast(attrs, [:name])
+    |> validate_name()
   end
 
   @doc "A changeset for a member's own display name."
@@ -147,6 +157,10 @@ defmodule Techat.Accounts.Member do
   @doc "True while the member may sign in and act."
   def active?(%__MODULE__{deactivated_at: nil}), do: true
   def active?(%__MODULE__{}), do: false
+
+  @doc "True for an agent."
+  def agent?(%__MODULE__{kind: "agent"}), do: true
+  def agent?(_), do: false
 
   @doc "True when the member is the owner of the install."
   def owner?(%__MODULE__{role: "owner"}), do: true

@@ -1,0 +1,285 @@
+defmodule Techat.Accounts.Agents do
+  @moduledoc """
+  Agents: members of kind `agent` that belong to the person who added them.
+  A person adds, renames and revokes their own agents, makes a new token for
+  one, and adds it to rooms they are in themselves or removes it; the owner
+  of the install may revoke any agent and add or remove any agent in rooms
+  they are in. An agent's token is shown once and stored only as a SHA-256
+  hash (`Techat.Accounts.AgentToken`).
+  """
+
+  import Ecto.Query, warn: false
+  alias Techat.Repo
+  alias Techat.Accounts.{Admin, AgentToken, Member, MemberToken, Scope}
+  alias Techat.Chat.{Access, Events, Membership, Room}
+
+  @list_limit 200
+
+  ## Adding and listing
+
+  @doc "A changeset for the add and rename forms."
+  def change_agent(attrs \\ %{}), do: Member.agent_changeset(%Member{kind: "agent"}, attrs)
+
+  @doc """
+  Adds an agent owned by the acting person, with its first token. Returns
+  `{:ok, agent, token}`; the token is shown once and never again.
+  """
+  def add_agent(%Scope{} = scope, attrs) do
+    changeset =
+      Member.agent_changeset(%Member{kind: "agent", owner_id: scope.member.id}, attrs)
+
+    with true <- acting_person?(scope) || {:error, :not_found},
+         true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)} do
+      Repo.transact(fn ->
+        with {:ok, agent} <- Repo.insert(changeset) do
+          {token, record} = AgentToken.build(agent)
+          Repo.insert!(record)
+          {:ok, {Repo.preload(agent, :owner), token}}
+        end
+      end)
+      |> case do
+        {:ok, {agent, token}} -> {:ok, agent, token}
+        error -> error
+      end
+    end
+  end
+
+  def add_agent(_scope, _attrs), do: {:error, :not_found}
+
+  @doc """
+  The acting person's own agents, active first, then by name, at most
+  #{@list_limit}, each with its owner and the time its token was last used
+  (`last_used_at`, nil when never).
+  """
+  def list_agents(%Scope{member: %Member{id: me}} = scope) do
+    if acting_person?(scope),
+      do: agents_query() |> where([a], a.owner_id == ^me) |> all_with_use(),
+      else: []
+  end
+
+  def list_agents(_scope), do: []
+
+  @doc """
+  For the owner of the install: everyone else's agents, the same way. Empty
+  for anyone else.
+  """
+  def list_other_agents(%Scope{member: %Member{id: me}} = scope) do
+    if acting_person?(scope) and Admin.owner?(scope),
+      do: agents_query() |> where([a], a.owner_id != ^me) |> all_with_use(),
+      else: []
+  end
+
+  def list_other_agents(_scope), do: []
+
+  defp agents_query do
+    from(a in Member,
+      where: a.kind == "agent",
+      order_by: [
+        asc: not is_nil(a.deactivated_at),
+        asc: fragment("lower(?)", a.name),
+        asc: a.id
+      ],
+      limit: @list_limit,
+      preload: :owner
+    )
+  end
+
+  defp all_with_use(query) do
+    agents = Repo.all(query)
+    used = last_used(Enum.map(agents, & &1.id))
+    Enum.map(agents, &Map.put(&1, :last_used_at, used[&1.id]))
+  end
+
+  defp last_used([]), do: %{}
+
+  defp last_used(ids) do
+    from(t in MemberToken,
+      where: t.member_id in ^ids and t.context == "agent",
+      select: {t.member_id, t.used_at}
+    )
+    |> Repo.all()
+    |> Map.new()
+  end
+
+  @doc """
+  An agent the acting person may see on the agents page: their own, or for
+  the owner of the install, anyone's. `{:ok, agent}` with its owner and
+  `last_used_at`, else `{:error, :not_found}`.
+  """
+  def get_agent(scope, id) do
+    with {:ok, agent} <- fetch(id),
+         true <- (acting_person?(scope) and may_oversee?(scope, agent)) || {:error, :not_found} do
+      [agent] = all_with_use(from(a in Member, where: a.id == ^agent.id, preload: :owner))
+      {:ok, agent}
+    end
+  end
+
+  @doc "True when the acting person owns the agent."
+  def own?(%Scope{member: %Member{id: me}}, %Member{owner_id: owner_id}), do: me == owner_id
+  def own?(_scope, _agent), do: false
+
+  ## The owner's changes
+
+  @doc "Renames one of the acting person's own active agents."
+  def rename_agent(scope, id, attrs) do
+    with {:ok, agent} <- own_active(scope, id),
+         {:ok, agent} <- agent |> Member.agent_changeset(attrs) |> Repo.update() do
+      {:ok, Repo.preload(agent, :owner, force: true)}
+    end
+  end
+
+  @doc """
+  Makes a new token for one of the acting person's own active agents; the
+  old one stops working at once. Returns `{:ok, token}`, shown once.
+  """
+  def new_token(scope, id) do
+    with {:ok, agent} <- own_active(scope, id) do
+      Repo.transact(fn ->
+        delete_tokens(agent.id)
+        {token, record} = AgentToken.build(agent)
+        Repo.insert!(record)
+        {:ok, token}
+      end)
+    end
+  end
+
+  @doc """
+  Revokes an agent: its owner may, and so may the owner of the install. It
+  is deactivated (its messages stay, with its badge), its token is deleted
+  at once, and its waiting questions are withdrawn. Revoking twice is
+  harmless.
+  """
+  def revoke_agent(scope, id) do
+    with {:ok, agent} <- fetch(id),
+         true <- (acting_person?(scope) and may_oversee?(scope, agent)) || {:error, :not_found} do
+      now = DateTime.utc_now(:second)
+
+      {:ok, withdrawn} =
+        Repo.transact(fn ->
+          Repo.update_all(from(a in Member, where: a.id == ^agent.id and is_nil(a.deactivated_at)),
+            set: [deactivated_at: now, updated_at: now]
+          )
+
+          delete_tokens(agent.id)
+          {:ok, Techat.Questions.withdraw_all(agent.id)}
+        end)
+
+      Techat.Questions.announce(withdrawn)
+      get_agent(scope, agent.id)
+    end
+  end
+
+  ## Rooms
+
+  @doc """
+  The rooms an agent is in, by name, for its settings page; empty for anyone
+  who may not oversee it.
+  """
+  def list_agent_rooms(scope, %Member{kind: "agent"} = agent) do
+    if acting_person?(scope) and may_oversee?(scope, agent) do
+      from(r in Room,
+        join: m in Membership,
+        on: m.room_id == r.id and m.member_id == ^agent.id,
+        order_by: [asc: fragment("lower(?)", r.name), asc: r.id]
+      )
+      |> Repo.all()
+    else
+      []
+    end
+  end
+
+  def list_agent_rooms(_scope, _agent), do: []
+
+  @doc """
+  Adds an active agent to a room. The acting person must own it, or be the
+  owner of the install, and must be in the room themselves; the room must be
+  open or private (never a direct message) and not archived. Adding twice is
+  harmless.
+  """
+  def add_to_room(scope, agent_id, room_id) do
+    with {:ok, agent, room} <- room_change(scope, agent_id, room_id),
+         true <- Member.active?(agent) || {:error, :not_found} do
+      Techat.Chat.Memberships.insert_membership(room.id, agent.id)
+      Events.to_room(room.id, {:room_updated, room})
+      {:ok, room}
+    end
+  end
+
+  @doc """
+  Takes an agent out of a room, by the same people who may add it. It can
+  no longer read or post there; its messages stay.
+  """
+  def remove_from_room(scope, agent_id, room_id) do
+    with {:ok, agent, room} <- room_change(scope, agent_id, room_id) do
+      Repo.delete_all(
+        from(m in Membership, where: m.room_id == ^room.id and m.member_id == ^agent.id)
+      )
+
+      Events.to_room(room.id, {:room_updated, room})
+      {:ok, room}
+    end
+  end
+
+  defp room_change(scope, agent_id, room_id) do
+    with true <- acting_person?(scope) || {:error, :not_found},
+         {:ok, agent} <- fetch(agent_id),
+         true <- may_oversee?(scope, agent) || {:error, :not_found},
+         {:ok, room} <- Techat.Chat.get_room_by_id(scope, room_id),
+         true <- not Room.direct?(room) || {:error, :not_found},
+         :ok <- Access.check_post(scope, room) do
+      {:ok, agent, room}
+    end
+  end
+
+  ## Tokens
+
+  @doc """
+  The agent holding a bearer token, as `{:ok, %{agent: agent, token_id: id}}`
+  with the agent's owner, or `:error` for anything else: not a token, an
+  unknown one, a revoked agent's, or an agent whose owner is deactivated.
+  Marks the token used, at most once a minute.
+  """
+  def authenticate(token) do
+    with {:ok, hash} <- AgentToken.hash_token(token),
+         {%MemberToken{} = record, %Member{} = agent} <- Repo.one(AgentToken.lookup(hash)),
+         true <- Plug.Crypto.secure_compare(record.token, hash),
+         true <- Access.active?(Scope.for_member(agent)) do
+      AgentToken.touch(record)
+      {:ok, %{agent: Repo.preload(agent, :owner), token_id: record.id}}
+    else
+      _ -> :error
+    end
+  end
+
+  ## Helpers
+
+  defp delete_tokens(agent_id) do
+    Repo.delete_all(
+      from(t in MemberToken, where: t.member_id == ^agent_id and t.context == "agent")
+    )
+  end
+
+  defp own_active(scope, id) do
+    with true <- acting_person?(scope) || {:error, :not_found},
+         {:ok, agent} <- fetch(id),
+         true <- own?(scope, agent) || {:error, :not_found},
+         true <- Member.active?(agent) || {:error, :not_found} do
+      {:ok, agent}
+    end
+  end
+
+  # The agent's owner, or the owner of the install.
+  defp may_oversee?(scope, agent), do: own?(scope, agent) or Admin.owner?(scope)
+
+  # An active person, as the database has it now.
+  defp acting_person?(scope), do: Access.person?(scope) and Access.active?(scope)
+
+  defp fetch(id) do
+    with {:ok, id} <- Techat.Accounts.parse_id(id) do
+      case Repo.get(Member, id) do
+        %Member{kind: "agent"} = agent -> {:ok, agent}
+        _ -> {:error, :not_found}
+      end
+    end
+  end
+end

@@ -57,12 +57,13 @@ defmodule Techat.Uploads.Photos do
     end
   end
 
-  # Whose photo the acting member may change: their own. M6 adds the agents
-  # a person owns.
+  # Whose photo the acting person may change: their own, and that of each
+  # active agent they own. An agent changes no photo.
   defp editable_member(%Scope{member: %Member{id: id}} = scope, member_id) do
-    with {:ok, member_id} <- Techat.Accounts.parse_id(member_id),
-         true <- (member_id == id and Access.active?(scope)) || {:error, :not_found},
-         %Member{} = member <- Repo.get(Member, member_id) || {:error, :not_found} do
+    with true <- Access.person?(scope) and Access.active?(scope),
+         {:ok, member_id} <- Techat.Accounts.parse_id(member_id),
+         %Member{} = member <- Repo.get(Member, member_id),
+         true <- member.id == id or (member.owner_id == id and Member.active?(member)) do
       {:ok, member}
     else
       _ -> {:error, :not_found}
