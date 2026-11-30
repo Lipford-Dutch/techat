@@ -678,13 +678,17 @@ connector() { curl -sS -o "$scratch/api.json" -w '%{http_code}' -H "Authorizatio
 json_field text | grep -q '^Accept check: run the tests$' || fail "the request's text is not the message"
 claim="$(json_field claim)"
 [ -n "$claim" ] || fail "the take carried no claim"
-[ "$(connector -H 'Content-Type: application/json' -d "{\"claim\": \"$claim\"}" "$base/api/connector/work/$work_id/started")" = "200" ] ||
+# The bodies are built outside the command substitutions: bash 3.2 (macOS)
+# brace-expands a quoted "{a, b}" inside "$( ... )" and sends broken JSON.
+started_body="{\"claim\": \"$claim\"}"
+finished_body="{\"claim\": \"$claim\", \"exit_status\": 0}"
+[ "$(connector -H 'Content-Type: application/json' -d "$started_body" "$base/api/connector/work/$work_id/started")" = "200" ] ||
   fail "reporting started did not answer 200: $(cat "$scratch/api.json")"
 [ "$(json_field status)" = "started" ] || fail "the request was not started"
 [ "$(connector "$base/api/connector/work/$work_id")" = "200" ] || fail "reading the request did not answer 200"
 [ "$(json_field status)" = "started" ] || fail "the request did not read started"
 grep -q '"claim"' "$scratch/api.json" && fail "reading the request sent its claim"
-[ "$(connector -H 'Content-Type: application/json' -d "{\"claim\": \"$claim\", \"exit_status\": 0}" "$base/api/connector/work/$work_id/finished")" = "200" ] ||
+[ "$(connector -H 'Content-Type: application/json' -d "$finished_body" "$base/api/connector/work/$work_id/finished")" = "200" ] ||
   fail "reporting finished did not answer 200: $(cat "$scratch/api.json")"
 [ "$(connector "$base/api/connector/work/$work_id")" = "200" ] && [ "$(json_field status)" = "finished" ] ||
   fail "the request did not read finished"
