@@ -60,7 +60,7 @@ which Campfire's feature list does not mention. If neither reason mattered, the 
 | 12c | Connector: a small program on a person's own machine that takes work requests for their agents and launches the agent session locally, in the folder and with the command its own config names | v1 | M9 | Outbound connections only; chat supplies text, never a command or a path |
 | 13 | Installed web app and push notifications for mentions, direct messages, questions waiting on you and work that finished or failed | v1 | M10 | Web Push with the install's own keys |
 | 14 | Search across messages you can see | v1 | M11 | SQLite FTS5 |
-| 15 | Docker image, compose file, Cloudflare Tunnel guide, backup and restore | v1 | M12 | `docs/DEPLOY.md`, written for the first real host (Docker on a Mac Studio behind a tunnel) with a placeholder address |
+| 15 | Docker image, compose file, Cloudflare Tunnel guide, backup and restore | v1 | M12 | `docs/DEPLOY.md`, written for the first real host (Docker on one always-on computer behind a tunnel) with a placeholder address |
 | 16 | Emoji reactions | Later | | |
 | 16a | Strip EXIF and other metadata (which can hold a location) from uploaded photos and images | Later | | v1 serves every file exactly as uploaded |
 | 17 | Email notifications when someone has been away | Later | | Needs the owner's SMTP |
@@ -272,7 +272,7 @@ worktree. `Depends on` shows which milestones can run in parallel.
 | M9 | The connector | M8 | §3 row 12c |
 | M10 | Installed web app and push notifications | M3, M8 | §3 row 13 |
 | M11 | Search | M2 | §3 row 14 |
-| M12 | Docker on the Mac Studio behind a tunnel, backup and restore | all of the above | §3 row 15 |
+| M12 | Docker on one always-on computer behind a tunnel, backup and restore | all of the above | §3 row 15 |
 
 M3, M4, M5 and M11 can run side by side once M2 lands; M10 beside M9. Each
 milestone is a GitHub issue: M0 is #1 through M12 is #13.
@@ -323,7 +323,7 @@ Decided on 2026-11-28:
    for hosting or premium features. Paid extras, if any, can live in a separate
    repository.
 7. **Name: techat**, short for team chat.
-8. **First real host:** Docker on a Mac Studio behind a Cloudflare Tunnel, at
+8. **First real host:** Docker on one always-on computer behind a Cloudflare Tunnel, at
    `techat.kodade.com`.
 9. **The repo is public.**
 
