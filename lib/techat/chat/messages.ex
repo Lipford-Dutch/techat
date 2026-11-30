@@ -2,13 +2,14 @@ defmodule Techat.Chat.Messages do
   @moduledoc """
   Posting, editing, removing and paging through messages. Each function
   checks access through `Techat.Chat.Access` first. A message is saved, then
-  broadcast on its room's topic as the saved record. Reached through
-  `Techat.Chat`.
+  broadcast on its room's topic as the saved record. The room's list holds
+  top-level messages and the replies also sent to the room; a message with a
+  parent is posted by `Techat.Chat.Threads`. Reached through `Techat.Chat`.
   """
 
   import Ecto.Query, warn: false
   alias Techat.Repo
-  alias Techat.Chat.{Access, Events, Message, PostLimiter, Room}
+  alias Techat.Chat.{Access, Events, Message, PostLimiter, Room, Threads}
 
   @page_size 50
   @catch_up_limit 500
@@ -30,7 +31,11 @@ defmodule Techat.Chat.Messages do
     with :ok <- Access.check_read(scope, room),
          {:ok, query} <- before(room_query(room.id), opts[:before]) do
       messages =
-        from(m in query, order_by: [desc: m.id], limit: ^(limit + 1), preload: :author)
+        from(m in query,
+          order_by: [desc: m.id],
+          limit: ^(limit + 1),
+          preload: [:author, :last_replier]
+        )
         |> Repo.all()
 
       {:ok, messages |> Enum.take(limit) |> Enum.reverse(), length(messages) > limit}
@@ -50,7 +55,7 @@ defmodule Techat.Chat.Messages do
           where: m.id > ^after_id,
           order_by: [asc: m.id],
           limit: ^(@catch_up_limit + 1),
-          preload: :author
+          preload: [:author, :last_replier]
         )
         |> Repo.all()
 
@@ -80,7 +85,8 @@ defmodule Techat.Chat.Messages do
   def get_message(scope, id) do
     with {:ok, id} <- Techat.Accounts.parse_id(id),
          %Message{} = message <-
-           Repo.get(Message, id) |> Repo.preload([:author, :room]) || {:error, :not_found},
+           Repo.get(Message, id) |> Repo.preload([:author, :room, :last_replier]) ||
+             {:error, :not_found},
          :ok <- Access.check_read(scope, message.room) do
       {:ok, message}
     end
@@ -94,7 +100,7 @@ defmodule Techat.Chat.Messages do
         where: m.id < ^message.id,
         order_by: [desc: m.id],
         limit: 1,
-        preload: :author
+        preload: [:author, :last_replier]
       )
       |> Repo.one()
     else
@@ -110,22 +116,50 @@ defmodule Techat.Chat.Messages do
   they may not post (see `Techat.Chat.Access.check_post/2`), with
   `{:error, :too_fast}` past the rate in `Techat.Chat.PostLimiter`, or with
   a changeset when the body is blank, too long or too nested.
+
+  With a `"parent_id"` it is a thread reply (see `Techat.Chat.Threads`), and
+  `"also_in_room"` shows it in the room's list too. A parent not in this
+  room answers `{:error, :not_found}`. A reply passes the same body rules
+  and the same post limit as any message.
   """
   def create_message(scope, %Room{} = room, attrs) do
+    # Rendering happens before the write lock; every check after it, so a
+    # room archived or left a moment ago refuses the message.
     changeset = Message.body_changeset(%Message{room_id: room.id}, attrs)
 
-    with :ok <- Access.check_post(scope, room),
-         true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
-         :ok <- PostLimiter.hit(scope.member.id),
-         {:ok, message} <-
-           changeset
-           |> Ecto.Changeset.put_change(:author_id, scope.member.id)
-           |> Repo.insert() do
-      message = Repo.preload(message, :author)
-      Events.to_room(room.id, {:message_created, message})
+    result =
+      Repo.transaction(fn ->
+        with :ok <- Access.check_post(scope, room),
+             {:ok, parent} <- reply_parent(scope, room, attrs),
+             true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
+             :ok <- PostLimiter.hit(scope.member.id),
+             changeset = Ecto.Changeset.put_change(changeset, :author_id, scope.member.id),
+             {:ok, message} <- insert(scope, parent, changeset, attrs) do
+          message
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+
+    with {:ok, message} <- result do
+      message = Repo.preload(message, [:author, :last_replier])
+      Events.message(:message_created, message)
+      if message.parent_id, do: Threads.parent_changed(message.parent_id)
       {:ok, message}
     end
   end
+
+  defp reply_parent(scope, room, attrs) do
+    case Map.get(attrs, "parent_id") || Map.get(attrs, :parent_id) do
+      blank when blank in [nil, ""] -> {:ok, nil}
+      parent_id -> Threads.get_thread(scope, room, parent_id)
+    end
+  end
+
+  defp insert(_scope, nil, changeset, _attrs), do: Repo.insert(changeset)
+
+  defp insert(scope, parent, changeset, attrs),
+    do: Threads.insert_reply(scope, parent, changeset, attrs)
 
   @doc "Edits the acting member's own message. Anyone else's answers `{:error, :not_found}`."
   def update_message(scope, id, attrs) do
@@ -136,7 +170,7 @@ defmodule Techat.Chat.Messages do
         |> Ecto.Changeset.put_change(:edited_at, DateTime.utc_now(:second))
 
       with {:ok, message} <- Repo.update(changeset) do
-        Events.to_room(message.room_id, {:message_updated, message})
+        Events.message(:message_updated, message)
         {:ok, message}
       end
     end
@@ -144,16 +178,29 @@ defmodule Techat.Chat.Messages do
 
   @doc """
   Removes the acting member's own message: it stays in place, marked removed,
-  and its text is gone from the database.
+  and its text is gone from the database. A removed reply no longer counts
+  in its parent's reply count or latest reply.
   """
   def delete_message(scope, id) do
     with {:ok, message} <- own_message(scope, id) do
+      # A reply's parent counts it out in the same transaction.
       {:ok, message} =
-        message
-        |> Ecto.Changeset.change(body: nil, body_html: nil, deleted_at: DateTime.utc_now(:second))
-        |> Repo.update()
+        Repo.transaction(fn ->
+          removed =
+            message
+            |> Ecto.Changeset.change(
+              body: nil,
+              body_html: nil,
+              deleted_at: DateTime.utc_now(:second)
+            )
+            |> Repo.update!()
 
-      Events.to_room(message.room_id, {:message_deleted, message})
+          if removed.parent_id, do: Threads.recount(removed.parent_id)
+          removed
+        end)
+
+      Events.message(:message_deleted, message)
+      if message.parent_id, do: Threads.parent_changed(message.parent_id)
       {:ok, message}
     end
   end
@@ -168,7 +215,12 @@ defmodule Techat.Chat.Messages do
     end
   end
 
-  defp room_query(room_id), do: from(m in Message, where: m.room_id == ^room_id)
+  # The room's list: top-level messages and replies also sent to the room.
+  defp room_query(room_id),
+    do:
+      from(m in Message,
+        where: m.room_id == ^room_id and (is_nil(m.parent_id) or m.also_in_room)
+      )
 
   defp before(query, nil), do: {:ok, query}
 

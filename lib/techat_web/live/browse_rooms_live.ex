@@ -15,13 +15,7 @@ defmodule TechatWeb.BrowseRoomsLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    page =
-      case Integer.parse(params["page"] || "1") do
-        {page, ""} when page > 0 and page < 100_000 -> page
-        _ -> 1
-      end
-
-    {:noreply, socket |> assign(page: page) |> load()}
+    {:noreply, socket |> assign(page: TechatWeb.FormParams.page(params)) |> load()}
   end
 
   defp load(socket) do
@@ -39,7 +33,12 @@ defmodule TechatWeb.BrowseRoomsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope} rooms={@sidebar_rooms}>
+    <Layouts.app
+      flash={@flash}
+      current_scope={@current_scope}
+      rooms={@sidebar_rooms}
+      threads_unread={@sidebar_threads_unread}
+    >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h1 class="text-title font-semibold">Browse rooms</h1>
         <.link navigate={~p"/rooms/new"} class="btn btn-primary btn-sm">New room</.link>

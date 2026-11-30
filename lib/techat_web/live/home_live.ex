@@ -18,7 +18,12 @@ defmodule TechatWeb.HomeLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope} rooms={@sidebar_rooms}>
+    <Layouts.app
+      flash={@flash}
+      current_scope={@current_scope}
+      rooms={@sidebar_rooms}
+      threads_unread={@sidebar_threads_unread}
+    >
       <section id="home" class="space-y-3 py-6">
         <h1 class="text-display font-semibold">No rooms yet</h1>
         <p class="text-body">

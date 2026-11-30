@@ -95,6 +95,14 @@ if (process.env.NODE_ENV === "development") {
 }
 
 
+// When the thread panel closes, focus goes back to the message it came from:
+// its thread line, else its "Reply in thread" action.
+window.addEventListener("phx:thread:closed", e => {
+  const id = e.detail.id
+  const target = document.getElementById(`thread-link-${id}`) || document.getElementById(`reply-in-thread-${id}`)
+  if (target) target.focus()
+})
+
 // Copies a one-time link from a read-only field (the members page).
 window.addEventListener("techat:copy", e => {
   const field = e.target

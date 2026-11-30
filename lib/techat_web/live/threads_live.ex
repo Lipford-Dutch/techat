@@ -1,0 +1,123 @@
+defmodule TechatWeb.ThreadsLive do
+  @moduledoc """
+  `/threads`: the threads the member follows, those with unread replies
+  first, then the rest by newest activity, a page at a time. Each opens its
+  thread beside its room, and each can be stopped following.
+  """
+  use TechatWeb, :live_view
+
+  alias Techat.Chat
+  alias TechatWeb.Times
+
+  import TechatWeb.ThreadComponents, only: [replies: 1, thread_path: 2]
+
+  @impl true
+  def mount(_params, _session, socket) do
+    zone = if connected?(socket), do: Times.zone(get_connect_params(socket)["time_zone"])
+
+    # `threads_listener` asks the sidebar hook to pass `:threads_changed` on.
+    {:ok, assign(socket, page_title: "Threads", zone: zone || "Etc/UTC", threads_listener: true)}
+  end
+
+  @impl true
+  def handle_params(params, _uri, socket) do
+    {:noreply, socket |> assign(page: TechatWeb.FormParams.page(params)) |> load()}
+  end
+
+  defp load(socket) do
+    {threads, more?} =
+      Chat.list_followed_threads(socket.assigns.current_scope, socket.assigns.page)
+
+    assign(socket, threads: threads, more?: more?, now: DateTime.utc_now())
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <Layouts.app
+      flash={@flash}
+      current_scope={@current_scope}
+      rooms={@sidebar_rooms}
+      threads_unread={@sidebar_threads_unread}
+    >
+      <h1 class="text-title font-semibold">Threads</h1>
+      <p :if={@threads == [] and @page == 1} id="threads-empty" class="text-body text-ink-muted">
+        You follow no threads yet. You follow a thread when you start it or reply in it.
+      </p>
+      <ul id="threads" class="divide-y divide-line">
+        <li
+          :for={%{parent: parent, unread?: unread?} <- @threads}
+          id={"thread-#{parent.id}"}
+          class="flex gap-3 py-3"
+        >
+          <div class="min-w-0 flex-1 space-y-1">
+            <p class="flex flex-wrap items-center gap-x-2 text-meta font-medium text-ink-muted">
+              <span>{parent.room.name}</span>
+              <span aria-hidden="true">·</span>
+              <span>{parent.author.name}</span>
+              <span :if={unread?} class="badge badge-primary badge-sm">Unread replies</span>
+              <span :if={parent.room.archived_at} class="badge badge-ghost badge-sm">archived</span>
+            </p>
+            <.link
+              navigate={thread_path(parent.room, parent)}
+              class={["block truncate text-body hover:underline", unread? && "font-semibold"]}
+            >
+              <%= if parent.deleted_at do %>
+                <span class="italic text-ink-muted">This message was removed.</span>
+              <% else %>
+                {String.slice(parent.body, 0, 200)}
+              <% end %>
+            </.link>
+            <p class="text-meta font-medium text-ink-muted">
+              {replies(parent.reply_count)}
+              <span :if={parent.last_reply_at}>
+                · last reply
+                <time
+                  datetime={Times.iso(parent.last_reply_at)}
+                  title={Times.full(parent.last_reply_at, @zone)}
+                >
+                  {Times.short(parent.last_reply_at, @zone, @now)}
+                </time>
+              </span>
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs self-center"
+            phx-click="unfollow"
+            phx-value-id={parent.id}
+          >
+            Stop following
+          </button>
+        </li>
+      </ul>
+      <nav :if={@page > 1 or @more?} aria-label="Pages" class="flex gap-2">
+        <.link :if={@page > 1} patch={~p"/threads?page=#{@page - 1}"} class="btn btn-sm">
+          Previous page
+        </.link>
+        <.link :if={@more?} patch={~p"/threads?page=#{@page + 1}"} class="btn btn-sm">
+          Next page
+        </.link>
+      </nav>
+    </Layouts.app>
+    """
+  end
+
+  @impl true
+  def handle_event("unfollow", %{"id" => id}, socket) do
+    case Chat.unfollow_thread(socket.assigns.current_scope, id) do
+      :ok ->
+        {:noreply, socket |> load() |> put_flash(:info, "You stopped following that thread.")}
+
+      {:error, _} ->
+        {:noreply, load(socket)}
+    end
+  end
+
+  # A hand-made event with an unknown name or a wrong shape changes nothing.
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_info(:threads_changed, socket), do: {:noreply, load(socket)}
+  def handle_info(_message, socket), do: {:noreply, socket}
+end

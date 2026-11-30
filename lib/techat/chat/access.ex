@@ -26,19 +26,26 @@ defmodule Techat.Chat.Access do
   @doc """
   `:ok` when the member may post in the room. Otherwise `{:error, reason}`:
   `:not_found` when they may not read it, `:not_joined` for an open room they
-  have not joined, `:archived` for an archived room.
+  have not joined, `:archived` for a room archived in the database (whatever
+  the struct passed in says).
   """
   def check_post(scope, %Room{} = room) do
     with :ok <- check_read(scope, room) do
       cond do
         not member?(scope.member.id, room.id) -> {:error, :not_joined}
-        Room.archived?(room) -> {:error, :archived}
+        archived_now?(room.id) -> {:error, :archived}
         true -> :ok
       end
     end
   end
 
   def check_post(_scope, _room), do: {:error, :not_found}
+
+  # Read from the database, not the struct the caller holds: a room archived
+  # a moment ago is archived. Called inside the transaction that saves a
+  # message, this holds until the message is in.
+  defp archived_now?(room_id),
+    do: Repo.exists?(from(r in Room, where: r.id == ^room_id and not is_nil(r.archived_at)))
 
   @doc "True when the member may read the room."
   def can_read?(scope, room), do: check_read(scope, room) == :ok

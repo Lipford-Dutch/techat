@@ -20,4 +20,16 @@ defmodule TechatWeb.FormParams do
   end
 
   def fields(_params, _key), do: %{}
+
+  @doc """
+  The `page` of a paged list's params: a string of at most five digits
+  above 0, else 1. A list, a map or anything else a visitor sends is 1.
+  """
+  def page(%{"page" => page}) when is_binary(page) and byte_size(page) in 1..5 do
+    if page =~ ~r/\A[0-9]+\z/ and String.to_integer(page) > 0,
+      do: String.to_integer(page),
+      else: 1
+  end
+
+  def page(_params), do: 1
 end

@@ -163,22 +163,62 @@ class, for example `text-title font-semibold`.
 - **Work request status (M8):** a `meta` line in the thread: queued and
   started in `waiting`, finished in `success`, failed in `danger`,
   cancelled in `ink-muted`. Always the word, never only a dot.
-- **Thread panel (M4):** `surface-200`, opens beside the room on desktop and
-  over it on phones.
+- **Thread line (M4):** under a message with replies, one link that opens
+  its thread (`.thread-link` in `docs/design/components-reference.css`): 13 /
+  20px Sans 600 in `brand` (`text-code font-semibold text-primary`, the
+  `code` size without the mono face), `space-2` between its parts, `space-1`
+  above, underlined on hover. In it: the latest replier's `small` avatar, the
+  count ("1 reply", "3 replies"), then the latest replier's name and the
+  time of the last reply in `ink-muted` at 500. Removed replies are left out
+  of the count and the latest reply. It updates live. "Reply in thread" (a
+  chat-bubbles icon with that label) is among every message's actions. A
+  reply also sent to the room shows in the room's list with a `meta`
+  `ink-muted` link under it reading "replied to a thread". A removed parent
+  keeps its thread line. Built in `thread_components.ex`.
+- **Thread panel (M4):** `.thread` in the component reference. On
+  `surface-200`, beside the room from 1024px (380px wide, a `line` border on
+  its left), over the room below that (inset 8px, `radius-lg`, a `line`
+  border). A header at least 56px tall with `space-4` sides and a `line`
+  border below: "Thread in <room>" in `title`, a "Follow" or "Stop
+  following" ghost button and an icon-only close button ("Close the
+  thread"). Then the parent as a message group, the reply count
+  (`.thread__count`: `meta`, a `line` rule after it, `space-1` above and
+  below, `space-4` sides), the replies oldest first, each with its avatar,
+  name and time (not grouped), and the panel's own composer (`space-2`
+  above, `space-4` sides and below, no rule): the room composer's box with
+  the placeholder "Reply in thread" and under it a checkbox "Also send to
+  the room". Opening moves focus to the title. The close button, or Escape
+  anywhere on the page while the panel is open and nothing (a dialog, a
+  menu, the sidebar drawer) is open above it, closes it and puts focus back
+  on the message's thread line or "Reply in thread"; Escape in an edit box
+  only cancels the edit, and closing never clears a composer. Its own URL,
+  `/rooms/<slug>/threads/<id>`. Built in `thread_components.ex`.
+- **Threads page (M4):** `/threads`, the threads you follow in rooms you
+  are a member of, those with unread replies first (text in `author` weight
+  and a `badge-primary` "Unread replies"), then by newest activity, 30 a
+  page. Each shows the room and the parent's author in `meta`, an
+  "archived" ghost badge for a thread in an archived room (which never
+  counts as unread), the parent's text on one line, the count and last
+  reply time, and "Stop following". The sidebar's "Threads" link above
+  "Rooms" carries a `brand` badge with the number of threads holding unread
+  replies. You follow a thread when you start it (someone replies to your
+  message) or reply in it; your own replies never count as unread, and
+  replying marks the thread read up to your reply.
 - **Avatar (M1):** one component, `<.avatar member={...} size="...">` in
   `lib/techat_web/components/member_components.ex`, used everywhere a member
   appears. Until a member adds a photo (M5) it shows their initials: the
   first letter of each of the first two words of their name, upper-cased
   ("Sam Taylor" → ST, "Sam" → S, "李小龙" → 李), in `ink` on one of the six
   `avatar-*` tints. The tint is the member's id modulo six, so it never
-  changes and needs no stored value. Always `radius-full`. Sizes: `sidebar`
+  changes and needs no stored value. Always `radius-full`. Sizes: `small`
+  24px with `meta` text (a thread's latest replier, M4), `sidebar`
   32px with `meta` text, `message` 36px with `author` text, `profile` 64px
   with `display` text. It carries `role="img"` and the name as its label,
   or `decorative` when the name is printed beside it. M6 adds the 2px
   `agent` ring for agents. The tints are neither `brand` nor `agent`, so an
   avatar never reads as a mention or as an agent.
 - **App layout (M1):** `Layouts.app`. A sidebar on `surface-200`: the
-  wordmark, the room list (empty until M2), then the signed-in member with
+  wordmark, the "Threads" link (M4), the room list (empty until M2), then the signed-in member with
   their avatar, Profile, Members (owner only), Sign out and the theme
   toggle. The main area is on `surface-100`. Below 1024px the sidebar is a
   drawer: a menu button opens it over the page, and the close button, the
@@ -236,7 +276,7 @@ one of six `avatar-*` tints picked from the member's id (M1; see §6,
 "Avatar"). M5 adds the photo in the same component. The logo and app icon
 are chosen (see §6, "Logo and app icon").
 
-- Components: agent badge, question card, work status, thread panel,
-  upload preview. Built per milestone; re-sync the design system from code
-  after M6. (Message group, message body, composer and room list item were
-  built in M2; see §6.)
+- Components: agent badge, question card, work status, upload preview.
+  Built per milestone; re-sync the design system from code after M6.
+  (Message group, message body, composer and room list item were built in
+  M2, the thread line, thread panel and threads page in M4; see §6.)

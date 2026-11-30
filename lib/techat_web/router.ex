@@ -30,7 +30,9 @@ defmodule TechatWeb.Router do
       live "/profile", ProfileLive
       live "/rooms", BrowseRoomsLive
       live "/rooms/new", NewRoomLive
-      live "/rooms/:slug", RoomLive
+      live "/rooms/:slug", RoomLive, :show
+      live "/rooms/:slug/threads/:message_id", RoomLive, :thread
+      live "/threads", ThreadsLive
     end
 
     live_session :owner,

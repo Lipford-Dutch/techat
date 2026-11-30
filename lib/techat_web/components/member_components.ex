@@ -9,6 +9,7 @@ defmodule TechatWeb.MemberComponents do
   @tints ~w(bg-avatar-1 bg-avatar-2 bg-avatar-3 bg-avatar-4 bg-avatar-5 bg-avatar-6)
 
   @sizes %{
+    "small" => "size-6 text-meta font-semibold",
     "sidebar" => "size-8 text-meta font-semibold",
     "message" => "size-9 text-author font-semibold",
     "profile" => "size-16 text-display font-semibold"
@@ -16,8 +17,8 @@ defmodule TechatWeb.MemberComponents do
 
   @doc """
   A member's avatar: their initials on a tint picked from their id, so it
-  stays the same everywhere. Sizes: `sidebar` (32px), `message` (36px) and
-  `profile` (64px). With `decorative`, screen readers skip it, for when the
+  stays the same everywhere. Sizes: `small` (24px, a thread's latest
+  replier), `sidebar` (32px), `message` (36px) and `profile` (64px). With `decorative`, screen readers skip it, for when the
   name is printed beside it.
   """
   attr :member, :map, required: true

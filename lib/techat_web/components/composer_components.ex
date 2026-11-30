@@ -59,11 +59,14 @@ defmodule TechatWeb.ComposerComponents do
               e.preventDefault()
               if (this.el.value.trim() !== "") this.el.form.requestSubmit()
             } else if (e.key === "Escape" && this.el.dataset.cancelEvent) {
+              // Cancels the edit only, not the thread panel around it.
+              e.stopPropagation()
               this.pushEvent(this.el.dataset.cancelEvent, {id: this.el.dataset.cancelId})
             }
           })
-          this.handleEvent("composer:sent", () => {
-            if (this.el.id !== "composer-body") return
+          // `id` names the composer that sent: the room's or the thread's.
+          this.handleEvent("composer:sent", ({id}) => {
+            if (this.el.id !== (id || "composer-body")) return
             this.el.value = ""
             this.resize()
           })

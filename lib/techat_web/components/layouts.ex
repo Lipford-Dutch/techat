@@ -22,9 +22,14 @@ defmodule TechatWeb.Layouts do
     default: [],
     doc: "the sidebar's rooms (`TechatWeb.RoomsSidebar` assigns them)"
 
+  attr :threads_unread, :integer,
+    default: 0,
+    doc: "threads with unread replies, for the sidebar's Threads link"
+
   attr :current_room_id, :integer, default: nil, doc: "the room on screen, marked in the sidebar"
   attr :fill, :boolean, default: false, doc: "the page fills the main area itself (a room)"
   slot :inner_block, required: true
+  slot :aside, doc: "a panel beside the main area of a `fill` page (the thread panel)"
 
   def app(assigns) do
     ~H"""
@@ -56,6 +61,14 @@ defmodule TechatWeb.Layouts do
             <.icon name="hero-x-mark" class="size-5" />
           </button>
         </div>
+
+        <.link id="threads-link" navigate={~p"/threads"} class="sidebar-link">
+          <.icon name="hero-chat-bubble-left-right" class="size-5" />
+          <span class="flex-1">Threads</span>
+          <span :if={@threads_unread > 0} id="threads-unread" class="badge badge-primary badge-sm">
+            {@threads_unread}<span class="sr-only"> with unread replies</span>
+          </span>
+        </.link>
 
         <section aria-labelledby="rooms-heading" class="min-h-0 flex-1 overflow-y-auto">
           <h2 id="rooms-heading" class="px-2 text-meta font-medium text-ink-muted">Rooms</h2>
@@ -117,14 +130,12 @@ defmodule TechatWeb.Layouts do
             <.logo_mark class="size-6" /> techat
           </span>
         </header>
-        <main
-          :if={@fill}
-          id="main"
-          tabindex="-1"
-          class="flex min-h-0 flex-1 flex-col bg-base-100"
-        >
-          {render_slot(@inner_block)}
-        </main>
+        <div :if={@fill} class="flex min-h-0 flex-1">
+          <main id="main" tabindex="-1" class="flex min-w-0 flex-1 flex-col bg-base-100">
+            {render_slot(@inner_block)}
+          </main>
+          {render_slot(@aside)}
+        </div>
         <main :if={!@fill} id="main" tabindex="-1" class="flex-1 bg-base-100 px-4 py-6 sm:px-6">
           <div class="mx-auto max-w-3xl space-y-6">
             {render_slot(@inner_block)}
