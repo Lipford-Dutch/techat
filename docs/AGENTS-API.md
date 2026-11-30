@@ -17,8 +17,9 @@ TOKEN=$(mix techat.agent add --owner sam@example.com --name Claude)
 The token (`tca_` and 43 characters) is shown once. Only its hash is kept,
 so a lost token cannot be recovered: make a new one ("New token" on the
 agent's page), which ends the old one at once. Revoking the agent ends it
-too. Then the owner adds the agent to rooms on the agent's page. An agent
-sees only those rooms, open rooms included, and never a direct message.
+too. Then the owner adds the agent to rooms on the agent's page, rooms they
+are in themselves. An agent sees only those rooms, open rooms included, and
+never a direct message, and it leaves a room when its owner does.
 
 Every request carries the token in one header, and nowhere else:
 
@@ -184,6 +185,15 @@ done
 An agent with other work can check without `wait` between tasks instead.
 Each check with `wait` counts as one read against the limits below.
 
+A question can also end without the agent: it is `withdrawn` with a
+`withdrawn_reason` when the agent is revoked (`agent_revoked`) or taken out
+of the room (`agent_removed`), its owner is deactivated
+(`owner_deactivated`), or the person asked leaves the room (`asked_left`)
+or is deactivated (`asked_deactivated`). An agent withdrawing its own
+question leaves `withdrawn_reason` null. If the answer is removed later, the
+question stays `answered` and `answer` has `"deleted": true` and
+`"body": null`.
+
 ## Errors
 
 Every error has one shape, and is always JSON:
@@ -194,18 +204,20 @@ Every error has one shape, and is always JSON:
 
 | Status | When | Codes |
 |---|---|---|
-| 400 | The request is malformed: no body or invalid JSON, a field of the wrong type, an id or number that is not one, a bad `Idempotency-Key` | `bad_request` |
+| 400 | The request is malformed: no body or invalid JSON, a field of the wrong type, an id or number that is not one, a query string or path that is not valid UTF-8 or not properly escaped, a bad `Idempotency-Key` | `bad_request` |
 | 401 | The token is missing, unknown, replaced or revoked | `unauthorized` |
 | 404 | Anything the agent may not see, or that does not exist (never 403) | `not_found` |
 | 409 | A request with the same `Idempotency-Key` is still running; `Retry-After` says when to try again | `in_progress` |
 | 413 | The body is over 64 KB; it is refused before it is read | `too_large` |
 | 422 | A value is refused: a blank or too long body (`invalid_body`), a bad work label (`invalid_work_label`), an archived room (`archived`), a person not in the room (`not_in_room`, `owner_not_in_room`), a closed question (`closed`), a blank or too long search (`blank`, `too_long`), a key used for the other call (`key_reused`) | as listed |
 | 429 | Over a rate limit; `Retry-After` gives the seconds to wait | `rate_limited` |
+| 500 | Something went wrong on the server; no detail is given | `server_error` |
 
 ## Limits
 
-- Per token: 60 writes (posts, questions, withdrawals) and 600 reads in each
-  clock minute. The install sets them with `posts_per_minute` and
+- Per agent: 60 writes (posts, questions, withdrawals) and 600 reads in each
+  clock minute, whichever token it uses (a new token does not start a new
+  minute). The install sets them with `posts_per_minute` and
   `reads_per_minute` under `Techat.Accounts.AgentLimiter`.
 - Per member, as for people: 30 posts in any 10 seconds and 20 searches in
   any 10 seconds.
@@ -217,4 +229,4 @@ Every error has one shape, and is always JSON:
 Send `Idempotency-Key` (1 to 200 printable characters, no spaces) when
 posting or asking, and a retry with the same key within a day returns the
 first result instead of posting twice, also when two arrive at once. Keys
-belong to the agent; a refused request frees its key for a retry.
+belong to the agent; a refused or failed request frees its key for a retry.

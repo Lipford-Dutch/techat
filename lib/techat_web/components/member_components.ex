@@ -89,9 +89,11 @@ defmodule TechatWeb.MemberComponents do
 
   @doc """
   The agent badge (`.agent-badge` in `docs/design/components-reference.css`):
-  "Claude · Sam" in `meta` at 600 weight, `agent` on `agent-tint`,
-  `radius-sm`. It always has text, so an agent is never told by color
-  alone. Renders nothing for a person.
+  the chip icon, then "Claude · Sam" in `meta` at 600 weight, `agent` on
+  `agent-tint`, `radius-sm`, with "Agent:" for screen readers. Its icon and
+  text, not its color, say it is an agent; no name may hold the middle dot
+  (`Techat.Names`), so a person's name cannot read like a badge. Renders
+  nothing for a person.
   """
   attr :member, :map, required: true
   attr :class, :any, default: nil
@@ -101,10 +103,12 @@ defmodule TechatWeb.MemberComponents do
     <span
       :if={agent?(@member)}
       class={[
-        "agent-badge inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-sm bg-agent-tint px-1.5 text-meta font-semibold text-secondary",
+        "agent-badge inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm bg-agent-tint px-1.5 text-meta font-semibold text-secondary",
         @class
       ]}
     >
+      <TechatWeb.CoreComponents.icon name="hero-cpu-chip-micro" class="size-3" />
+      <span class="sr-only">Agent:</span>
       {label(@member)}
     </span>
     """

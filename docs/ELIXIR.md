@@ -99,7 +99,7 @@ connector/                the connector, a separate Go program (M9)
     There is one per limit: `Techat.Accounts.SignInLimiter` (failed
     sign-ins), `Techat.Chat.PostLimiter` (messages per member) and
     `Techat.Search.SearchLimiter` (searches per member) and
-    `Techat.Accounts.AgentLimiter` (API requests per agent token). Those
+    `Techat.Accounts.AgentLimiter` (API requests per agent). Those
     modules hold the rule; the counting is shared.
   - `Techat.Uploads.UploadLimiter` (files per member in 10 minutes) and
     `Techat.Uploads.ByteLimiter` (bytes per member in an hour) are two more
@@ -202,6 +202,10 @@ connector/                the connector, a separate Go program (M9)
   a `{:question_closed, id}` message arrives or the time runs out. No
   database connection is checked out while it waits; each read takes one
   and gives it back.
+- **`try ... catch kind, reason` and `:erlang.raise/3`.** `Techat.Idempotency`
+  runs the request's work inside `try`; if it raises or exits, the `catch`
+  removes the key's claim and then raises the same failure again with its
+  original stack trace, so the error still reaches the error page.
 - **`rescue` in a plug.** `TechatWeb.Api.Parsers` wraps `Plug.Parsers` and
   rescues its exceptions (bad JSON, too large) to answer JSON instead.
   Rescuing is rare in Elixir, which prefers `{:error, reason}`; here the

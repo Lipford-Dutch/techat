@@ -7,8 +7,10 @@ defmodule Techat.Idempotency do
   The first request claims the key by inserting a row (a unique index on
   agent and key hash makes only one claim succeed), does the work, then
   writes the result's id into the row. A request that finds the key claimed
-  waits a few seconds for that id. If the work fails, the claim is removed
-  so a retry can try again. Keys are stored as a SHA-256 hash.
+  waits a few seconds for that id. If the work fails, raises or exits, the
+  claim is removed so a retry can try again; a claim still without a
+  result after 30 seconds (its request died with the node) is taken
+  over. Keys are stored as a SHA-256 hash.
   """
 
   import Ecto.Query, warn: false
@@ -19,6 +21,7 @@ defmodule Techat.Idempotency do
   @key_max 200
   @wait_steps 100
   @wait_step_ms 50
+  @stale_seconds 30
 
   defmodule Key do
     @moduledoc false
@@ -59,15 +62,7 @@ defmodule Techat.Idempotency do
   defp claim_or_wait(agent_id, hash, kind, fun, tries) do
     case claim(agent_id, hash, kind) do
       {:ok, id} ->
-        case fun.() do
-          {:ok, %{id: result_id}} = ok ->
-            Repo.update_all(from(k in Key, where: k.id == ^id), set: [result_id: result_id])
-            ok
-
-          error ->
-            Repo.delete_all(from(k in Key, where: k.id == ^id))
-            error
-        end
+        run_claimed(id, fun)
 
       :taken ->
         case wait_for_result(agent_id, hash, @wait_steps) do
@@ -78,6 +73,32 @@ defmodule Techat.Idempotency do
         end
     end
   end
+
+  # Does the work for a claim. Anything but success removes the claim,
+  # also when the work raises or exits (then the failure goes on up).
+  defp run_claimed(id, fun) do
+    result =
+      try do
+        fun.()
+      catch
+        kind, reason ->
+          release(id)
+          :erlang.raise(kind, reason, __STACKTRACE__)
+      end
+
+    case result do
+      {:ok, %{id: result_id}} = ok ->
+        Repo.update_all(from(k in Key, where: k.id == ^id), set: [result_id: result_id])
+        ok
+
+      error ->
+        release(id)
+        error
+    end
+  end
+
+  defp release(id),
+    do: Repo.delete_all(from(k in Key, where: k.id == ^id and is_nil(k.result_id)))
 
   defp claim(agent_id, hash, kind) do
     now = DateTime.utc_now(:second)
@@ -104,11 +125,24 @@ defmodule Techat.Idempotency do
       %Key{result_id: id, kind: kind} when is_integer(id) ->
         {:done, kind, id}
 
+      %Key{id: id} = key when steps == @wait_steps ->
+        # A claim left with no result long ago is taken over.
+        if stale?(key) do
+          release(id)
+          :gone
+        else
+          Process.sleep(@wait_step_ms)
+          wait_for_result(agent_id, hash, steps - 1)
+        end
+
       %Key{} ->
         Process.sleep(@wait_step_ms)
         wait_for_result(agent_id, hash, steps - 1)
     end
   end
+
+  defp stale?(%Key{inserted_at: at}),
+    do: DateTime.diff(DateTime.utc_now(), at) > @stale_seconds
 
   defp forget_old(agent_id) do
     cutoff = DateTime.add(DateTime.utc_now(:second), -@keep_seconds, :second)

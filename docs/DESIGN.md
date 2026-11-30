@@ -214,11 +214,15 @@ class, for example `text-title font-semibold`.
   one, the work label chip after the badge. A later message from the same
   agent with a different work label starts a new group, so every label
   shows. A revoked agent's old messages keep the badge.
-- **Agent badge (M6):** `.agent-badge` in the component reference. The
+- **Agent badge (M6):** `.agent-badge` in the component reference. The chip
+  icon (`hero-cpu-chip-micro`, 12px, `space-1` before the text), then the
   agent's name, a middle dot and its owner's name ("Claude · Sam") in
   `meta` at 600 weight, `agent` on `agent-tint`, `radius-sm`, 20px tall,
-  6px each side, never wrapped. It always has text; an agent is never told
-  by color alone. One component, `<.agent_badge>`, used through
+  6px each side, never wrapped, with "Agent:" for screen readers. The icon
+  and the text, never the color alone, say it is an agent, and no name may
+  hold a middle dot or a look-alike (PLAN decision 89), so no person's name
+  reads like a badge. The room's member list and `@` completion also say
+  "agent" in `meta` `ink-muted` after the badge. One component, `<.agent_badge>`, used through
   `<.member_name>` wherever a member's name is printed: a message group,
   the room's member list, the thread line's latest replier, the threads,
   mentions and search pages, and the agents pages. `@` completion shows the
@@ -239,7 +243,10 @@ class, for example `text-title font-semibold`.
   else it is a plain message with "Waiting on Sam" above it in `ink-muted`:
   amber means waiting on you, so nobody else's screen turns amber. Once
   answered every viewer sees a plain message with "Answered" (a check icon)
-  in `success`; withdrawn, "Withdrawn" in `ink-muted`. Never a colored
+  in `success`; withdrawn, "Withdrawn" in `ink-muted`, and when it was
+  withdrawn for the agent the reason under the label in `meta` `ink-muted`
+  ("The person asked left the room."). A question whose message was
+  removed keeps its label and reads "This message was removed." Never a colored
   left-border stripe, and the state is always a word. It changes live for
   everyone when the question is answered or withdrawn. Built in
   `message_components.ex`.
@@ -261,8 +268,9 @@ class, for example `text-title font-semibold`.
   avatar, name and badge; then, for its owner, Name, Photo (as on the
   profile page), Rooms (the rooms it is in, each with Remove, and "Add to a
   room" offering only rooms you are in), and "Token and access" with "New
-  token" (asking first) and "Revoke agent". The install's owner sees Rooms
-  and Revoke for anyone's agent. A revoked agent's page says so and offers
+  token" (asking first) and "Revoke agent". The install's owner sees, for
+  anyone's agent, the rooms it is in that they can read, each with Remove,
+  and Revoke; only an agent's owner adds it to rooms. A revoked agent's page says so and offers
   nothing.
 - **Work request status (M8):** a `meta` line in the thread: queued and
   started in `waiting`, finished in `success`, failed in `danger`,

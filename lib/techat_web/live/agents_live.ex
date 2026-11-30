@@ -5,7 +5,7 @@ defmodule TechatWeb.AgentsLive do
   owner of the install it also lists everyone else's, each with Revoke.
   `/agents/:id` is one agent: its owner renames it, sets its photo, makes a
   new token, adds it to rooms they are in or removes it, and revokes it; the
-  install's owner may change its rooms and revoke it. Every action calls
+  install's owner may take it out of rooms they can read and revoke it. Every action calls
   `Techat.Accounts.Agents`, which checks who may.
   """
   use TechatWeb, :live_view
@@ -246,7 +246,12 @@ defmodule TechatWeb.AgentsLive do
       <section aria-labelledby="agent-rooms-heading" class="space-y-3 border-t border-line pt-6">
         <h2 id="agent-rooms-heading" class="text-author font-semibold">Rooms</h2>
         <p class="text-meta font-medium text-ink-muted">
-          The agent reads and posts only in these rooms. You can add it to rooms you are in.
+          <%= if @own? do %>
+            The agent reads and posts only in these rooms. You can add it to rooms you are in.
+          <% else %>
+            As the owner of this install you can take it out of rooms you can read. Only its
+            owner adds it to rooms.
+          <% end %>
         </p>
         <p :if={@agent_rooms == []} id="no-agent-rooms" class="text-body text-ink-muted">
           It is in no room yet.
@@ -269,7 +274,7 @@ defmodule TechatWeb.AgentsLive do
           </li>
         </ul>
         <form
-          :if={@addable_rooms != []}
+          :if={@own? and @addable_rooms != []}
           id="add-room-form"
           phx-submit="add_room"
           class="flex flex-wrap items-end gap-2"

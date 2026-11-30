@@ -3,8 +3,9 @@ defmodule Techat.Accounts.Agents do
   Agents: members of kind `agent` that belong to the person who added them.
   A person adds, renames and revokes their own agents, makes a new token for
   one, and adds it to rooms they are in themselves or removes it; the owner
-  of the install may revoke any agent and add or remove any agent in rooms
-  they are in. An agent's token is shown once and stored only as a SHA-256
+  of the install may revoke any agent and take any agent out of a room they
+  may read, but adds no one else's agent anywhere. An agent is a member of a
+  room only while its owner is. An agent's token is shown once and stored only as a SHA-256
   hash (`Techat.Accounts.AgentToken`).
   """
 
@@ -177,63 +178,94 @@ defmodule Techat.Accounts.Agents do
   ## Rooms
 
   @doc """
-  The rooms an agent is in, by name, for its settings page; empty for anyone
-  who may not oversee it.
+  The rooms an agent is in, by name, for its settings page: all of them for
+  its owner, and for the install's owner only those they may read
+  themselves. Empty for anyone else.
   """
   def list_agent_rooms(scope, %Member{kind: "agent"} = agent) do
-    if acting_person?(scope) and may_oversee?(scope, agent) do
+    rooms =
       from(r in Room,
         join: m in Membership,
         on: m.room_id == r.id and m.member_id == ^agent.id,
         order_by: [asc: fragment("lower(?)", r.name), asc: r.id],
         limit: @list_limit
       )
-      |> Repo.all()
-    else
-      []
+
+    cond do
+      not acting_person?(scope) -> []
+      own?(scope, agent) -> Repo.all(rooms)
+      Admin.owner?(scope) -> Repo.all(where(rooms, [r], r.id in subquery(readable_ids(scope))))
+      true -> []
     end
   end
 
   def list_agent_rooms(_scope, _agent), do: []
 
+  defp readable_ids(scope), do: from(r in Access.readable_rooms(scope), select: r.id)
+
   @doc """
-  Adds an active agent to a room. The acting person must own it, or be the
-  owner of the install, and must be in the room themselves; the room must be
-  open or private (never a direct message) and not archived. Adding twice is
+  Adds an active agent to a room. Only the agent's own owner may, and only
+  to a room they are in themselves that is open or private (never a direct
+  message) and not archived. `Techat.Chat.Memberships.insert_membership/2`
+  checks again, under the write lock, that the owner is in the room: an
+  agent is a member of a room only while its owner is. Adding twice is
   harmless.
   """
   def add_to_room(scope, agent_id, room_id) do
-    with {:ok, agent, room} <- room_change(scope, agent_id, room_id),
-         true <- Member.active?(agent) || {:error, :not_found} do
-      Techat.Chat.Memberships.insert_membership(room.id, agent.id)
+    with true <- acting_person?(scope) || {:error, :not_found},
+         {:ok, agent} <- fetch(agent_id),
+         true <- own?(scope, agent) || {:error, :not_found},
+         true <- Member.active?(agent) || {:error, :not_found},
+         {:ok, room} <- Techat.Chat.get_room_by_id(scope, room_id),
+         true <- not Room.direct?(room) || {:error, :not_found},
+         :ok <- Access.check_post(scope, room),
+         :ok <- Techat.Chat.Memberships.insert_membership(room.id, agent.id) do
       Events.to_room(room.id, {:room_updated, room})
       {:ok, room}
     end
   end
 
   @doc """
-  Takes an agent out of a room, by the same people who may add it. It can
-  no longer read or post there; its messages stay.
+  Takes an agent out of a room. Its owner can always, from any room it is
+  in, even one they can no longer read; the install's owner can from a room
+  they may read. It can no longer read or post there, its messages stay,
+  and its questions waiting there are withdrawn.
   """
   def remove_from_room(scope, agent_id, room_id) do
-    with {:ok, agent, room} <- room_change(scope, agent_id, room_id) do
-      Repo.delete_all(
-        from(m in Membership, where: m.room_id == ^room.id and m.member_id == ^agent.id)
-      )
+    with true <- acting_person?(scope) || {:error, :not_found},
+         {:ok, agent} <- fetch(agent_id),
+         {:ok, room} <- removable_room(scope, agent, room_id) do
+      {:ok, withdrawn} =
+        Repo.transact(fn ->
+          Repo.delete_all(
+            from(m in Membership, where: m.room_id == ^room.id and m.member_id == ^agent.id)
+          )
 
+          {:ok,
+           Techat.Questions.withdraw_for(
+             [agent_ids: [agent.id], room_id: room.id],
+             "agent_removed"
+           )}
+        end)
+
+      Techat.Questions.announce(withdrawn)
       Events.to_room(room.id, {:room_updated, room})
       {:ok, room}
     end
   end
 
-  defp room_change(scope, agent_id, room_id) do
-    with true <- acting_person?(scope) || {:error, :not_found},
-         {:ok, agent} <- fetch(agent_id),
-         true <- may_oversee?(scope, agent) || {:error, :not_found},
-         {:ok, room} <- Techat.Chat.get_room_by_id(scope, room_id),
-         true <- not Room.direct?(room) || {:error, :not_found},
-         :ok <- Access.check_post(scope, room) do
-      {:ok, agent, room}
+  defp removable_room(scope, agent, room_id) do
+    cond do
+      own?(scope, agent) ->
+        with {:ok, id} <- Techat.Accounts.parse_id(room_id),
+             %Room{} = room <- Repo.get(Room, id) || {:error, :not_found},
+             do: {:ok, room}
+
+      Admin.owner?(scope) ->
+        Techat.Chat.get_room_by_id(scope, room_id)
+
+      true ->
+        {:error, :not_found}
     end
   end
 
@@ -247,8 +279,8 @@ defmodule Techat.Accounts.Agents do
   """
   def authenticate(token) do
     with {:ok, hash} <- AgentToken.hash_token(token),
+         # Found by its hash; see `AgentToken` for why no other compare.
          {%MemberToken{} = record, %Member{} = agent} <- Repo.one(AgentToken.lookup(hash)),
-         true <- Plug.Crypto.secure_compare(record.token, hash),
          true <- Access.active?(Scope.for_member(agent)) do
       AgentToken.touch(record)
       {:ok, %{agent: Repo.preload(agent, :owner), token_id: record.id}}

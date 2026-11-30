@@ -22,17 +22,22 @@ defmodule TechatWeb.Api.Params do
     end
   end
 
-  @doc "An optional id in `key`: a positive whole number or its digits; nil when missing or null."
+  @doc """
+  An optional id in `key`: a positive whole number or its digits (no sign,
+  space or leading zero); nil when missing or null. A number too large to
+  be any id is passed on as it is, so the context answers it as an id that
+  names nothing (404 or 422), the same as any unknown id.
+  """
   def id(params, key) do
     case Map.get(params, key) do
       nil ->
         {:ok, nil}
 
-      value when is_integer(value) or is_binary(value) ->
-        case Techat.Accounts.parse_id(value) do
-          {:ok, id} -> {:ok, id}
-          _ -> {:error, key}
-        end
+      value when is_integer(value) and value > 0 ->
+        {:ok, value}
+
+      value when is_binary(value) and byte_size(value) <= 40 ->
+        if value =~ ~r/\A[1-9][0-9]*\z/, do: {:ok, value}, else: {:error, key}
 
       _ ->
         {:error, key}

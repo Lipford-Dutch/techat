@@ -731,8 +731,13 @@ Decided in M6 (2026-11-30):
     password, and an optional photo its owner sets with M5's photo code. It
     joins no room on its own. Its token is 32 random bytes shown once as
     `tca_` and URL-safe Base64, stored only as its SHA-256 hash in
-    `members_tokens` (context `agent`), looked up by that hash and compared
-    with `Plug.Crypto.secure_compare/2`. An agent has one token at a time:
+    `members_tokens` (context `agent`) and found by an equality lookup on
+    that hash (no separate constant-time compare: a guesser cannot steer a
+    SHA-256, so the lookup's timing reveals nothing; round 1 of review
+    removed a `secure_compare` that compared the hash with itself). Only
+    the canonical spelling is accepted: the text must encode back to
+    itself, since unpadded Base64 lets the last character carry unused
+    bits. An agent has one token at a time:
     "New token" replaces it. Its last use is written at most once a minute.
     A token is accepted only as `Authorization: Bearer` (the scheme in any
     case); never from a query string, a form field or a cookie, and a
@@ -749,10 +754,19 @@ Decided in M6 (2026-11-30):
     join a direct message (each checks `Access.person?/1`).
 80. **Who manages an agent.** Its owner renames it, sets its photo, makes a
     new token, adds it to rooms and takes it out of them, and revokes it.
-    The install's owner can revoke any agent and add or remove any agent in
-    rooms. Whoever adds an agent to a room must be a member of that room
-    themselves, and it must be open or private and not archived. A person
-    who leaves a room takes their agents out of it with them, and agents do
+    **An agent is a member of a room only while its own owner is.** Only
+    the agent's owner adds it, to a room they are in that is open or
+    private and not archived; `Memberships.insert_membership/2`, the one
+    function every membership is made through, checks the owner's
+    membership again in the same write transaction and refuses otherwise.
+    The install's owner can revoke any agent and take any agent out of a
+    room they may read, but adds no one else's agent anywhere (review round
+    1: the install's owner could put an agent in a private room its owner
+    was not in, and the owner read it through the token). The agent's owner
+    can always take their agent out of any room it is in, even one they can
+    no longer read. A person who leaves a room takes their agents out of it
+    with them (the only way an owner loses a room in v1; a deactivated
+    owner's agents keep their rows but their token is refused), and agents do
     not count as members left in a private room (decision 40). Revoking
     deactivates the agent (its messages stay, with the badge), deletes its
     token and withdraws its waiting questions, in one transaction. The
@@ -774,6 +788,12 @@ Decided in M6 (2026-11-30):
     the transaction that saves the reply: a conditional update on `waiting`
     under the write lock (decision 20), so of two replies at once one is
     the answer. An agent reads and withdraws only its own questions. Closing
+    A waiting question that can no longer be answered is withdrawn for the
+    agent, with a `withdrawn_reason` shown on its card and in the API:
+    the agent was revoked or taken out of the room, its owner was
+    deactivated, or the person asked left the room or was deactivated. An
+    answer removed later leaves the question answered; the API gives the
+    answer `"deleted": true` and `"body": null`. Closing
     is announced on the question's PubSub topic, the asked person's member
     topic (their count and Questions page) and the room (the card, sent
     again as `:message_updated`).
@@ -784,7 +804,13 @@ Decided in M6 (2026-11-30):
     checks a connection out and back in; none is held while waiting. At the
     limit it answers `waiting` with a hint to ask again (decision 11 stands:
     no wait is longer than that).
-84. **The API's errors have one shape**, `{"error": {"code", "message"}}`:
+84. **The API's errors have one shape**, `{"error": {"code", "message"}}`.
+    It is a rule of the endpoint: `TechatWeb.Api.Guard`, its first plug,
+    sets the JSON format for any path under `/api` or `/mcp` before anything
+    else runs, so every error there, a 500 in production included, is
+    rendered by `TechatWeb.ErrorJSON` (with no detail), and it reads the
+    query string and path once, answering a JSON 400 for invalid UTF-8 or a
+    malformed escape. Statuses:
     400 malformed (no body, bad JSON, a wrong type, an id or a number that
     is not one), 401 for the token, 404 for anything the agent may not see
     (never 403), 413 for a body over 64 KB, 422 for a refused value, 429
@@ -800,10 +826,10 @@ Decided in M6 (2026-11-30):
     carries its body as typed (`@Name`, never the marks), the member ids it
     mentions, its files (id, name, type, size; agents do not download them
     in v1), its question and a `url` that opens it for a person.
-85. **Rate limits per token** (`Techat.Accounts.AgentLimiter`, the shared
+85. **Rate limits per agent** (`Techat.Accounts.AgentLimiter`, the shared
     `Techat.Limiter`): 60 writes and 600 reads in each clock minute by
     default (`:posts_per_minute`, `:reads_per_minute`), keyed by kind and
-    the token's id, so `Retry-After` is the seconds left in the minute. The
+    the agent's id (so a new token does not start a fresh minute), so `Retry-After` is the seconds left in the minute. The
     per-member post limit (decision 38) and search limit (decision 68) apply
     too, since the API calls the same context functions.
 86. **`Idempotency-Key`** (on posting and asking): the first request claims
@@ -811,7 +837,26 @@ Decided in M6 (2026-11-30):
     does the work and writes the result's id into the row; a request that
     finds the key claimed waits up to five seconds for that id and returns
     the same result. A failed request removes its claim, so a retry works.
-    Keys are kept a day. A key used for the other kind of request is a 422.
+    A request that raises or exits also removes its claim, and a claim
+    still without a result after 30 seconds is taken over, so a key is
+    never stuck. Keys are kept a day. A key used for the other kind of
+    request is a 422.
+
+88. **Ids are 1 to 2^63 - 1.** `Techat.Accounts.parse_id/1` is the one id
+    parser and bounds integers and digit strings alike, so an id SQLite
+    cannot hold names nothing (404, or 422 for `to`) instead of making the
+    driver raise.
+89. **Names hold no middle dot.** The agent badge reads "Claude · Sam", so
+    the shared name rule (decision 27) refuses U+00B7 and its look-alikes
+    (U+2022, U+2219, U+22C5, U+30FB, U+FF65) in every name, saying why; a
+    name saved before keeps it until it is changed. The badge also carries
+    the chip icon and "Agent:" for screen readers, and the member list and
+    `@` completion say "agent" in text, so an agent is never told by color
+    alone.
+90. **Mention marks never reach a stored body.** The private-use characters
+    that mark a mention while Markdown is parsed are removed from every
+    body in `Message.body_changeset/4` before it is checked and saved, for
+    people and agents alike.
 87. **The question card's words and colors.** For the person asked: "Waiting
     on you" in `waiting`, on `waiting-tint`, with "Answer in thread". For
     everyone else: "Waiting on Sam" in `ink-muted`, no tint, because amber

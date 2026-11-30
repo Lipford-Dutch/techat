@@ -102,7 +102,10 @@ defmodule Techat.Chat.Message do
   allowed and saved as empty, mentioning no one.
   """
   def body_changeset(message, attrs, candidates \\ fn _body -> [] end, opts \\ []) do
-    changeset = cast(message, attrs, [:body], empty_values: [])
+    changeset =
+      message
+      |> cast(attrs, [:body], empty_values: [])
+      |> update_change(:body, &strip_marks/1)
 
     if opts[:files?] && not Techat.Text.visible?(get_field(changeset, :body)) do
       changeset
@@ -113,6 +116,14 @@ defmodule Techat.Chat.Message do
       changeset |> validate_body() |> render_html(candidates)
     end
   end
+
+  # The private-use characters that mark a mention while Markdown is parsed
+  # (`Techat.Chat.Mentions`) never stay in a stored body, whoever typed them.
+  defp strip_marks(body) when is_binary(body) do
+    if String.valid?(body), do: Techat.Chat.Mentions.strip_marks(body), else: body
+  end
+
+  defp strip_marks(body), do: body
 
   defp validate_body(changeset) do
     validate_change(changeset, :body, fn :body, body ->

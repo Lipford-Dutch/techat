@@ -160,13 +160,15 @@ defmodule Techat.Accounts.AgentsTest do
       assert {:ok, _} = Agents.authenticate(token)
     end
 
-    test "the install's owner can revoke anyone's agent and add it to rooms they are in",
+    test "the install's owner can revoke anyone's agent and take it out of rooms they read, but add it nowhere",
          %{owner: owner, sam: sam, general: g} do
       {agent, token} = agent_fixture(sam)
       assert [%{id: id}] = Agents.list_other_agents(scope(owner))
       assert id == agent.id
 
-      assert {:ok, _} = Agents.add_to_room(scope(owner), agent.id, g.id)
+      assert {:error, :not_found} = Agents.add_to_room(scope(owner), agent.id, g.id)
+      {:ok, _} = Agents.add_to_room(scope(sam), agent.id, g.id)
+      assert {:ok, _} = Agents.remove_from_room(scope(owner), agent.id, g.id)
       assert {:error, :not_found} = Agents.rename_agent(scope(owner), agent.id, %{"name" => "X"})
       assert {:ok, _} = Agents.revoke_agent(scope(owner), agent.id)
       assert Agents.authenticate(token) == :error

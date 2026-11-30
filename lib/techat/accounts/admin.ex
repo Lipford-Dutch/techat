@@ -51,6 +51,7 @@ defmodule Techat.Accounts.Admin do
 
   @doc """
   Deactivates a member: they cannot sign in and their sessions end at once.
+  Questions waiting on them, and those their agents asked, are withdrawn.
   Their record stays, because messages point at it. The owner cannot
   deactivate themselves, and the last active owner is never deactivated, even
   when two requests arrive at once: the rule is checked inside the update.
@@ -80,19 +81,29 @@ defmodule Techat.Accounts.Admin do
             case Repo.update_all(query, set: [deactivated_at: now, updated_at: now]) do
               {1, _} ->
                 delete_reset_tokens(member.id)
-                {:ok, Accounts.end_sessions(member.id)}
+                {:ok, {Accounts.end_sessions(member.id), withdraw_questions(member.id)}}
 
               {0, _} ->
-                if active?(member.id), do: {:error, :last_owner}, else: {:ok, []}
+                if active?(member.id), do: {:error, :last_owner}, else: {:ok, {[], []}}
             end
           end
         end)
 
-      with {:ok, tokens} <- result do
+      with {:ok, {tokens, withdrawn}} <- result do
         Accounts.disconnect(tokens)
+        Techat.Questions.announce(withdrawn)
         {:ok, Repo.get!(Member, member.id)}
       end
     end
+  end
+
+  # Questions waiting on the person, and those their agents asked (an agent
+  # of a deactivated owner can no longer act), are withdrawn.
+  defp withdraw_questions(member_id) do
+    agents = Repo.all(from(a in Member, where: a.owner_id == ^member_id, select: a.id))
+
+    Techat.Questions.withdraw_for([asked_id: member_id], "asked_deactivated") ++
+      Techat.Questions.withdraw_for([agent_ids: agents], "owner_deactivated")
   end
 
   @doc "Lets a deactivated member sign in again."

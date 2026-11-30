@@ -3,7 +3,7 @@ defmodule TechatWeb.Api.AgentAuth do
   Plugs for `/api`: `authenticate_agent/2` finds the agent from
   `Authorization: Bearer tca_...` (the only place a token is accepted) and
   assigns `current_scope` and `token_id`, or answers 401; `rate_limit/2`
-  counts the request against the token's limits
+  counts the request against the agent's limits
   (`Techat.Accounts.AgentLimiter`) and answers 429 with `Retry-After` past
   them. The header is in the filtered values (`config/config.exs`), so it is
   never logged.
@@ -38,11 +38,14 @@ defmodule TechatWeb.Api.AgentAuth do
     end
   end
 
-  @doc "Plug: counts the request; a 429 with `Retry-After` past the token's limit."
-  def rate_limit(%{assigns: %{token_id: token_id}} = conn, _opts) do
+  @doc """
+  Plug: counts the request; a 429 with `Retry-After` past the agent's
+  limit. Keyed by the agent, so a new token does not start a new minute.
+  """
+  def rate_limit(%{assigns: %{current_scope: %{member: agent}}} = conn, _opts) do
     kind = if conn.method in ["GET", "HEAD"], do: :read, else: :post
 
-    case Techat.Accounts.AgentLimiter.hit(kind, token_id) do
+    case Techat.Accounts.AgentLimiter.hit(kind, agent.id) do
       :ok ->
         conn
 
@@ -52,7 +55,7 @@ defmodule TechatWeb.Api.AgentAuth do
         |> Errors.send_error(
           429,
           "rate_limited",
-          "This token is over its limit. Try again in #{seconds} seconds."
+          "This agent is over its limit. Try again in #{seconds} seconds."
         )
     end
   end

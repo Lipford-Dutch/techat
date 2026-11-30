@@ -57,14 +57,19 @@ defmodule TechatWeb.Api.JSON do
       asked: %{id: q.asked.id, name: q.asked.name},
       asked_at: iso(q.inserted_at),
       closed_at: iso(q.closed_at),
+      withdrawn_reason: q.withdrawn_reason,
       answer: answer(q)
     }
   end
 
+  # An answer removed later keeps the question answered; its text is gone.
   defp answer(%Question{status: "answered", answer: %Message{} = answer}) do
+    deleted? = Message.deleted?(answer)
+
     %{
       message_id: answer.id,
-      body: answer.body || "",
+      body: if(deleted?, do: nil, else: answer.body),
+      deleted: deleted?,
       author: author(answer.author),
       created_at: iso(answer.inserted_at)
     }

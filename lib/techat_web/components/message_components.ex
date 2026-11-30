@@ -43,10 +43,6 @@ defmodule TechatWeb.MessageComponents do
     ~H"""
     <div class="min-w-0">
       <%= cond do %>
-        <% @deleted? -> %>
-          <p class="text-body italic text-ink-muted">This message was removed.</p>
-        <% @editing -> %>
-          <.edit_form message={@message} form={@edit_form} scope={@scope} />
         <% question?(@message) -> %>
           <.question
             message={@message}
@@ -54,6 +50,10 @@ defmodule TechatWeb.MessageComponents do
             answer_path={@answer_path}
             dom={"#{dom_prefix(@scope)}question-#{@message.id}"}
           />
+        <% @deleted? -> %>
+          <p class="text-body italic text-ink-muted">This message was removed.</p>
+        <% @editing -> %>
+          <.edit_form message={@message} form={@edit_form} scope={@scope} />
         <% true -> %>
           <div class="message-body text-body break-words">
             {Phoenix.HTML.raw(Techat.Chat.Mentions.html(@message))}
@@ -100,8 +100,11 @@ defmodule TechatWeb.MessageComponents do
   `waiting-tint`, `radius-md`, "Waiting on you" in `waiting` above the
   question and an "Answer in thread" button. For everyone else: "Waiting on
   Sam" in `ink-muted` above it, no tint. Answered, it is a plain message
-  with "Answered" in `success`; withdrawn, "Withdrawn" in `ink-muted`. Never
-  a colored stripe, and the state is always a word.
+  with "Answered" in `success`; withdrawn, "Withdrawn" in `ink-muted`, with
+  the reason under it when it was withdrawn for the agent (the agent was
+  taken out of the room, the person asked left, ...). A removed question
+  keeps its label and reads "This message was removed." Never a colored
+  stripe, and the state is always a word.
   """
   attr :message, :map, required: true
   attr :viewer_id, :integer, required: true
@@ -110,11 +113,16 @@ defmodule TechatWeb.MessageComponents do
 
   def question(assigns) do
     question = assigns.message.question
-    on_viewer? = question.status == "waiting" and question.asked_id == assigns.viewer_id
+    deleted? = Techat.Chat.Message.deleted?(assigns.message)
+
+    on_viewer? =
+      question.status == "waiting" and question.asked_id == assigns.viewer_id and not deleted?
 
     assigns =
       assign(assigns,
         q: question,
+        deleted?: deleted?,
+        reason: Techat.Questions.Question.withdrawn_text(question.withdrawn_reason),
         on_viewer?: on_viewer?,
         label: question_label(question, on_viewer?)
       )
@@ -136,7 +144,11 @@ defmodule TechatWeb.MessageComponents do
         <span class="sr-only">Question:</span>
         {@label}
       </p>
-      <div class="message-body text-body break-words">
+      <p :if={@reason} class="question__reason text-meta font-medium text-ink-muted">
+        {@reason}
+      </p>
+      <p :if={@deleted?} class="text-body italic text-ink-muted">This message was removed.</p>
+      <div :if={!@deleted?} class="message-body text-body break-words">
         {Phoenix.HTML.raw(Techat.Chat.Mentions.html(@message))}
       </div>
       <div :if={@on_viewer?} class="flex gap-2">

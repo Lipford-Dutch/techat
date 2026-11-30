@@ -2,8 +2,9 @@ defmodule Techat.Names do
   @moduledoc """
   The rule for a name people read: a member's display name and a room's
   name. It must be there, fit in 80 characters and 320 bytes (one character
-  can be many bytes when combining marks pile up), hold no control characters
-  and no bidi controls (which can make a name display reversed or reorder
+  can be many bytes when combining marks pile up), hold no control characters,
+  no middle dot or look-alike (the agent badge's separator) and no bidi
+  controls (which can make a name display reversed or reorder
   the text around it), and have at least one letter, digit or symbol that
   is not a filler character (see `Techat.Text`).
   Spaces and zero-width characters are trimmed from the ends; inside a name
@@ -17,6 +18,10 @@ defmodule Techat.Names do
 
   # Bidi embeddings, overrides and isolates, and the directional marks.
   @direction_marks ~r/[\x{202A}-\x{202E}\x{2066}-\x{2069}\x{200E}\x{200F}\x{061C}]/u
+  # The middle dot and the characters that look like it. The agent badge
+  # reads "Claude · Sam", so no name may hold one: a person named "Claude ·
+  # Sam" would read exactly like an agent.
+  @middle_dots ~r/[\x{00B7}\x{2022}\x{2219}\x{22C5}\x{30FB}\x{FF65}]/u
   @edge_blanks ~r/^[\s\x{200B}\x{200C}\x{200D}\x{FEFF}]+|[\s\x{200B}\x{200C}\x{200D}\x{FEFF}]+$/u
 
   @doc """
@@ -44,6 +49,9 @@ defmodule Techat.Names do
 
         name =~ @direction_marks ->
           [{field, "Remove the invisible direction marks."}]
+
+        name =~ @middle_dots ->
+          [{field, "Remove the middle dot (·). It is kept for agent badges, \"Claude · Sam\"."}]
 
         not (Techat.Text.without_invisible(name) =~ ~r/[\p{L}\p{N}\p{S}]/u) ->
           [{field, "Use at least one letter, digit or emoji."}]

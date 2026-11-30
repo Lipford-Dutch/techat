@@ -1,11 +1,12 @@
 defmodule Techat.Accounts.AgentLimiter do
   @moduledoc """
-  How much one agent token may do through the API: 60 posts and 600 reads
+  How much one agent may do through the API, whatever its token: 60 posts and 600 reads
   a minute by default, set by `:posts_per_minute` and `:reads_per_minute`
   under this module in the config. A post is any request that writes
   (posting, asking, withdrawing); a read is any other. The minute is a fixed
   window on the clock, so a refusal can say when to try again. The table is
-  a `Techat.Limiter`, keyed by the kind and the token's id only.
+  a `Techat.Limiter`, keyed by the kind and the agent's id only, so making
+  a new token does not start a fresh minute.
   """
 
   alias Techat.Limiter
@@ -18,12 +19,12 @@ defmodule Techat.Accounts.AgentLimiter do
   def child_spec(_opts), do: Limiter.child_spec(name: @table, window: fn -> @window end)
 
   @doc """
-  Counts one `:post` or `:read` by the token. `:ok`, or
+  Counts one `:post` or `:read` by the agent. `:ok`, or
   `{:error, retry_after_seconds}` past the limit (and then it is not
   counted).
   """
-  def hit(kind, token_id) when kind in [:post, :read] and is_integer(token_id) do
-    key = {kind, token_id}
+  def hit(kind, agent_id) when kind in [:post, :read] and is_integer(agent_id) do
+    key = {kind, agent_id}
 
     with :ok <- Limiter.hit(@table, key, @window, @max_rows),
          true <- Limiter.count(@table, key, @window) <= max(kind) do

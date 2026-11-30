@@ -197,6 +197,10 @@ defmodule TechatWeb.ComposerComponents do
               badge.className = "agent-badge ml-1 inline-flex h-5 items-center whitespace-nowrap rounded-sm bg-agent-tint px-1.5 text-meta font-semibold text-secondary"
               badge.textContent = member.agent
               li.appendChild(badge)
+              const word = document.createElement("span")
+              word.className = "ml-1 text-meta font-medium text-ink-muted"
+              word.textContent = "agent"
+              li.appendChild(word)
             }
             li.addEventListener("mousedown", e => { e.preventDefault(); this.choose(i) })
             return li

@@ -472,6 +472,8 @@ case "$(api "$base/api/rooms/%ZZ/messages")" in
   400 | 404) is_json_error || fail "a path that does not decode was not a JSON error" ;;
   *) fail "a path that does not decode was not a JSON 400 or 404" ;;
 esac
+[ "$(api "$base/api/rooms?q=%C3%28")" = "400" ] && is_json_error ||
+  fail "invalid UTF-8 in the query was not a JSON 400 from the dev server"
 [ "$(api "$base/api/messages/not-a-number/thread")" = "404" ] && is_json_error ||
   fail "an id that is not a number was not a JSON 404"
 python3 -c 'import sys; sys.stdout.write("{\"body\": \"" + "x" * 66000 + "\"}")' >"$scratch/big.json"

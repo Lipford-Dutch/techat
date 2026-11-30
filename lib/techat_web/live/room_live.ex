@@ -456,6 +456,7 @@ defmodule TechatWeb.RoomLive do
               status={TechatWeb.PresenceHook.status(@presence, member.id)}
             />
             <.member_name member={member} />
+            <span :if={agent?(member)} class="text-meta font-medium text-ink-muted">agent</span>
             <span :if={member.id == @viewer_id} class="text-meta font-medium text-ink-muted">
               you
             </span>

@@ -3,10 +3,9 @@ defmodule TechatWeb.Api.Parsers do
   Reads request bodies, in place of a plain `Plug.Parsers` in the endpoint.
   Pages get the parsers Phoenix generates. Under `/api` only JSON is read,
   a body over 64 KB is refused before any of it is parsed (by its
-  `Content-Length`, and while reading when there is none), and everything
-  malformed (bad JSON, a bad query string, a path that does not decode)
-  answers a JSON 400 rather than an exception, so no `/api` request ever
-  gets an HTML page.
+  `Content-Length`, and while reading when there is none), and a malformed
+  body answers a JSON 400 rather than an exception. The path and query
+  string were checked first, by `TechatWeb.Api.Guard`.
   """
   @behaviour Plug
 
@@ -38,13 +37,8 @@ defmodule TechatWeb.Api.Parsers do
 
   @impl true
   def call(%Plug.Conn{path_info: ["api" | _]} = conn, opts) do
-    conn = Phoenix.Controller.put_format(conn, "json")
-
-    cond do
-      not decodable_path?(conn) -> Errors.bad_request(conn)
-      too_long?(conn) -> too_large(conn)
-      true -> Plug.Parsers.call(conn, opts.api)
-    end
+    # TechatWeb.Api.Guard has set the format and checked the path and query.
+    if too_long?(conn), do: too_large(conn), else: Plug.Parsers.call(conn, opts.api)
   rescue
     Plug.Parsers.RequestTooLargeError ->
       too_large(conn)
@@ -69,18 +63,5 @@ defmodule TechatWeb.Api.Parsers do
       [] ->
         false
     end
-  end
-
-  # The router decodes each path segment; one that does not decode would
-  # raise there.
-  defp decodable_path?(conn) do
-    Enum.all?(conn.path_info, fn segment ->
-      try do
-        URI.decode(segment)
-        true
-      rescue
-        ArgumentError -> false
-      end
-    end)
   end
 end

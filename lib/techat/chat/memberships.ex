@@ -47,13 +47,15 @@ defmodule Techat.Chat.Memberships do
   refused. Nobody leaves a direct message (`{:error, :direct}`). A person
   who leaves takes the agents they own out of the room with them, so an
   agent is never in a room its owner cannot see. An agent leaves only when
-  its owner removes it.
+  its owner removes it. Questions waiting in the room on the person who
+  leaves, or asked by their agents, are withdrawn.
   """
   def leave_room(scope, room_id) do
     with true <- Access.person?(scope) || {:error, :not_found},
          {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
          true <- not Room.direct?(room) || {:error, :direct},
-         {:ok, _} <- Repo.transact(fn -> delete_membership(scope, room) end) do
+         {:ok, withdrawn} <- Repo.transact(fn -> delete_membership(scope, room) end) do
+      Techat.Questions.announce(withdrawn)
       Events.rooms_changed(scope.member.id)
       # Any page the member has open on the room checks its access again.
       Events.to_room(room.id, {:member_left, scope.member.id})
@@ -73,16 +75,20 @@ defmodule Techat.Chat.Memberships do
     if room.kind == "private" and not Repo.exists?(others) do
       {:error, :last_member}
     else
-      leaving =
-        from(a in Member, where: a.owner_id == ^scope.member.id, select: a.id)
-        |> Repo.all()
-        |> then(&[scope.member.id | &1])
+      agents =
+        Repo.all(from(a in Member, where: a.owner_id == ^scope.member.id, select: a.id))
 
       Repo.delete_all(
-        from(m in Membership, where: m.room_id == ^room.id and m.member_id in ^leaving)
+        from(m in Membership,
+          where: m.room_id == ^room.id and m.member_id in ^[scope.member.id | agents]
+        )
       )
 
-      {:ok, :left}
+      me = scope.member.id
+
+      {:ok,
+       Techat.Questions.withdraw_for([asked_id: me, room_id: room.id], "asked_left") ++
+         Techat.Questions.withdraw_for([agent_ids: agents, room_id: room.id], "agent_removed")}
     end
   end
 
@@ -239,15 +245,44 @@ defmodule Techat.Chat.Memberships do
   end
 
   @doc false
-  # Puts a member in a room, read up to its newest message. Joining twice is
-  # harmless. Callers check who may.
+  # Puts a member in a room, read up to its newest message: `:ok`, or
+  # `{:error, :not_found}` for an agent whose owner is not in the room.
+  # That is the one rule every agent membership passes through (an agent is
+  # in a room only while its owner is), checked in the same write
+  # transaction as the insert. Joining twice is harmless. Callers check who
+  # may act.
   def insert_membership(room_id, member_id) do
-    last_read = Repo.one(Unread.newest_id_query(room_id))
+    Repo.transact(fn ->
+      if agent_without_owner?(room_id, member_id) do
+        {:error, :not_found}
+      else
+        last_read = Repo.one(Unread.newest_id_query(room_id))
 
-    Repo.insert!(
-      %Membership{room_id: room_id, member_id: member_id, last_read_message_id: last_read},
-      on_conflict: :nothing,
-      conflict_target: [:room_id, :member_id]
+        Repo.insert!(
+          %Membership{room_id: room_id, member_id: member_id, last_read_message_id: last_read},
+          on_conflict: :nothing,
+          conflict_target: [:room_id, :member_id]
+        )
+
+        {:ok, :member}
+      end
+    end)
+    |> case do
+      {:ok, _} -> :ok
+      error -> error
+    end
+  end
+
+  defp agent_without_owner?(room_id, member_id) do
+    Repo.exists?(
+      from(a in Member,
+        where: a.id == ^member_id and a.kind == "agent",
+        where:
+          is_nil(a.owner_id) or
+            a.owner_id not in subquery(
+              from(m in Membership, where: m.room_id == ^room_id, select: m.member_id)
+            )
+      )
     )
   end
 

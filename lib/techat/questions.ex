@@ -148,22 +148,31 @@ defmodule Techat.Questions do
   end
 
   @doc false
-  # Withdraws every waiting question of an agent being revoked; runs in the
-  # caller's transaction and returns them for `announce/1` after it.
-  def withdraw_all(agent_id) do
+  # Withdraws every waiting question that matches, for a `reason` from
+  # `Question.withdrawn_reasons/0`. Filters: `agent_ids:`, `asked_id:`,
+  # `room_id:`. Runs in the caller's transaction and returns the questions
+  # for `announce/1` after it commits.
+  def withdraw_for(filters, reason) when is_binary(reason) do
     now = DateTime.utc_now()
 
+    query =
+      Enum.reduce(filters, from(q in Question, where: q.status == "waiting", select: q), fn
+        {:agent_ids, ids}, q -> where(q, [x], x.agent_id in ^ids)
+        {:asked_id, id}, q -> where(q, [x], x.asked_id == ^id)
+        {:room_id, id}, q -> where(q, [x], x.room_id == ^id)
+      end)
+
     {_, questions} =
-      Repo.update_all(
-        from(q in Question,
-          where: q.agent_id == ^agent_id and q.status == "waiting",
-          select: q
-        ),
-        set: [status: "withdrawn", closed_at: now, updated_at: now]
+      Repo.update_all(query,
+        set: [status: "withdrawn", closed_at: now, updated_at: now, withdrawn_reason: reason]
       )
 
     questions
   end
+
+  @doc false
+  # Withdraws every waiting question of a revoked agent; see `withdraw_for/2`.
+  def withdraw_all(agent_id), do: withdraw_for([agent_ids: [agent_id]], "agent_revoked")
 
   ## Reading
 

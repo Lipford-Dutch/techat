@@ -4,6 +4,12 @@ defmodule Techat.Accounts.AgentToken do
   URL-safe Base64, stored only as their SHA-256 hash in `members_tokens`
   (context `agent`). An agent has one token at a time. Its last use is
   written at most once a minute.
+
+  A presented token is found by an equality lookup on the SHA-256 of its
+  bytes, through the unique index. There is no separate constant-time
+  compare: the lookup compares hashes, and someone guessing cannot steer
+  a hash's bytes, so how long the lookup takes tells them nothing about the
+  token (the same reasoning as reset links, `Techat.Accounts.MemberToken`).
   """
 
   import Ecto.Query
@@ -25,12 +31,17 @@ defmodule Techat.Accounts.AgentToken do
 
   @doc """
   The hash a presented token is looked up by, or `:error` when the value
-  cannot be a token (wrong prefix, length or alphabet). Nothing longer than
-  a token is decoded.
+  cannot be a token (wrong prefix, length or alphabet). Only the one
+  spelling a token is shown in is accepted: unpadded Base64 lets the last
+  character carry unused bits, so a value is decoded, encoded again and
+  must come back the same. Nothing longer than a token is decoded.
   """
   def hash_token(@prefix <> encoded = token) when byte_size(token) == @token_length do
-    case Base.url_decode64(encoded, padding: false) do
-      {:ok, <<_::binary-size(@rand_size)>> = bytes} -> {:ok, MemberToken.hash(bytes)}
+    with {:ok, <<_::binary-size(@rand_size)>> = bytes} <-
+           Base.url_decode64(encoded, padding: false),
+         ^encoded <- Base.url_encode64(bytes, padding: false) do
+      {:ok, MemberToken.hash(bytes)}
+    else
       _ -> :error
     end
   end
