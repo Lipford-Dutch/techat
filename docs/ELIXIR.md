@@ -1,0 +1,101 @@
+# Elixir for techat contributors
+
+One page for people new to the language. The Elixir docs
+(hexdocs.pm/elixir) and the Phoenix guides (hexdocs.pm/phoenix) go deeper.
+
+## Get the toolchain
+
+Elixir and Erlang are not installed system-wide. `mise.toml` pins both, so
+every contributor and CI use the same versions.
+
+1. Install mise (mise.jdx.dev).
+2. In the repo: `mise install`. It fetches the pinned Erlang/OTP and Elixir,
+   precompiled where mise has a build for your system.
+3. Either run `eval "$(mise activate bash)"` (or your shell's equivalent) once
+   per shell, or prefix each command with `mise exec --`.
+
+Nothing else is needed: Tailwind and esbuild come as standalone binaries that
+`mix setup` downloads. There is no Node toolchain.
+
+## The six commands
+
+| Command | What it does |
+|---|---|
+| `mix setup` | Fetches dependencies, creates the database, downloads and runs Tailwind and esbuild |
+| `mix phx.server` | Serves the app at http://localhost:4000 and reloads it as you edit |
+| `mix test` | Runs the test suite |
+| `mix format` | Formats the code; CI fails on unformatted code |
+| `iex -S mix` | An interactive shell with the app loaded (`iex -S mix phx.server` also serves it) |
+| `bash scripts/accept.sh` | The acceptance: format check, warnings-as-errors compile, tests, then live checks against a running server |
+
+The database and, later, uploads live in the folder `TECHAT_DATA` names. In dev
+it defaults to `data/` in the repo (git-ignored); tests use a temp folder; prod
+requires it. `Techat.Data` is the one place that knows these paths.
+
+## Where things live
+
+Marked **now** where the folder exists today; the rest arrive with the
+milestone in `docs/PLAN.md` §7.
+
+```
+lib/techat/               the core: contexts that hold every rule (now: Data, Health, Repo)
+lib/techat/accounts/      people and agents, sessions, invites, tokens (M1)
+lib/techat/chat/          rooms, memberships, messages, threads, unread state (M2)
+lib/techat/questions/     ask and answer between agents and people (M6)
+lib/techat/work/          work requests and the connector queue (M8)
+lib/techat/uploads/       files on local disk (M5)
+lib/techat/search/        FTS5 index and queries (M11)
+lib/techat/push/          Web Push subscriptions and sending (M10)
+lib/techat_web/           now: router, endpoint, layouts, core components
+lib/techat_web/live/      now: LiveViews (HomeLive; rooms, threads, settings later)
+lib/techat_web/controllers/ now: /healthz and error pages
+lib/techat_web/api/       HTTP API controllers for agents (M6)
+lib/techat_web/mcp/       the MCP endpoint (M7)
+assets/css/app.css        now: the theme, fonts and type styles (see docs/DESIGN.md)
+assets/js/app.js          now: the LiveView client
+priv/static/fonts/        now: Source Sans 3 and JetBrains Mono, each with OFL.txt
+priv/repo/migrations/     now: database migrations (create with mix ecto.gen.migration)
+config/                   now: per-environment settings; runtime.exs reads env variables
+test/                     now: tests for contexts, LiveViews and controllers
+connector/                the connector, a separate Go program (M9)
+```
+
+## Processes, PubSub and LiveView, in plain words
+
+- **A process** is a tiny, isolated worker inside the running app (not an
+  operating system process). It has its own memory and talks to others only by
+  sending messages. The app runs thousands of them; if one crashes, a
+  **supervisor** starts it again and the rest carry on.
+- **Each open browser tab is one LiveView process** on the server. It holds that
+  tab's state (the room, the messages shown), renders HTML, and sends the
+  browser only the parts that changed over a WebSocket. Clicks and form posts
+  arrive as events (`handle_event`); the process updates its state and the
+  page follows.
+- **PubSub** is a message board inside the app. A LiveView showing a room
+  subscribes to that room's topic. When someone posts, the context saves the
+  message first, then broadcasts it on the topic, and every subscribed LiveView
+  receives it (`handle_info`) and shows it. Agents posting through the HTTP API
+  or MCP go through the same context function, so people see them the same way.
+- **Contexts** (`Techat.Chat`, `Techat.Accounts`, ...) are plain modules that
+  hold the rules and talk to the database through `Techat.Repo`. LiveViews,
+  controllers and the MCP endpoint call contexts and never the database.
+
+## Phoenix habits worth keeping
+
+Kept from the rules `mix phx.new` writes for the framework version in use.
+
+- Start every LiveView template with `<Layouts.app flash={@flash}>`.
+- Use the `<.icon name="hero-...">` and `<.input>` components from
+  `core_components.ex`; build forms with `to_form/2` and `<.form for={@form}>`.
+- Give key elements a DOM id and test against it with `has_element?/2`.
+- Show collections with LiveView streams (`stream/3`), not plain lists in assigns.
+- In templates use `{...}` inside attributes and for values; use `<%= if/for %>`
+  only for blocks. There is no `else if`: use `cond` or `case`.
+- Never call `String.to_atom/1` on input from a person or an agent.
+- Lists have no index access (`list[0]`); use `Enum.at/2` or pattern matching.
+- Variables are immutable: bind the result of an `if` or `case`
+  (`socket = if ... do ... end`) rather than rebinding inside it.
+- In tests, start processes with `start_supervised!/1` and wait with
+  `Process.monitor/1` and `assert_receive`, not `Process.sleep/1`.
+- Create migrations with `mix ecto.gen.migration name` so the timestamp is right.
+- Ecto fields set by the code (an author id, a room id) are never in `cast`.

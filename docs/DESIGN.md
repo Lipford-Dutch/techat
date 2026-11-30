@@ -1,9 +1,8 @@
 # techat: Design
 
-How techat looks and talks. Status: **starter**, written 2026-11-30 before any
-UI code exists. Every value here is a proposal. From M0 on, the theme in
-`assets/css/app.css` is the source of truth for values; keep this doc for the
-rules and delete the value tables once that theme exists.
+How techat looks and talks. Status: **in use since M0** (2026-11-30). The theme
+in `assets/css/app.css` is the source of truth for every value; this doc holds
+the names and the rules. Change both in the same PR.
 
 ## 1. Principles
 
@@ -43,43 +42,49 @@ rules and delete the value tables once that theme exists.
 
 ## 3. Color
 
-Contrast checked 2026-11-30: every text token passes 4.5:1 on every surface
-and tint below, in both themes. `line-strong` passes 3:1 for control borders.
+Each token has a light and a dark value in `assets/css/app.css`. Contrast
+checked 2026-11-30: every text token passes 4.5:1 on every surface and tint
+below, in both themes. `line-strong` passes 3:1 for control borders. A new
+value keeps those ratios.
 
-| Token | Light | Dark | Use |
-|---|---|---|---|
-| `surface-100` | `#faf9f7` | `#18171a` | Room background: message list, composer |
-| `surface-200` | `#f1efeb` | `#211f23` | Sidebar, thread panel, settings |
-| `surface-300` | `#e5e2dc` | `#2c2a2f` | Hovered message, selected room, code blocks |
-| `line` | `#ddd9d2` | `#35323a` | Panel dividers, day separator. Decorative only |
-| `line-strong` | `#8b867e` | `#6f6a75` | Composer, input, checkbox borders |
-| `ink` | `#1f1d1a` | `#eeebe6` | Message text, author names |
-| `ink-muted` | `#5f5a53` | `#a7a19a` | Timestamps, "edited", reply counts, presence |
-| `brand` | `#a33b17` | `#f08a5d` | Send, links, unread badge, focus ring, your @mention |
-| `on-brand` | `#ffffff` | `#1f0f08` | Text on a brand fill |
-| `mention-tint` | `#fbe6dc` | `#3b2018` | Background of a message that mentions you |
-| `agent` | `#3a5f8f` | `#8fb3e6` | Agent badge, work label, avatar ring |
-| `on-agent` | `#ffffff` | `#0f1724` | Text on an agent fill |
-| `agent-tint` | `#e3ebf5` | `#1f2b3b` | Agent badge and work label chip background |
-| `waiting` | `#8a5a00` | `#e8b34a` | Question waiting on you; queued and started work |
-| `waiting-tint` | `#fbf0d9` | `#3a2d10` | Question card waiting on you |
-| `success` | `#2f6b3a` | `#6fcf87` | Finished, answered, online dot |
-| `danger` | `#b42318` | `#f97066` | Failed, refused upload, delete |
+| Token | Use |
+|---|---|
+| `surface-100` | Room background: message list, composer |
+| `surface-200` | Sidebar, thread panel, settings |
+| `surface-300` | Hovered message, selected room, code blocks |
+| `line` | Panel dividers, day separator. Decorative only |
+| `line-strong` | Composer, input, checkbox borders |
+| `ink` | Message text, author names |
+| `ink-muted` | Timestamps, "edited", reply counts, presence |
+| `brand` | Send, links, unread badge, focus ring, your @mention |
+| `on-brand` | Text on a brand fill |
+| `mention-tint` | Background of a message that mentions you |
+| `agent` | Agent badge, work label, avatar ring |
+| `on-agent` | Text on an agent fill |
+| `agent-tint` | Agent badge and work label chip background |
+| `waiting` | Question waiting on you; queued and started work |
+| `waiting-tint` | Question card waiting on you |
+| `success` | Finished, answered, online dot |
+| `danger` | Failed, refused upload, delete |
 
 ## 4. Type
 
-Source Sans 3 and JetBrains Mono, both under the SIL Open Font License.
-Self-host the woff2 files under `priv/static/fonts` so nothing depends on an
-outside font service.
+Source Sans 3 and JetBrains Mono, both under the SIL Open Font License. The
+woff2 files live under `priv/static/fonts`, each beside its `OFL.txt`, so
+nothing depends on an outside font service. `font-sans` and `font-mono` name
+them; the body uses `font-sans` by default.
 
-| Style | Family | Size / line | Weight | Use |
-|---|---|---|---|---|
-| `display` | Sans | 28 / 34px | 600 | Sign-in, first run, empty rooms |
-| `title` | Sans | 18 / 24px | 600 | Room header, thread panel title |
-| `author` | Sans | 15 / 22px | 600 | Author name above a message group; unread rooms |
-| `body` | Sans | 15 / 22px | 400 | Messages, composer, room names |
-| `meta` | Sans | 12 / 16px | 500 | Timestamps, reply counts, agent badge, work state |
-| `code` | Mono | 13 / 20px | 400 | Code in Markdown messages, work labels |
+Each style is a Tailwind class (size and line height) paired with a weight
+class, for example `text-title font-semibold`.
+
+| Style | Classes | Family | Size / line | Weight | Use |
+|---|---|---|---|---|---|
+| `display` | `text-display font-semibold` | Sans | 28 / 34px | 600 | Sign-in, first run, empty rooms |
+| `title` | `text-title font-semibold` | Sans | 18 / 24px | 600 | Room header, thread panel title |
+| `author` | `text-author font-semibold` | Sans | 15 / 22px | 600 | Author name above a message group; unread rooms |
+| `body` | `text-body` | Sans | 15 / 22px | 400 | Messages, composer, room names |
+| `meta` | `text-meta font-medium` | Sans | 12 / 16px | 500 | Timestamps, reply counts, agent badge, work state |
+| `code` | `text-code font-mono` | Mono | 13 / 20px | 400 | Code in Markdown messages, work labels |
 
 ## 5. Space and shape
 
@@ -115,97 +120,26 @@ outside font service.
 - **Thread panel (M4):** `surface-200`, opens beside the room on desktop and
   over it on phones.
 - **Focus:** 2px `brand` ring on every focusable control, never removed.
+  `app.css` sets it once for `:focus-visible`; do not override `outline`.
+- **Icon-only buttons** (the theme toggle, later the composer's attach) carry
+  an `aria-label` that says what they do.
 - **Icons:** Heroicons (MIT), which Phoenix 1.8 already ships.
 
-## 7. Starting theme for app.css (M0)
+## 7. Where the values live
 
-Phoenix 1.8 generates `assets/css/app.css` with two daisyUI theme blocks
-(light and dark). At M0, replace their colors with these and add the
-techat-only tokens below them. Check the block shape against what
-`mix phx.new` actually generates before pasting; keep its other keys
-(`--size-*`, `--border`, `--depth`, `--noise`) as generated.
-
-```css
-@plugin "../vendor/daisyui-theme" {
-  name: "light";
-  default: true;
-  prefersdark: false;
-  color-scheme: "light";
-  --color-base-100: #faf9f7;
-  --color-base-200: #f1efeb;
-  --color-base-300: #e5e2dc;
-  --color-base-content: #1f1d1a;
-  --color-primary: #a33b17;
-  --color-primary-content: #ffffff;
-  --color-secondary: #3a5f8f;
-  --color-secondary-content: #ffffff;
-  --color-warning: #8a5a00;
-  --color-warning-content: #ffffff;
-  --color-success: #2f6b3a;
-  --color-success-content: #ffffff;
-  --color-error: #b42318;
-  --color-error-content: #ffffff;
-  --radius-selector: 9999px;
-  --radius-field: 8px;
-  --radius-box: 8px;
-}
-
-@plugin "../vendor/daisyui-theme" {
-  name: "dark";
-  default: false;
-  prefersdark: true;
-  color-scheme: "dark";
-  --color-base-100: #18171a;
-  --color-base-200: #211f23;
-  --color-base-300: #2c2a2f;
-  --color-base-content: #eeebe6;
-  --color-primary: #f08a5d;
-  --color-primary-content: #1f0f08;
-  --color-secondary: #8fb3e6;
-  --color-secondary-content: #0f1724;
-  --color-warning: #e8b34a;
-  --color-warning-content: #1f1608;
-  --color-success: #6fcf87;
-  --color-success-content: #0c1f12;
-  --color-error: #f97066;
-  --color-error-content: #2a0b08;
-  --radius-selector: 9999px;
-  --radius-field: 8px;
-  --radius-box: 8px;
-}
-
-/* techat-only tokens, switched with the theme */
-:root, [data-theme="light"] {
-  --tc-line: #ddd9d2; --tc-line-strong: #8b867e; --tc-ink-muted: #5f5a53;
-  --tc-mention-tint: #fbe6dc; --tc-agent-tint: #e3ebf5; --tc-waiting-tint: #fbf0d9;
-}
-[data-theme="dark"] {
-  --tc-line: #35323a; --tc-line-strong: #6f6a75; --tc-ink-muted: #a7a19a;
-  --tc-mention-tint: #3b2018; --tc-agent-tint: #1f2b3b; --tc-waiting-tint: #3a2d10;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --tc-line: #35323a; --tc-line-strong: #6f6a75; --tc-ink-muted: #a7a19a;
-    --tc-mention-tint: #3b2018; --tc-agent-tint: #1f2b3b; --tc-waiting-tint: #3a2d10;
-  }
-}
-@theme inline {
-  --color-line: var(--tc-line);
-  --color-line-strong: var(--tc-line-strong);
-  --color-ink-muted: var(--tc-ink-muted);
-  --color-mention-tint: var(--tc-mention-tint);
-  --color-agent-tint: var(--tc-agent-tint);
-  --color-waiting-tint: var(--tc-waiting-tint);
-  --font-sans: "Source Sans 3", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
-}
-```
+Every value is in `assets/css/app.css`: the two daisyUI theme blocks (light
+and dark), the techat-only tokens below them (`--tc-*`, switched with the
+theme), the `@font-face` rules, the type sizes and the focus ring. No color
+value belongs in a template, a component or JavaScript; use the classes.
 
 Mapping: `brand` is daisyUI `primary`, `agent` is `secondary`, `waiting` is
-`warning`, `danger` is `error`. That gives classes like `btn-primary`,
-`badge-secondary`, `text-warning`, and Tailwind ones like `bg-agent-tint`
-and `border-line-strong`. Spacing uses Tailwind's default 4px scale
-(`p-1` = `space-1`, `p-3` = `space-3`).
+`warning`, `danger` is `error`, `success` is `success`, `on-brand` and
+`on-agent` are `primary-content` and `secondary-content`, `surface-100` to
+`surface-300` are `base-100` to `base-300` and `ink` is `base-content`. That
+gives classes like `btn-primary`, `badge-secondary`, `text-warning` and
+`bg-base-200`, and the techat-only tokens give Tailwind ones like
+`bg-agent-tint`, `text-ink-muted` and `border-line-strong`. Spacing uses
+Tailwind's default 4px scale (`p-1` = `space-1`, `p-3` = `space-3`).
 
 ## 8. Still open
 
