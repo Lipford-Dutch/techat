@@ -37,6 +37,41 @@ defmodule Techat.RepoTest do
     assert journal_mode(path) == "wal"
   end
 
+  test "starting on a database in rollback-journal mode, as a backup's copy is, switches it first",
+       %{path: path} do
+    File.mkdir_p!(Path.dirname(path))
+    {:ok, db} = Exqlite.Sqlite3.open(path)
+    :ok = Exqlite.Sqlite3.execute(db, "PRAGMA journal_mode = DELETE; CREATE TABLE t (x)")
+    Exqlite.Sqlite3.close(db)
+    assert journal_mode(path) == "delete"
+
+    assert {:ok, _} = Techat.Repo.init(:supervisor, [])
+    assert journal_mode(path) == "wal"
+  end
+
+  test "a restore logs nothing: no pool connection loses the race to switch to WAL",
+       %{path: path} do
+    # A backup's database is in rollback-journal mode; restore opens it with
+    # a pool of two. Before the switch moved into Repo.init, one restore in
+    # a dozen or so logged "database is locked" and then succeeded.
+    dir = Path.dirname(path)
+    File.mkdir_p!(dir)
+    {:ok, _, _} = Techat.Backup.Database.migrate(path)
+    archive = Path.join(dir, "b.tar.gz")
+    {:ok, _} = Techat.Backup.create(dir, archive)
+
+    log =
+      ExUnit.CaptureLog.capture_log([level: :debug], fn ->
+        for i <- 1..40 do
+          into = Path.join(dir, "restore-#{i}")
+          assert {:ok, _} = Techat.Backup.restore(archive, into)
+        end
+      end)
+
+    refute log =~ "locked"
+    refute log =~ "[error]"
+  end
+
   test "only starting the repo touches the file, not reading its config", %{path: path} do
     assert {:ok, _} = Techat.Repo.init(:runtime, [])
     refute File.exists?(path)
