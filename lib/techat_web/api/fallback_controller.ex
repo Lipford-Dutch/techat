@@ -55,6 +55,8 @@ defmodule TechatWeb.Api.FallbackController do
   defp refusal(:owner_not_in_room),
     do: "Nobody was named, and this agent's owner is not in the room. Name someone with to."
 
+  defp refusal(:blank), do: "Give q some words to search for."
+  defp refusal(:too_long), do: "q is too long. Use 200 characters or fewer."
   defp refusal(:closed), do: "This question is already answered or withdrawn."
   defp refusal(:key_reused), do: "This Idempotency-Key was used for another kind of request."
   defp refusal(_), do: "The request was refused."

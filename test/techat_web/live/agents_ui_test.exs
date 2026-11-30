@@ -83,6 +83,17 @@ defmodule TechatWeb.AgentsUITest do
       assert has_element?(view, "#thread-#{message.id} .agent-badge", "Claude · Sam")
     end
 
+    test "shows with the work label on a search result",
+         %{sam_conn: conn, agent: agent, general: g} do
+      {:ok, m} =
+        Chat.create_message(scope(agent), g, %{"body" => "wombat found", "work_label" => "zoo"})
+
+      {:ok, view, _} = live(conn, ~p"/search?q=wombat")
+      assert has_element?(view, "#result-#{m.id} .agent-badge", "Claude · Sam")
+      assert has_element?(view, "#result-#{m.id} .work-label", "zoo")
+      assert has_element?(view, "#result-#{m.id} [data-agent=true]")
+    end
+
     test "shows on the mentions page", %{sam_conn: conn, agent: agent, general: g} do
       message_fixture(agent, g, "Done, @Sam")
       {:ok, view, _} = live(conn, ~p"/mentions")

@@ -306,4 +306,38 @@ defmodule TechatWeb.Api.MessagesTest do
       assert json!(get_api(other_token, "/api/rooms"), 200)
     end
   end
+
+  describe "search" do
+    test "finds messages in the agent's rooms only, with the message shape",
+         %{token: token, sam: sam, general: g} do
+      other = room_fixture(sam, %{name: "Not for agents", kind: "open"})
+      message_fixture(sam, other, "quokka elsewhere")
+      m = message_fixture(sam, g, "quokka here")
+
+      body = json!(get_api(token, "/api/search?q=quokka"), 200)
+      assert [%{"id" => id, "room" => "general", "url" => url}] = body["results"]
+      assert id == m.id
+      assert url =~ "/rooms/general?at=#{m.id}"
+      assert body["page"] == 1
+      refute body["more"]
+
+      assert %{"results" => [_]} = json!(get_api(token, "/api/search?q=quokka&room=general"), 200)
+
+      assert error!(get_api(token, "/api/search?q=quokka&room=#{other.slug}"), 404) ==
+               "not_found"
+    end
+
+    test "refuses a missing, blank or malformed query", %{token: token} do
+      assert error!(get_api(token, "/api/search"), 400) == "bad_request"
+      assert error!(get_api(token, "/api/search?q[]=x"), 400) == "bad_request"
+      assert error!(get_api(token, "/api/search?q=%21%21"), 422) == "blank"
+      assert error!(get_api(token, "/api/search?q=x&page=0"), 400) == "bad_request"
+
+      assert error!(get_api(token, "/api/search?q=" <> String.duplicate("a", 201)), 422) ==
+               "too_long"
+
+      # A null byte is only a character to search for: never a 500.
+      assert %{"results" => []} = json!(get_api(token, "/api/search?q=a%00b"), 200)
+    end
+  end
 end

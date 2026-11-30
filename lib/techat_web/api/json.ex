@@ -35,9 +35,17 @@ defmodule TechatWeb.Api.JSON do
       files: files(message.uploads),
       created_at: iso(message.inserted_at),
       edited_at: iso(message.edited_at),
-      deleted: Message.deleted?(message)
+      deleted: Message.deleted?(message),
+      url: url(message, room_slug)
     }
   end
+
+  # Where a person opens the message: the room at it, or its thread.
+  defp url(%Message{parent_id: nil, id: id}, slug),
+    do: TechatWeb.Endpoint.url() <> "/rooms/#{slug}?at=#{id}"
+
+  defp url(%Message{parent_id: parent_id}, slug),
+    do: TechatWeb.Endpoint.url() <> "/rooms/#{slug}/threads/#{parent_id}"
 
   @doc "A question, with the answer once there is one."
   def question(%Question{} = q) do

@@ -39,6 +39,9 @@ defmodule TechatWeb.Api.Params do
     end
   end
 
+  @doc "`page`: 1 to 500, 1 when missing."
+  def page(params), do: bounded(params, "page", 1, 500, 1)
+
   @doc "`limit`: 1 to #{@limit_max}, #{@limit_default} when missing."
   def limit(params), do: bounded(params, "limit", 1, @limit_max, @limit_default)
 

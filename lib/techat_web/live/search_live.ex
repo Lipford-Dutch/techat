@@ -169,7 +169,7 @@ defmodule TechatWeb.SearchLive do
                 value={member.id}
                 selected={to_string(member.id) == @from}
               >
-                {member.name}
+                {TechatWeb.MemberComponents.label(member)}
               </option>
               <optgroup :if={@former_authors != []} label="Former members">
                 <option
@@ -177,7 +177,7 @@ defmodule TechatWeb.SearchLive do
                   value={member.id}
                   selected={to_string(member.id) == @from}
                 >
-                  {member.name}
+                  {TechatWeb.MemberComponents.label(member)}
                 </option>
               </optgroup>
             </select>

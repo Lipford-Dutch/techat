@@ -109,6 +109,7 @@ defmodule TechatWeb.Router do
     post "/rooms/:room/questions", QuestionController, :create
     get "/questions/:id", QuestionController, :show
     post "/questions/:id/withdraw", QuestionController, :withdraw
+    get "/search", SearchController, :index
   end
 
   # Anything else under /api, signed in or not, is the same JSON 404.

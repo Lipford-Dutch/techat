@@ -105,6 +105,21 @@ defmodule Techat.Chat.AgentAccessTest do
     end
   end
 
+  test "search finds only messages in rooms the agent was added to, open rooms included",
+       %{sam: sam, owner: owner, agent: agent, general: g, rooms: r} do
+    message_fixture(sam, g, "zebra in general")
+
+    for {_kind, room} <- r, do: message_fixture(sam, room, "zebra elsewhere")
+
+    assert {:ok, %{results: [found]}} = Techat.Search.search(scope(agent), "zebra")
+    assert found.room_id == g.id
+
+    assert {:ok, %{results: []}} = Techat.Search.search(scope(agent), "zebra", room: r.open)
+    # A person still finds the open room's message without joining it.
+    assert {:ok, %{results: results}} = Techat.Search.search(scope(owner), "zebra")
+    assert Enum.any?(results, &(&1.room_id == r.open.id))
+  end
+
   test "an agent never sees a direct message, even listed", %{agent: agent} do
     assert Chat.list_my_direct(scope(agent)) == []
   end
