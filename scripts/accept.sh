@@ -667,6 +667,53 @@ grep -q '"claim"' "$scratch/api.json" && fail "reading the request sent its clai
 stop_app
 grep -qF -- "${ctoken#tcc_}" "$scratch/m8-server.log" && fail "the connector token reached the server log"
 
+# M10: on its own scratch install: /manifest.webmanifest is valid JSON naming
+# the three icons, each of which is served; /sw.js answers 200 as JavaScript
+# and is not cached; signed out, the notifications page goes to sign-in; the
+# push keys were made on the first start, readable by their owner only, and
+# `mix techat.push.keys` prints the public key, which no log line holds the
+# private half of.
+m10_data="$scratch/m10-data"
+m10_env() { MIX_ENV=dev TECHAT_DATA="$m10_data" "$@"; }
+m10_env mix ecto.create --quiet
+m10_env mix ecto.migrate --quiet
+
+port="$(free_port)"
+base="http://127.0.0.1:$port"
+start_app "$m10_data" "$port" "$scratch/m10-server.log"
+wait_for_http "$base/healthz" 120 "$scratch/m10-server.log"
+
+curl -fsS -o "$scratch/manifest.json" "$base/manifest.webmanifest" || fail "/manifest.webmanifest was not served"
+icons="$(python3 -c '
+import json, sys
+m = json.load(open(sys.argv[1]))
+assert m["name"] == "techat" and m["display"] == "standalone" and m["start_url"] == "/"
+print(" ".join(i["src"] for i in m["icons"]))
+' "$scratch/manifest.json")" || fail "/manifest.webmanifest is not the app's manifest as JSON"
+for icon in /images/icon-192.png /images/icon.png /images/icon-maskable.png; do
+  case " $icons " in
+    *" $icon "*) ;;
+    *) fail "the manifest does not name $icon" ;;
+  esac
+  [ "$(curl -sS -o /dev/null -w '%{http_code}' "$base$icon")" = "200" ] || fail "$icon was not served"
+done
+[ "$(curl -sS -o /dev/null -w '%{http_code}' "$base/sw.js")" = "200" ] || fail "/sw.js did not answer 200"
+curl -sS -D - -o /dev/null "$base/sw.js" | tr -d '\r' |
+  grep -qi '^content-type: text/javascript' || fail "/sw.js is not served as JavaScript"
+curl -sS -D - -o /dev/null "$base/sw.js" | tr -d '\r' |
+  grep -qi '^cache-control: no-cache' || fail "/sw.js may be cached"
+jar="$scratch/m10-signed-out"
+[ "$(visit "$base/settings/notifications")" = "302 $base/sign-in" ] ||
+  fail "signed out, the notifications page did not go to sign-in"
+[ "$(ls -l "$m10_data/push_keys.json" | cut -c1-10)" = "-rw-------" ] ||
+  fail "the push keys are not readable by their owner only"
+stop_app
+m10_env mix techat.push.keys >"$scratch/m10-key.out" 2>/dev/null || fail "mix techat.push.keys failed"
+grep -Eq '^[A-Za-z0-9_-]{87}$' "$scratch/m10-key.out" || fail "mix techat.push.keys did not print the public key"
+private_key="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["private_key"])' "$m10_data/push_keys.json")"
+grep -qF -- "$private_key" "$scratch/m10-server.log" "$scratch/m10-key.out" &&
+  fail "the push private key reached a log"
+
 # M9: go vet and go test in connector/; the built connector takes a queued
 #     request to finished with a harmless test command.
 
