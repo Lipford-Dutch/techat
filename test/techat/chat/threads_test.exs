@@ -349,7 +349,7 @@ defmodule Techat.Chat.ThreadsTest do
         {:ok, _} = reply(replier, general, parent)
       end
 
-      count = count_queries(fn -> {:ok, page, _} = Chat.list_messages(scope(sam), general) end)
+      count = count_queries(fn -> {:ok, _page, _} = Chat.list_messages(scope(sam), general) end)
       {:ok, page, _} = Chat.list_messages(scope(sam), general)
       assert length(page) == 50
       assert Enum.all?(page, &(&1.reply_count == 1 and &1.last_replier.name))

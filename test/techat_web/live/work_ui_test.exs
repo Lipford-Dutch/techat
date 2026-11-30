@@ -147,7 +147,7 @@ defmodule TechatWeb.WorkUITest do
 
   describe "asking from a thread" do
     test "the thread composer asks; the request's thread is that thread",
-         %{sam_conn: conn, sam: sam, general: g, agent: agent} do
+         %{sam_conn: conn, sam: sam, general: g, agent: _agent} do
       parent = message_fixture(sam, g, "The release")
       {:ok, view, html} = live(conn, ~p"/rooms/general/threads/#{parent.id}")
       assert html =~ ~s(id="thread-composer-start")
