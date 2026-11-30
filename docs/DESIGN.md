@@ -211,7 +211,8 @@ and `border-line-strong`. Spacing uses Tailwind's default 4px scale
 
 - Logo and app icon (the installed web app in M10 needs one). Until then the
   wordmark is "techat", lowercase, Source Sans 3 600.
-- Avatars: initials on a tint until people upload photos? Decide in M1.
+- Avatars: initials on a tint until a member adds a photo. M1 decides the tint
+  and builds the component; M5 adds the photo.
 - Components: message group, agent badge, question card, work status,
   thread panel, composer, room list item, upload preview. Built per
   milestone; re-sync the design system from code after M6.

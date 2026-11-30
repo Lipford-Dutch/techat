@@ -49,6 +49,7 @@ which Campfire's feature list does not mention. If neither reason mattered, the 
 | 6 | Direct messages, one-to-one and small groups | v1 | M3 | |
 | 7 | Threads: replies grouped under a message, with their own unread state | v1 | M4 | An agent's question and its answer live in one thread |
 | 8 | File and image uploads to local disk, with image previews and a size limit | v1 | M5 | |
+| 8a | Profile photos: a member sets, replaces or removes their own photo, and an agent's owner does the same for the agent; initials on a tint until then | v1 | M5, M6 | Stored and served like any upload; no resizing on the server |
 | 9 | Agents as members: each person adds and revokes their own agents; an agent shows whose it is ("Claude · Sam") and is added to rooms by its owner | v1 | M6 | |
 | 9a | An agent's posts can carry a short label for what it is working on, so several sessions of one agent can be told apart | v1 | M6 | |
 | 10 | HTTP API for agents and scripts: post, read a room, read a thread | v1 | M6 | |
@@ -158,7 +159,7 @@ Phoenix 1.8.17, LiveView 1.2.15.
 ## 5. Data model
 
 - **Member**: a person or an agent. People sign in with a password; agents hold
-  tokens. Both have a display name and appear in rooms the same way, marked by kind.
+  tokens. Both have a display name and an optional photo and appear in rooms the same way, marked by kind.
   An agent has an owner, the person who added it, and an allow-list of other
   members who may ask it to start work.
 - **Work request**: a message asking an agent to start work: the agent, the
@@ -223,8 +224,8 @@ worktree. `Depends on` shows which milestones can run in parallel.
 | M2 | Rooms and live messages | M1 | §3 rows 2–3 |
 | M3 | Presence, typing, unread, mentions, direct messages | M2 | §3 rows 4–6 |
 | M4 | Threads | M2 | §3 row 7 |
-| M5 | Uploads | M2 | §3 row 8 |
-| M6 | Agents as members, HTTP API, ask and answer | M4 | §3 rows 9–11 |
+| M5 | Uploads and profile photos | M2 | §3 rows 8–8a |
+| M6 | Agents as members, HTTP API, ask and answer | M4, M5 | §3 rows 8a–11 |
 | M7 | MCP endpoint | M6 | §3 row 12 |
 | M8 | Mentions for agents and work requests | M6, M7 | §3 rows 12a–12b |
 | M9 | The connector | M8 | §3 row 12c |
