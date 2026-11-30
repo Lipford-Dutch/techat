@@ -52,24 +52,25 @@ defmodule Techat.Limiter do
   end
 
   @doc """
-  Adds one to the key's current window and returns `:ok`, or `:full`
-  without counting when the table is full and the key new.
+  Adds `amount` (one by default; bytes for a byte limit) to the key's
+  current window and returns `:ok`, or `:full` without counting when the
+  table is full and the key new.
   """
-  def hit(table, key, window, max_rows) do
+  def hit(table, key, window, max_rows, amount \\ 1) do
     bucket = bucket(window)
 
     if :ets.member(table, {key, bucket}) or not full?(table, max_rows) do
-      :ets.update_counter(table, {key, bucket}, 1, {{key, bucket}, 0})
+      :ets.update_counter(table, {key, bucket}, amount, {{key, bucket}, 0})
       :ok
     else
       :full
     end
   end
 
-  @doc "Takes back one `hit/4` in the current window, never below zero."
-  def unhit(table, key, window) do
+  @doc "Takes back `amount` of a `hit/5` in the current window, never below zero."
+  def unhit(table, key, window, amount \\ 1) do
     bucket = bucket(window)
-    :ets.update_counter(table, {key, bucket}, {2, -1, 0, 0}, {{key, bucket}, 0})
+    :ets.update_counter(table, {key, bucket}, {2, -amount, 0, 0}, {{key, bucket}, 0})
     :ok
   end
 

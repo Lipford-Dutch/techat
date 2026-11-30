@@ -353,7 +353,9 @@ defmodule Techat.Chat.ThreadsTest do
       {:ok, page, _} = Chat.list_messages(scope(sam), general)
       assert length(page) == 50
       assert Enum.all?(page, &(&1.reply_count == 1 and &1.last_replier.name))
-      assert count <= 5
+      # Access, the page, then one query each for authors, latest repliers,
+      # files (M5) and mentions: the same however many threads.
+      assert count <= 6
     end
   end
 

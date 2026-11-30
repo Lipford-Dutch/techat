@@ -5,8 +5,10 @@ defmodule TechatWeb.ComposerComponents do
   text stays and the reason shows under it. Typing `@` opens a list of the
   room's members to mention, used with the arrow keys, Enter or Tab, and
   Escape. While someone types, the room hears "typing" at most every two
-  seconds. Plug-in point: `<:beside>` puts something beside the box (the
-  attach button in M5).
+  seconds. Plug-in points: `<:beside>` puts something beside the box (the
+  attach button), `<:above>` something over it (the files chosen to send),
+  and `drop_target` names the upload that files dropped on the composer go
+  to.
   """
   use Phoenix.Component
 
@@ -17,7 +19,9 @@ defmodule TechatWeb.ComposerComponents do
   attr :error, :string, default: nil, doc: "why the last send failed"
   attr :members, :list, default: [], doc: "who `@` offers: `%{id, name}` maps"
   attr :search, :boolean, default: false, doc: "ask the server who `@` offers, for a big room"
+  attr :drop_target, :string, default: nil, doc: "the ref of the upload dropped files go to"
   slot :beside, doc: "controls beside the box"
+  slot :above, doc: "something over the box"
 
   def composer(assigns) do
     ~H"""
@@ -25,9 +29,11 @@ defmodule TechatWeb.ComposerComponents do
       for={@form}
       id="composer"
       phx-submit="send"
+      phx-drop-target={@drop_target}
       class="relative border-t border-line bg-base-100 px-4 pt-3 pb-4"
     >
       <div id="mention-box" phx-update="ignore" class="absolute inset-x-4 bottom-full z-10"></div>
+      {render_slot(@above)}
       <div class="flex items-end gap-2 rounded-md border border-line-strong bg-base-100 p-2 focus-within:border-primary">
         {render_slot(@beside)}
         <label for="composer-body" class="sr-only">Message {@room_name}</label>
@@ -103,7 +109,8 @@ defmodule TechatWeb.ComposerComponents do
             }
             if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
               e.preventDefault()
-              if (this.el.value.trim() !== "") this.el.form.requestSubmit()
+              const files = this.el.form.querySelector("[data-upload-entry]")
+              if (this.el.value.trim() !== "" || files) this.el.form.requestSubmit()
             } else if (e.key === "Escape" && this.el.dataset.cancelEvent) {
               // Cancels the edit only, not the thread panel around it.
               e.stopPropagation()

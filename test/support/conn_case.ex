@@ -20,6 +20,7 @@ defmodule TechatWeb.ConnCase do
       import TechatWeb.ConnCase
       import Techat.AccountsFixtures
       import Techat.ChatFixtures
+      import Techat.UploadsFixtures
     end
   end
 
@@ -28,6 +29,11 @@ defmodule TechatWeb.ConnCase do
     Techat.Accounts.SignInLimiter.reset()
     Techat.Chat.PostLimiter.reset()
     Techat.Chat.ActionLimiter.reset()
+    Techat.Uploads.UploadLimiter.reset()
+    Techat.Uploads.ByteLimiter.reset()
+    # Each test starts with an empty uploads folder.
+    File.rm_rf!(Techat.Uploads.Storage.root())
+    File.rm_rf!(Techat.UploadsFixtures.test_files_dir())
     {:ok, conn: Phoenix.ConnTest.build_conn()}
   end
 

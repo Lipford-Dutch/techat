@@ -22,8 +22,11 @@ reconnect, history in pages, times in the viewer's zone. M4 done (2026-11-30): t
 one level deep, the thread panel and its URL, "also send to the room",
 following and unread replies, `/threads` and the sidebar's count. M3 done
 (2026-11-30): unread counts and the "New" line, mentions and the mentions
-page, direct messages, who is here and "is typing". Next are M5 and M11,
-which can run side by side. Issues #1 to #13 are M0 to M12.
+page, direct messages, who is here and "is typing". M5 done (2026-11-30):
+file and image uploads in rooms, direct messages and thread replies by
+picker, drop and paste, previews, downloads served safely to those who may
+read the room, and profile photos. Next is M11. Issues #1 to #13 are M0 to
+M12.
 
 ## Commands
 ```bash

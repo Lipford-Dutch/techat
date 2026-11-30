@@ -34,7 +34,7 @@ defmodule Techat.Chat.Threads do
            Repo.one(from(m in Message, where: m.id == ^id and m.room_id == ^room.id)) ||
              {:error, :not_found} do
       parent = if message.parent_id, do: Repo.get!(Message, message.parent_id), else: message
-      {:ok, Repo.preload(parent, [:author, :last_replier, :room, mentions: :member])}
+      {:ok, Repo.preload(parent, [:author, :last_replier, :room, :uploads, mentions: :member])}
     end
   end
 
@@ -51,7 +51,7 @@ defmodule Techat.Chat.Threads do
         from(m in query,
           order_by: [desc: m.id],
           limit: ^(@page_size + 1),
-          preload: [:author, mentions: :member]
+          preload: [:author, :uploads, mentions: :member]
         )
         |> Repo.all()
 
@@ -116,7 +116,7 @@ defmodule Techat.Chat.Threads do
   # Tells the room the parent's count changed, and its followers that their
   # unread threads may have.
   def parent_changed(parent_id) do
-    parent = Repo.preload(Repo.get!(Message, parent_id), [:author, :last_replier])
+    parent = Repo.preload(Repo.get!(Message, parent_id), [:author, :last_replier, :uploads])
     Events.to_room(parent.room_id, {:thread_changed, parent})
     Events.threads_changed(follower_ids(parent_id))
   end

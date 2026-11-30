@@ -262,6 +262,47 @@ curl -sS -D - -o "$scratch/mentions.html" -b "$jar" "$base/mentions" | tr -d '\r
 grep -q 'id="no-mentions"' "$scratch/mentions.html" || fail "/mentions does not show its empty state"
 stop_app
 
+# M5: on its own scratch install with an owner, signed in with curl: an
+# upload id that does not exist answers 404, as do a photo id, an id that is
+# not a number and ids with a sign, a decimal, a leading zero or a space;
+# the pending uploads folder is inside TECHAT_DATA; signed out, the same request serves no file
+# (redirect or 404); no file was stored under an uploads/ folder outside
+# the scratch data folders.
+m5_data="$scratch/m5-data"
+m5_env() { MIX_ENV=dev TECHAT_DATA="$m5_data" "$@"; }
+m5_env mix ecto.create --quiet
+m5_env mix ecto.migrate --quiet
+printf '%s\n' "$owner_password" |
+  m5_env mix techat.owner --name "Upload Owner" --email owner@example.com >/dev/null ||
+  fail "mix techat.owner did not create the owner for the M5 checks"
+
+port="$(free_port)"
+base="http://127.0.0.1:$port"
+start_app "$m5_data" "$port" "$scratch/m5-server.log"
+wait_for_http "$base/healthz" 120 "$scratch/m5-server.log"
+
+jar="$scratch/m5-signed-out"
+case "$(visit "$base/uploads/999999" | cut -d' ' -f1)" in
+  302 | 404) ;;
+  *) fail "signed out, /uploads/999999 did not answer 302 or 404" ;;
+esac
+jar="$scratch/m5-cookies"
+[ "$(sign_in "$owner_password")" = "302 $base/" ] || fail "the owner could not sign in for the M5 checks"
+[ "$(visit "$base/uploads/999999" | cut -d' ' -f1)" = "404" ] || fail "a missing upload did not answer 404"
+[ "$(visit "$base/uploads/not-a-number" | cut -d' ' -f1)" = "404" ] || fail "an upload id that is not a number did not answer 404"
+for odd in %2B1 1.0 01 %201; do
+  [ "$(visit "$base/uploads/$odd" | cut -d' ' -f1)" = "404" ] || fail "/uploads/$odd did not answer 404"
+done
+[ -d "$m5_data/tmp" ] || fail "the server did not make its pending uploads folder in TECHAT_DATA"
+[ "$(visit "$base/photos/999999" | cut -d' ' -f1)" = "404" ] || fail "a missing photo did not answer 404"
+curl -sS -o "$scratch/m5-general.html" -b "$jar" "$base/rooms/general"
+grep -q 'id="attach-button"' "$scratch/m5-general.html" || fail "/rooms/general has no attach button"
+stop_app
+
+stray="$(find . \( -path ./deps -o -path ./_build \) -prune -o -type f -path '*/uploads/*' -newer "$marker" -print |
+  grep -E '/[0-9a-f]{32}(-[0-9a-f]+\.tmp)?$' || true)"
+[ -z "$stray" ] || fail "a file was stored under uploads/ outside TECHAT_DATA: $stray"
+
 # M6: post and read through the API with an agent token; ask and answer a
 #     question; a missing token or a token for another room is refused.
 # M7: the MCP endpoint lists its tools to a client with a valid token.

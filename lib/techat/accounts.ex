@@ -244,11 +244,12 @@ defmodule Techat.Accounts do
   # An id from a form or a URL: a positive integer, or {:error, :not_found}.
   def parse_id(id) when is_integer(id) and id > 0, do: {:ok, id}
 
+  # Digits only, no sign, space or leading zero: "+1", " 1", "01" and "1.0"
+  # name nothing. At most 18 digits, so it always fits SQLite's integer.
   def parse_id(id) when is_binary(id) do
-    case Integer.parse(id) do
-      {int, ""} when int > 0 and int < 9_223_372_036_854_775_807 -> {:ok, int}
-      _ -> {:error, :not_found}
-    end
+    if id =~ ~r/\A[1-9][0-9]{0,17}\z/,
+      do: {:ok, String.to_integer(id)},
+      else: {:error, :not_found}
   end
 
   def parse_id(_), do: {:error, :not_found}

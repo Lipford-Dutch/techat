@@ -47,6 +47,10 @@ defmodule Techat.Names do
     end)
   end
 
+  @doc "The text with bidi controls and direction marks taken out."
+  def strip_direction_marks(value) when is_binary(value),
+    do: String.replace(value, @direction_marks, "")
+
   @doc "A name with spaces and zero-width characters trimmed from both ends."
   def trim(value) when is_binary(value) do
     if String.valid?(value), do: String.replace(String.trim(value), @edge_blanks, ""), else: value

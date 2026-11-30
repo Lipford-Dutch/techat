@@ -90,7 +90,7 @@ defmodule Techat.Chat do
   defdelegate get_message(scope, id), to: Messages
   defdelegate previous_message(scope, message), to: Messages
   defdelegate change_message(attrs \\ %{}), to: Messages
-  defdelegate create_message(scope, room, attrs), to: Messages
+  defdelegate create_message(scope, room, attrs, files \\ []), to: Messages
   defdelegate update_message(scope, id, attrs), to: Messages
   defdelegate delete_message(scope, id), to: Messages
 

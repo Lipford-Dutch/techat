@@ -34,6 +34,8 @@ the names and the rules. Change both in the same PR.
   question, work request, connector, work label.
 - Work request states, exactly: **queued, started, finished, failed,
   cancelled**. Question states: **waiting, answered, withdrawn**.
+- Errors about files name the limit as configured: "Upload is over 25 MB.
+  Try a smaller file." "Photo is over 5 MB. Try a smaller image."
 - A removed message reads "This message was removed." An edited one says
   "edited". A composer error says why and what to do: "Write something
   before sending.", "This message is 10,001 characters. Shorten it to
@@ -215,6 +217,40 @@ class, for example `text-title font-semibold`.
 - **Work request status (M8):** a `meta` line in the thread: queued and
   started in `waiting`, finished in `success`, failed in `danger`,
   cancelled in `ink-muted`. Always the word, never only a dot.
+- **Upload preview (M5):** under a message or reply, after its text
+  (`.upload` and `.upload--image` in `docs/design/components-reference.css`).
+  An image (PNG, JPEG, GIF, WebP) is a 240 by 150px box (`space-1` above,
+  `radius-md`, a `line` border, on `surface-300`) that the image covers, so
+  the list never jumps; loaded lazily, its alt text the original file name.
+  Clicking it (or Enter on it) opens the image full size in a dialog
+  (`radius-lg`, labelled with the file name, a Download link and a Close
+  button; Escape or a click outside closes it). Any other file is a row at
+  most 320px wide (`space-1` above, `space-3` between its parts, `space-2`
+  by `space-3` padding, a `line` border, `radius-md`, on `surface-100`): a
+  document icon, the name in `body` semibold cut with an ellipsis, the size
+  in `meta` `ink-muted` (`512 bytes`, `48 KB`, `3.4 MB`), and a download
+  icon; the whole row downloads. Built in `upload_components.ex`.
+- **Attaching files (M5):** the room's composer and the thread panel's work
+  alike. An icon-only "Attach files" button (paper clip) beside the box
+  opens the file picker; files can also be dropped on the composer (or the
+  room's message list), or pasted into the box. Chosen files sit over the
+  box, each a 240px chip with a `radius-md` thumbnail (or a document icon),
+  the name in `meta`, a `progress-primary` bar while it uploads and a
+  "Remove <name>" button. A refused file gets a `danger` border and says
+  why under its name: "Upload is over 25 MB. Try a smaller file." (the
+  configured limit); over the limit of files "A message can carry up to 10
+  files. Remove some and try again."; past the bytes per hour "Uploads are
+  limited to 500 MB an hour, and this file would pass it. Wait a while and
+  try again." The text and the other files stay; sending is refused with
+  the same words until the file is removed. A message or reply may be files
+  only.
+- **Profile photo (M5):** on the profile page, a "Photo" section above the
+  name: a file input for a PNG, JPEG or WebP up to the configured size, a
+  round preview and progress bar once chosen, "Save photo" and, when there
+  is one, "Remove photo". Refusals in `meta` `danger`: "Photo is over 5 MB.
+  Try a smaller image.", "A GIF cannot be a photo. Use a PNG, JPEG or WebP
+  image.", "This file is not a PNG, JPEG or WebP image. Choose one of
+  those."
 - **Thread line (M4):** under a message with replies, one link that opens
   its thread (`.thread-link` in `docs/design/components-reference.css`): 13 /
   20px Sans 600 in `brand` (`text-code font-semibold text-primary`, the
@@ -265,7 +301,10 @@ class, for example `text-title font-semibold`.
   changes and needs no stored value. Always `radius-full`. Sizes: `small`
   24px with `meta` text (a thread's latest replier, M4), `sidebar`
   32px with `meta` text, `message` 36px with `author` text, `profile` 64px
-  with `display` text. It carries `role="img"` and the name as its label,
+  with `display` text. Once a member adds a photo (M5) it covers the circle
+  (`object-fit: cover`, cropped by the browser, never resized on the
+  server), with the initials underneath, so they show if the photo fails to
+  load. It carries `role="img"` and the name as its label,
   or `decorative` when the name is printed beside it. M6 adds the 2px
   `agent` ring for agents. The tints are neither `brand` nor `agent`, so an
   avatar never reads as a mention or as an agent.
@@ -285,7 +324,7 @@ class, for example `text-title font-semibold`.
   line "This is the only time the link is shown."
 - **Focus:** 2px `brand` ring on every focusable control, never removed.
   `app.css` sets it once for `:focus-visible`; do not override `outline`.
-- **Icon-only buttons** (the theme toggle, later the composer's attach) carry
+- **Icon-only buttons** (the theme toggle, the composer's attach) carry
   an `aria-label` that says what they do.
 - **Icons:** Heroicons (MIT), which Phoenix 1.8 already ships.
 
@@ -325,10 +364,11 @@ Tailwind's default 4px scale (`p-1` = `space-1`, `p-3` = `space-3`).
 
 Decided since this list began: avatars without a photo show initials on
 one of six `avatar-*` tints picked from the member's id (M1; see §6,
-"Avatar"). M5 adds the photo in the same component. The logo and app icon
+"Avatar"); M5 added the photo in the same component and built the upload
+preview (§6). The logo and app icon
 are chosen (see §6, "Logo and app icon").
 
-- Components: agent badge, question card, work status, upload preview.
+- Components: agent badge, question card, work status.
   Built per milestone; re-sync the design system from code after M6.
   (Message group, message body, composer and room list item were built in
   M2; unread badge, New line, mention, presence, typing line and the

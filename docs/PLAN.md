@@ -1,6 +1,6 @@
 # techat — Build Plan
 
-Status: **M0, M1, M2, M3 and M4 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
+Status: **M0 to M5 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
 the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
@@ -62,6 +62,7 @@ which Campfire's feature list does not mention. If neither reason mattered, the 
 | 14 | Search across messages you can see | v1 | M11 | SQLite FTS5 |
 | 15 | Docker image, compose file, Cloudflare Tunnel guide, backup and restore | v1 | M12 | Written and tested against the first real host: Docker on a Mac Studio behind a tunnel |
 | 16 | Emoji reactions | Later | | |
+| 16a | Strip EXIF and other metadata (which can hold a location) from uploaded photos and images | Later | | v1 serves every file exactly as uploaded |
 | 17 | Email notifications when someone has been away | Later | | Needs the owner's SMTP |
 | 18 | Incoming webhooks in the shape other tools already send | Later | | The HTTP API covers scripts in v1 |
 | 19 | Roles beyond owner and member; message retention rules | Later | | |
@@ -549,6 +550,77 @@ Decided in M3 (2026-11-30):
     you: it counts in the room's unread and mention counts until you read
     the room past it, so a mention is never silent. Typing in the thread
     panel shows in the room's typing line, since both are the same room.
+Decided in M5 (2026-11-30):
+
+57. **Uploads live in `uploads/` under `TECHAT_DATA`**, each under a random
+    32-hex-digit name fanned into two levels of folders (`ab/cd/abcd…`).
+    The original name is kept only to show and to name a download: slashes
+    become `_`, control and bidi characters go, it is cut to 120 characters
+    and 360 bytes keeping its extension, and a name with nothing visible
+    left is `file`. A file reaches its final name by a rename from a
+    temporary one beside it.
+58. **What a file is comes from its first 64 KB** (`Techat.Uploads.FileType`,
+    plain Elixir, no image library): PNG, JPEG, GIF and WebP, with width and
+    height read from the header. Anything else is `application/octet-stream`,
+    whatever its name or the browser said. An image whose size is not in
+    those 64 KB is that image with an unknown size. Every parser matches on
+    sub-binaries and moves forward at least a byte a step, so its work is
+    bounded by its input (a crafted JPEG of fill bytes once made an earlier
+    parser quadratic).
+59. **One route each for attachments and photos** (`/uploads/:id`,
+    `/photos/:id`), ids digits only (`Techat.Accounts.parse_id/1` now refuses
+    a sign, a space, a decimal point and a leading zero, for every route that
+    uses it). An attachment goes to an active member who may read its room
+    (`Techat.Chat.Access`), a room message's, a direct message's (M3) and a
+    thread reply's alike; a
+    photo to any active member. Everyone else, signed out included, gets the
+    same 404 as for an id that does not exist. Every response carries
+    `X-Content-Type-Options: nosniff`, `Cache-Control: private` and
+    `Content-Security-Policy: sandbox; default-src 'none'`; only the four
+    image types go inline, everything else as `application/octet-stream`
+    with `Content-Disposition: attachment`, an ASCII fallback name and the
+    exact name in RFC 5987 `filename*`. No range requests.
+60. **Files wait in the data folder until the message is saved.** LiveView
+    would write uploads through `Plug.Upload`, which picks the system temp
+    folder (`PLUG_TMPDIR`, `TMPDIR`, `TMP`, `TEMP`, then `/var/tmp`,
+    `/usr/tmp`, `/tmp`) once for the whole app. Rather than change that for
+    every request, both upload configs pass `writer:` to `allow_upload/3`:
+    `Techat.Uploads.PendingWriter` writes into `TECHAT_DATA/tmp/`, which is
+    emptied at start. Being on the same file system as `uploads/`, a file is
+    stored by a hard link and a rename, never a copy. The writer refuses a
+    file that grows past the size the browser declared, and the file goes
+    when its upload process ends (sent, cancelled or the page closed). A
+    refused send keeps the text and the files.
+61. **Every cheap refusal runs before a file's bytes are read**, in this
+    order: may post, the reply's parent, the body, at most 10 files each
+    within `TECHAT_MAX_UPLOAD_MB` (from `File.stat`), the upload limits, the
+    post limit. Only then is each file read once to learn its type, then
+    stored, and the message and its file rows inserted in one transaction
+    that checks access again. A send refused by the upload limits does not
+    count as a post, and one refused by the post limit gives back the files
+    it counted.
+62. **Files are removed after the database commits.** Removing a message or
+    reply deletes its upload rows in the transaction that marks it removed,
+    then the files; a file already missing is no error. Replacing or
+    removing a photo works the same way. `Techat.Uploads.Sweeper` removes,
+    once an hour, anything a crash left behind for over an hour.
+63. **Limits:** 25 MB a file (`TECHAT_MAX_UPLOAD_MB`), 10 files a message,
+    5 MB a photo (`TECHAT_MAX_PHOTO_MB`), 500 MB a member in any hour
+    (`TECHAT_MAX_UPLOAD_MB_PER_HOUR`, `Techat.Uploads.ByteLimiter`) and 100
+    files a member in any 10 minutes (`Techat.Uploads.UploadLimiter`), all
+    in decimal megabytes through the shared `Techat.Limiter`. Bytes count
+    when an upload starts, at the size the browser declared, whether or not
+    the file is sent, so files waiting in a member's composers across all
+    their pages are bounded by the same 500 MB. A bad value for any of the
+    variables stops the boot.
+64. **Photos are PNG, JPEG or WebP**, never GIF or SVG, never resized. The
+    member's row points at the upload (`members.photo_id`). The function
+    that sets one takes the acting member and the member to change, so M6
+    can let an agent's owner set the agent's photo.
+65. **Files are served exactly as uploaded.** Nothing strips a photo's or an
+    image's EXIF data, which can hold where it was taken (row 16a, Later).
+    A deactivated member's photo and files stay available to the members who
+    could already see them.
 
 Proposed in planning, open to challenge:
 

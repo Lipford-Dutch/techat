@@ -16,6 +16,22 @@ defmodule TechatWeb.MemberComponentsTest do
     assert initials("") == "?"
   end
 
+  test "with no photo the avatar is the initials, and no image is asked for" do
+    html = render_component(&avatar/1, member: %Member{id: 3, name: "Rae Lee", photo_id: nil})
+    assert html =~ "RL"
+    refute html =~ "<img"
+  end
+
+  test "with a photo the image covers the circle, over the initials it falls back to" do
+    html = render_component(&avatar/1, member: %Member{id: 3, name: "Rae Lee", photo_id: 42})
+    assert html =~ ~s(src="/photos/42")
+    assert html =~ "object-cover"
+    assert html =~ "rounded-full"
+    assert html =~ ~s{onerror="this.remove()"}
+    # The initials stay underneath for when the photo fails to load.
+    assert html =~ "RL"
+  end
+
   test "renders initials on a stable tint, labelled with the name" do
     member = %Member{id: 7, name: "Sam Taylor"}
     html = render_component(&avatar/1, member: member, size: "sidebar")

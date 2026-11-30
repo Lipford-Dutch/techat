@@ -1,10 +1,10 @@
 defmodule TechatWeb.ProfileLive do
-  @moduledoc "A member's own profile: their name and their password."
+  @moduledoc "A member's own profile: their photo, their name and their password."
   use TechatWeb, :live_view
 
   alias TechatWeb.FormParams
 
-  alias Techat.Accounts
+  alias Techat.{Accounts, Uploads}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -14,7 +14,17 @@ defmodule TechatWeb.ProfileLive do
      socket
      |> assign(page_title: "Profile")
      |> assign(name_form: to_form(Accounts.change_name(scope)))
-     |> assign(password_form: to_form(%{}, as: "password"))}
+     |> assign(password_form: to_form(%{}, as: "password"), photo_error: nil)
+     |> allow_upload(:photo,
+       accept: :any,
+       max_entries: 1,
+       max_file_size: Uploads.max_photo_bytes(),
+       auto_upload: true,
+       validator: &TechatWeb.MessageFiles.reserve(scope.member.id, &1),
+       writer: fn _name, entry, _socket ->
+         {Techat.Uploads.PendingWriter, max_bytes: entry.client_size}
+       end
+     )}
   end
 
   @impl true
@@ -38,7 +48,68 @@ defmodule TechatWeb.ProfileLive do
         </div>
       </div>
 
-      <section aria-labelledby="name-heading" class="space-y-3">
+      <section aria-labelledby="photo-heading" class="space-y-3">
+        <h2 id="photo-heading" class="text-title font-semibold">Photo</h2>
+        <p class="text-meta font-medium text-ink-muted">
+          A PNG, JPEG or WebP image up to {Uploads.max_photo_mb()} MB. It shows in a circle.
+        </p>
+        <.form
+          for={%{}}
+          as={:photo}
+          id="photo-form"
+          phx-change="validate_photo"
+          phx-submit="save_photo"
+          class="space-y-3"
+        >
+          <label for={@uploads.photo.ref} class="label">Choose a photo</label>
+          <.live_file_input
+            upload={@uploads.photo}
+            accept="image/png,image/jpeg,image/webp"
+            class="file-input w-full max-w-sm"
+          />
+          <div :for={entry <- @uploads.photo.entries} id="photo-entry" class="flex items-center gap-3">
+            <.live_img_preview
+              :if={entry.valid?}
+              entry={entry}
+              alt=""
+              class="size-16 shrink-0 rounded-full bg-base-300 object-cover"
+            />
+            <progress
+              :if={entry.valid?}
+              class="progress progress-primary h-1.5 w-40"
+              value={entry.progress}
+              max="100"
+              aria-label="Uploading the photo"
+            >
+              {entry.progress}%
+            </progress>
+            <p
+              :for={error <- upload_errors(@uploads.photo, entry)}
+              class="text-meta font-medium text-error"
+              role="alert"
+            >
+              {photo_refusal(if error == :too_large, do: :photo_too_large, else: error)}
+            </p>
+          </div>
+          <p :if={@photo_error} id="photo-error" class="text-meta font-medium text-error" role="alert">
+            {@photo_error}
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <.button variant="primary" phx-disable-with="Saving…">Save photo</.button>
+            <button
+              :if={@current_scope.member.photo_id}
+              id="remove-photo"
+              type="button"
+              class="btn"
+              phx-click="remove_photo"
+            >
+              Remove photo
+            </button>
+          </div>
+        </.form>
+      </section>
+
+      <section aria-labelledby="name-heading" class="space-y-3 border-t border-line pt-6">
         <h2 id="name-heading" class="text-title font-semibold">Name</h2>
         <.form for={@name_form} id="name-form" phx-change="validate_name" phx-submit="save_name">
           <.input field={@name_form[:name]} type="text" label="Name others see" required />
@@ -115,6 +186,76 @@ defmodule TechatWeb.ProfileLive do
     end
   end
 
+  def handle_event("validate_photo", _params, socket),
+    do: {:noreply, assign(socket, photo_error: nil)}
+
+  def handle_event("save_photo", _params, socket) do
+    scope = socket.assigns.current_scope
+    upload = socket.assigns.uploads.photo
+
+    cond do
+      Enum.any?(upload.entries, &(not &1.valid?)) ->
+        {:noreply, socket}
+
+      upload.entries == [] ->
+        {:noreply, assign(socket, photo_error: "Choose a photo first.")}
+
+      Enum.any?(upload.entries, &(not &1.done?)) ->
+        {:noreply,
+         assign(socket, photo_error: "Wait for the photo to finish uploading, then save.")}
+
+      true ->
+        [result] =
+          consume_uploaded_entries(socket, :photo, fn %{path: path}, entry ->
+            {:ok,
+             Uploads.set_photo(scope, scope.member.id, %{path: path, name: entry.client_name})}
+          end)
+
+        case result do
+          {:ok, member} ->
+            {:noreply,
+             socket
+             |> assign(current_scope: %{scope | member: member}, photo_error: nil)
+             |> put_flash(:info, "Photo saved.")}
+
+          {:error, reason} ->
+            {:noreply, assign(socket, photo_error: photo_refusal(reason))}
+        end
+    end
+  end
+
+  def handle_event("remove_photo", _params, socket) do
+    scope = socket.assigns.current_scope
+
+    case Uploads.remove_photo(scope, scope.member.id) do
+      {:ok, member} ->
+        {:noreply,
+         socket
+         |> assign(current_scope: %{scope | member: member}, photo_error: nil)
+         |> put_flash(:info, "Photo removed.")}
+
+      {:error, _} ->
+        {:noreply, socket}
+    end
+  end
+
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp photo_refusal(:photo_too_large),
+    do: "Photo is over #{Uploads.max_photo_mb()} MB. Try a smaller image."
+
+  defp photo_refusal(:photo_gif),
+    do: "A GIF cannot be a photo. Use a PNG, JPEG or WebP image."
+
+  defp photo_refusal(:photo_not_image),
+    do: "This file is not a PNG, JPEG or WebP image. Choose one of those."
+
+  defp photo_refusal(:upload_bytes_exceeded),
+    do: TechatWeb.UploadComponents.refusal(:upload_bytes_exceeded)
+
+  defp photo_refusal(:uploads_too_fast),
+    do: "You are uploading too fast. Wait a few minutes and try again."
+
+  defp photo_refusal(_), do: "The photo could not be saved. Try again."
 end
