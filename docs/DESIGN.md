@@ -323,6 +323,39 @@ class, for example `text-title font-semibold`.
   an agent's page, for its owner, "Who may ask it to start": "Only you."
   or the allowed members, each with Remove (asking first; their queued
   requests are cancelled), and "Allow a member" (a `select` and Allow).
+- **Notifications page (M10):** `/settings/notifications`, "Notifications"
+  (a bell) in the sidebar's account section under Agents. Three sections
+  with `title` headings and `line` rules between, like the profile: "This
+  device" says in one `body` line what this browser can do, announced
+  politely: "Checking what this browser can do…", "Notifications are off on
+  this device." with a `btn-primary` "Turn on notifications for this device"
+  (the browser asks permission only on that click), "Notifications are on for
+  this device (Firefox on Android)." with "Send a test notification"
+  (`btn-primary`) and "Turn off for this device" (`btn`), or what to do:
+  "On an iPhone or iPad, add techat to your Home Screen first: tap Share,
+  then Add to Home Screen. …", "Notifications are blocked for techat in this
+  browser. Allow them in the browser's settings for this site, then reload
+  this page.", "Notifications need techat to be opened over HTTPS. …", "This
+  browser cannot show notifications from a website. Try another browser."
+  A refusal shows under it in `meta` `danger`. "Your devices" lists each on
+  `surface-100` with a `line` border and `radius-md`: the name in `body`
+  semibold, a `badge-primary` "This device" for this one, "Added …" and
+  "Last used …" (or "Not used yet") in `meta` `ink-muted`, then "Rename"
+  (`btn btn-sm`, opening a name field with Save and Cancel) and "Remove"
+  (`btn-error btn-outline btn-sm`, asking first). "What to send" is four
+  checkboxes, Mentions, Direct messages, Questions, Work requests, and
+  "Show message text", each with what it means under it in `meta`
+  `ink-muted`, and "Save choices".
+- **A notification (M10):** title "Sam in #general", "Sam in a direct
+  message", "Claude · Sam is waiting on you" or "Work request for Claude ·
+  Sam: finished" (the state words of §2); the body the start of the message
+  as plain text, 120 characters at most with "…", or "4 new messages.
+  Latest: …"; the app icon (`icon-192.png`). Words only; a notification has
+  no colors of ours.
+- **Installed app (M10):** the manifest names "techat", `standalone`, the
+  three PNG icons (`icon-maskable.png` as `maskable`), and `surface-100` of
+  the light theme as its background and theme color; the page carries
+  `theme-color` for light and dark from the same token.
 - **Upload preview (M5):** under a message or reply, after its text
   (`.upload` and `.upload--image` in `docs/design/components-reference.css`).
   An image (PNG, JPEG, GIF, WebP) is a 240 by 150px box (`space-1` above,
@@ -523,6 +556,8 @@ Avatars without a photo show initials on one of six `avatar-*` tints picked
 from the member's id (M1); M5 added the photo in the same component. The
 logo and app icon are chosen (see §6, "Logo and app icon").
 
+- Built in M10: the Notifications page, what a notification says, and the
+  installed app's colors (§6).
 - Built in M8: the work request status line, "Ask to start" in the
   composer and on a message, the Work page, "Your connectors" on the
   profile and the allow-list on an agent's page (§6).

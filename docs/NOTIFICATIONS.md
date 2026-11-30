@@ -1,0 +1,152 @@
+# Notifications and the installed app
+
+techat can tell your phone or computer when someone needs you, even when
+techat is closed. It uses the open Web Push standard with the install's own
+keys: no account with any company, no paid service.
+
+## First: the install must be on HTTPS
+
+Browsers allow notifications and installing only for a site served over
+HTTPS (or `localhost` on the same machine). If techat is reached as
+`http://192.168.1.20:4000`, none of this works; put it behind a reverse
+proxy or tunnel with a certificate first (M12's guide covers a Cloudflare
+Tunnel). Set `PHX_HOST` to that name, so the address techat gives push
+services as its contact is right.
+
+The server must also be able to reach the push services below over HTTPS
+(outbound port 443), and trust their certificates (the system's CA bundle;
+the Docker image in M12 includes it).
+
+## Turn notifications on
+
+On every device, open techat, then **Notifications** in the sidebar (under
+Agents), and **Turn on notifications for this device**. The browser asks
+for permission only then. Do this in each browser you use; each shows under
+"Your devices", where you can rename it, remove it or send it a test.
+
+### iPhone and iPad (iOS / iPadOS 16.4 or later)
+
+Safari on an iPhone only lets an installed web app show notifications.
+
+1. Open techat in **Safari**.
+2. Tap **Share**, then **Add to Home Screen**, then **Add**.
+3. Open techat **from the Home Screen icon** (not from Safari).
+4. Sign in, open **Notifications**, tap **Turn on notifications for this
+   device**, and tap **Allow**.
+
+Until techat is opened from the Home Screen, the Notifications page says to
+add it first. To turn them off later: Settings → Notifications → techat, or
+remove the device on the Notifications page.
+
+### Android (Chrome, Edge, Firefox, Samsung Internet)
+
+1. Open techat in the browser.
+2. Optional but recommended: the browser menu → **Install app** (or **Add to
+   Home screen**). It then opens in its own window.
+3. Open **Notifications**, tap **Turn on notifications for this device**,
+   and **Allow**.
+
+If Android has notifications off for the browser or the app, turn them on in
+Settings → Apps → (browser or techat) → Notifications.
+
+### Desktop
+
+- **Chrome and Edge** (Windows, macOS, Linux): optionally install techat
+  with the install icon in the address bar. Then Notifications → Turn on →
+  Allow.
+- **Firefox**: Notifications → Turn on → Allow. Firefox does not install web
+  apps on the desktop; notifications work in the tab.
+- **Safari on macOS** (Sonoma and later): optionally File → **Add to Dock**.
+  Then Notifications → Turn on → Allow.
+- On macOS, the system must also allow the browser (or the installed app) to
+  show notifications: System Settings → Notifications.
+
+### Blocked?
+
+If you once chose Block, the page says notifications are blocked. Allow them
+in the browser's settings for this site (often the icon left of the address),
+then reload the page.
+
+## What is sent
+
+Four kinds, each on until you turn it off on the Notifications page:
+
+| Kind | When | Title | Opens |
+|---|---|---|---|
+| Mentions | Someone mentions you with `@` | "Sam in #general" | The room at the message, or its thread |
+| Direct messages | A message in one of your direct messages | "Sam in a direct message" | The conversation at the message |
+| Questions | An agent asks you a question and waits on you | "Claude · Sam is waiting on you" | The question's thread |
+| Work requests | Work you asked for finished or failed; work for your agent failed | "Work request for Claude · Sam: finished" | The request's thread |
+
+The body is the start of the message as plain text, at most 120 characters.
+For a direct message or a private room it is shown only while **Show message
+text** is on (it is on until you turn it off); otherwise the notification
+says only who and where. A message in an open room always shows its start.
+
+Nothing is sent:
+
+- about your own messages and actions;
+- to a deactivated member, or to an agent;
+- about a room you can no longer read at the moment it is sent;
+- about a room (or thread) you have open in front of you, in a focused
+  window, right then.
+
+Several messages in one conversation close together make one notification:
+at most one push per conversation per person in 30 seconds, and the next one
+says how many it stands for ("4 new messages. Latest: …"). It replaces the
+earlier one on screen.
+
+## What a push service learns
+
+A push goes from techat to the push service your browser chose, which
+delivers it to your device:
+
+- Chrome, Edge (on Android), Samsung Internet and other Chromium browsers:
+  **Google** (Firebase Cloud Messaging).
+- Edge on Windows: **Microsoft** (Windows Push Notification Services).
+- Firefox: **Mozilla** (Mozilla Push Service).
+- Safari on macOS, iPhone and iPad: **Apple** (Apple Push Notification
+  service).
+
+The payload is encrypted for your device's browser (RFC 8291); the push
+service cannot read it. It does learn that this install sent your device a
+push, when, how big it was, and the install's public key and contact
+address. techat sends nothing else to anyone.
+
+## For the install's owner
+
+- The key pair (VAPID, P-256) is made on the first start and kept in
+  `push_keys.json` in the data folder, mode 0600. Back it up with the
+  database: without it, every device must turn notifications on again.
+- `mix techat.push.keys` prints the public key. `mix techat.push.keys
+  --rotate` makes a new pair and removes every device (they were subscribed
+  with the old key); each person turns notifications on again.
+- A device the push service reports gone (404 or 410) is removed at once; a
+  device that keeps failing otherwise is removed after a week.
+- techat only calls push services: an endpoint must be `https`, and one whose
+  name resolves to a private, loopback or link-local address is refused, both
+  when it is saved and each time it is sent to. Redirects are not followed.
+
+## Checking it on real phones
+
+The automated tests use a fake push service. Delivery to a real iPhone and a
+real Android phone needs the install on HTTPS and a person holding the
+phones:
+
+1. With techat on HTTPS, sign in on the iPhone as above (installed to the
+   Home Screen) and turn notifications on; do the same on the Android phone
+   in Chrome. Both show under "Your devices".
+2. On each, **Send a test notification**: it arrives within a few seconds
+   with the techat icon. Tap it: techat opens on the Notifications page.
+3. Lock both phones. From a computer, as another member, mention the phone
+   owner in an open room: the notification shows "<you> in #room" and the
+   start of the message. Tap it: the room opens at the message.
+4. Start a direct message with them and send three messages quickly: one
+   notification arrives (the later ones are counted into the next).
+5. Turn **Show message text** off, send another direct message after 30
+   seconds: the notification has no text.
+6. Have an agent ask them a question (`POST /api/rooms/:room/questions`):
+   "… is waiting on you" arrives; tapping opens the thread.
+7. Open the room on the phone and keep it in front: a new mention there
+   brings no notification.
+8. Remove the device on the Notifications page: nothing more arrives.

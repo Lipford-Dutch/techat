@@ -47,7 +47,8 @@ lib/techat/work/          now: work requests, the allow-list, connector tokens, 
                           the time limits and their sweeper (M8)
 lib/techat/uploads/       now: files on disk, what a file is from its bytes, photos, the sweeper
 lib/techat/search/        now: the FTS5 index, the plain-text and query rules, the search limiter
-lib/techat/push/          Web Push subscriptions and sending (M10)
+lib/techat/push/          now: devices and settings, the keys, VAPID, the RFC 8291 encryption, the
+                          endpoint check, the sender, the throttle and who is told what (M10)
 lib/techat_web/           now: router, endpoint, layouts, MemberAuth (sessions in the browser),
                           RoomsSidebar (the sidebar: rooms, direct messages, unread counts),
                           PresenceHook (who is here), Times (formats times), MessageEntries,
@@ -59,7 +60,9 @@ lib/techat_web/components/ now: function components; the room page's parts each 
 lib/techat_web/live/      now: LiveViews (setup, sign in, invite, reset, home, profile, members,
                           a room, browse rooms, new room, mentions, new direct message, search)
 lib/techat_web/controllers/ now: sign in and out, /healthz, serving stored files, and error pages
-lib/mix/tasks/            now: our own mix tasks (mix techat.owner, techat.agent, techat.search.rebuild)
+lib/mix/tasks/            now: our own mix tasks (mix techat.owner, techat.agent, techat.search.rebuild,
+                          techat.push.keys)
+priv/service_worker/      now: sw.js, the service worker, served at /sw.js (M10)
 lib/techat_web/api/       now: the HTTP API for agents: plugs, controllers, JSON shapes
 lib/techat_web/mcp/       now: the MCP endpoint: a module plug (Origin), the controller, the
                           JSON-RPC protocol, the tools and their argument checks
@@ -109,6 +112,14 @@ connector/                the connector, a separate Go program (M9)
     file's size instead of one.
   - `Techat.Uploads.Sweeper`, like the checkpointer below, is only a
     timer: once an hour it removes files a failed upload left behind.
+  - `Techat.Push.Throttle` (M10) keeps, per person and conversation, when
+    the last notification went, so a burst makes one. It answers through
+    `GenServer.call`, which handles one call at a time, so two events at once
+    cannot both decide to send.
+  - `Techat.Push.Tasks` is a `Task.Supervisor`: a supervisor that starts
+    short-lived tasks on request (`Task.Supervisor.start_child/2`) and has a
+    cap on how many run at once. Notifications are sent in those tasks, so
+    the request that posted the message has already answered.
   - `Techat.Checkpointer` holds no state at all, only a timer: once an hour
     it runs `PRAGMA wal_checkpoint(TRUNCATE)`, which copies SQLite's
     write-ahead log (`techat.db-wal`) into the database file and empties it,

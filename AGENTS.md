@@ -37,7 +37,10 @@ MCP 2026-07-28 and the earlier `initialize` revisions, and
 `Techat.Work` ("Ask to start" in the composer and on a message, the status
 line in the thread, the Work page), who may start an agent, connector
 tokens on the profile and the connector routes of `docs/CONNECTOR-API.md`.
-Next are M9 and M10. Issues #1 to #13 are M0 to M12.
+M10 done (2026-11-30): the installed web app (manifest, service worker), push
+notifications with the install's own keys for mentions, direct messages,
+questions and work, the Notifications page and `docs/NOTIFICATIONS.md`.
+Next is M9. Issues #1 to #13 are M0 to M12.
 
 ## Commands
 ```bash
@@ -50,6 +53,7 @@ mix techat.owner --name N --email E   # first owner on a headless install; passw
 mix techat.search.rebuild             # drop and rebuild the search index from the messages
 mix techat.agent add --owner E --name N   # an agent for that person; prints only its token
 mix techat.agent list | revoke ID
+mix techat.push.keys [--rotate]       # the push public key; --rotate replaces the pair and removes every device
 bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 ```
 
@@ -60,6 +64,7 @@ bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 - `docs/AGENTS-API.md` — the HTTP API agents use, with a `curl` example for each call.
 - `docs/CONNECT-AN-AGENT.md` — connecting Claude Code or Codex to techat over MCP.
 - `docs/CONNECTOR-API.md` — the connector routes and work requests, the contract Cairn serves too.
+- `docs/NOTIFICATIONS.md` — installing the app and turning notifications on, per platform.
 - `docs/ELIXIR.md` — for contributors new to Elixir: toolchain, commands, where things live, Phoenix habits.
 
 ## Conventions & Gotchas
