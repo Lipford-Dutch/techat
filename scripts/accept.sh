@@ -744,7 +744,6 @@ private_key="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[
 grep -qF -- "$private_key" "$scratch/m10-server.log" "$scratch/m10-key.out" &&
   fail "the push private key reached a log"
 
-=======
 # M9: the built connector, pointed at a scratch techat with a config whose
 # command is a harmless script that saves its standard input and environment,
 # passes `check` and takes a queued request to finished: standard input holds

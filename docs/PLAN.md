@@ -1009,7 +1009,6 @@ Decided in M8 (2026-11-30):
     (`TechatWeb.Api.Guard`). "Ask to start" is also in the thread panel:
     its composer and an action on each message there.
 
-=======
 Decided in M9 (2026-11-30):
 
 105. **The connector's config is TOML**, parsed with `go-toml/v2` (§4), so the
