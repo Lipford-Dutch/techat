@@ -1,8 +1,9 @@
 defmodule Techat.Chat.Room do
   @moduledoc """
-  A room: open (any member may join), private (members add each other) or,
-  from M3, direct. The slug is made once from the name and never changes, so
-  links and agents keep working after a rename.
+  A room: open (any member may join), private (members add each other) or
+  direct. The slug is made once from the name and never changes, so links
+  and agents keep working after a rename. A direct room (a direct message)
+  has no name, a fixed member list and a `direct_key` naming its members.
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -15,7 +16,9 @@ defmodule Techat.Chat.Room do
     field :kind, :string, default: "open"
     field :join_by_default, :boolean, default: false
     field :archived_at, :utc_datetime
+    field :direct_key, :string
     belongs_to :created_by, Techat.Accounts.Member
+    many_to_many :members, Techat.Accounts.Member, join_through: Techat.Chat.Membership
 
     timestamps(type: :utc_datetime)
   end
@@ -57,6 +60,23 @@ defmodule Techat.Chat.Room do
       slug -> slug
     end
   end
+
+  @doc "True for a direct message."
+  def direct?(%__MODULE__{kind: kind}), do: kind == "direct"
+
+  @doc """
+  What a person reads as the room's name. A direct message has none, so it
+  is the other members' names, which needs `members` preloaded.
+  """
+  def label(%__MODULE__{kind: "direct", members: members}, viewer_id) when is_list(members) do
+    case for(m <- members, m.id != viewer_id, do: m.name) |> Enum.sort() do
+      [] -> "Just you"
+      names -> Enum.join(names, ", ")
+    end
+  end
+
+  def label(%__MODULE__{kind: "direct"}, _viewer_id), do: "Direct message"
+  def label(%__MODULE__{name: name}, _viewer_id), do: name
 
   @doc "True when the room is archived and so read-only."
   def archived?(%__MODULE__{archived_at: nil}), do: false

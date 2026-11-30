@@ -16,8 +16,11 @@ defmodule Techat.Application do
        repos: Application.fetch_env!(:techat, :ecto_repos), skip: skip_migrations?()},
       {DNSCluster, query: Application.get_env(:techat, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Techat.PubSub},
+      # Who is here; needs PubSub, so it starts after it.
+      TechatWeb.Presence,
       Techat.Accounts.SignInLimiter,
       Techat.Chat.PostLimiter,
+      Techat.Chat.ActionLimiter,
       Techat.Checkpointer,
       # Start to serve requests, typically the last entry
       TechatWeb.Endpoint

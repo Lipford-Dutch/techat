@@ -1,10 +1,12 @@
 defmodule TechatWeb.RoomLive do
   @moduledoc """
-  A room: its history, newest at the bottom, older pages loading as you
-  scroll up, live messages, and the composer. On
-  `/rooms/:slug/threads/:message_id` the thread panel (`TechatWeb.ThreadPanel`)
-  opens beside it. Every action calls `Techat.Chat`, which checks access;
-  this module only keeps the page.
+  A room or a direct message: its history, newest at the bottom, older pages
+  loading as you scroll up, live messages, a "New" line where you left off,
+  who is typing, the member list with who is here, and the composer. With
+  the window focused the room is marked read up to the newest message shown.
+  On `/rooms/:slug/threads/:message_id` the thread panel
+  (`TechatWeb.ThreadPanel`) opens beside it. Every action calls
+  `Techat.Chat`, which checks access; this module only keeps the page.
   """
   use TechatWeb, :live_view
 
@@ -13,16 +15,29 @@ defmodule TechatWeb.RoomLive do
 
   import TechatWeb.ThreadComponents
 
+  # Someone who stops typing is shown as typing for this long (shorter in tests).
+  @typing_ms Application.compile_env(:techat, :typing_ms, 5_000)
+  # A page tells the room someone is typing at most this often (longer in
+  # tests, so a slow machine cannot let a second signal through).
+  @typing_every_ms Application.compile_env(:techat, :typing_every_ms, 2_000)
+  # A focused page writes how far it has read at most this often.
+  @read_flush_ms Application.compile_env(:techat, :read_flush_ms, 3_000)
+  # Past this many members, `@` completion asks the server instead of
+  # carrying the whole list in the page.
+  @completion_inline_max 50
+
   @impl true
-  def mount(%{"slug" => slug}, _session, socket) do
+  def mount(%{"slug" => slug} = params, _session, socket) do
     scope = socket.assigns.current_scope
 
     case Chat.get_room(scope, slug) do
       {:ok, room} ->
-        zone = if connected?(socket), do: Times.zone(get_connect_params(socket)["time_zone"])
+        connect = if connected?(socket), do: get_connect_params(socket) || %{}, else: %{}
+        zone = if connected?(socket), do: Times.zone(connect["time_zone"])
 
         if connected?(socket) do
           :ok = Chat.subscribe_room(scope, room)
+          :ok = Chat.subscribe_typing(scope, room)
           Chat.mark_viewed(scope, room)
         end
 
@@ -30,8 +45,13 @@ defmodule TechatWeb.RoomLive do
          socket
          |> assign(zone: zone || "Etc/UTC", composer_error: nil, editing_ids: MapSet.new())
          |> assign(composer: to_form(Chat.change_message(), as: :message))
+         |> assign(focused?: connect["focused"] != false, typing: %{}, typing_sent_at: nil)
+         |> assign(marked_id: nil, read_upto: nil, flush_timer: nil)
+         |> assign(last_read_id: shown_marker(scope, room, connect["last_read_id"]))
          |> assign_room(room)
-         |> load_history()
+         |> load_history(params["at"])
+         |> mark_read()
+         |> flush_read()
          |> ThreadPanel.attach()}
 
       {:error, :not_found} ->
@@ -46,26 +66,48 @@ defmodule TechatWeb.RoomLive do
   defp assign_room(socket, room) do
     scope = socket.assigns.current_scope
 
+    label =
+      case Chat.room_label(scope, room) do
+        {:ok, label} -> label
+        {:error, _} -> room.name
+      end
+
     assign(socket,
       room: room,
-      page_title: room.name,
+      room_label: label,
+      page_title: label,
       member?: Chat.member?(scope, room),
       can_post?: Chat.can_post?(scope, room),
       can_manage?: Chat.can_manage?(scope, room),
       addable: Chat.list_addable_members(scope, room),
+      room_members: Chat.list_room_members(scope, room),
       rename_form: to_form(Chat.change_rename(room), as: :room)
     )
   end
 
-  # The newest page, or, for a client that reconnects holding messages, the
-  # page up to its newest one and everything it missed since.
-  defp load_history(socket) do
+  # Where the "New" line goes: the marker this page was first shown, which a
+  # page that reconnects sends back (the database has moved on by then), or
+  # else the member's marker now. 0 means nothing had been read.
+  defp shown_marker(scope, room, sent) do
+    case sent && Chat.read_marker(scope, room, sent) do
+      {:ok, marker} -> marker
+      _ -> Chat.last_read_id(scope, room) || 0
+    end
+  end
+
+  # The newest page; or, opened at a message (from the mentions page), the
+  # page up to it and what follows; or, for a client that reconnects holding
+  # messages, the page up to its newest one and everything it missed since.
+  defp load_history(socket, at) do
     %{current_scope: scope, room: room, zone: zone} = socket.assigns
 
     result =
       case get_connect_params(socket) do
         %{"last_message_id" => last_id} when last_id not in [nil, ""] ->
           Chat.catch_up(scope, room, last_id)
+
+        _ when is_binary(at) ->
+          Chat.catch_up(scope, room, at)
 
         _ ->
           Chat.list_messages(scope, room)
@@ -78,12 +120,83 @@ defmodule TechatWeb.RoomLive do
         {:error, _} -> raise TechatWeb.NotFoundError
       end
 
+    focus_id =
+      with true <- is_binary(at),
+           {:ok, id} <- Techat.Accounts.parse_id(at),
+           true <- Enum.any?(messages, &(&1.id == id)) do
+        id
+      else
+        _ -> nil
+      end
+
     socket
     |> assign(oldest: List.first(messages), newest: List.last(messages), more?: more?)
-    |> stream(:messages, MessageEntries.build(messages, nil, zone),
+    |> assign(focus_id: focus_id)
+    |> stream(:messages, with_new_line(MessageEntries.build(messages, nil, zone), socket),
       reset: true,
       dom_id: &"message-#{&1.id}"
     )
+  end
+
+  # The "New" line goes above the first message by someone else that the
+  # member had not read when they opened the room.
+  defp with_new_line(entries, socket) do
+    me = socket.assigns.current_scope.member.id
+    last_read = socket.assigns.last_read_id || 0
+
+    case Enum.find_index(entries, &(&1.id > last_read and &1.message.author_id != me)) do
+      nil -> entries
+      index -> List.update_at(entries, index, &Map.put(&1, :new?, true))
+    end
+  end
+
+  # With the window focused, the room is read up to the newest message shown.
+  # The page keeps that in `read_upto` and writes it at most every few
+  # seconds (`flush_read/1`), at once when the window loses focus, and when
+  # the page ends; the sidebar shows the room as read meanwhile.
+  defp mark_read(%{assigns: %{focused?: true, newest: newest}} = socket) do
+    if connected?(socket) do
+      socket = assign(socket, reading_room_id: socket.assigns.room.id)
+
+      case newest do
+        %{id: id} when id != socket.assigns.read_upto ->
+          socket
+          |> assign(read_upto: id)
+          |> TechatWeb.RoomsSidebar.clear_room(socket.assigns.room.id)
+          |> schedule_flush()
+
+        _ ->
+          socket
+      end
+    else
+      socket
+    end
+  end
+
+  defp mark_read(socket), do: assign(socket, reading_room_id: nil)
+
+  defp schedule_flush(%{assigns: %{flush_timer: nil}} = socket),
+    do: assign(socket, flush_timer: Process.send_after(self(), :flush_read, @read_flush_ms))
+
+  defp schedule_flush(socket), do: socket
+
+  # Writes the read marker if it moved since the last write. The page is
+  # subscribed only because access was checked, and checks again on every
+  # change to the room or its members, so no access query runs here; the
+  # write itself touches only this member's own membership.
+  defp flush_read(%{assigns: %{read_upto: upto, marked_id: marked}} = socket)
+       when is_integer(upto) and upto != marked do
+    Chat.mark_read(socket.assigns.current_scope, socket.assigns.room, upto)
+    if socket.assigns.flush_timer, do: Process.cancel_timer(socket.assigns.flush_timer)
+    assign(socket, marked_id: upto, flush_timer: nil)
+  end
+
+  defp flush_read(socket), do: assign(socket, flush_timer: nil)
+
+  @impl true
+  def terminate(_reason, socket) do
+    if socket.assigns[:room], do: flush_read(socket)
+    :ok
   end
 
   @impl true
@@ -94,11 +207,17 @@ defmodule TechatWeb.RoomLive do
       current_scope={@current_scope}
       rooms={@sidebar_rooms}
       threads_unread={@sidebar_threads_unread}
+      sidebar={@sidebar}
+      presence={@presence}
       current_room_id={@room.id}
       fill
     >
       <.room_header
         room={@room}
+        label={@room_label}
+        members={@room_members}
+        presence={@presence}
+        viewer_id={@current_scope.member.id}
         member?={@member?}
         can_post?={@can_post?}
         can_manage?={@can_manage?}
@@ -113,6 +232,8 @@ defmodule TechatWeb.RoomLive do
         data-more={to_string(@more?)}
         data-oldest={@oldest && @oldest.id}
         data-newest={@newest && @newest.id}
+        data-focus={@focus_id}
+        data-last-read={@last_read_id}
       >
         <p :if={@more?} class="py-2 text-center text-meta font-medium text-ink-muted">
           <button type="button" class="btn btn-ghost btn-xs" phx-click="load_older">
@@ -124,7 +245,7 @@ defmodule TechatWeb.RoomLive do
           id="room-start"
           class="px-3 py-4 text-meta font-medium text-ink-muted"
         >
-          This is the start of {@room.name}.
+          This is the start of {@room_label}.
         </p>
         <ol id="messages" phx-update="stream" data-room-id={@room.id} aria-label="Messages">
           <.message_group
@@ -132,6 +253,7 @@ defmodule TechatWeb.RoomLive do
             id={dom_id}
             entry={entry}
             zone={@zone}
+            viewer_id={@current_scope.member.id}
           >
             <.message
               message={entry.message}
@@ -149,9 +271,16 @@ defmodule TechatWeb.RoomLive do
         </ol>
       </div>
 
+      <.typing_line typing={@typing} />
       <%= cond do %>
         <% @can_post? -> %>
-          <.composer form={@composer} room_name={@room.name} error={@composer_error} />
+          <.composer
+            form={@composer}
+            room_name={@room_label}
+            error={@composer_error}
+            members={mention_choices(@room_members, @current_scope.member.id)}
+            search={search_completion?(@room_members)}
+          />
         <% @room.archived_at -> %>
           <p id="composer-closed" class="border-t border-line px-4 py-4 text-body text-ink-muted">
             This room is archived, so it is read-only.
@@ -174,6 +303,8 @@ defmodule TechatWeb.RoomLive do
           zone={@zone}
           viewer_id={@current_scope.member.id}
           can_post={@can_post?}
+          members={mention_choices(@room_members, @current_scope.member.id)}
+          search={search_completion?(@room_members)}
         />
       </:aside>
     </Layouts.app>
@@ -183,7 +314,14 @@ defmodule TechatWeb.RoomLive do
       // at the bottom.
       export default {
         mounted() {
-          this.toBottom()
+          const target = this.el.dataset.focus && document.getElementById(`message-${this.el.dataset.focus}`)
+          if (target) target.scrollIntoView({block: "center"})
+          else this.toBottom()
+          // Read state follows whether this window has focus.
+          this.onFocus = () => this.pushEvent("window_focus", {focused: document.hasFocus() && !document.hidden})
+          window.addEventListener("focus", this.onFocus)
+          window.addEventListener("blur", this.onFocus)
+          document.addEventListener("visibilitychange", this.onFocus)
           this.el.addEventListener("scroll", () => {
             if (this.el.scrollTop < 200 && this.el.dataset.more === "true" && !this.loading) {
               this.loading = true
@@ -200,6 +338,11 @@ defmodule TechatWeb.RoomLive do
           else this.el.scrollTop = this.el.scrollHeight - this.fromBottom
         },
         reconnected() { if (this.atBottom !== false) this.toBottom() },
+        destroyed() {
+          window.removeEventListener("focus", this.onFocus)
+          window.removeEventListener("blur", this.onFocus)
+          document.removeEventListener("visibilitychange", this.onFocus)
+        },
         toBottom() { this.el.scrollTop = this.el.scrollHeight }
       }
     </script>
@@ -207,6 +350,10 @@ defmodule TechatWeb.RoomLive do
   end
 
   attr :room, :map, required: true
+  attr :label, :string, required: true
+  attr :members, :list, required: true
+  attr :presence, :map, required: true
+  attr :viewer_id, :integer, required: true
   attr :member?, :boolean, required: true
   attr :can_post?, :boolean, required: true
   attr :can_manage?, :boolean, required: true
@@ -222,7 +369,8 @@ defmodule TechatWeb.RoomLive do
             <.icon name="hero-lock-closed" class="size-5" />
             <span class="sr-only">Private room:</span>
           </span>
-          <span class="truncate">{@room.name}</span>
+          <span :if={@room.kind == "direct"} class="sr-only">Direct message with</span>
+          <span class="truncate">{@label}</span>
           <span :if={@room.archived_at} class="badge badge-ghost text-meta font-medium">
             archived
           </span>
@@ -237,7 +385,33 @@ defmodule TechatWeb.RoomLive do
         </button>
       </div>
 
-      <details :if={@member? or @can_manage?} id="room-settings" class="mt-2">
+      <details id="room-members" class="mt-2">
+        <summary class="cursor-pointer text-meta font-medium text-ink-muted">
+          Members ({length(@members)})
+        </summary>
+        <ul class="mt-2 space-y-1">
+          <li
+            :for={member <- @members}
+            id={"room-member-#{member.id}"}
+            class="flex items-center gap-2 text-body"
+          >
+            <.presence_avatar
+              member={member}
+              status={TechatWeb.PresenceHook.status(@presence, member.id)}
+            />
+            <span class="truncate">{member.name}</span>
+            <span :if={member.id == @viewer_id} class="text-meta font-medium text-ink-muted">
+              you
+            </span>
+          </li>
+        </ul>
+      </details>
+
+      <details
+        :if={@room.kind != "direct" and (@member? or @can_manage?)}
+        id="room-settings"
+        class="mt-2"
+      >
         <summary class="cursor-pointer text-meta font-medium text-ink-muted">Room settings</summary>
         <div class="mt-3 space-y-4">
           <.form
@@ -306,6 +480,42 @@ defmodule TechatWeb.RoomLive do
     """
   end
 
+  attr :typing, :map, required: true
+
+  # "Sam is typing" above the composer, in `meta`; announced politely.
+  defp typing_line(assigns) do
+    ~H"""
+    <p
+      id="typing"
+      class="min-h-4 px-4 pb-1 text-meta font-medium text-ink-muted"
+      aria-live="polite"
+    >
+      {typing_text(@typing)}
+    </p>
+    """
+  end
+
+  @doc false
+  def typing_text(typing) do
+    case typing |> Map.values() |> Enum.map(&elem(&1, 0)) |> Enum.sort() do
+      [] -> ""
+      [one] -> "#{one} is typing"
+      [one, two] -> "#{one} and #{two} are typing"
+      _ -> "Several people are typing"
+    end
+  end
+
+  # Who the composer offers after "@": the room's members, not the viewer;
+  # none in a big room, where the composer asks the server as you type.
+  defp search_completion?(members), do: length(members) > @completion_inline_max
+
+  defp mention_choices(members, _viewer_id) when length(members) > @completion_inline_max,
+    do: []
+
+  defp mention_choices(members, viewer_id) do
+    for m <- members, m.id != viewer_id, do: %{id: m.id, name: m.name}
+  end
+
   ## Messages
 
   @impl true
@@ -314,11 +524,13 @@ defmodule TechatWeb.RoomLive do
     attrs = message_params(params)
 
     case Chat.create_message(scope, room, attrs) do
-      {:ok, _message} ->
+      {:ok, message} ->
         # The message itself arrives through the room's topic, like everyone else's.
         {:noreply,
          socket
          |> assign(composer: to_form(Chat.change_message(), as: :message), composer_error: nil)
+         |> assign(typing_sent_at: nil)
+         |> mentions_capped(message)
          |> push_event("composer:sent", %{})}
 
       {:error, %Ecto.Changeset{} = changeset} ->
@@ -386,8 +598,8 @@ defmodule TechatWeb.RoomLive do
   def handle_event("save_edit", %{"message_id" => id} = params, socket) do
     with {:ok, message} <- own_message_here(socket, id) do
       case Chat.update_message(socket.assigns.current_scope, message.id, message_params(params)) do
-        {:ok, _message} ->
-          {:noreply, editing(socket, message.id, false)}
+        {:ok, message} ->
+          {:noreply, socket |> editing(message.id, false) |> mentions_capped(message)}
 
         {:error, %Ecto.Changeset{} = changeset} ->
           form = to_form(Map.put(changeset, :action, :update), as: :message)
@@ -422,6 +634,8 @@ defmodule TechatWeb.RoomLive do
   end
 
   def handle_event("leave", _params, socket) do
+    socket = flush_read(socket)
+
     case Chat.leave_room(socket.assigns.current_scope, socket.assigns.room.id) do
       {:ok, room} ->
         {:noreply,
@@ -470,6 +684,43 @@ defmodule TechatWeb.RoomLive do
     end
   end
 
+  ## Read state and typing
+
+  def handle_event("window_focus", %{"focused" => true}, socket) do
+    {:noreply, socket |> assign(focused?: true) |> mark_read()}
+  end
+
+  # Losing focus writes how far the member read, then stops reading.
+  def handle_event("window_focus", %{"focused" => false}, socket) do
+    {:noreply, socket |> flush_read() |> assign(focused?: false) |> mark_read()}
+  end
+
+  # `@` completion in a big room: members whose name starts with the text.
+  def handle_event("mention_search", %{"q" => q}, socket) when is_binary(q) do
+    %{current_scope: scope, room: room} = socket.assigns
+
+    members =
+      case Techat.Chat.ActionLimiter.hit(:search, scope.member.id) do
+        :ok -> for m <- Chat.search_room_members(scope, room, q), do: %{id: m.id, name: m.name}
+        {:error, _} -> []
+      end
+
+    {:reply, %{members: members}, socket}
+  end
+
+  # Tells the room at most once every two seconds, whatever the page sends.
+  def handle_event("typing", _params, socket) do
+    now = System.monotonic_time(:millisecond)
+    last = socket.assigns.typing_sent_at
+
+    if is_nil(last) or now - last >= @typing_every_ms do
+      Chat.typing(socket.assigns.current_scope, socket.assigns.room)
+      {:noreply, assign(socket, typing_sent_at: now)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
@@ -483,6 +734,8 @@ defmodule TechatWeb.RoomLive do
   ## Live updates
 
   @impl true
+  def handle_info(:flush_read, socket), do: {:noreply, flush_read(socket)}
+
   def handle_info({:message_created, message}, socket) do
     %{newest: newest, zone: zone} = socket.assigns
 
@@ -494,7 +747,9 @@ defmodule TechatWeb.RoomLive do
       {:noreply,
        socket
        |> stream_insert(:messages, entry)
-       |> assign(newest: message, oldest: socket.assigns.oldest || message)}
+       |> assign(newest: message, oldest: socket.assigns.oldest || message)
+       |> assign(typing: Map.delete(socket.assigns.typing, message.author_id))
+       |> mark_read()}
     end
   end
 
@@ -514,6 +769,26 @@ defmodule TechatWeb.RoomLive do
   end
 
   def handle_info({:room_updated, room}, socket), do: {:noreply, recheck(socket, room)}
+
+  # The member's own other windows are not "someone typing".
+  def handle_info({:typing, member_id, _name}, socket)
+      when member_id == socket.assigns.current_scope.member.id,
+      do: {:noreply, socket}
+
+  def handle_info({:typing, member_id, name}, socket) do
+    Process.send_after(self(), :typing_expire, @typing_ms + 100)
+    until = System.monotonic_time(:millisecond) + @typing_ms
+    {:noreply, assign(socket, typing: Map.put(socket.assigns.typing, member_id, {name, until}))}
+  end
+
+  def handle_info(:typing_expire, socket) do
+    now = System.monotonic_time(:millisecond)
+
+    typing =
+      for {id, {_name, until} = v} <- socket.assigns.typing, until > now, into: %{}, do: {id, v}
+
+    {:noreply, assign(socket, typing: typing)}
+  end
 
   def handle_info({:member_left, member_id}, socket) do
     if member_id == socket.assigns.current_scope.member.id,
@@ -554,6 +829,16 @@ defmodule TechatWeb.RoomLive do
   defp message_params(params),
     do: %{"body" => Map.get(FormParams.fields(params, "message"), "body", "")}
 
+  defp mentions_capped(socket, %{mentions_capped: true}) do
+    put_flash(
+      socket,
+      :info,
+      "Only the first #{Chat.max_mentions()} mentions in a message count. The rest are plain text."
+    )
+  end
+
+  defp mentions_capped(socket, _message), do: socket
+
   defp first_error(changeset) do
     case changeset.errors do
       [{_field, error} | _] -> TechatWeb.CoreComponents.translate_error(error)
@@ -569,5 +854,6 @@ defmodule TechatWeb.RoomLive do
   defp refusal(:not_joined), do: "Join this room to post in it."
   defp refusal(:not_allowed), do: "Only the room's creator or the owner can do that."
   defp refusal(:no_member), do: "That member cannot be added. Choose someone from the list."
+  defp refusal(:direct), do: "A direct message keeps the same people, so nobody leaves it."
   defp refusal(_), do: "That is not there any more. Reload the page to see the room as it is now."
 end

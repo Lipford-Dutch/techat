@@ -1,15 +1,21 @@
 defmodule Techat.Chat.Messages do
   @moduledoc """
   Posting, editing, removing and paging through messages. Each function
-  checks access through `Techat.Chat.Access` first. A message is saved, then
-  broadcast on its room's topic as the saved record. The room's list holds
-  top-level messages and the replies also sent to the room; a message with a
-  parent is posted by `Techat.Chat.Threads`. Reached through `Techat.Chat`.
+  checks access through `Techat.Chat.Access` first. A message is saved, with
+  the members it mentions, then broadcast on its room's topic as the saved
+  record, and as a small signal on its activity topic for unread counts.
+  The room's list holds top-level messages and the replies also sent to the
+  room; a message with a parent is posted by `Techat.Chat.Threads`. Reached
+  through `Techat.Chat`.
   """
 
   import Ecto.Query, warn: false
   alias Techat.Repo
-  alias Techat.Chat.{Access, Events, Message, PostLimiter, Room, Threads}
+  alias Techat.Chat.{Access, Events, Mentions, Message, PostLimiter, Room, Threads}
+
+  # What every message shown comes with: its author, the latest replier of
+  # its thread, and who it mentions.
+  @preload [:author, :last_replier, mentions: :member]
 
   @page_size 50
   @catch_up_limit 500
@@ -31,11 +37,7 @@ defmodule Techat.Chat.Messages do
     with :ok <- Access.check_read(scope, room),
          {:ok, query} <- before(room_query(room.id), opts[:before]) do
       messages =
-        from(m in query,
-          order_by: [desc: m.id],
-          limit: ^(limit + 1),
-          preload: [:author, :last_replier]
-        )
+        from(m in query, order_by: [desc: m.id], limit: ^(limit + 1), preload: ^@preload)
         |> Repo.all()
 
       {:ok, messages |> Enum.take(limit) |> Enum.reverse(), length(messages) > limit}
@@ -55,7 +57,7 @@ defmodule Techat.Chat.Messages do
           where: m.id > ^after_id,
           order_by: [asc: m.id],
           limit: ^(@catch_up_limit + 1),
-          preload: [:author, :last_replier]
+          preload: ^@preload
         )
         |> Repo.all()
 
@@ -85,8 +87,7 @@ defmodule Techat.Chat.Messages do
   def get_message(scope, id) do
     with {:ok, id} <- Techat.Accounts.parse_id(id),
          %Message{} = message <-
-           Repo.get(Message, id) |> Repo.preload([:author, :room, :last_replier]) ||
-             {:error, :not_found},
+           Repo.get(Message, id) |> Repo.preload([:room | @preload]) || {:error, :not_found},
          :ok <- Access.check_read(scope, message.room) do
       {:ok, message}
     end
@@ -100,7 +101,7 @@ defmodule Techat.Chat.Messages do
         where: m.id < ^message.id,
         order_by: [desc: m.id],
         limit: 1,
-        preload: [:author, :last_replier]
+        preload: ^@preload
       )
       |> Repo.one()
     else
@@ -124,8 +125,14 @@ defmodule Techat.Chat.Messages do
   """
   def create_message(scope, %Room{} = room, attrs) do
     # Rendering happens before the write lock; every check after it, so a
-    # room archived or left a moment ago refuses the message.
-    changeset = Message.body_changeset(%Message{room_id: room.id}, attrs)
+    # room archived or left a moment ago refuses the message. Mentions are
+    # resolved against the room's members other than the author.
+    changeset =
+      Message.body_changeset(
+        %Message{room_id: room.id},
+        attrs,
+        &Mentions.candidates(room.id, scope.member.id, &1)
+      )
 
     result =
       Repo.transaction(fn ->
@@ -135,6 +142,7 @@ defmodule Techat.Chat.Messages do
              :ok <- PostLimiter.hit(scope.member.id),
              changeset = Ecto.Changeset.put_change(changeset, :author_id, scope.member.id),
              {:ok, message} <- insert(scope, parent, changeset, attrs) do
+          Mentions.put_mentions(message, message.mention_ids)
           message
         else
           {:error, reason} -> Repo.rollback(reason)
@@ -142,9 +150,15 @@ defmodule Techat.Chat.Messages do
       end)
 
     with {:ok, message} <- result do
-      message = Repo.preload(message, [:author, :last_replier])
+      message = Repo.preload(message, @preload)
       Events.message(:message_created, message)
-      if message.parent_id, do: Threads.parent_changed(message.parent_id)
+      Events.activity(room.id, :created, message)
+
+      if message.parent_id do
+        Threads.parent_changed(message.parent_id)
+        Mentions.follow_mentioned(message, message.mention_ids)
+      end
+
       {:ok, message}
     end
   end
@@ -166,13 +180,32 @@ defmodule Techat.Chat.Messages do
     with {:ok, message} <- own_message(scope, id) do
       changeset =
         message
-        |> Message.body_changeset(attrs)
+        |> Message.body_changeset(
+          attrs,
+          &Mentions.candidates(message.room_id, scope.member.id, &1)
+        )
         |> Ecto.Changeset.put_change(:edited_at, DateTime.utc_now(:second))
 
-      with {:ok, message} <- Repo.update(changeset) do
+      # An edit counts against the same per-member rate as a post.
+      with true <- changeset.valid? || {:error, Map.put(changeset, :action, :update)},
+           :ok <- PostLimiter.hit(scope.member.id),
+           {:ok, message} <- Repo.transact(fn -> update_with_mentions(changeset) end) do
+        message = Repo.preload(message, [mentions: :member], force: true)
         Events.message(:message_updated, message)
+        Events.activity(message.room_id, :changed, message)
+        if message.parent_id, do: Mentions.follow_mentioned(message, message.mention_ids)
         {:ok, message}
       end
+    end
+  end
+
+  # An unchanged body keeps the mentions it has.
+  defp update_with_mentions(changeset) do
+    with {:ok, message} <- Repo.update(changeset) do
+      if Ecto.Changeset.changed?(changeset, :body),
+        do: Mentions.put_mentions(message, message.mention_ids)
+
+      {:ok, message}
     end
   end
 
@@ -186,6 +219,8 @@ defmodule Techat.Chat.Messages do
       # A reply's parent counts it out in the same transaction.
       {:ok, message} =
         Repo.transaction(fn ->
+          Mentions.put_mentions(message, [])
+
           removed =
             message
             |> Ecto.Changeset.change(
@@ -199,7 +234,9 @@ defmodule Techat.Chat.Messages do
           removed
         end)
 
+      message = %{message | mentions: []}
       Events.message(:message_deleted, message)
+      Events.activity(message.room_id, :changed, message)
       if message.parent_id, do: Threads.parent_changed(message.parent_id)
       {:ok, message}
     end

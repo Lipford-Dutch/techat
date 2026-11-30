@@ -23,6 +23,8 @@ defmodule TechatWeb.HomeLive do
       current_scope={@current_scope}
       rooms={@sidebar_rooms}
       threads_unread={@sidebar_threads_unread}
+      sidebar={@sidebar}
+      presence={@presence}
     >
       <section id="home" class="space-y-3 py-6">
         <h1 class="text-display font-semibold">No rooms yet</h1>

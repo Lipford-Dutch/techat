@@ -1,16 +1,27 @@
 defmodule Techat.Chat do
   @moduledoc """
-  Rooms, memberships, messages and threads. Every rule of the chat lives behind this
+  Rooms, memberships, messages, threads, unread state, mentions and direct
+  messages. Every rule of the chat lives behind this
   module; LiveViews, and later the HTTP API and the MCP endpoint, call it and
   nothing below it. Each function that acts for someone takes their
   `%Techat.Accounts.Scope{}` and checks access through `Techat.Chat.Access`.
 
-  The work is split into `Techat.Chat.Rooms`, `Techat.Chat.Memberships`,
-  `Techat.Chat.Messages` and `Techat.Chat.Threads`; this module hands each
-  call to the one that does it.
+  The work is split into `Techat.Chat.Rooms`, `Memberships`, `Messages`,
+  `Threads`, `Unread`, `Mentions` and `Direct`; this module hands each call
+  to the one that does it.
   """
 
-  alias Techat.Chat.{Access, Events, Memberships, Messages, Rooms, Threads}
+  alias Techat.Chat.{
+    Access,
+    Direct,
+    Events,
+    Mentions,
+    Memberships,
+    Messages,
+    Rooms,
+    Threads,
+    Unread
+  }
 
   ## Access
 
@@ -44,6 +55,31 @@ defmodule Techat.Chat do
   defdelegate list_addable_members(scope, room), to: Memberships
   defdelegate mark_viewed(scope, room), to: Memberships
   defdelegate landing_room(scope), to: Memberships
+  defdelegate list_room_members(scope, room), to: Memberships
+  defdelegate search_room_members(scope, room, prefix), to: Memberships
+
+  ## Direct messages
+
+  defdelegate start_direct(scope, member_ids), to: Direct
+  defdelegate list_my_direct(scope), to: Direct
+  defdelegate list_direct_choices(scope), to: Direct
+  defdelegate room_label(scope, room), to: Direct
+  defdelegate direct_max_members, to: Direct, as: :max_members
+
+  ## Unread state
+
+  defdelegate unread_counts(scope), to: Unread, as: :counts
+  defdelegate last_read_id(scope, room), to: Unread
+  defdelegate mark_read(scope, room, message_id), to: Unread
+  defdelegate read_marker(scope, room, marker), to: Unread
+  defdelegate subscribe_activity(scope, room_ids), to: Unread, as: :subscribe
+  defdelegate unsubscribe_activity(room_ids), to: Unread, as: :unsubscribe
+
+  ## Mentions
+
+  defdelegate list_mentions(scope, opts \\ []), to: Mentions
+  defdelegate max_mentions, to: Mentions
+  defdelegate mentions_page_size, to: Mentions, as: :page_size
 
   ## Messages
 
@@ -84,7 +120,32 @@ defmodule Techat.Chat do
   end
 
   @doc "Stops the calling process hearing about a room."
-  def unsubscribe_room(room), do: Events.unsubscribe(Events.room_topic(room.id))
+  def unsubscribe_room(room) do
+    Events.unsubscribe(Events.room_topic(room.id))
+    Events.unsubscribe(Events.typing_topic(room.id))
+  end
+
+  @doc """
+  Subscribes the calling process to who is typing in a room, after checking
+  that the member may read it.
+  """
+  def subscribe_typing(scope, room) do
+    with :ok <- Access.check_read(scope, room) do
+      Events.subscribe(Events.typing_topic(room.id))
+    end
+  end
+
+  @doc """
+  Tells everyone else with the room open that the acting member is typing.
+  Nothing is stored. Only someone who may post there can, and at most as
+  often as `Techat.Chat.ActionLimiter` allows.
+  """
+  def typing(scope, room) do
+    with :ok <- Access.check_post(scope, room),
+         :ok <- Techat.Chat.ActionLimiter.hit(:typing, scope.member.id) do
+      Events.typing(room.id, scope.member)
+    end
+  end
 
   @doc """
   Subscribes the calling process to the acting member's own topic, which says

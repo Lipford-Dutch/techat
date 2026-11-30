@@ -20,8 +20,10 @@ layout. M2 done (2026-11-30): open and private rooms, joining, the sidebar,
 Markdown messages with edit and remove, live delivery and catch-up on
 reconnect, history in pages, times in the viewer's zone. M4 done (2026-11-30): threads
 one level deep, the thread panel and its URL, "also send to the room",
-following and unread replies, `/threads` and the sidebar's count. Next are
-M3, M5 and M11, which can run side by side. Issues #1 to #13 are M0 to M12.
+following and unread replies, `/threads` and the sidebar's count. M3 done
+(2026-11-30): unread counts and the "New" line, mentions and the mentions
+page, direct messages, who is here and "is typing". Next are M5 and M11,
+which can run side by side. Issues #1 to #13 are M0 to M12.
 
 ## Commands
 ```bash

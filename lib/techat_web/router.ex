@@ -25,9 +25,15 @@ defmodule TechatWeb.Router do
     pipe_through [:browser, :require_authenticated_member]
 
     live_session :signed_in,
-      on_mount: [{TechatWeb.MemberAuth, :require_authenticated}, TechatWeb.RoomsSidebar] do
+      on_mount: [
+        {TechatWeb.MemberAuth, :require_authenticated},
+        TechatWeb.RoomsSidebar,
+        TechatWeb.PresenceHook
+      ] do
       live "/", HomeLive
       live "/profile", ProfileLive
+      live "/mentions", MentionsLive
+      live "/direct/new", NewDirectLive
       live "/rooms", BrowseRoomsLive
       live "/rooms/new", NewRoomLive
       live "/rooms/:slug", RoomLive, :show
@@ -39,7 +45,8 @@ defmodule TechatWeb.Router do
       on_mount: [
         {TechatWeb.MemberAuth, :require_authenticated},
         {TechatWeb.MemberAuth, :require_owner},
-        TechatWeb.RoomsSidebar
+        TechatWeb.RoomsSidebar,
+        TechatWeb.PresenceHook
       ] do
       live "/members", MembersLive
     end

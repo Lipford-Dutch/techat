@@ -26,6 +26,10 @@ defmodule Techat.Chat.Message do
     field :body_html, :string
     field :edited_at, :utc_datetime
     field :deleted_at, :utc_datetime
+    # The member ids the body mentions, found when it is rendered.
+    field :mention_ids, {:array, :integer}, virtual: true, default: []
+    # True when the body had more mentions than one message makes.
+    field :mentions_capped, :boolean, virtual: true, default: false
     belongs_to :room, Techat.Chat.Room
     belongs_to :author, Techat.Accounts.Member
     belongs_to :parent, __MODULE__
@@ -33,6 +37,7 @@ defmodule Techat.Chat.Message do
     field :reply_count, :integer, default: 0
     field :last_reply_at, :utc_datetime_usec
     belongs_to :last_replier, Techat.Accounts.Member
+    has_many :mentions, Techat.Chat.Mention
 
     timestamps(type: :utc_datetime_usec)
   end
@@ -40,12 +45,17 @@ defmodule Techat.Chat.Message do
   @doc "The longest body accepted, in characters."
   def body_max, do: @body_max
 
-  @doc "A changeset for a body, new or edited. Renders the HTML when the body is valid."
-  def body_changeset(message, attrs) do
+  @doc """
+  A changeset for a body, new or edited. Renders the HTML when the body is
+  valid, marking `@name` mentions of the candidates and putting their ids
+  in `mention_ids`. `candidates` is a function from the body to the
+  `{id, name}` of the members it may mention, called only for a valid body.
+  """
+  def body_changeset(message, attrs, candidates \\ fn _body -> [] end) do
     message
     |> cast(attrs, [:body], empty_values: [])
     |> validate_body()
-    |> render_html()
+    |> render_html(candidates)
   end
 
   defp validate_body(changeset) do
@@ -81,21 +91,26 @@ defmodule Techat.Chat.Message do
     |> validate_required([:body], message: "Write something before sending.")
   end
 
-  defp render_html(%{valid?: true} = changeset) do
+  defp render_html(%{valid?: true} = changeset, candidates) do
     case fetch_change(changeset, :body) do
       {:ok, body} ->
-        html = Techat.Chat.Markdown.to_html(body)
+        {html, ids, capped?} = Techat.Chat.Markdown.render(body, candidates.(body))
 
-        if byte_size(html) > @html_max_bytes,
-          do: add_error(changeset, :body, @too_nested),
-          else: put_change(changeset, :body_html, html)
+        if byte_size(html) > @html_max_bytes do
+          add_error(changeset, :body, @too_nested)
+        else
+          changeset
+          |> put_change(:body_html, html)
+          |> put_change(:mention_ids, ids)
+          |> put_change(:mentions_capped, capped?)
+        end
 
       :error ->
         changeset
     end
   end
 
-  defp render_html(changeset), do: changeset
+  defp render_html(changeset, _candidates), do: changeset
 
   # The deepest run of quote markers (`>`, with spaces between) at the start of a line.
   defp quote_depth(body) do

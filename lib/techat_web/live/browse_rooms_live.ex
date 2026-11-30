@@ -38,6 +38,8 @@ defmodule TechatWeb.BrowseRoomsLive do
       current_scope={@current_scope}
       rooms={@sidebar_rooms}
       threads_unread={@sidebar_threads_unread}
+      sidebar={@sidebar}
+      presence={@presence}
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h1 class="text-title font-semibold">Browse rooms</h1>

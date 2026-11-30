@@ -79,11 +79,13 @@ defmodule TechatWeb.RoomLiveTest do
 
       {:ok, view, _} = live(sam_conn, ~p"/rooms/general")
       html = render(view)
+      authors = html |> LazyHTML.from_fragment() |> LazyHTML.query("#messages .text-author")
 
       # One name header per group, and one day separator for today.
-      assert length(Regex.scan(~r/>\s*Sam Taylor\s*</, html)) == 2
-      assert length(Regex.scan(~r/>\s*Rae Lee\s*</, html)) == 1
-      assert length(Regex.scan(~r/role="separator"/, html)) == 1
+      # (The avatars carry initials in the same style.)
+      names = authors |> Enum.map(&LazyHTML.text/1) |> Enum.reject(&(&1 in ["ST", "RL"]))
+      assert names == ["Sam Taylor", "Rae Lee"]
+      assert length(Regex.scan(~r/role="separator"\s+aria-label="\d/, html)) == 1
     end
   end
 
@@ -462,7 +464,9 @@ defmodule TechatWeb.RoomLiveTest do
 
       ids = message_ids(view)
       assert length(ids) == 50
-      assert queries < 40, "opening the room ran #{queries} queries"
+      # Both renders (plain HTML, then connected) together; since M3 this
+      # includes the sidebar's unread counts and the room's member list.
+      assert queries < 60, "opening the room ran #{queries} queries"
       assert has_element?(view, "#messages li", "Message number 500")
       refute has_element?(view, "#messages li", "Message number 450")
       refute has_element?(view, "#room-start")

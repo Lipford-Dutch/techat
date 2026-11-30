@@ -1,14 +1,19 @@
 defmodule TechatWeb.RoomsSidebar do
   @moduledoc """
-  A LiveView hook that keeps the sidebar's room list and its count of
-  threads with unread replies. On mount it assigns `sidebar_rooms` and
-  `sidebar_threads_unread`; once connected it listens on the member's own
-  topic and reloads them when they join or leave a room, a room of theirs is
-  renamed or archived, or a thread they follow changes. Every signed-in page
-  passes both to `Layouts.app`. A page that also needs `:threads_changed`
-  (`/threads`) assigns `threads_listener: true` and gets it too.
+  A LiveView hook that keeps the sidebar: the member's rooms
+  (`@sidebar_rooms`), their count of threads with unread replies
+  (`@sidebar_threads_unread`), and in `@sidebar` their direct messages and
+  unread counts. Once connected it listens on the member's own topic (room
+  list, read state, followed threads) and on each of their rooms' activity
+  topics. A new message arrives as a small signal and the count is adjusted
+  here, with no database read; only an edit, a removal or a read it cannot
+  account for fetches the counts again (one query). It also puts the unread
+  total in the page title. Every signed-in page passes `@sidebar_rooms`,
+  `@sidebar_threads_unread` and `@sidebar` to `Layouts.app`. A page that
+  also needs `:threads_changed` (`/threads`) assigns `threads_listener:
+  true` and gets it too.
   """
-  import Phoenix.Component, only: [assign: 3]
+  import Phoenix.Component, only: [assign: 3, assign: 2]
   import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1]
 
   alias Techat.Chat
@@ -19,19 +24,106 @@ defmodule TechatWeb.RoomsSidebar do
 
     {:cont,
      socket
-     |> assign(:sidebar_rooms, Chat.list_my_rooms(scope))
+     |> assign(followed: [], latest: %{}, title_base: nil, title_set: nil)
      |> assign(:sidebar_threads_unread, Chat.unread_thread_count(scope))
-     |> attach_hook(:rooms_sidebar, :handle_info, &handle_info/2)}
+     |> load_rooms()
+     |> load_counts()
+     |> attach_hook(:rooms_sidebar, :handle_info, &handle_info/2)
+     |> attach_hook(:rooms_sidebar_title, :handle_params, &handle_params/3)}
   end
 
-  # `:halt` stops the message here, so the LiveView itself never sees it.
-  defp handle_info(:rooms_changed, socket) do
-    scope = socket.assigns.current_scope
+  @doc """
+  Forgets a room's unread count on this page, for a page that has just
+  marked it read itself.
+  """
+  def clear_room(socket, room_id) do
+    socket
+    |> put_counts(Map.delete(socket.assigns.sidebar.counts, room_id))
+    |> retitle()
+  end
 
+  ## Loading
+
+  defp load_rooms(socket) do
+    scope = socket.assigns.current_scope
+    rooms = Chat.list_my_rooms(scope)
+    direct = Chat.list_my_direct(scope)
+    sidebar = Map.get(socket.assigns, :sidebar, %{counts: %{}})
+
+    socket
+    |> assign(:sidebar_rooms, rooms)
+    |> assign(:sidebar, Map.put(sidebar, :direct, direct))
+    |> follow(Enum.map(rooms ++ direct, & &1.id))
+  end
+
+  # Listens to the activity of exactly these rooms, once connected.
+  defp follow(socket, room_ids) do
+    if connected?(socket) do
+      old = socket.assigns.followed
+      Chat.unsubscribe_activity(old -- room_ids)
+      added = Chat.subscribe_activity(socket.assigns.current_scope, room_ids -- old)
+      assign(socket, :followed, (old -- (old -- room_ids)) ++ added)
+    else
+      socket
+    end
+  end
+
+  defp load_counts(socket) do
+    socket
+    |> put_counts(Chat.unread_counts(socket.assigns.current_scope))
+    |> retitle()
+  end
+
+  defp put_counts(socket, counts) do
+    direct_ids = MapSet.new(socket.assigns.sidebar.direct, & &1.id)
+    totals = Map.values(counts)
+    mentions = Enum.sum_by(totals, & &1.mentions)
+
+    direct_unread =
+      Enum.sum_by(counts, fn {id, c} ->
+        if MapSet.member?(direct_ids, id), do: c.messages, else: 0
+      end)
+
+    sidebar =
+      Map.merge(socket.assigns.sidebar, %{
+        counts: counts,
+        total: Enum.sum_by(totals, & &1.messages),
+        mentions: mentions,
+        # What wants a person's attention: mentions, and every direct message.
+        attention: mentions + direct_unread
+      })
+
+    assign(socket, :sidebar, sidebar)
+  end
+
+  ## The page title
+
+  defp handle_params(_params, _uri, socket), do: {:cont, retitle(socket)}
+
+  # "(3) general": the unread total before the page's own title. A page that
+  # set a new title since is taken as the new base.
+  defp retitle(socket) do
+    %{title_base: base, title_set: set} = socket.assigns
+    current = socket.assigns[:page_title]
+    base = if current == set, do: base, else: current
+
+    title =
+      case socket.assigns.sidebar.total do
+        0 -> base
+        total -> "(#{total}) #{base || "techat"}"
+      end
+
+    assign(socket, page_title: title, title_base: base, title_set: title)
+  end
+
+  ## Live updates. `:halt` stops a message here, so the LiveView never sees it.
+
+  defp handle_info(:rooms_changed, socket) do
     {:halt,
      socket
-     |> assign(:sidebar_rooms, Chat.list_my_rooms(scope))
-     |> assign(:sidebar_threads_unread, Chat.unread_thread_count(scope))}
+     |> assign(:sidebar_threads_unread, Chat.unread_thread_count(socket.assigns.current_scope))
+     |> load_rooms()
+     |> load_counts()}
   end
 
   defp handle_info(:threads_changed, socket) do
@@ -43,6 +135,63 @@ defmodule TechatWeb.RoomsSidebar do
       )
 
     if socket.assigns[:threads_listener], do: {:cont, socket}, else: {:halt, socket}
+  end
+
+  defp handle_info({:room_activity, :created, signal}, socket) do
+    me = socket.assigns.current_scope.member.id
+    mentioned? = me in signal.mention_ids
+
+    cond do
+      signal.author_id == me ->
+        {:halt, socket}
+
+      # A reply only in its thread raises nothing here, unless it mentions
+      # this member (see docs/PLAN.md, decision 56).
+      not Map.get(signal, :in_room, true) and not mentioned? ->
+        {:halt, socket}
+
+      # The room on screen marks it read itself.
+      socket.assigns[:reading_room_id] == signal.room_id and Map.get(signal, :in_room, true) ->
+        {:halt, socket}
+
+      true ->
+        mention = if mentioned?, do: 1, else: 0
+
+        counts =
+          Map.update(
+            socket.assigns.sidebar.counts,
+            signal.room_id,
+            %{messages: 1, mentions: mention},
+            &%{messages: &1.messages + 1, mentions: &1.mentions + mention}
+          )
+
+        {:halt,
+         socket
+         |> assign(:latest, Map.put(socket.assigns.latest, signal.room_id, signal.message_id))
+         |> put_counts(counts)
+         |> retitle()}
+    end
+  end
+
+  # An edit or a removal changes the counts only where something is unread
+  # or the edit mentions this member.
+  defp handle_info({:room_activity, :changed, signal}, socket) do
+    me = socket.assigns.current_scope.member.id
+
+    if Map.has_key?(socket.assigns.sidebar.counts, signal.room_id) or me in signal.mention_ids,
+      do: {:halt, load_counts(socket)},
+      else: {:halt, socket}
+  end
+
+  # This member read a room, on this page or another of theirs.
+  defp handle_info({:read, room_id, message_id}, socket) do
+    latest = socket.assigns.latest[room_id]
+
+    cond do
+      not Map.has_key?(socket.assigns.sidebar.counts, room_id) -> {:halt, socket}
+      latest && latest <= message_id -> {:halt, clear_room(socket, room_id)}
+      true -> {:halt, load_counts(socket)}
+    end
   end
 
   defp handle_info(_message, socket), do: {:cont, socket}

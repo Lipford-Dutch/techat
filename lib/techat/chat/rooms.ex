@@ -38,13 +38,14 @@ defmodule Techat.Chat.Rooms do
 
   @doc """
   The member's rooms for the sidebar: joined and not archived, by name, at
-  most #{@sidebar_limit}.
+  most #{@sidebar_limit}. Direct messages are listed apart
+  (`Techat.Chat.Direct.list_my_direct/1`).
   """
   def list_my_rooms(%Scope{} = scope) do
     from(r in Access.readable_rooms(scope),
       join: m in Membership,
       on: m.room_id == r.id and m.member_id == ^scope.member.id,
-      where: is_nil(r.archived_at),
+      where: is_nil(r.archived_at) and r.kind != "direct",
       order_by: [asc: fragment("lower(?)", r.name), asc: r.id],
       limit: @sidebar_limit
     )
@@ -147,10 +148,11 @@ defmodule Techat.Chat.Rooms do
 
   @doc """
   True when the member may rename and archive the room: its creator, or the
-  owner of the install, while they may read it.
+  owner of the install, while they may read it. Nobody renames or archives a
+  direct message.
   """
   def can_manage?(%Scope{} = scope, %Room{} = room) do
-    Access.can_read?(scope, room) and
+    not Room.direct?(room) and Access.can_read?(scope, room) and
       (room.created_by_id == scope.member.id or Admin.owner?(scope))
   end
 

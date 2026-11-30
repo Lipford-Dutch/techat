@@ -1,0 +1,166 @@
+defmodule TechatWeb.SidebarComponents do
+  @moduledoc """
+  The sidebar's parts added in M3: the unread badge, the avatar with presence, the
+  "Mentions" link and the direct message list with its "New direct message"
+  link. See `docs/DESIGN.md` section 6.
+  """
+  use Phoenix.Component
+  use TechatWeb, :verified_routes
+
+  import TechatWeb.CoreComponents, only: [icon: 1]
+  import TechatWeb.MemberComponents, only: [avatar: 1]
+
+  alias Techat.Chat.Room
+
+  @doc """
+  An unread count: `meta` size at 600 weight in `on-brand` on a `brand`
+  fill, `radius-full`, at least 20px wide and 20px high (`.unread` in
+  `docs/design/components-reference.css`). With mentions it starts with
+  "@". Shows nothing at zero; past 99 it reads "99+".
+  """
+  attr :count, :integer, required: true
+  attr :mentions, :integer, default: 0
+  attr :label, :string, default: "unread"
+  attr :id, :string, default: nil
+
+  def unread_badge(assigns) do
+    ~H"""
+    <span
+      :if={@count > 0}
+      id={@id}
+      class="inline-grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-primary px-1.5 text-meta leading-none font-semibold text-primary-content"
+    >
+      <span>
+        <span :if={@mentions > 0} aria-hidden="true">@</span>{if @count > 99,
+          do: "99+",
+          else: @count}
+      </span>
+      <span class="sr-only">
+        {@label}{if @mentions > 0, do: ", #{@mentions} mentioning you"}
+      </span>
+    </span>
+    """
+  end
+
+  @doc """
+  A member's avatar with who is here on it (`.avatar-wrap`, `.presence` and
+  `.presence--away` in `docs/design/components-reference.css`): online is a
+  10px `success` dot at the avatar's lower right with a `surface-200`
+  border, away the same dot hollow with an `ink-muted` ring, offline no dot.
+  The status is always there as text for screen readers and as a title.
+  """
+  attr :member, :map, required: true
+  attr :status, :atom, required: true, values: [:online, :away, :offline]
+  attr :size, :string, default: "sidebar"
+  attr :id, :string, default: nil
+
+  def presence_avatar(assigns) do
+    assigns = assign(assigns, :text, status_text(assigns.status))
+
+    ~H"""
+    <span
+      id={@id}
+      class="relative inline-flex shrink-0"
+      title={@text}
+      data-status={@status}
+    >
+      <.avatar member={@member} size={@size} decorative />
+      <span
+        :if={@status != :offline}
+        class={[
+          "absolute -right-px -bottom-px size-2.5 rounded-full border-2 border-base-200",
+          @status == :online && "bg-success",
+          @status == :away && "bg-base-200 shadow-[inset_0_0_0_2px_var(--color-ink-muted)]"
+        ]}
+        aria-hidden="true"
+      ></span>
+      <span class="sr-only">{@text}</span>
+    </span>
+    """
+  end
+
+  defp status_text(:online), do: "Online"
+  defp status_text(:away), do: "Away"
+  defp status_text(:offline), do: "Offline"
+
+  @doc "The other member a direct message shows first: the first by name."
+  def direct_face(%Room{members: members}, viewer_id) when is_list(members) do
+    members |> Enum.reject(&(&1.id == viewer_id)) |> Enum.min_by(& &1.name, fn -> nil end)
+  end
+
+  @doc "The best status among the other members of a direct message."
+  def direct_status(%Room{members: members}, viewer_id, presence) when is_list(members) do
+    statuses = for m <- members, m.id != viewer_id, do: Map.get(presence, m.id, :offline)
+
+    cond do
+      :online in statuses -> :online
+      :away in statuses -> :away
+      true -> :offline
+    end
+  end
+
+  def direct_status(_room, _viewer_id, _presence), do: :offline
+
+  @doc "The \"Mentions\" link, with the count of unread mentions."
+  attr :count, :integer, required: true
+  attr :current, :boolean, default: false
+
+  def mentions_link(assigns) do
+    ~H"""
+    <.link
+      id="mentions-link"
+      navigate={~p"/mentions"}
+      class={["sidebar-link", @current && "bg-base-300 font-semibold"]}
+      aria-current={if @current, do: "page"}
+    >
+      <.icon name="hero-at-symbol" class="size-5" />
+      <span class={["min-w-0 flex-1 truncate", @count > 0 && "font-semibold"]}>Mentions</span>
+      <.unread_badge id="mentions-count" count={@count} label="unread mentions" />
+    </.link>
+    """
+  end
+
+  @doc """
+  The member's direct messages: the other members' names, a presence dot
+  and the unread count, then "New direct message".
+  """
+  attr :direct, :list, required: true
+  attr :counts, :map, required: true
+  attr :presence, :map, required: true
+  attr :viewer_id, :integer, required: true
+  attr :current_room_id, :integer, default: nil
+
+  def direct_list(assigns) do
+    ~H"""
+    <ul id="direct-list" class="mt-2 space-y-0.5">
+      <li :for={room <- @direct} id={"direct-link-#{room.id}"}>
+        <.link
+          navigate={~p"/rooms/#{room.slug}"}
+          class={[
+            "flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-body text-ink-muted hover:bg-base-300 hover:text-base-content",
+            room.id == @current_room_id && "bg-base-300 text-base-content",
+            Map.has_key?(@counts, room.id) && "font-semibold text-base-content"
+          ]}
+          aria-current={if room.id == @current_room_id, do: "page"}
+        >
+          <.presence_avatar
+            :if={face = direct_face(room, @viewer_id)}
+            member={face}
+            status={direct_status(room, @viewer_id, @presence)}
+          />
+          <span class="min-w-0 flex-1 truncate">{Room.label(room, @viewer_id)}</span>
+          <.unread_badge
+            count={get_in(@counts, [room.id, :messages]) || 0}
+            mentions={get_in(@counts, [room.id, :mentions]) || 0}
+          />
+        </.link>
+      </li>
+      <li>
+        <.link id="new-direct-link" navigate={~p"/direct/new"} class="sidebar-link">
+          <.icon name="hero-plus" class="size-5" /> New direct message
+        </.link>
+      </li>
+    </ul>
+    """
+  end
+end

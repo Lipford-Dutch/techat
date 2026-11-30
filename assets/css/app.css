@@ -203,4 +203,12 @@
   & h1, & h2, & h3, & h4, & h5, & h6 { @apply text-author font-semibold; }
   & table { @apply block overflow-x-auto border-collapse; }
   & th, & td { @apply border border-line px-2 py-1 text-left; }
+  & .mention { @apply rounded-sm bg-mention-tint px-[3px] font-semibold text-primary; }
+}
+
+/* A message that mentions you (docs/DESIGN.md section 6, "Mention"): on
+   mention-tint, hover included; its mention chips drop their own tint. */
+.message-group--mention {
+  @apply bg-mention-tint;
+  & .mention { @apply bg-transparent; }
 }

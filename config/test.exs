@@ -14,6 +14,14 @@ config :techat,
       "techat-test-#{checkout_id}#{System.get_env("MIX_TEST_PARTITION")}"
     )
 
+# "Is typing" clears this soon after the last keypress, so tests need not wait seconds.
+config :techat, typing_ms: 150, typing_every_ms: 600_000
+
+# A focused room page writes its read marker on blur, leave and exit; the
+# timer that also writes it every few seconds is kept out of the way in
+# tests, which send it `:flush_read` when they mean to.
+config :techat, read_flush_ms: 600_000
+
 # Configure your database. Its file lives in the data folder (see Techat.Data).
 config :techat, Techat.Repo,
   pool_size: 5,

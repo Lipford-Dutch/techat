@@ -44,6 +44,8 @@ defmodule TechatWeb.MembersLive do
       current_scope={@current_scope}
       rooms={@sidebar_rooms}
       threads_unread={@sidebar_threads_unread}
+      sidebar={@sidebar}
+      presence={@presence}
     >
       <h1 class="text-title font-semibold">Members</h1>
       <.one_time_link :if={@new_link} id="new-link" link={@new_link} />

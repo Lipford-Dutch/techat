@@ -101,6 +101,8 @@ defmodule TechatWeb.ThreadComponents do
   attr :zone, :string, required: true
   attr :viewer_id, :integer, required: true
   attr :can_post, :boolean, required: true
+  attr :members, :list, default: [], doc: "who `@` offers in the reply box (M3)"
+  attr :search, :boolean, default: false, doc: "ask the server who `@` offers, for a big room"
 
   def thread_panel(assigns) do
     ~H"""
@@ -188,7 +190,13 @@ defmodule TechatWeb.ThreadComponents do
         </ol>
       </div>
 
-      <.thread_composer :if={@can_post} form={@thread.form} error={@thread.error} />
+      <.thread_composer
+        :if={@can_post}
+        form={@thread.form}
+        error={@thread.error}
+        members={@members}
+        search={@search}
+      />
       <p
         :if={!@can_post}
         id="thread-composer-closed"
@@ -238,6 +246,8 @@ defmodule TechatWeb.ThreadComponents do
 
   attr :form, :any, required: true
   attr :error, :string, default: nil
+  attr :members, :list, default: []
+  attr :search, :boolean, default: false
 
   defp thread_composer(assigns) do
     ~H"""
@@ -245,8 +255,14 @@ defmodule TechatWeb.ThreadComponents do
       for={@form}
       id="thread-composer"
       phx-submit="thread_send"
-      class="px-4 pt-2 pb-4"
+      class="relative px-4 pt-2 pb-4"
     >
+      <div
+        id="thread-mention-box"
+        phx-update="ignore"
+        class="absolute inset-x-4 bottom-full z-10"
+      >
+      </div>
       <div class="flex items-end gap-2 rounded-md border border-line-strong bg-base-100 p-2 focus-within:border-primary">
         <label for="thread-composer-body" class="sr-only">Reply in thread</label>
         <textarea
@@ -255,6 +271,13 @@ defmodule TechatWeb.ThreadComponents do
           rows="1"
           placeholder="Reply in thread"
           phx-hook="TechatWeb.ComposerComponents.Composer"
+          data-typing="true"
+          data-mention-box="thread-mention-box"
+          data-members={JSON.encode!(@members)}
+          data-search={to_string(@search)}
+          aria-autocomplete="list"
+          aria-haspopup="listbox"
+          aria-expanded="false"
           aria-describedby="thread-composer-error"
           class="max-h-60 min-h-[2.25rem] flex-1 resize-none bg-transparent px-1 py-1.5 text-body outline-none focus-visible:outline-none"
         >{Phoenix.HTML.Form.normalize_value("textarea", @form[:body].value)}</textarea>

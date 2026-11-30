@@ -2,13 +2,15 @@ defmodule Techat.Chat.Memberships do
   @moduledoc """
   Who is in which room: joining and leaving, adding someone to a private
   room, the rooms everyone joins on arrival, and the room a member last had
-  open. Reached through `Techat.Chat`.
+  open. A new membership starts with the room's history read, so joining
+  never brings a pile of unread messages. Reached through `Techat.Chat`.
+  A direct message's members are fixed: nobody joins, leaves or is added.
   """
 
   import Ecto.Query, warn: false
   alias Techat.Repo
   alias Techat.Accounts.{Member, Scope}
-  alias Techat.Chat.{Access, Events, Membership, Room, Rooms}
+  alias Techat.Chat.{Access, Events, Membership, Room, Rooms, Unread}
 
   @addable_limit 200
 
@@ -40,10 +42,11 @@ defmodule Techat.Chat.Memberships do
   member of a private room (`{:error, :last_member}`): nobody could reach the
   room after them, so they archive it instead. The count and the delete run
   in one write transaction, so of two last members leaving at once one is
-  refused.
+  refused. Nobody leaves a direct message (`{:error, :direct}`).
   """
   def leave_room(scope, room_id) do
     with {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
+         true <- not Room.direct?(room) || {:error, :direct},
          {:ok, _} <- Repo.transact(fn -> delete_membership(scope, room) end) do
       Events.rooms_changed(scope.member.id)
       # Any page the member has open on the room checks its access again.
@@ -121,7 +124,15 @@ defmodule Techat.Chat.Memberships do
     rows =
       from(r in Room, where: r.join_by_default and is_nil(r.archived_at), select: r.id)
       |> Repo.all()
-      |> Enum.map(&%{room_id: &1, member_id: member_id, inserted_at: now, updated_at: now})
+      |> Enum.map(
+        &%{
+          room_id: &1,
+          member_id: member_id,
+          last_read_message_id: Repo.one(Unread.newest_id_query(&1)),
+          inserted_at: now,
+          updated_at: now
+        }
+      )
 
     Repo.insert_all(Membership, rows, on_conflict: :nothing)
     :ok
@@ -136,6 +147,55 @@ defmodule Techat.Chat.Memberships do
 
     :ok
   end
+
+  @doc """
+  The room's active members, by name, at most #{@addable_limit}, for its
+  member list and `@` completion; empty for anyone who may not read it.
+  """
+  def list_room_members(scope, %Room{} = room) do
+    if Access.can_read?(scope, room) do
+      from(m in Member,
+        join: ms in Membership,
+        on: ms.member_id == m.id and ms.room_id == ^room.id,
+        where: is_nil(m.deactivated_at),
+        order_by: [asc: fragment("lower(?)", m.name), asc: m.id],
+        limit: @addable_limit
+      )
+      |> Repo.all()
+    else
+      []
+    end
+  end
+
+  @search_limit 8
+
+  @doc """
+  Active members of the room other than the acting one whose name starts
+  with `prefix` (case-insensitive for ASCII letters), by name, at most
+  #{@search_limit}: `@` completion in a room too big to send whole. Empty
+  for anyone who may not read the room, or a prefix that is not text of at
+  most 80 bytes.
+  """
+  def search_room_members(scope, %Room{} = room, prefix)
+      when is_binary(prefix) and byte_size(prefix) <= 80 do
+    if String.valid?(prefix) and Access.can_read?(scope, room) do
+      pattern = String.replace(prefix, ~r/[\\%_]/, "\\\\\\0") <> "%"
+
+      from(m in Member,
+        join: ms in Membership,
+        on: ms.member_id == m.id and ms.room_id == ^room.id,
+        where: is_nil(m.deactivated_at) and m.id != ^scope.member.id,
+        where: fragment("? LIKE ? ESCAPE '\\'", m.name, ^pattern),
+        order_by: [asc: fragment("lower(?)", m.name), asc: m.id],
+        limit: @search_limit
+      )
+      |> Repo.all()
+    else
+      []
+    end
+  end
+
+  def search_room_members(_scope, _room, _prefix), do: []
 
   @doc """
   The room a member lands in after signing in: the one they last had open,
@@ -164,7 +224,10 @@ defmodule Techat.Chat.Memberships do
   end
 
   defp insert_membership(room_id, member_id) do
-    Repo.insert!(%Membership{room_id: room_id, member_id: member_id},
+    last_read = Repo.one(Unread.newest_id_query(room_id))
+
+    Repo.insert!(
+      %Membership{room_id: room_id, member_id: member_id, last_read_message_id: last_read},
       on_conflict: :nothing,
       conflict_target: [:room_id, :member_id]
     )
