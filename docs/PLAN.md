@@ -288,6 +288,21 @@ test command pick it up and report it finished, and confirms a request with no t
 another room is refused. LiveView behaviour is covered by LiveView tests; two
 clients in one room are simulated in tests, not by hand.
 
+`scripts/browser-check.sh` is the second half, for what only a browser does
+(decision 139). It starts the app on a scratch install and drives Chromium
+with Playwright for Python, run through `uvx` with the version pinned in the
+script: up to three people in their own browser contexts (one in another
+time zone, one at phone width), from the first-run setup page through rooms,
+history, unread, mentions, direct messages, presence and typing, threads,
+uploads, search, agents and work requests, the theme, the keyboard, the
+installed app and the notifications page, to deactivation. Every page it
+loads must reach the connected state with no uncaught error, no failed
+script, style or font, no Content-Security-Policy violation and no request
+to another host. It ends `browser-check: ok`; on a failure it prints the
+pages' console and keeps screenshots. The Browser workflow runs it on pull
+requests that touch `assets/`, `lib/techat_web/` or the script. `accept.sh`
+stays browser-free.
+
 ## 9. Decisions
 
 Decided on 2026-11-28:
@@ -1299,6 +1314,29 @@ Decided in M12 (2026-11-30):
     answer the CSRF token alone then. Before this every page's live
     connection failed in a browser, which LiveView tests, having no
     browser, could not see.
+139. **A real-browser check** (`scripts/browser-check.sh`,
+    `scripts/browser_check.py`), because decision 136 showed that LiveView
+    tests cannot see the browser's half. Playwright for Python through
+    `uvx`, pinned once in the script, so the repo gains no Node, no
+    `package.json` and no dependency in `mix.exs`; the system Chromium when
+    there is one, Playwright's own in CI. It waits on conditions, never on
+    fixed sleeps, and checks every page it loads for a connected LiveView,
+    uncaught errors, failed assets, CSP violations and other hosts. Push
+    subscription is stubbed in the page, so no push service is reached.
+    Its first runs found and fixed: a line break typed with Shift+Enter
+    showed as a space (Markdown's soft break; `Techat.Chat.Markdown` now
+    renders it as a line break); loading older history moved the view by
+    the height of the first message's name and day line, and a new message
+    while scrolled up pushed the view down by its own height (the room's
+    and the thread's scroll hooks now keep the message at the top of the
+    view in place); the `/` key opened search with nothing focused (its
+    box now takes focus when the page opens empty); and a profile photo
+    that failed to load never gave way to the initials, because its inline
+    `onerror` was blocked by our own Content-Security-Policy (a listener
+    in `app.js` does it now). Left as LiveView ships it: a page whose
+    session is ended (deactivation, sign-out elsewhere) shows "Connection
+    lost" for 5 to 10 seconds, LiveView's reload jitter, before it goes to
+    sign-in.
 
 137. **A setting that cannot work stops the start** in `config/runtime.exs`,
     with one sentence naming the variable and a correct example: a

@@ -27,6 +27,7 @@ Nothing else is needed: Tailwind and esbuild come as standalone binaries that
 | `mix format` | Formats the code; CI fails on unformatted code |
 | `iex -S mix` | An interactive shell with the app loaded (`iex -S mix phx.server` also serves it) |
 | `bash scripts/accept.sh` | The acceptance: format check, warnings-as-errors compile, tests, then live checks against a running server |
+| `bash scripts/browser-check.sh` | The real-browser check: Chromium, driven by Playwright through `uvx`, against a server on a scratch install |
 
 The database and, later, uploads live in the folder `TECHAT_DATA` names. In dev
 it defaults to `data/` in the repo (git-ignored); tests use a temp folder; prod
@@ -336,6 +337,28 @@ title that the LiveView has just set. `TechatWeb.PresenceHook` attaches one
 at `:handle_event` to take the "presence" event the page's activity script
 sends, so no LiveView has to handle it. Each hook ends with a catch-all
 clause that returns `{:cont, socket}` for everything it does not handle.
+
+## What LiveView tests cannot see
+
+`Phoenix.LiveViewTest` renders on the server and sends events straight to
+the LiveView process. It runs no JavaScript, has no layout and no CSS, and
+never opens the WebSocket a browser opens. So it cannot see: whether the
+page's live connection comes up at all (it once did not, for every page,
+because of one line in `app.js`); colocated hooks (Enter in the composer,
+`@` completion, scrolling and paging history, the thread panel's Escape,
+paste and drop of files); `JS` commands such as focus and the sidebar
+drawer; the Content-Security-Policy (an inline `onerror` it blocks looks
+fine in a test); focus, the focus ring, the theme, sizes at phone width;
+the service worker and notification permission; or the time zone a browser
+reports.
+
+`scripts/browser-check.sh` runs those in Chromium. Anything a browser does
+for a feature needs a line there, added in the same pull request: a small,
+named check that waits on a condition, never on a fixed sleep. Keep the
+LiveView test as well for what the server decides; the browser check is
+for what only a browser does. It needs `uv` (Playwright runs through `uvx`,
+so nothing is installed in the repo) and is not part of `accept.sh`, which
+must keep running without a browser.
 
 ## Phoenix habits worth keeping
 

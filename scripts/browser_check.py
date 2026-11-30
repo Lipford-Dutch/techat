@@ -1,0 +1,1125 @@
+"""The real-browser check, run by scripts/browser-check.sh against a server
+on a scratch install. Drives Chromium with Playwright: up to three people in
+their own browser contexts, each page checked for a connected LiveView, no
+uncaught error, no failed script, style or font, no Content-Security-Policy
+violation and no request to another host. One line per check; the first
+failure prints what the pages logged, saves screenshots and exits 1.
+
+Every wait is on a condition, with a 10 second default.
+"""
+
+import argparse
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
+import zlib
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from playwright.sync_api import expect, sync_playwright
+
+TIMEOUT_MS = 10_000
+PASSWORD = "browser check password"
+expect.set_options(timeout=TIMEOUT_MS)
+CHECKS = []
+
+
+def check(name):
+    """Registers a check; they run in the order they are written."""
+
+    def register(fn):
+        CHECKS.append((name, fn))
+        return fn
+
+    return register
+
+
+class Failure(Exception):
+    pass
+
+
+def ensure(condition, message):
+    if not condition:
+        raise Failure(message)
+
+
+# --- people, pages and what every page must not do -----------------------
+
+
+class Person:
+    """One person in their own browser context (cookies, storage, zone)."""
+
+    def __init__(self, run, key, name, email, **context_options):
+        self.run, self.key, self.name, self.email = run, key, name, email
+        self.context = run.browser.new_context(
+            base_url=run.base, viewport={"width": 1280, "height": 800}, **context_options
+        )
+        run.watch_context(self.context)
+        self.page = self.new_page()
+
+    def new_page(self):
+        page = self.context.new_page()
+        self.run.watch(page, self.key)
+        return page
+
+    def goto(self, path, page=None):
+        """Loads a page and waits for its LiveView to connect."""
+        page = page or self.page
+        page.goto(path)
+        connected(page)
+        return page
+
+
+def connected(page):
+    """The page's main LiveView reached the connected state."""
+    page.locator("[data-phx-main].phx-connected").wait_for()
+
+
+# Reports a Content-Security-Policy violation as a console error, which fails the check.
+CSP_LISTENER = """
+document.addEventListener("securitypolicyviolation", e =>
+  console.error(`CSP violation: ${e.violatedDirective} blocked ${e.blockedURI}`))
+"""
+
+# Requests to the app go straight to it, never through a proxy from the environment.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class Run:
+    def __init__(self, browser, base, scratch):
+        self.browser, self.base, self.scratch = browser, base, scratch
+        self.host = urllib.parse.urlsplit(base).netloc
+        self.errors = []  # (who, text) for anything a page must not do
+        self.logs = []  # every console line, for a failure's report
+        self.pages = {}
+        self.state = {}
+
+    def watch_context(self, context):
+        """Every request from the context stays on this host; a CSP violation is an error."""
+        context.set_default_timeout(TIMEOUT_MS)
+        context.on("request", self.watch_request)
+        context.add_init_script(CSP_LISTENER)
+
+    def watch(self, page, who):
+        self.pages.setdefault(who, []).append(page)
+        page.on("pageerror", lambda e: self.errors.append((who, f"uncaught: {e}")))
+        page.on("console", lambda m: self.console(who, m))
+        page.on("requestfailed", lambda r: self.request_failed(who, r))
+        page.on("response", lambda r: self.response(who, r))
+        page.on("dialog", lambda d: d.accept())  # data-confirm
+
+    def console(self, who, message):
+        text = message.text
+        if "\U0001f4e1" in text:  # the dev server's own log, streamed to the page
+            return
+        self.logs.append(f"[{who}] {message.type}: {text}")
+        if message.type != "error":
+            return
+        self.errors.append((who, f"console error: {text}"))
+
+    def request_failed(self, who, request):
+        if request.resource_type in ("script", "stylesheet", "font"):
+            self.errors.append((who, f"failed {request.resource_type}: {request.url} {request.failure}"))
+
+    def response(self, who, response):
+        if response.request.resource_type in ("script", "stylesheet", "font", "image") and response.status >= 400:
+            self.errors.append((who, f"{response.status} for {response.url}"))
+
+    def watch_request(self, request):
+        parts = urllib.parse.urlsplit(request.url)
+        if parts.scheme in ("http", "https", "ws", "wss") and parts.netloc != self.host:
+            self.errors.append(("browser", f"request to another host: {request.url}"))
+
+    def clean(self):
+        """Fails when any page did what no page may do."""
+        if self.errors:
+            raise Failure("; ".join(f"[{who}] {text}" for who, text in self.errors))
+
+
+# --- the API, as an agent or a connector ----------------------------------
+
+
+def api(run, method, path, token, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(run.base + path, data=data, method=method)
+    request.add_header("Authorization", f"Bearer {token}")
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    try:
+        with OPENER.open(request, timeout=30) as response:
+            text = response.read().decode()
+            return response.status, (json.loads(text) if text else None)
+    except urllib.error.HTTPError as error:
+        text = error.read().decode()
+        raise Failure(f"{method} {path} answered {error.code}: {text}") from None
+
+
+def mix_run(code):
+    """Runs Elixir against the scratch install (the server keeps running)."""
+    result = subprocess.run(
+        ["mix", "run", "--no-start", "-e", code],
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if result.returncode != 0:
+        raise Failure(f"mix run failed: {result.stdout}{result.stderr}")
+    return result.stdout
+
+
+# --- helpers for pages ------------------------------------------------------
+
+
+def message_by_text(page, text):
+    return page.locator("#messages > li", has_text=text)
+
+
+def post(page, text, composer="#composer-body"):
+    """Types into a composer and sends with Enter, waiting until it empties."""
+    box = page.locator(composer)
+    box.fill(text)
+    box.press("Enter")
+    expect(box).to_have_value("")
+
+
+def fill_registration(page, person):
+    page.locator("#member_name").fill(person.name)
+    page.locator("#member_email").fill(person.email)
+    page.locator("#member_password").fill(PASSWORD)
+
+
+# --- the checks -------------------------------------------------------------
+
+
+@check("first run: /setup creates the owner and signs them in")
+def setup_owner(run):
+    owner = run.owner
+    page = owner.goto("/")
+    expect(page).to_have_url(re.compile(r"/setup$"))
+    fill_registration(page, owner)
+    page.get_by_role("button", name="Create the owner and sign in").click()
+    page.wait_for_url(re.compile(r"/rooms/general$"))
+    connected(page)
+    expect(page.locator("#signed-in-member")).to_contain_text(owner.name)
+
+
+@check("sign out, then a wrong password is refused and the right one signs in")
+def sign_out_in(run):
+    page = run.owner.page
+    page.get_by_role("link", name="Sign out").click()
+    page.wait_for_url(re.compile(r"/sign-in$"))
+    connected(page)
+    page.get_by_label("Email").fill(run.owner.email)
+    page.get_by_label("Password").fill("not the password")
+    page.get_by_role("button", name="Sign in").click()
+    page.wait_for_url(re.compile(r"/sign-in$"))
+    expect(page.get_by_role("alert").first).to_be_visible()
+    connected(page)
+    page.get_by_label("Email").fill(run.owner.email)
+    page.get_by_label("Password").fill(PASSWORD)
+    page.get_by_role("button", name="Sign in").click()
+    page.wait_for_url(re.compile(r"/rooms/general$"))
+    connected(page)
+
+
+def invite(run, person):
+    """The owner makes an invite link; the person accepts it in their own context."""
+    page = run.owner.goto("/members")
+    page.locator("#create-invite").click()
+    link = page.locator("#new-link-url").input_value()
+    ensure(link.startswith(run.base + "/invite"), f"the invite link is {link!r}")
+    joined = person.goto(link)
+    fill_registration(joined, person)
+    joined.get_by_role("button", name="Join and sign in").click()
+    joined.wait_for_url(re.compile(r"/rooms/general$"))
+    connected(joined)
+    expect(joined.locator("#signed-in-member")).to_contain_text(person.name)
+
+
+@check("an invite link is accepted in a second browser")
+def invite_lee(run):
+    invite(run, run.lee)
+
+
+@check("a second invite for a third person")
+def invite_kai(run):
+    invite(run, run.kai)
+
+
+ROOM = "/rooms/browser-check"
+
+
+def join(person, path=ROOM):
+    page = person.goto(path)
+    page.locator("#composer-closed").get_by_role("button", name="Join room").click()
+    expect(page.locator("#composer-body")).to_be_visible()
+    return page
+
+
+@check("rooms: create an open room; two others join it")
+def create_room(run):
+    page = run.owner.goto("/rooms/new")
+    page.get_by_label("Name").fill("Browser check")
+    page.get_by_role("button", name="Create room").click()
+    page.wait_for_url(re.compile(ROOM + "$"))
+    connected(page)
+    expect(page.locator("#room-title")).to_contain_text("Browser check")
+    run.state["room_id"] = page.locator("#messages").get_attribute("data-room-id")
+    join(run.lee)
+    join(run.kai)
+
+
+@check("rooms: Enter sends, Shift+Enter makes a new line; it reaches another person live")
+def post_enter(run):
+    page, other = run.owner.page, run.lee.page
+    box = page.locator("#composer-body")
+    box.click()
+    box.press_sequentially("first line")
+    box.press("Shift+Enter")
+    box.press_sequentially("second line")
+    expect(box).to_have_value("first line\nsecond line")
+    box.press("Enter")
+    expect(box).to_have_value("")
+    for p in (page, other):
+        body = message_by_text(p, "first line").locator(".message-body")
+        expect(body).to_have_count(1)
+        ensure(
+            "first line\nsecond line" in body.inner_text(),
+            f"Shift+Enter did not make a line break: {body.inner_html()!r}",
+        )
+
+
+@check("rooms: an edit and a removal reach another person live")
+def edit_delete(run):
+    page, other = run.owner.page, run.lee.page
+    post(page, "a message to edit")
+    mine = message_by_text(page, "a message to edit")
+    mine.hover()
+    mine.get_by_role("button", name="Edit this message").click()
+    edit = mine.locator("textarea")
+    expect(edit).to_be_focused()
+    edit.press("Escape")
+    expect(mine.locator("textarea")).to_have_count(0)
+    mine.hover()
+    mine.get_by_role("button", name="Edit this message").click()
+    expect(edit).to_be_focused()
+    edit.fill("an edited message")
+    edit.press("Enter")
+    theirs = message_by_text(other, "an edited message")
+    expect(theirs).to_contain_text("edited")
+    mine = message_by_text(page, "an edited message")
+    mine.hover()
+    mine.get_by_role("button", name="Remove this message").click()
+    expect(message_by_text(other, "This message was removed.")).to_have_count(1)
+    expect(message_by_text(other, "an edited message")).to_have_count(0)
+
+
+@check("rooms: a blank message is refused and the text is kept")
+def blank_refused(run):
+    page = run.owner.page
+    box = page.locator("#composer-body")
+    box.fill("   ")
+    box.press("Enter")
+    expect(box).to_have_value("   ")
+    page.get_by_role("button", name="Send", exact=True).click()
+    expect(page.locator("#composer-error")).not_to_be_empty()
+    expect(box).to_have_value("   ")
+    box.fill("")
+
+
+@check("rooms: Markdown renders; a link opens in a new tab with rel")
+def markdown(run):
+    page = run.owner.page
+    post(page, "Some **bold**, some `code` and [a link](https://example.com/page)")
+    body = message_by_text(page, "Some").last.locator(".message-body")
+    expect(body.locator("strong")).to_have_text("bold")
+    expect(body.locator("code")).to_have_text("code")
+    link = body.locator("a")
+    expect(link).to_have_attribute("href", "https://example.com/page")
+    expect(link).to_have_attribute("target", "_blank")
+    rel = link.get_attribute("rel") or ""
+    ensure("noopener" in rel and "noreferrer" in rel, f"the link's rel is {rel!r}")
+
+
+SEED_HISTORY = """
+Application.put_env(:techat, Techat.Chat.PostLimiter, per_member: 1000)
+Techat.Release.start()
+alias Techat.{Chat, Repo}
+alias Techat.Accounts.{Member, Scope}
+scope = Scope.for_member(Repo.get_by!(Member, email: "ada@example.com"))
+{:ok, room} = Chat.create_room(scope, %{"name" => "History", "kind" => "open"})
+for i <- 1..120, do: {:ok, _} = Chat.create_message(scope, room, %{"body" => "History message #{i}"})
+"""
+
+SCROLLER = "#message-scroller"
+
+
+def top_of(page, text):
+    """Where a message's text sits on screen, in pixels from the top of the page."""
+    body = message_by_text(page, text).first.locator(".message-body")
+    return body.evaluate("el => el.getBoundingClientRect().top")
+
+
+def at_bottom(page):
+    return page.locator(SCROLLER).evaluate(
+        "el => el.scrollHeight - el.scrollTop - el.clientHeight < 2"
+    )
+
+
+@check("history: a room with 120 messages opens at the newest")
+def history_opens_newest(run):
+    mix_run(SEED_HISTORY)
+    page = run.owner.goto("/rooms/history")
+    expect(page.locator("#messages > li")).to_have_count(50)
+    expect(message_by_text(page, "History message 120")).to_be_in_viewport()
+    ensure(at_bottom(page), "the room did not open scrolled to the newest message")
+
+
+@check("history: scrolling up loads older pages and keeps the reading position")
+def history_scroll_up(run):
+    page = run.owner.page
+    before = page.locator(SCROLLER).evaluate(
+        """el => { el.scrollTop = 0
+          return document.querySelector('#messages > li .message-body').getBoundingClientRect().top }"""
+    )
+    expect(page.locator("#messages > li")).to_have_count(100)
+    after = top_of(page, "History message 71")
+    ensure(abs(after - before) < 2, f"the view moved {after - before:.0f}px when older messages loaded")
+    page.locator(SCROLLER).evaluate("el => { el.scrollTop = 0 }")
+    expect(page.locator("#messages > li")).to_have_count(120)
+    expect(page.locator("#room-start")).to_be_attached()
+
+
+@check("history: a new message while scrolled up does not move the view")
+def history_no_yank(run):
+    page = run.owner.page
+    page.locator(SCROLLER).evaluate("el => { el.scrollTop = el.scrollHeight / 2 }")
+    anchor = "History message 60"
+    message_by_text(page, anchor).scroll_into_view_if_needed()
+    before = top_of(page, anchor)
+    other = join(run.kai, "/rooms/history")
+    post(other, "a message while you read")
+    expect(message_by_text(page, "a message while you read")).to_have_count(1)
+    page.wait_for_timeout(0)
+    after = top_of(page, anchor)
+    ensure(abs(after - before) < 2, f"a new message moved the view {after - before:.0f}px")
+    expect(message_by_text(page, "a message while you read")).not_to_be_in_viewport()
+
+
+@check("times: a message shows in the browser's time zone (Asia/Kolkata)")
+def time_zone(run):
+    page = run.lee.goto(ROOM)
+    stamp = message_by_text(page, "first line").locator("time").first
+    iso = stamp.get_attribute("datetime")
+    zone = ZoneInfo("Asia/Kolkata")
+    local = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(zone)
+    today = datetime.now(zone).date()
+    want = local.strftime("%H:%M") if local.date() == today else local.strftime("%Y-%m-%d %H:%M")
+    expect(stamp).to_have_text(want)
+    title = stamp.get_attribute("title") or ""
+    # Chromium names the zone by its older alias.
+    ensure(title.endswith(("Asia/Kolkata", "Asia/Calcutta")), f"the full time does not name the zone: {title!r}")
+
+
+def blur(page):
+    page.evaluate(
+        """() => { document.hasFocus = () => false; window.dispatchEvent(new Event('blur')) }"""
+    )
+
+
+def focus(page):
+    page.evaluate("""() => { delete document.hasFocus; window.dispatchEvent(new Event('focus')) }""")
+
+
+@check("unread: another person's badge, tab title and the New line")
+def unread(run):
+    room_id = run.state["room_id"]
+    page = run.lee.goto("/rooms/general")
+    owner = run.owner.goto(ROOM)
+    post(owner, "unread one")
+    post(owner, "unread two")
+    badge = page.locator(f"#unread-{room_id}")
+    expect(badge).to_contain_text("2")
+    expect(page).to_have_title(re.compile(r"^\(2\) "))
+    page.locator("#sidebar").get_by_role("link", name=re.compile("browser-check|Browser check")).click()
+    page.wait_for_url(re.compile(ROOM + "$"))
+    expect(page.locator("#new-line")).to_have_count(1)
+    expect(page.locator("#messages > li", has=page.locator("#new-line"))).to_contain_text("unread one")
+    expect(badge).to_have_count(0)
+    expect(page).not_to_have_title(re.compile(r"^\("))
+
+
+@check("unread: a room open in a window without focus is marked read on focus")
+def read_on_focus(run):
+    room_id = run.state["room_id"]
+    page, owner = run.lee.page, run.owner.page
+    blur(page)
+    post(owner, "while you were away")
+    expect(message_by_text(page, "while you were away")).to_have_count(1)
+    expect(page.locator(f"#unread-{room_id}")).to_contain_text("1")
+    expect(page).to_have_title(re.compile(r"^\(1\) "))
+    focus(page)
+    expect(page.locator(f"#unread-{room_id}")).to_have_count(0)
+    expect(page).not_to_have_title(re.compile(r"^\("))
+
+
+@check("mentions: @ opens the list, arrows and Enter pick, the chip renders, the count rises")
+def mentions(run):
+    page = run.owner.goto(ROOM)
+    run.kai.goto("/rooms/general")
+    box = page.locator("#composer-body")
+    box.click()
+    box.press_sequentially("@")
+    options = page.locator("#mention-box-list [role=option]")
+    expect(options).to_have_count(2)
+    expect(box).to_have_attribute("aria-expanded", "true")
+    for _ in range(2):
+        if page.locator("#mention-box-list [aria-selected=true]").inner_text().startswith("Kai"):
+            break
+        box.press("ArrowDown")
+    expect(page.locator("#mention-box-list [aria-selected=true]")).to_have_text("Kai Moss")
+    box.press("Enter")
+    expect(box).to_have_value("@Kai Moss ")
+    expect(page.locator("#mention-box-list")).to_be_hidden()
+    box.press_sequentially("please look")
+    box.press("Enter")
+    expect(box).to_have_value("")
+    chip = message_by_text(page, "please look").locator(".mention")
+    expect(chip).to_have_text("@Kai Moss")
+    expect(run.kai.page.locator("#mentions-count")).to_contain_text("1")
+
+
+@check("direct message: start one; it appears for the other person")
+def direct_message(run):
+    page = run.owner.goto("/direct/new")
+    page.locator("label", has_text="Lee Park").locator("input").check()
+    page.get_by_role("button", name="Open direct message").click()
+    page.wait_for_url(re.compile(r"/rooms/(?!browser-check)[^/]+$"))
+    connected(page)
+    post(page, "a direct hello")
+    other = run.lee.page
+    link = other.locator("#direct-list li", has_text="Ada Owner")
+    expect(link).to_contain_text("1")
+    link.get_by_role("link").click()
+    expect(message_by_text(other, "a direct hello")).to_have_count(1)
+    run.lee.goto(ROOM)
+
+
+def kai_status(run):
+    return run.owner.page.locator("#room-members li", has_text="Kai Moss").locator("[data-status]")
+
+
+@check("presence: online, away after five idle minutes, back on activity")
+def presence(run):
+    run.owner.goto(ROOM)
+    expect(kai_status(run)).to_have_attribute("data-status", "online")
+    # The page's own clock jumps past the five idle minutes: no real wait.
+    run.kai.context.clock.install()
+    page = run.kai.goto(ROOM)
+    run.kai.context.clock.fast_forward("05:31")
+    expect(kai_status(run)).to_have_attribute("data-status", "away")
+    page.mouse.move(200, 200)
+    page.mouse.move(220, 240)
+    expect(kai_status(run)).to_have_attribute("data-status", "online")
+
+
+@check('typing: "is typing" shows for another person and clears')
+def typing(run):
+    page, other = run.owner.page, run.lee.page
+    box = other.locator("#composer-body")
+    box.click()
+    box.press_sequentially("thinking")
+    expect(page.locator("#typing")).to_have_text("Lee Park is typing")
+    expect(page.locator("#typing")).to_have_text("")
+    box.fill("")
+
+
+def box(locator):
+    return locator.bounding_box()
+
+
+def focus_inside(page, selector):
+    """Waits for focus to be inside the element (LiveView may move it a frame later)."""
+    try:
+        page.wait_for_function(f"() => !!document.activeElement?.closest({selector!r})")
+        return True
+    except Exception:  # noqa: BLE001 - the caller names what failed
+        return False
+
+
+@check("threads: reply in thread; the panel opens beside the room and takes focus")
+def thread_open(run):
+    page = run.owner.goto(ROOM)
+    post(page, "a thread parent")
+    parent = message_by_text(page, "a thread parent")
+    parent_id = parent.get_attribute("data-message-id")
+    run.state["thread"] = (parent_id, f"{ROOM}/threads/{parent_id}")
+    parent.hover()
+    parent.get_by_role("link", name="Reply in thread").click()
+    page.wait_for_url(re.compile(f"/threads/{parent_id}$"))
+    panel = page.locator("#thread-panel")
+    expect(panel).to_be_visible()
+    ensure(focus_inside(page, "#thread-panel"), "focus did not move into the thread panel")
+    main, side = box(page.locator("#main")), box(panel)
+    ensure(side["x"] >= main["x"] + main["width"] - 1, f"the panel is not beside the room: {main} {side}")
+    post(page, "a first reply", composer="#thread-composer-body")
+    expect(page.locator("#thread-replies > li", has_text="a first reply")).to_have_count(1)
+    expect(run.lee.page.locator(f"#thread-link-{parent_id}")).to_contain_text("1 reply")
+
+
+@check('threads: "also send to the room" reaches the room for another person')
+def thread_also_in_room(run):
+    page = run.owner.page
+    page.locator("#thread-also-in-room").check()
+    post(page, "a reply for the room too", composer="#thread-composer-body")
+    expect(message_by_text(run.lee.page, "a reply for the room too")).to_have_count(1)
+    expect(page.locator("#thread-replies > li", has_text="a reply for the room too")).to_have_count(1)
+
+
+@check("threads: Escape closes the panel and focus returns to the message")
+def thread_escape(run):
+    page = run.owner.page
+    parent_id, _ = run.state["thread"]
+    page.locator("#thread-composer-body").focus()
+    page.keyboard.press("Escape")
+    expect(page.locator("#thread-panel")).to_have_count(0)
+    expect(page).to_have_url(re.compile(ROOM + "$"))
+    expect(page.locator(f"#thread-link-{parent_id}")).to_be_focused()
+
+
+@check("threads: the thread's address opens it on reload")
+def thread_reload(run):
+    _, path = run.state["thread"]
+    page = run.owner.goto(path)
+    expect(page.locator("#thread-panel")).to_be_visible()
+    expect(page.locator("#thread-replies > li", has_text="a first reply")).to_have_count(1)
+
+
+@check("threads: at 390px wide the panel opens over the room")
+def thread_phone(run):
+    page = run.owner.page
+    page.set_viewport_size({"width": 390, "height": 844})
+    try:
+        panel = page.locator("#thread-panel")
+        expect(panel).to_be_visible()
+        side = box(panel)
+        ensure(side["x"] < 20 and side["width"] > 340, f"the panel does not cover the room: {side}")
+        ensure(panel.evaluate("el => getComputedStyle(el).position") == "fixed", "the panel is not over the room")
+        page.locator("#thread-close").click()
+        expect(panel).to_have_count(0)
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+
+
+def png(width=8, height=6):
+    """A small valid PNG, one color."""
+
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    rows = b"".join(b"\x00" + b"\xa3\x3b\x17" * width for _ in range(height))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+def file_in_page(page, name, mime, data):
+    """A DataTransfer holding one file, made in the page."""
+    return page.evaluate_handle(
+        """([name, mime, bytes]) => {
+          const dt = new DataTransfer()
+          dt.items.add(new File([new Uint8Array(bytes)], name, {type: mime}))
+          return dt }""",
+        [name, mime, list(data)],
+    )
+
+
+def chosen(page, name):
+    return page.locator("#chosen-files li", has_text=name)
+
+
+def uploaded(page, name):
+    entry = chosen(page, name)
+    expect(entry.locator("progress")).to_have_attribute("value", "100")
+    return entry
+
+
+@check("uploads: by the file picker, with progress; another person can download it")
+def upload_picker(run):
+    page = run.owner.goto(ROOM)
+    with page.expect_file_chooser() as chooser:
+        page.locator("#attach-button").click()
+    chooser.value.set_files({"name": "notes.txt", "mimeType": "text/plain", "buffer": b"some notes\n"})
+    uploaded(page, "notes.txt")
+    page.locator("#composer-body").press("Enter")
+    expect(page.locator("#chosen-files")).to_have_count(0)
+    link = run.lee.page.locator("#messages a[download='notes.txt']")
+    expect(link).to_have_count(1)
+    ensure(link.get_attribute("href").startswith("/uploads/"), "the file does not download from this install")
+
+
+@check("uploads: by dropping a file on the room")
+def upload_drop(run):
+    page = run.owner.page
+    dt = file_in_page(page, "dropped.png", "image/png", png())
+    page.dispatch_event("#message-scroller", "dragenter", {"dataTransfer": dt})
+    page.dispatch_event("#message-scroller", "drop", {"dataTransfer": dt})
+    uploaded(page, "dropped.png")
+    post(page, "a dropped image")
+    preview = message_by_text(run.lee.page, "a dropped image").get_by_role("button", name="Open dropped.png full size")
+    expect(preview).to_be_visible()
+
+
+@check("uploads: by pasting an image; the preview opens and Escape closes it")
+def upload_paste(run):
+    page, other = run.owner.page, run.lee.page
+    dt = file_in_page(page, "pasted.png", "image/png", png(12, 9))
+    page.locator("#composer-body").evaluate(
+        "(el, dt) => el.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}))",
+        dt,
+    )
+    uploaded(page, "pasted.png")
+    post(page, "a pasted image")
+    preview = message_by_text(other, "a pasted image").get_by_role("button", name="Open pasted.png full size")
+    expect(preview).to_be_visible()
+    preview.click()
+    dialog = other.locator("dialog[open]")
+    expect(dialog).to_be_visible()
+    other.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+
+
+@check("uploads: an oversize file is refused with the limit named")
+def upload_oversize(run):
+    page = run.owner.page
+    with page.expect_file_chooser() as chooser:
+        page.locator("#attach-button").click()
+    big = b"x" * 1_200_000
+    chooser.value.set_files({"name": "big.bin", "mimeType": "application/octet-stream", "buffer": big})
+    expect(chosen(page, "big.bin")).to_contain_text("Upload is over 1 MB. Try a smaller file.")
+    page.get_by_role("button", name="Remove big.bin").click()
+    expect(page.locator("#chosen-files")).to_have_count(0)
+
+
+@check("uploads: a profile photo is set and shown; one that fails to load shows the initials")
+def profile_photo(run):
+    page = run.lee.goto("/profile")
+    page.locator("#photo-form input[type=file]").set_input_files(
+        {"name": "me.png", "mimeType": "image/png", "buffer": png(32, 32)}
+    )
+    expect(page.locator("#photo-entry progress")).to_have_attribute("value", "100")
+    page.get_by_role("button", name="Save photo").click()
+    expect(page.locator("#signed-in-member img")).to_have_attribute("src", re.compile(r"^/photos/"))
+    expect(page.locator("#signed-in-member img")).to_have_js_property("complete", True)
+    ensure(page.locator("#signed-in-member img").evaluate("el => el.naturalWidth") > 0, "the photo did not load")
+    # A photo that fails to load gives way to the initials under it.
+    page.route("**/photos/*", lambda route: route.abort())
+    page = run.lee.goto("/profile")
+    expect(page.locator("#signed-in-member img")).to_have_count(0)
+    expect(page.locator("#signed-in-member [data-initials]")).to_contain_text("LP")
+    page.unroute("**/photos/*")
+    # The browser logs each request this check made fail; those are expected.
+    run.errors = [e for e in run.errors if not (e[0] == "lee" and "net::ERR_FAILED" in e[1])]
+    run.lee.goto(ROOM)
+
+
+@check("search: the / key opens search with its box focused; a result opens the room at the message")
+def search(run):
+    page = run.owner.goto(ROOM)
+    page.locator("#room-title").click()
+    page.keyboard.press("/")
+    page.wait_for_url(re.compile(r"/search$"))
+    expect(page.locator("#search-q")).to_be_focused()
+    page.keyboard.type("dropped")
+    page.keyboard.press("Enter")
+    result = page.locator("#results > li").first
+    expect(result).to_contain_text("a dropped image")
+    message_id = result.get_attribute("id").removeprefix("result-")
+    result.get_by_role("link", name=re.compile("Open in room")).click()
+    page.wait_for_url(re.compile(rf"{ROOM}\?at={message_id}$"))
+    target = page.locator(f"#message-{message_id}")
+    expect(target).to_be_in_viewport()
+    expect(target).to_have_class(re.compile("search-hit"))
+    page.keyboard.press("/")
+    page.wait_for_url(re.compile(r"/search$"))
+    expect(page.locator("#search-q")).to_be_focused()
+
+
+@check("agents: add an agent; its token shows once")
+def add_agent(run):
+    page = run.owner.goto("/agents")
+    page.get_by_label("Agent name").fill("Builder")
+    page.get_by_role("button", name="Add agent").click()
+    token = page.locator("#new-token-value").input_value()
+    ensure(token.startswith("tca_"), f"the token shown is {token!r}")
+    run.state["token"] = token
+    agent = page.locator("#my-agents li", has_text="Builder")
+    run.state["agent_id"] = agent.get_attribute("id").removeprefix("agent-")
+    page = run.owner.goto("/agents")
+    expect(page.locator("#new-token-box")).to_have_count(0)
+    page = run.owner.goto(f"/agents/{run.state['agent_id']}")
+    page.locator("#add-room-form select").select_option(label="Browser check")
+    page.locator("#add-room-form").get_by_role("button", name="Add").click()
+    expect(page.locator("#agent-rooms li", has_text="Browser check")).to_have_count(1)
+
+
+@check("agents: a post through the API shows live with the badge, work label and ring")
+def agent_post(run):
+    page = run.lee.goto(ROOM)
+    api(run, "POST", "/api/rooms/browser-check/messages", run.state["token"],
+        {"body": "Build 42 is green.", "work_label": "techat-ci"})
+    message = message_by_text(page, "Build 42 is green.")
+    expect(message.locator(".agent-badge")).to_be_visible()
+    expect(message.locator(".work-label")).to_contain_text("techat-ci")
+    ring = message.locator(".ring-secondary")
+    expect(ring).to_be_visible()
+    shadow = ring.evaluate("el => getComputedStyle(el).boxShadow")
+    ensure(shadow not in ("", "none"), "the agent's avatar has no ring")
+
+
+@check('agents: a question shows "Waiting on you"; an answer in the thread turns it "Answered"')
+def agent_question(run):
+    page = run.owner.goto(ROOM)
+    _, question = api(run, "POST", "/api/rooms/browser-check/questions", run.state["token"],
+                      {"body": "Merge PR 42 now?"})
+    card = page.locator(f"#question-{question['message_id']}")
+    expect(card).to_contain_text("Waiting on you")
+    expect(card).to_have_attribute("data-question", "waiting")
+    card.get_by_role("link", name="Answer in thread").click()
+    expect(page.locator("#thread-panel")).to_be_visible()
+    post(page, "Yes, merge it.", composer="#thread-composer-body")
+    expect(card).to_have_attribute("data-question", "answered")
+    expect(card).to_contain_text("Answered")
+    _, answer = api(run, "GET", f"/api/questions/{question['id']}", run.state["token"])
+    ensure(answer["status"] == "answered", f"the API says {answer['status']}")
+    page.locator("#thread-close").click()
+
+
+@check("agents: a message's start action opens the chooser, focused; Escape closes it")
+def agent_chooser(run):
+    page = run.owner.goto(ROOM)
+    message = message_by_text(page, "Build 42 is green.")
+    message.hover()
+    message.get_by_role("button", name="Ask an agent to start work on this message").click()
+    chooser = page.locator("#agent-chooser")
+    expect(chooser).to_be_visible()
+    expect(chooser.locator("input[type=radio]").first).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(chooser).to_have_count(0)
+
+
+@check('agents: "Ask to start" queues work; the status goes queued, started, finished live')
+def ask_to_start(run):
+    profile = run.owner.goto("/profile")
+    profile.get_by_label("Connector name").fill("Browser check connector")
+    profile.get_by_role("button", name="Make a connector token").click()
+    connector = profile.locator("#new-connector-token").input_value()
+    ensure(connector.startswith("tcc_"), f"the connector token is {connector!r}")
+    page = run.owner.goto(ROOM)
+    box = page.locator("#composer-body")
+    start = page.locator("#composer-start")
+    box.fill("")
+    box.press_sequentially("@Builder run the tests")
+    expect(start).to_be_visible()
+    start.click()
+    expect(box).to_have_value("")
+    status = message_by_text(page, "run the tests").locator("[id^=work-request-]")
+    expect(status).to_have_attribute("data-status", "queued")
+    _, work = api(run, "GET", "/api/connector/work?wait=0", connector)
+    claim = {"claim": work["claim"]}
+    api(run, "POST", f"/api/connector/work/{work['id']}/started", connector, claim)
+    expect(status).to_have_attribute("data-status", "started")
+    api(run, "POST", f"/api/connector/work/{work['id']}/finished", connector, {**claim, "exit_status": 0})
+    expect(status).to_have_attribute("data-status", "finished")
+
+
+def theme(page):
+    return page.evaluate(
+        """() => [document.documentElement.dataset.theme,
+                  getComputedStyle(document.body).backgroundColor]"""
+    )
+
+
+@check("theme: dark, light and system change the page and survive a reload")
+def theme_toggle(run):
+    page = run.owner.goto(ROOM)
+    light_bg = theme(page)[1]
+    page.get_by_role("button", name="Use the dark theme").click()
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    dark_bg = theme(page)[1]
+    ensure(dark_bg != light_bg, "the dark theme did not change the page's background")
+    page = run.owner.goto(ROOM)
+    ensure(theme(page) == ["dark", dark_bg], f"after a reload the theme is {theme(page)}")
+    page.get_by_role("button", name="Use the light theme").click()
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    page.get_by_role("button", name="Use the system theme").click()
+    expect(page.locator("html")).to_have_attribute("data-theme-source", "system")
+    page.emulate_media(color_scheme="dark")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    page.emulate_media(color_scheme="light")
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    page = run.owner.goto(ROOM)
+    ensure(theme(page) == ["light", light_bg], f"after a reload the system theme is {theme(page)}")
+
+
+@check("theme: a browser that prefers dark gets the dark theme by default")
+def theme_default(run):
+    context = run.browser.new_context(base_url=run.base, color_scheme="dark")
+    run.watch_context(context)
+    try:
+        page = context.new_page()
+        run.watch(page, "dark")
+        page.goto("/sign-in")
+        connected(page)
+        expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+        expect(page.locator("html")).to_have_attribute("data-theme-source", "system")
+    finally:
+        context.close()
+
+
+def no_sideways_overflow(page, where):
+    width = page.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth]")
+    ensure(width[0] <= width[1], f"{where} is {width[0]}px wide in a {width[1]}px window")
+
+
+@check("phone (390px): the sidebar is a drawer; the composer works; nothing overflows sideways")
+def phone(run):
+    person = run.lee
+    page = person.page
+    page.set_viewport_size({"width": 390, "height": 844})
+    try:
+        page = person.goto(ROOM)
+        sidebar = page.locator("#sidebar")
+        expect(sidebar).to_be_hidden()
+        page.locator("#sidebar-open").click()
+        expect(sidebar).to_be_visible()
+        expect(page.locator("#sidebar-open")).to_have_attribute("aria-expanded", "true")
+        ensure(focus_inside(page, "#sidebar"), "focus did not move into the drawer")
+        page.keyboard.press("Escape")
+        expect(sidebar).to_be_hidden()
+        page.locator("#sidebar-open").click()
+        page.get_by_role("button", name="Close the menu").click()
+        expect(sidebar).to_be_hidden()
+        page.locator("#sidebar-open").click()
+        page.locator("#sidebar-backdrop").click(position={"x": 370, "y": 400})
+        expect(sidebar).to_be_hidden()
+        post(page, "sent from a phone")
+        expect(message_by_text(page, "sent from a phone")).to_be_in_viewport()
+        no_sideways_overflow(page, "the room")
+        _, thread = run.state["thread"]
+        for path in (thread, "/search?q=dropped", "/agents", "/settings/notifications", "/profile"):
+            person.goto(path)
+            no_sideways_overflow(page, path)
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+
+
+# Every control a keyboard should reach, each tagged with its place in the list.
+TABBABLE = """() => Array.from(document.querySelectorAll(
+  'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), textarea, select, summary, [tabindex]'))
+  .filter(el => el.tabIndex >= 0 && el.getClientRects().length > 0
+    && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[inert], [hidden]')
+    && !el.closest('details:not([open]) > :not(summary)'))
+  .map((el, i) => { el.dataset.tabKey = i; return [String(i), el.id || el.outerHTML.slice(0, 100)] })"""
+
+# The focused control: its tag, whether it shows the focus ring (the 2px
+# brand outline, or for the composer its box's brand border) and is not
+# see-through, and where it is.
+FOCUSED = """() => {
+  const el = document.activeElement
+  if (el === document.body) return {key: 'body'}
+  const style = getComputedStyle(el)
+  const brand = getComputedStyle(document.documentElement).getPropertyValue('--color-primary').trim()
+  const probe = document.createElement('i')
+  probe.style.color = brand
+  document.body.append(probe)
+  const brandRgb = getComputedStyle(probe).color
+  probe.remove()
+  const ring = (style.outlineStyle === 'solid' && style.outlineWidth === '2px' && style.outlineColor === brandRgb)
+    || !!el.closest('.focus-within\\\\:border-primary')
+  let shown = true
+  for (let n = el; n; n = n.parentElement) if (getComputedStyle(n).opacity === '0') shown = false
+  const where = el.closest('#sidebar') ? 'sidebar' : el.closest('#composer') ? 'composer'
+    : el.closest('#messages') ? 'messages' : el.closest('main') ? 'main' : 'other'
+  return {key: el.dataset.tabKey ?? el.outerHTML.slice(0, 100), ring: ring && shown, where}
+}"""
+
+
+@check("keyboard: every control on the room page is reached by Tab, in order, with a focus ring")
+def keyboard(run):
+    page = run.owner.goto(ROOM)
+    want = dict(page.evaluate(TABBABLE))
+    seen, order, order_keys, unringed = set(), [], [], []
+    for _ in range(len(want) + 5):
+        page.keyboard.press("Tab")
+        f = page.evaluate(FOCUSED)
+        if f["key"] == "body":  # past the last control, before the first again
+            continue
+        if f["key"] in seen:
+            break
+        seen.add(f["key"])
+        order.append(f["where"])
+        order_keys.append(f["key"])
+        if not f["ring"]:
+            unringed.append(want.get(f["key"], f["key"]))
+    missing = [want[k] for k in want if k not in seen]
+    ensure(not missing, f"Tab never reached: {missing[:5]}")
+    ensure(not unringed, f"no focus ring on: {unringed[:5]}")
+    regions = [w for i, w in enumerate(order) if i == 0 or order[i - 1] != w]
+    ensure(regions[0] == "other" and 'href="#main"' in want[order_keys[0]],
+           "Tab does not start at the skip link")
+    ensure(regions.index("sidebar") < regions.index("main") < regions.index("messages")
+           < regions.index("composer"), f"Tab goes through the page as {regions}")
+
+
+@check("installed app: the manifest and its icons resolve; the service worker registers at /")
+def installed_app(run):
+    page = run.owner.goto(ROOM)
+    href = page.locator("link[rel=manifest]").get_attribute("href")
+    response = page.request.get(href)
+    ensure(response.ok, f"{href} answered {response.status}")
+    manifest = response.json()
+    ensure(manifest.get("start_url") == "/" and manifest.get("display") == "standalone",
+           f"the manifest is {manifest}")
+    for icon in manifest["icons"]:
+        icon_response = page.request.get(icon["src"])
+        ensure(icon_response.ok and icon_response.headers["content-type"].startswith("image/"),
+               f"the icon {icon['src']} answered {icon_response.status}")
+    scope = page.evaluate("() => navigator.serviceWorker.ready.then(r => r.scope)")
+    ensure(scope == run.base + "/", f"the service worker's scope is {scope}")
+
+
+# The push manager in the page, stubbed so no push service is ever reached:
+# subscribe hands back a made-up subscription at an address that does not
+# resolve (`.invalid`), which the server must refuse to save.
+STUB_PUSH = """
+(() => {
+  let current = null
+  const fake = () => ({
+    endpoint: "https://push.invalid/browser-check",
+    options: {applicationServerKey: null},
+    toJSON() { return {endpoint: this.endpoint, keys: {p256dh: "BNcR", auth: "tBHI"}} },
+    unsubscribe: async () => { current = null; window.__pushUnsubscribed = true; return true },
+  })
+  PushManager.prototype.subscribe = async function () { current = fake(); window.__pushSubscribed = true; return current }
+  PushManager.prototype.getSubscription = async function () { return current }
+})()
+"""
+
+
+@check("notifications page: reacts to a granted and a denied permission (subscribe stubbed)")
+def notifications(run):
+    context = run.lee.context
+    context.add_init_script(STUB_PUSH)
+    context.grant_permissions(["notifications"])
+    page = run.lee.goto("/settings/notifications")
+    expect(page.locator("#device-state")).to_have_text("Notifications are off on this device.")
+    page.locator("#turn-on").click()
+    page.wait_for_function("() => window.__pushSubscribed && window.__pushUnsubscribed")
+    expect(page.locator("#device-error")).not_to_be_empty()
+    expect(page.locator("#no-devices")).to_be_visible()
+    context.clear_permissions()
+    page = run.lee.new_page()
+    page.add_init_script("Object.defineProperty(Notification, 'permission', {get: () => 'denied'})")
+    run.lee.goto("/settings/notifications", page)
+    expect(page.locator("#device-state")).to_contain_text("Notifications are blocked")
+    expect(page.locator("#turn-on")).to_have_count(0)
+    page.close()
+
+
+@check("deactivation: the person's open page is disconnected and sent to sign-in")
+def deactivate(run):
+    other = run.kai.goto(ROOM)
+    page = run.owner.goto("/members")
+    page.locator("#members li", has_text="Kai Moss").get_by_role("button", name=re.compile("^Deactivate")).click()
+    expect(page.locator("#members li", has_text="Kai Moss")).to_contain_text("deactivated")
+    # LiveView reloads a page the server closed on purpose after a random 5
+    # to 10 seconds (its reload jitter), so this one wait is longer.
+    other.wait_for_url(re.compile(r"/sign-in$"), timeout=20_000)
+    connected(other)
+    other.get_by_label("Email").fill(run.kai.email)
+    other.get_by_label("Password").fill(PASSWORD)
+    other.get_by_role("button", name="Sign in").click()
+    other.wait_for_url(re.compile(r"/sign-in$"))
+    expect(other.get_by_role("alert").first).to_be_visible()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base", required=True)
+    parser.add_argument("--scratch", required=True)
+    parser.add_argument("--shots", required=True, help="where a failure's screenshots go")
+    parser.add_argument("--only", help="run checks up to and including the one whose name has this text")
+    args = parser.parse_args()
+
+    started = time.monotonic()
+    with sync_playwright() as p:
+        # The system browser when named, else Playwright's full Chromium build:
+        # its smaller "headless shell" says notifications are always denied.
+        options = {"headless": True}
+        if os.environ.get("CHROMIUM"):
+            options["executable_path"] = os.environ["CHROMIUM"]
+        else:
+            options["channel"] = "chromium"
+        browser = p.chromium.launch(**options)
+        run = Run(browser, args.base, args.scratch)
+        run.shots = args.shots
+        run.owner = Person(run, "owner", "Ada Owner", "ada@example.com")
+        run.lee = Person(run, "lee", "Lee Park", "lee@example.com", timezone_id="Asia/Kolkata")
+        run.kai = Person(run, "kai", "Kai Moss", "kai@example.com")
+
+        name = "start"
+        try:
+            for name, fn in CHECKS:
+                t = time.monotonic()
+                fn(run)
+                run.clean()
+                print(f"ok   {name} ({time.monotonic() - t:.1f}s)", flush=True)
+                if args.only and args.only in name:
+                    break
+        except Exception as error:  # noqa: BLE001 - every failure is reported the same way
+            report(run, name, error)
+            browser.close()
+            sys.exit(1)
+        browser.close()
+    print(f"browser-check: ok ({time.monotonic() - started:.0f}s)")
+
+
+def report(run, name, error):
+    print(f"browser-check: FAIL: {name}", file=sys.stderr)
+    print(f"  {type(error).__name__}: {error}", file=sys.stderr)
+    if not isinstance(error, Failure):
+        traceback.print_exc(limit=4, file=sys.stderr)
+    for who, text in run.errors:
+        print(f"  [{who}] {text}", file=sys.stderr)
+    print("  console (last 30 lines):", file=sys.stderr)
+    for line in run.logs[-30:]:
+        print(f"    {line}", file=sys.stderr)
+    shots = run.shots
+    os.makedirs(shots, exist_ok=True)
+    for who, pages in run.pages.items():
+        for i, page in enumerate(pages):
+            if page.is_closed() or page.url == "about:blank":
+                continue
+            path = os.path.join(shots, f"{who}-{i}.png")
+            try:
+                page.screenshot(path=path, timeout=5000)
+                print(f"  screenshot: {path} ({page.url})", file=sys.stderr)
+            except Exception:  # noqa: BLE001 - a page that cannot be shot is skipped
+                pass
+
+
+if __name__ == "__main__":
+    main()
