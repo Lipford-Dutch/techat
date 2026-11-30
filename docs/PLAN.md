@@ -1314,6 +1314,23 @@ Decided in M12 (2026-11-30):
     answer the CSRF token alone then. Before this every page's live
     connection failed in a browser, which LiveView tests, having no
     browser, could not see.
+137. **A setting that cannot work stops the start** in `config/runtime.exs`,
+    with one sentence naming the variable and a correct example: a
+    `PHX_HOST` with a scheme, port or path; a `PHX_SCHEME` other than http
+    or https; a `PORT`, `POOL_SIZE` or upload limit that is not a whole
+    number in range; an entry of `TECHAT_TRUSTED_PROXIES` that is not an
+    address or range; an origin in `TECHAT_ALLOWED_ORIGINS` that is not an
+    origin; a `SECRET_KEY_BASE` under 64 bytes; a blank `TECHAT_DATA`.
+    `test/config/runtime_test.exs` reads the file as a release does, for
+    each. Absolute links come from these settings only (`Endpoint.url/0`),
+    never from a request's `Host` or `X-Forwarded-Host`.
+138. **`techatctl` answers in three ways:** exit 0 with only the
+    documented output on standard output (or, for `backup -`, the
+    message on standard error); exit 1 with one sentence on standard
+    error when the command failed, an exception included, never a stack
+    trace; exit 2 with the usage on standard error for no command, an
+    unknown one, wrong arguments or `--help`. `techatctl help` prints the
+    usage on standard output and exits 0.
 139. **A real-browser check** (`scripts/browser-check.sh`,
     `scripts/browser_check.py`), because decision 136 showed that LiveView
     tests cannot see the browser's half. Playwright for Python through
@@ -1337,24 +1354,6 @@ Decided in M12 (2026-11-30):
     session is ended (deactivation, sign-out elsewhere) shows "Connection
     lost" for 5 to 10 seconds, LiveView's reload jitter, before it goes to
     sign-in.
-
-137. **A setting that cannot work stops the start** in `config/runtime.exs`,
-    with one sentence naming the variable and a correct example: a
-    `PHX_HOST` with a scheme, port or path; a `PHX_SCHEME` other than http
-    or https; a `PORT`, `POOL_SIZE` or upload limit that is not a whole
-    number in range; an entry of `TECHAT_TRUSTED_PROXIES` that is not an
-    address or range; an origin in `TECHAT_ALLOWED_ORIGINS` that is not an
-    origin; a `SECRET_KEY_BASE` under 64 bytes; a blank `TECHAT_DATA`.
-    `test/config/runtime_test.exs` reads the file as a release does, for
-    each. Absolute links come from these settings only (`Endpoint.url/0`),
-    never from a request's `Host` or `X-Forwarded-Host`.
-138. **`techatctl` answers in three ways:** exit 0 with only the
-    documented output on standard output (or, for `backup -`, the
-    message on standard error); exit 1 with one sentence on standard
-    error when the command failed, an exception included, never a stack
-    trace; exit 2 with the usage on standard error for no command, an
-    unknown one, wrong arguments or `--help`. `techatctl help` prints the
-    usage on standard output and exits 0.
 
 Proposed in planning, open to challenge:
 
