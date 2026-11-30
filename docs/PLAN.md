@@ -1,6 +1,7 @@
 # techat — Build Plan
 
 Status: **M0 to M8 and M11 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
+Status: **M0 to M5 done** (2026-11-30); the M9 connector built ahead of M8; first drafted 2026-11-28. Written from the original idea brief,
 the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
@@ -182,6 +183,8 @@ daisyUI 5.5.20 as `config/config.exs` and `mix.exs` name them. Generated with
 | `tz` (0.28) | The IANA time zone database, so times show in each viewer's own zone. Elixir ships no zone data; `tz` is pure Elixir and bundles it (M2) |
 | A Web Push library | Signing and encrypting push messages. `web_push_elixir` and `ex_nudge` are the candidates; chosen in M10 |
 | No MCP library | Decided in M7: the endpoint is written directly, in `lib/techat_web/mcp/`. `ex_mcp` 1.8.1 (the community library; there is no official Elixir SDK) was compared. It would bring `plug_cowboy`, `mint`, `mint_web_socket`, `jose`, `ex_json_schema` and more into an app that serves with Bandit and needs none of them, it carries a client, stdio, SSE and an agent-control protocol techat does not use, and six of its last eight releases were retired within weeks. What techat needs is one controller and five methods of JSON-RPC (`server/discover`, `initialize`, `ping`, `tools/list`, `tools/call`), about the size of one API controller, with no new package (decision 91) |
+| `ex_mcp`, or no library | There is no official Elixir SDK for MCP. `ex_mcp` (1.8.1) is the community option; M7 evaluates it against writing the small HTTP endpoint directly |
+| Go 1.27 (in `mise.toml`) and `github.com/pelletier/go-toml/v2` (2.4) | The connector (M9) only. Go builds one static file per platform with no runtime. Its standard library has no TOML parser and JSON allows no comments, so the commented sample config and "unknown key on line N" need one; go-toml v2 has no dependencies of its own and reports the line of a syntax error, a wrong type or an unknown key |
 
 ## 5. Data model
 
@@ -1003,6 +1006,44 @@ Decided in M8 (2026-11-30):
     401 first when its token is missing or wrong for the path, then 400
     (`TechatWeb.Api.Guard`). "Ask to start" is also in the thread panel:
     its composer and an action on each message there.
+
+Decided in M9 (2026-11-30):
+
+105. **The connector's config is TOML**, parsed with `go-toml/v2` (§4), so the
+    sample can carry comments and every mistake names its line. Unknown
+    keys are refused. Folders are absolute (`~/` expanded); a command is a
+    list, never a shell string; `{text}` counts only as a whole argument.
+    A token is read from `token_file` or `token_env`; one written into the
+    config is accepted only while the file is 0600.
+106. **The connector takes work only when every agent of that server has a
+    free place** (`max_sessions`, default 1). The contract cannot ask for
+    one agent's work, so this is the way to never take what it cannot
+    start; while one agent is busy, requests for the others wait queued on
+    the server. `busy` is declined only if a take races a limit, which the
+    loop does not allow. A take filtered by agent (`?agents=7,9`) would let
+    other agents start meanwhile; it is a possible later change to the
+    contract, not in v1.
+107. **`check` reads request 0** (`GET /api/connector/work/0`): it never
+    exists, so a good token gets 404 and a bad one 401, and nothing is
+    taken. The server must check the token before looking the id up.
+108. **Exit statuses the connector reports itself:** 125 when the connector
+    stopped or restarted while the session ran, 126 when the folder or the
+    program could not be used, 127 when the program was not found, 128
+    plus the signal for a session ended by one. `finished` carries no
+    reason, so these numbers are how the thread can tell why.
+109. **A request is saved to the state file before `started` is sent**, and
+    never started again by that connector, even if the server hands it out
+    a second time. A record left unfinished by a crash is reported at the
+    next start (125, or the exit status it had saved). One connector runs
+    per state folder (a lock file).
+110. **What a session learns from a request** is the text (standard input,
+    or the one `{text}` argument, with null characters removed there) and
+    the variables in `docs/CONNECTOR.md`, each value checked against a
+    strict pattern; the rest of its environment is the connector's own,
+    without the connector tokens. A session's output goes to a file in the
+    state folder, never to chat or to the connector's log.
+111. **A 404 from `declined`** is read as a server without the route (pmb
+    today): the request is dropped and left to the server's time limit.
 
 Proposed in planning, open to challenge:
 
