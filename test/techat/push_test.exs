@@ -307,6 +307,123 @@ defmodule Techat.PushTest do
     end
   end
 
+  describe "work that ends" do
+    setup %{sam: sam, lee: lee, general: general, push: push} do
+      {agent, _token} = agent_fixture(sam, %{name: "Claude", rooms: [general]})
+      {:ok, _} = Work.allow_starter(scope(sam), agent.id, lee.id)
+      {connector, _} = connector_fixture(sam)
+      {_, lee_browser} = FakePush.subscribe(push, lee)
+      {_, sam_browser} = FakePush.subscribe(push, sam)
+      %{agent: agent, connector: connector, lee_browser: lee_browser, sam_browser: sam_browser}
+    end
+
+    # A request Lee asks for, taken by Sam's connector: `{request, claim}`.
+    defp asked_and_taken(lee, general, agent, connector, text) do
+      request = request_fixture(lee, general, agent, text)
+      assert done() == []
+      {:ok, _r, claim} = Work.take(connector, 0)
+      {request, claim}
+    end
+
+    # Exactly one task ran for the end, with these people and nothing more.
+    defp ended_once(expected_ids) do
+      outcome = done()
+
+      assert Enum.sort(for {id, :work, {:sent, [201]}} <- outcome, do: id) ==
+               Enum.sort(expected_ids)
+
+      for _ <- expected_ids, do: assert_receive({:push_request, _})
+      refute_receive {:push_done, _}, 200
+      refute_received {:push_request, _}
+    end
+
+    test "finished: once, to whoever asked, opening the request's thread",
+         %{lee: lee, general: general, agent: agent, connector: connector, lee_browser: browser} do
+      {request, claim} = asked_and_taken(lee, general, agent, connector, "Build it")
+      {:ok, _} = Work.report_started(connector, request.id, claim)
+      {:ok, _} = Work.report_finished(connector, request.id, claim, 0)
+      outcome = done()
+      assert [{lee_id, :work, {:sent, [201]}}] = outcome
+      assert lee_id == lee.id
+      assert_receive {:push_request, pushed}
+
+      assert FakePush.open(pushed, browser)["url"] ==
+               "/rooms/general/threads/#{request.thread_id}"
+
+      # A repeated report changes nothing and sends nothing.
+      assert {:conflict, _, _} = Work.report_finished(connector, request.id, claim, 0)
+      refute_receive {:push_done, _}, 200
+    end
+
+    test "failed with an exit status: whoever asked and the owner",
+         %{sam: sam, lee: lee, general: general, agent: agent, connector: connector} do
+      {request, claim} = asked_and_taken(lee, general, agent, connector, "Build it")
+      {:ok, _} = Work.report_started(connector, request.id, claim)
+      {:ok, _} = Work.report_finished(connector, request.id, claim, 2)
+      ended_once([lee.id, sam.id])
+    end
+
+    test "declined by the connector: whoever asked and the owner, with the reason",
+         %{sam: sam, lee: lee, general: general, agent: agent, connector: connector} do
+      {request, claim} = asked_and_taken(lee, general, agent, connector, "Build it")
+      {:ok, _} = Work.report_declined(connector, request.id, claim, "no_mapping")
+      outcome = done()
+
+      assert Enum.sort(for {id, :work, {:sent, _}} <- outcome, do: id) ==
+               Enum.sort([lee.id, sam.id])
+
+      assert_receive {:push_request, _}
+      assert_receive {:push_request, _}
+      refute_receive {:push_done, _}, 200
+    end
+
+    test "failed by the time limit: once, from the sweep",
+         %{sam: sam, lee: lee, general: general, agent: agent, connector: connector} do
+      {request, claim} = asked_and_taken(lee, general, agent, connector, "Build it")
+      {:ok, _} = Work.report_started(connector, request.id, claim)
+      later = DateTime.add(DateTime.utc_now(:second), 13, :hour)
+      Work.sweep(later)
+      ended_once([lee.id, sam.id])
+      Work.sweep(DateTime.add(later, 1, :hour))
+      refute_receive {:push_done, _}, 200
+    end
+
+    test "asked from a thread reply: opens that thread",
+         %{lee: lee, general: general, agent: agent, connector: connector, lee_browser: browser} do
+      parent = post(lee, general, "The plan")
+      assert done() == []
+
+      {:ok, reply} =
+        Chat.create_message(scope(lee), general, %{
+          "body" => "Do step 1",
+          "parent_id" => parent.id
+        })
+
+      assert done() == []
+      {:ok, request} = Work.ask_to_start(scope(lee), reply.id, agent.id)
+      assert request.thread_id == parent.id
+      {:ok, _r, claim} = Work.take(connector, 0)
+      {:ok, _} = Work.report_started(connector, request.id, claim)
+      {:ok, _} = Work.report_finished(connector, request.id, claim, 0)
+      assert [{_, :work, {:sent, [201]}}] = done()
+      assert_receive {:push_request, pushed}
+      assert FakePush.open(pushed, browser)["url"] == "/rooms/general/threads/#{parent.id}"
+    end
+
+    test "cancelled, by a person or because access was lost: nothing is sent",
+         %{sam: sam, lee: lee, general: general, agent: agent, connector: connector} do
+      request = request_fixture(lee, general, agent, "One")
+      assert done() == []
+      {:ok, _} = Work.cancel(scope(lee), request.id)
+
+      {request, _claim} = asked_and_taken(lee, general, agent, connector, "Two")
+      :ok = Work.remove_starter(scope(sam), agent.id, lee.id)
+      assert Repo.get!(Work.Request, request.id).status == "cancelled"
+      refute_receive {:push_done, _}, 300
+      refute_received {:push_request, _}
+    end
+  end
+
   describe "what the push service answers" do
     test "404 and 410 remove the device", %{sam: sam, lee: lee, general: general, push: push} do
       for status <- [404, 410] do
