@@ -23,6 +23,7 @@ bash scripts/accept.sh   # the acceptance; passes once M0 lands (needs the gener
 ## Pointers
 - `docs/PLAN.md` — goal, feature matrix, architecture, contract, milestones, decisions.
 - `docs/RESEARCH.md` — background, with a list of what was and was not checked.
+- `docs/DESIGN.md` — how techat looks and talks: principles, words, color, type, spacing, patterns and the starting theme for M0. Read before any UI work.
 
 ## Conventions & Gotchas
 - Prefer what Phoenix generates and the plain OTP way over a cleverer structure, and say why in `docs/PLAN.md` §4
