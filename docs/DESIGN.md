@@ -197,6 +197,22 @@ class, for example `text-title font-semibold`.
   an `aria-label` that says what they do.
 - **Icons:** Heroicons (MIT), which Phoenix 1.8 already ships.
 
+- **Logo and app icon:** the mark is two speech shapes, the agent's (`agent`)
+  behind the person's (`brand`). In the app it is drawn inline by
+  `Layouts.logo_mark` with `fill-secondary` and `fill-primary`, so one drawing
+  serves both themes: 24px before the "techat" wordmark in the sidebar. Signed-out
+  pages show the full logo (`Layouts.logo`), which has a file per theme because
+  its wordmark is outlines. `techat-mark-white.svg` is for a `brand` fill. The
+  files are in `priv/static/images/`: the logos, `icon.svg` (the SVG favicon),
+  and `icon.png`, `icon-192.png`, `icon-maskable.png` and
+  `apple-touch-icon.png` for the web app manifest in M10. `favicon.ico` is built
+  from the 32px icon.
+- **Component reference:** `docs/design/components-reference.css` is a plain-CSS
+  rendition of the chat components (message list, agent badge, question card,
+  work status, composer, thread panel, room list, upload preview, presence dot)
+  to read sizes, spacing and token use from. It is not loaded by the app: build
+  with Tailwind and daisyUI classes. Its token names map as section 7 says.
+
 ## 7. Where the values live
 
 Every value is in `assets/css/app.css`: the two daisyUI theme blocks (light
@@ -217,10 +233,9 @@ Tailwind's default 4px scale (`p-1` = `space-1`, `p-3` = `space-3`).
 
 Decided since this list began: avatars without a photo show initials on
 one of six `avatar-*` tints picked from the member's id (M1; see §6,
-"Avatar"). M5 adds the photo in the same component.
+"Avatar"). M5 adds the photo in the same component. The logo and app icon
+are chosen (see §6, "Logo and app icon").
 
-- Logo and app icon (the installed web app in M10 needs one). Until then the
-  wordmark is "techat", lowercase, Source Sans 3 600.
 - Components: agent badge, question card, work status, thread panel,
   upload preview. Built per milestone; re-sync the design system from code
   after M6. (Message group, message body, composer and room list item were

@@ -44,7 +44,9 @@ defmodule TechatWeb.Layouts do
         phx-key="Escape"
       >
         <div class="flex items-center justify-between gap-2">
-          <.link navigate={~p"/"} class="text-title font-semibold">techat</.link>
+          <.link navigate={~p"/"} class="inline-flex items-center gap-2 text-title font-semibold">
+            <.logo_mark class="size-6" /> techat
+          </.link>
           <button
             type="button"
             class="btn btn-ghost btn-sm btn-square lg:hidden"
@@ -111,7 +113,9 @@ defmodule TechatWeb.Layouts do
           >
             <.icon name="hero-bars-3" class="size-5" />
           </button>
-          <span class="text-title font-semibold">techat</span>
+          <span class="inline-flex items-center gap-2 text-title font-semibold">
+            <.logo_mark class="size-6" /> techat
+          </span>
         </header>
         <main
           :if={@fill}
@@ -159,7 +163,7 @@ defmodule TechatWeb.Layouts do
     ~H"""
     <.skip_link />
     <header class="flex items-center justify-between gap-4 px-4 py-3 sm:px-6">
-      <span class="text-title font-semibold">techat</span>
+      <.logo />
       <.theme_toggle />
     </header>
     <main id="main" tabindex="-1" class="px-4 pt-6 pb-12 sm:px-6">
@@ -184,6 +188,48 @@ defmodule TechatWeb.Layouts do
     >
       Skip to content
     </a>
+    """
+  end
+
+  @doc """
+  The techat mark: two speech shapes, the agent's behind the person's. Drawn
+  inline so its colors come from the theme (`secondary` behind, `primary` in
+  front) and one drawing serves light and dark. Decorative: the wordmark
+  beside it carries the name.
+  """
+  attr :class, :string, default: "size-6"
+
+  def logo_mark(assigns) do
+    ~H"""
+    <svg viewBox="0 0 32 32" class={["flex-none", @class]} aria-hidden="true" focusable="false">
+      <path
+        class="fill-secondary"
+        d="M14 3H24A5 5 0 0 1 29 8V13A5 5 0 0 1 26.5 17.3V16A7.5 7.5 0 0 0 19 8.5H9.2A5 5 0 0 1 14 3Z"
+      />
+      <path
+        class="fill-primary"
+        d="M8 11H19A5 5 0 0 1 24 16V21A5 5 0 0 1 19 26H10L4.6 29.4A.6.6 0 0 1 3.7 28.8L4.2 24.6A5 5 0 0 1 3 21V16A5 5 0 0 1 8 11Z"
+      />
+    </svg>
+    """
+  end
+
+  @doc """
+  The full logo, mark and wordmark, for signed-out pages. Two files, one per
+  theme, because the wordmark is drawn as outlines in the ink color.
+  """
+  def logo(assigns) do
+    ~H"""
+    <span class="inline-flex">
+      <img src={~p"/images/techat-logo.svg"} alt="techat" width="127" height="32" class="dark:hidden" />
+      <img
+        src={~p"/images/techat-logo-on-dark.svg"}
+        alt="techat"
+        width="127"
+        height="32"
+        class="hidden dark:block"
+      />
+    </span>
     """
   end
 
