@@ -83,7 +83,9 @@ if config_env() == :prod do
   # then nothing is written); otherwise made once, on the first start, and
   # kept in the data folder readable by its owner only, so an install needs
   # no secret pasted in. Written to a temporary name and renamed, so a
-  # half-written file is never read as the key.
+  # half-written file is never read as the key. Made by the server only.
+  server? = System.get_env("PHX_SERVER")
+
   secret_key_base =
     case System.get_env("SECRET_KEY_BASE", "") do
       "" ->
@@ -92,6 +94,11 @@ if config_env() == :prod do
         case File.read(path) do
           {:ok, secret} ->
             String.trim(secret)
+
+          {:error, :enoent} when not is_binary(server?) ->
+            # A command (techatctl) serves no pages and signs no cookies:
+            # it leaves making the key to the server's first start.
+            Base.encode64(:crypto.strong_rand_bytes(48))
 
           {:error, :enoent} ->
             File.mkdir_p!(Path.dirname(path))

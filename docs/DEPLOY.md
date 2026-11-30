@@ -329,9 +329,13 @@ changed, so the way back is the backup you took just before.
 
 ```bash
 cd techat
+umask 077                           # backups hold secrets: readable by you only
 mkdir -p backups
 docker compose exec -T techat techatctl backup - > backups/before-update.tar.gz
 ```
+
+It prints what it saved, for example `Backed up 6 members, 4 rooms, 312
+messages and 9 uploads to standard output.`
 
 ### Update
 
@@ -403,9 +407,9 @@ That keeps two weeks of nightly backups, readable by you only. Copy the
 `backups` folder to another machine as well (for example with `rsync` from
 there); a backup on the same disk does not survive the disk.
 
-On a Mac, cron needs **Full Disk Access** for `/usr/sbin/cron` (System
-Settings → Privacy & Security) if the folder is under Documents or Desktop;
-a folder elsewhere in your home folder needs nothing.
+On a Mac, macOS keeps cron out of the Documents, Desktop and Downloads
+folders; keep the `techat` folder elsewhere in your home folder, or give
+`/usr/sbin/cron` Full Disk Access (System Settings → Privacy & Security).
 
 ### Restore drill
 

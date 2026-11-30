@@ -28,7 +28,8 @@ if [ "${1:-}" = "backup" ] && [ "${2:-}" = "-" ] && [ $# -eq 2 ]; then
   trap 'rm -f "$file" "$file.partial"' EXIT
   # The command's own message goes to standard error; the archive alone
   # goes to standard output.
-  ctl backup "$file" >&2
+  said="$(ctl backup "$file")"
+  printf '%s\n' "$said" | sed "s|to $file\.\$|to standard output.|" >&2
   cat "$file"
   exit 0
 fi

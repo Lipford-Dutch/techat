@@ -147,7 +147,7 @@ grep -q '"body":"Written before the backup"' "$scratch/api.json" || fail "the me
 step "back up while it runs, to standard output"
 compose exec -T techat techatctl backup - >"$scratch/backup.tar.gz" 2>"$scratch/backup.err" ||
   fail "techatctl backup failed: $(cat "$scratch/backup.err")"
-grep -q '^Backed up 2 members, 1 room, 1 message and 1 upload' "$scratch/backup.err" ||
+grep -q '^Backed up 2 members, 1 room, 1 message and 1 upload to standard output\.$' "$scratch/backup.err" ||
   fail "techatctl backup said: $(cat "$scratch/backup.err")"
 tar -tzf "$scratch/backup.tar.gz" >"$scratch/backup.list" || fail "the backup is not a .tar.gz"
 grep -q '^manifest.json$' "$scratch/backup.list" && grep -q '^techat.db$' "$scratch/backup.list" &&
