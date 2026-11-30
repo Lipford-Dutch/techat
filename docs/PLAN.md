@@ -295,13 +295,16 @@ script: up to three people in their own browser contexts (one in another
 time zone, one at phone width), from the first-run setup page through rooms,
 history, unread, mentions, direct messages, presence and typing, threads,
 uploads, search, agents and work requests, the theme, the keyboard, the
-installed app and the notifications page, to deactivation. Every page it
-loads must reach the connected state with no uncaught error, no failed
-script, style or font, no Content-Security-Policy violation and no request
-to another host. It ends `browser-check: ok`; on a failure it prints the
-pages' console and keeps screenshots. The Browser workflow runs it on pull
-requests that touch `assets/`, `lib/techat_web/` or the script. `accept.sh`
-stays browser-free.
+installed app and notifications (sent to a stand-in push service on
+loopback), to a session ended by sign-out elsewhere and by deactivation.
+Every page it loads must reach the connected state with no uncaught error,
+no console error, no failed script, style or font, no Content-Security-Policy
+violation and no request to another host; two settings break those rules on
+purpose to prove the check fails. It builds what it needs itself from a
+clean clone, and ends `browser-check: ok, N of N checks`, failing when fewer
+ran than are defined; on a failure it prints the pages' console and keeps
+screenshots. The Browser workflow runs it on pull requests that touch
+`assets/`, `lib/techat_web/` or the script. `accept.sh` stays browser-free.
 
 ## 9. Decisions
 
@@ -1338,8 +1341,13 @@ Decided in M12 (2026-11-30):
     `package.json` and no dependency in `mix.exs`; the system Chromium when
     there is one, Playwright's own in CI. It waits on conditions, never on
     fixed sleeps, and checks every page it loads for a connected LiveView,
-    uncaught errors, failed assets, CSP violations and other hosts. Push
-    subscription is stubbed in the page, so no push service is reached.
+    uncaught errors, console errors, failed assets, CSP violations and
+    other hosts. The browser's push subscription is stubbed in the page, so
+    its push service is never reached; the subscription points at a
+    stand-in push service the check runs on loopback, which the dev server
+    may send to only when `TECHAT_BROWSER_CHECK_PUSH=1` is set. Only
+    `config/dev.exs` reads that variable (it turns on the `allow_loopback`
+    the tests use), so a release or `MIX_ENV=prod` cannot honour it.
     Its first runs found and fixed: a line break typed with Shift+Enter
     showed as a space (Markdown's soft break; `Techat.Chat.Markdown` now
     renders it as a line break); loading older history moved the view by
@@ -1350,10 +1358,14 @@ Decided in M12 (2026-11-30):
     box now takes focus when the page opens empty); and a profile photo
     that failed to load never gave way to the initials, because its inline
     `onerror` was blocked by our own Content-Security-Policy (a listener
-    in `app.js` does it now). Left as LiveView ships it: a page whose
-    session is ended (deactivation, sign-out elsewhere) shows "Connection
-    lost" for 5 to 10 seconds, LiveView's reload jitter, before it goes to
-    sign-in.
+    in `app.js` does it now). A page whose session was ended (deactivation,
+    sign-out elsewhere, a new password) showed "Connection lost. Trying to
+    reconnect…" for 5 to 10 seconds, LiveView's reload jitter after a
+    socket the server closed, before it went to sign-in. Now, when the
+    server closes the socket on purpose, `app.js` asks for the page once:
+    if the answer is a redirect, the session is over and the page reloads
+    at once, to sign-in; a restart or deploy still gets LiveView's delay.
+    The check holds it to three seconds.
 
 Proposed in planning, open to challenge:
 

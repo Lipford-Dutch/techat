@@ -33,6 +33,34 @@ bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 Elixir and Erlang are not expected to be installed system-wide; `mise.toml`
 pins the versions.
 
+## The browser check
+
+LiveView tests run no JavaScript, so anything a browser does (keys, scrolling,
+uploads by drop and paste, focus, the theme, the service worker) is proved by
+`scripts/browser-check.sh` instead. It builds what it needs itself, starts
+the app on a free port with a scratch data folder, and drives Chromium
+through Playwright for Python, run with `uvx`, so it needs only `uv` and the
+pinned toolchain:
+
+```bash
+bash scripts/browser-check.sh               # ends: browser-check: ok, N of N checks
+bash scripts/browser-check.sh --only typing # stop after the check named "…typing…"
+```
+
+It prints one line per check and fails on the first check that does not
+pass, or when fewer checks ran than are defined. Every page it opens must
+connect its LiveView, throw no error, log no console error, break no
+Content-Security-Policy rule and request nothing from another host. Two
+settings prove those last rules work, by breaking them on purpose on the
+first page: `BROWSER_CHECK_INJECT_OUTSIDE_REQUEST=1` and
+`BROWSER_CHECK_INJECT_CONSOLE_ERROR=1`. Each must make the check fail.
+
+Notifications are sent to a stand-in push service the check runs on
+loopback; the browser's own push service is never reached. On a failure the
+screenshots stay in the scratch folder it prints. The `Browser` workflow
+runs the same script on pull requests that change what the browser runs.
+Anything new a browser does needs a check here.
+
 ## Working on these docs
 
 The site you are reading is built from `docs/` by MkDocs. The guide pages are
