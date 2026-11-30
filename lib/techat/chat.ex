@@ -78,6 +78,7 @@ defmodule Techat.Chat do
   ## Mentions
 
   defdelegate list_mentions(scope, opts \\ []), to: Mentions
+  defdelegate list_mentions_after(scope, after_cursor, limit \\ 20), to: Mentions
   defdelegate max_mentions, to: Mentions
   defdelegate mentions_page_size, to: Mentions, as: :page_size
 

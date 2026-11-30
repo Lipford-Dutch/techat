@@ -220,8 +220,13 @@ defmodule Techat.Chat.Mentions do
   @doc false
   # Replaces a message's mentions with these member ids. Runs in the
   # transaction that saves the message.
+  # A mention that stays keeps its row (and id), so an edit does not make
+  # an agent's `list_mentions_after/2` return it again.
   def put_mentions(%Message{id: message_id}, ids) do
-    Repo.delete_all(from(m in Mention, where: m.message_id == ^message_id))
+    Repo.delete_all(
+      from(m in Mention, where: m.message_id == ^message_id and m.member_id not in ^ids)
+    )
+
     now = DateTime.utc_now(:second)
     rows = for id <- ids, do: %{message_id: message_id, member_id: id, inserted_at: now}
     Repo.insert_all(Mention, rows, on_conflict: :nothing)
@@ -271,7 +276,48 @@ defmodule Techat.Chat.Mentions do
     end
   end
 
+  @doc """
+  For an agent between steps of its work: the messages that mention it
+  after a cursor, oldest first, at most `limit` (1 to 100), as `{:ok,
+  [{cursor, message}], next, more?}`. The cursor is a mention's id; `next`
+  is the one to pass back (the cursor given when nothing is new), so each
+  mention comes once; `more?` says more are waiting past this page. Only from rooms the member may read and still belongs to,
+  never a removed message, each with its room.
+  """
+  def list_mentions_after(%Scope{} = scope, after_cursor, limit \\ 20) do
+    with {:ok, after_id} <- cursor(after_cursor) do
+      me = scope.member.id
+      limit = limit |> max(1) |> min(100)
+
+      rows =
+        from(mn in Mention,
+          join: m in Message,
+          on: m.id == mn.message_id,
+          join: r in subquery(Access.readable_rooms(scope)),
+          on: r.id == m.room_id,
+          join: ms in Membership,
+          on: ms.room_id == m.room_id and ms.member_id == ^me,
+          where: mn.member_id == ^me and mn.id > ^after_id,
+          where: is_nil(m.deleted_at),
+          order_by: [asc: mn.id],
+          limit: ^(limit + 1),
+          select: {mn.id, m}
+        )
+        |> Repo.all()
+
+      more? = length(rows) > limit
+      rows = Enum.take(rows, limit)
+
+      messages = rows |> Enum.map(&elem(&1, 1)) |> Repo.preload([:room | Message.shown()])
+      found = Enum.zip(Enum.map(rows, &elem(&1, 0)), messages)
+      next = if found == [], do: after_id, else: found |> List.last() |> elem(0)
+      {:ok, found, next, more?}
+    end
+  end
+
   defp cursor(nil), do: {:ok, 0}
+  defp cursor(0), do: {:ok, 0}
+  defp cursor("0"), do: {:ok, 0}
 
   defp cursor(id) do
     case Techat.Accounts.parse_id(id) do
