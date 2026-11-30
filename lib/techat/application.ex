@@ -53,13 +53,13 @@ defmodule Techat.Application do
           TechatWeb.Endpoint
         ]
 
-    # See https://elixir.hexdocs.pm/Supervisor.html
-    # for other strategies and supported options
     children =
-      if Application.get_env(:techat, :tool, false),
+      if tool?,
         do: Enum.reject(children, &(child_module(&1) in @server_only)),
         else: children
 
+    # See https://elixir.hexdocs.pm/Supervisor.html
+    # for other strategies and supported options
     opts = [strategy: :one_for_one, name: Techat.Supervisor]
     Supervisor.start_link(children, opts)
   end

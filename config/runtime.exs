@@ -126,7 +126,12 @@ if config_env() == :prod do
   # https unless the host is this machine itself (or PHX_SCHEME says
   # otherwise). Behind a proxy or tunnel that ends HTTPS the address is
   # https on port 443, whatever port the app itself listens on.
-  host = System.get_env("PHX_HOST", "localhost")
+  host =
+    case String.trim(System.get_env("PHX_HOST", "")) do
+      "" -> "localhost"
+      name -> name
+    end
+
   port = String.to_integer(System.get_env("PORT", "4000"))
 
   scheme =
