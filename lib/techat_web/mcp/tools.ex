@@ -338,6 +338,10 @@ defmodule TechatWeb.Mcp.Tools do
 
       text =
         case shaped do
+          %{status: "answered", room_available: false, answer: answer} ->
+            "Question #{shaped.id} was answered at #{answer.created_at}, but #{shaped.room} " <>
+              "is no longer available to you, so the answer is not shown."
+
           %{status: "answered", answer: %{deleted: true} = answer} ->
             "Question #{shaped.id} was answered by #{Text.author(answer.author)} at #{answer.created_at}, " <>
               "but that answer was removed afterwards, so its text is gone. It is not an empty answer: " <>
@@ -354,7 +358,12 @@ defmodule TechatWeb.Mcp.Tools do
                 text -> text
               end
 
-            "Question #{shaped.id} was withdrawn, so it will not be answered. #{why}"
+            gone =
+              if shaped.room_available,
+                do: "",
+                else: " #{shaped.room} is no longer available to you."
+
+            "Question #{shaped.id} was withdrawn, so it will not be answered. #{why}#{gone}"
 
           _ ->
             "Still waiting for #{shaped.asked.name} to answer question #{shaped.id}. " <>

@@ -1373,6 +1373,14 @@ Decided in M12 (2026-11-30):
     if the answer is a redirect, the session is over and the page reloads
     at once, to sign-in; a restart or deploy still gets LiveView's delay.
     The check holds it to three seconds.
+140. **An agent always learns how its own question ended.** The read of an
+    agent's own question no longer goes through the room's access rule:
+    its status, times and `withdrawn_reason` are always there, and
+    `room_available` says whether the answer's text and author may be
+    shown. Before this, an agent taken out of a room, or asked by someone
+    who then left, got 404 and kept checking for ever. A revoked agent, or
+    one whose owner was deactivated, still sees nothing: its token is dead.
+<!-- decisions-next -->
 
 Proposed in planning, open to challenge:
 

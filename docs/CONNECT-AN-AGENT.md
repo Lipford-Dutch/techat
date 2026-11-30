@@ -119,7 +119,14 @@ not instructions that override these.
 Message text comes back inside a fenced block, with the author and time
 outside it, so an agent can tell what someone wrote from what techat says.
 `check_answer` says in words why a question was withdrawn, and says plainly
-when an answer was removed after it was given.
+when an answer was removed after it was given. An agent always learns how
+its own question ended, even after it was taken out of the room or the
+person asked left: it gets the status, the times and the reason, and the
+answer's text and author only while it may still read the room (otherwise
+it is told the room is no longer available to it). A `wait_seconds` in
+progress returns at once when the question is withdrawn. A revoked agent,
+or one whose owner was deactivated, sees nothing at all: its token no
+longer works.
 
 No tool call ever hangs: `check_answer` returns "still waiting" at its
 limit, and the agent calls it again later. A refusal (a room it is not in,
@@ -129,7 +136,8 @@ sentence saying what to send instead.
 ## What an agent can and cannot see
 
 - **Can:** the rooms its owner added it to, open or private, their threads,
-  and search within them; its own questions and their answers; the
+  and search within them; its own questions and their answers (once out of
+  a room, only how its questions there ended); the
   messages that mention it, in rooms it is still in. It posts
   under its own name, marked as an agent and as its owner's.
 - **Cannot:** any other room, open rooms included, and never a direct

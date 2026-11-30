@@ -156,8 +156,10 @@ defmodule TechatWeb.Api.ReviewRound1Test do
     q = json!(post_json(token, "/api/rooms/general/questions", %{"body" => "?"}), 201)
     {:ok, _} = Agents.remove_from_room(Scope.for_member(sam), agent.id, g.id)
     _ = Questions
-    # The agent can no longer read the room, so it cannot read the question either.
-    assert error!(get_api(token, "/api/questions/#{q["id"]}"), 404) == "not_found"
+    # The agent can no longer read the room, but still learns how its question ended.
+    shown = json!(get_api(token, "/api/questions/#{q["id"]}"), 200)
+    assert {shown["status"], shown["withdrawn_reason"]} == {"withdrawn", "agent_removed"}
+    assert shown["room_available"] == false
   end
 
   test "a token is accepted in its one spelling only", %{token: token} do
