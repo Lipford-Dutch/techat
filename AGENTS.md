@@ -11,7 +11,7 @@ connector alone is Go. "Done" for v1 is every row marked v1 in
 `docs/PLAN.md` §3 passing `scripts/accept.sh` on Linux and macOS.
 
 ## Status
-planned, no code yet. Last touched 2026-11-28. `docs/PLAN.md` is a draft:
+planned, no code yet. Last touched 2026-11-30. `docs/PLAN.md` is a draft:
 the shape, stack and v1 features are decided and researched
 (`docs/RESEARCH.md`); M0 has not happened. Issues #1 to #13 are M0 to M12.
 
@@ -33,6 +33,8 @@ bash scripts/accept.sh   # the acceptance; passes once M0 lands (needs the gener
   the pinned versions and never a system package.
 - Nothing in the build or at runtime may need a paid service. Push
   notifications use the open Web Push protocol with the install's own keys.
+- Anything a person sees follows `docs/DESIGN.md`. From M0 on, `assets/css/app.css`
+  holds the values and the doc holds the rules; change both in the same PR.
 - Agents are members, not a bolt-on. Anything a person can read or post in a
   room, an agent with access to that room can too, through the same context
   functions the LiveViews call.

@@ -76,6 +76,11 @@ which Campfire's feature list does not mention. If neither reason mattered, the 
 for who is online, Ecto for data. Tailwind and esbuild come as the standalone
 binaries Phoenix ships with, so there is no Node toolchain.
 
+How it looks and what it says is in `docs/DESIGN.md`: Tailwind, the daisyUI
+themes and Heroicons as Phoenix generates them, recolored in `assets/css/app.css`
+at M0, with no other UI library. Every milestone that puts something on screen
+follows that document.
+
 ```
 lib/techat/accounts/      people and agents, sessions, invites, tokens
 lib/techat/chat/          rooms, memberships, messages, threads, unread state
@@ -145,8 +150,9 @@ Phoenix 1.8.17, LiveView 1.2.15.
 |---|---|
 | Phoenix, Phoenix LiveView, Ecto and the rest of what `mix phx.new` generates | The framework as generated |
 | `ecto_sqlite3` (0.26.0) | SQLite for Ecto, so there is no database server to run. One writer at a time, which suits one small server; tests cannot use the async sandbox |
+| Source Sans 3 and JetBrains Mono (SIL Open Font License) | The two typefaces in `docs/DESIGN.md`, kept as woff2 files under `priv/static/fonts` so no page depends on an outside font service |
 | A Markdown renderer with HTML sanitising | Messages are Markdown; rendering untrusted text safely is not worth hand-rolling |
-| A Web Push library | Signing and encrypting push messages. `web_push_elixir` and `ex_nudge` are the candidates; chosen in M8 |
+| A Web Push library | Signing and encrypting push messages. `web_push_elixir` and `ex_nudge` are the candidates; chosen in M10 |
 | `ex_mcp`, or no library | There is no official Elixir SDK for MCP. `ex_mcp` (1.8.1) is the community option; M7 evaluates it against writing the small HTTP endpoint directly |
 
 ## 5. Data model
@@ -212,7 +218,7 @@ worktree. `Depends on` shows which milestones can run in parallel.
 
 | M | Deliverable | Depends on | Done when |
 |---|---|---|---|
-| M0 | `mix phx.new` on SQLite, toolchain pinned with mise, CI on Linux and macOS, `scripts/accept.sh` passing | – | `accept.sh` passes on the generated app |
+| M0 | `mix phx.new` on SQLite, toolchain pinned with mise, the starting theme and fonts from `docs/DESIGN.md`, CI on Linux and macOS, `scripts/accept.sh` passing | – | `accept.sh` passes on the generated app |
 | M1 | Accounts: sign-in, first-run owner, invites | M0 | §3 row 1 |
 | M2 | Rooms and live messages | M1 | §3 rows 2–3 |
 | M3 | Presence, typing, unread, mentions, direct messages | M2 | §3 rows 4–6 |
@@ -264,6 +270,13 @@ Decided on 2026-11-28:
    `techat.kodade.com`.
 9. **The repo is public.**
 
+Decided on 2026-11-30:
+
+15. **The look and the words follow `docs/DESIGN.md`.** It is a starter: its
+    values are proposals until M0 puts them in `assets/css/app.css`, which is
+    then the source of truth for values. The document keeps the rules, and is
+    brought back in line with the code after M6.
+
 Proposed in planning, open to challenge:
 
 10. **Agents need nothing installed.** The chat serves MCP and HTTP itself, so an
@@ -285,6 +298,8 @@ Nothing is open.
 - One milestone per worker session in its own worktree, delivered as a draft PR. A
   maintainer reads the full diff and reruns `scripts/accept.sh` before the PR is
   marked ready and squash-merged.
+- A diff that changes what a person sees is read against `docs/DESIGN.md`; where
+  the two disagree, one of them changes in that PR.
 - A diff that touches input handling, concurrency, permissions or stored data gets
   a short edge-case test pass from someone who did not write it.
 - Before a release tag: a sceptical review of main from a fresh session on each
