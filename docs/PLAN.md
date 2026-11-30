@@ -1,6 +1,6 @@
 # techat — Build Plan
 
-Status: **M0, M1 and M2 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
+Status: **M0, M1, M2 and M4 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
 the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
@@ -415,6 +415,45 @@ Decided in M2 (2026-11-30):
     Archive the room instead of leaving it." Deactivated members do not
     count as members left. The count and the leave run in one write
     transaction, so of two last members leaving at once one is refused.
+
+Decided in M4 (2026-11-30):
+
+41. **A thread is a parent message and replies with `parent_id`**, one
+    level deep: a reply to a reply is attached to its parent in
+    `Techat.Chat.Threads`, never by the page. A reply posted "also to the
+    room" is the same row with `also_in_room` set; the room's history is
+    top-level messages plus those replies.
+42. **The parent keeps `reply_count`, `last_reply_at` and
+    `last_replier_id`**, written in the same transaction as the reply (with
+    decision 20's write lock, so two replies at once both count). A page of
+    the room then costs the same few queries however many threads it has.
+    They are recounted from the replies that are not removed, in the
+    transaction that adds or removes one, so a removed reply keeps its place
+    in the thread but no longer counts, and the latest reply is the newest
+    one still there. Replies pass the same body rules and the same per-member
+    post limit as room messages (decisions 36–38).
+43. **Following and unread are one row per member per thread**
+    (`thread_follows`: the newest reply they have seen and whether they
+    still follow). Posting a reply follows the thread, read up to that
+    reply; the parent's author follows from the first reply. Stopping
+    keeps the row, marked not following, so later replies do not bring the
+    thread back unless the member replies again or follows it.
+    `Techat.Chat.follow_thread/2` is the one call M3's mentions need.
+    Unread replies are other members' replies after the marker, not
+    removed; opening the thread, or having it open when a reply arrives,
+    marks it read.
+44. **Replies travel on the room's topic** as `:reply_created`,
+    `:reply_updated` and `:reply_deleted`; a reply also sent to the room
+    also goes as the matching `:message_*` event, and the parent's new count
+    as `:thread_changed`. Anyone who may read the room may read its threads,
+    so no second topic or access rule is needed. A member's topic carries
+    `:threads_changed` for the sidebar's count.
+45. **The thread panel lives in the room page**, at
+    `/rooms/:slug/threads/:message_id` (a live patch from the room), with
+    its state and events in `TechatWeb.ThreadPanel`, attached through
+    `attach_hook` so `RoomLive` barely changes. A reconnecting panel reloads
+    the thread's newest page of replies from the database. A thread URL
+    whose message is not in that room answers 404, as a missing room does.
 
 Proposed in planning, open to challenge:
 

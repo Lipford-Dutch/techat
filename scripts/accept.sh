@@ -207,6 +207,36 @@ grep -q 'id="composer"' "$scratch/general.html" || fail "/rooms/general has no c
 [ "$(visit "$base/rooms/no-such-room" | cut -d' ' -f1)" = "404" ] || fail "a missing room did not answer 404"
 stop_app
 
+# M4: on its own scratch install with an owner, signed in with curl:
+# /threads answers 200 and is not stored; a thread URL for a message that
+# does not exist answers 404, and so does one that is not a number.
+m4_data="$scratch/m4-data"
+m4_env() { MIX_ENV=dev TECHAT_DATA="$m4_data" "$@"; }
+m4_env mix ecto.create --quiet
+m4_env mix ecto.migrate --quiet
+printf '%s\n' "$owner_password" |
+  m4_env mix techat.owner --name "Thread Owner" --email owner@example.com >/dev/null ||
+  fail "mix techat.owner did not create the owner for the M4 checks"
+
+port="$(free_port)"
+base="http://127.0.0.1:$port"
+start_app "$m4_data" "$port" "$scratch/m4-server.log"
+wait_for_http "$base/healthz" 120 "$scratch/m4-server.log"
+
+jar="$scratch/m4-signed-out"
+[ "$(visit "$base/threads")" = "302 $base/sign-in" ] || fail "signed out, /threads did not go to sign-in"
+jar="$scratch/m4-cookies"
+[ "$(sign_in "$owner_password")" = "302 $base/" ] || fail "the owner could not sign in for the M4 checks"
+[ "$(visit "$base/threads")" = "200 " ] || fail "/threads did not answer 200"
+curl -sS -D - -o "$scratch/threads.html" -b "$jar" "$base/threads" | tr -d '\r' |
+  grep -qi '^cache-control: no-store' || fail "/threads may be stored"
+grep -q 'id="threads-link"' "$scratch/threads.html" || fail "the sidebar has no Threads link"
+[ "$(visit "$base/rooms/general/threads/999999" | cut -d' ' -f1)" = "404" ] ||
+  fail "a thread for a message that does not exist did not answer 404"
+[ "$(visit "$base/rooms/general/threads/not-a-number" | cut -d' ' -f1)" = "404" ] ||
+  fail "a thread URL that is not a number did not answer 404"
+stop_app
+
 # M6: post and read through the API with an agent token; ask and answer a
 #     question; a missing token or a token for another room is refused.
 # M7: the MCP endpoint lists its tools to a client with a valid token.

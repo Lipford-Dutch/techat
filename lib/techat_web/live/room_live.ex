@@ -1,13 +1,17 @@
 defmodule TechatWeb.RoomLive do
   @moduledoc """
   A room: its history, newest at the bottom, older pages loading as you
-  scroll up, live messages, and the composer. Every action calls
-  `Techat.Chat`, which checks access; this module only keeps the page.
+  scroll up, live messages, and the composer. On
+  `/rooms/:slug/threads/:message_id` the thread panel (`TechatWeb.ThreadPanel`)
+  opens beside it. Every action calls `Techat.Chat`, which checks access;
+  this module only keeps the page.
   """
   use TechatWeb, :live_view
 
   alias Techat.Chat
-  alias TechatWeb.{FormParams, MessageEntries, Times}
+  alias TechatWeb.{FormParams, MessageEntries, MessageEvents, ThreadPanel, Times}
+
+  import TechatWeb.ThreadComponents
 
   @impl true
   def mount(%{"slug" => slug}, _session, socket) do
@@ -24,15 +28,20 @@ defmodule TechatWeb.RoomLive do
 
         {:ok,
          socket
-         |> assign(zone: zone || "Etc/UTC", composer_error: nil)
+         |> assign(zone: zone || "Etc/UTC", composer_error: nil, editing_ids: MapSet.new())
          |> assign(composer: to_form(Chat.change_message(), as: :message))
          |> assign_room(room)
-         |> load_history()}
+         |> load_history()
+         |> ThreadPanel.attach()}
 
       {:error, :not_found} ->
         raise TechatWeb.NotFoundError
     end
   end
+
+  # The thread panel's hook opens or closes the thread for the URL.
+  @impl true
+  def handle_params(_params, _uri, socket), do: {:noreply, socket}
 
   defp assign_room(socket, room) do
     scope = socket.assigns.current_scope
@@ -84,6 +93,7 @@ defmodule TechatWeb.RoomLive do
       flash={@flash}
       current_scope={@current_scope}
       rooms={@sidebar_rooms}
+      threads_unread={@sidebar_threads_unread}
       current_room_id={@room.id}
       fill
     >
@@ -129,7 +139,12 @@ defmodule TechatWeb.RoomLive do
               can_post={@can_post?}
               editing={entry.editing?}
               edit_form={entry.edit_form}
-            />
+            >
+              <:action :let={message}><.reply_action room={@room} message={message} /></:action>
+              <:footer :let={message}>
+                <.thread_footer room={@room} message={message} zone={@zone} />
+              </:footer>
+            </.message>
           </.message_group>
         </ol>
       </div>
@@ -150,6 +165,17 @@ defmodule TechatWeb.RoomLive do
             <button type="button" class="btn btn-primary btn-sm" phx-click="join">Join room</button>
           </div>
       <% end %>
+      <:aside>
+        <.thread_panel
+          :if={@thread}
+          thread={@thread}
+          replies={@streams.thread_replies}
+          room={@room}
+          zone={@zone}
+          viewer_id={@current_scope.member.id}
+          can_post={@can_post?}
+        />
+      </:aside>
     </Layouts.app>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".MessageList">
       // Opens at the newest message, asks for older pages near the top, keeps
@@ -340,7 +366,11 @@ defmodule TechatWeb.RoomLive do
   def handle_event("edit", %{"id" => id}, socket) do
     with {:ok, message} <- own_message_here(socket, id) do
       form = to_form(%{"body" => message.body}, as: :message)
-      {:noreply, put_entry(socket, message, editing?: true, edit_form: form)}
+
+      {:noreply,
+       socket
+       |> editing(message.id, true)
+       |> put_entry(message, editing?: true, edit_form: form)}
     else
       _ -> {:noreply, socket}
     end
@@ -348,7 +378,7 @@ defmodule TechatWeb.RoomLive do
 
   def handle_event("cancel_edit", %{"id" => id}, socket) do
     case own_message_here(socket, id) do
-      {:ok, message} -> {:noreply, put_entry(socket, message)}
+      {:ok, message} -> {:noreply, socket |> editing(message.id, false) |> put_entry(message)}
       _ -> {:noreply, socket}
     end
   end
@@ -357,7 +387,7 @@ defmodule TechatWeb.RoomLive do
     with {:ok, message} <- own_message_here(socket, id) do
       case Chat.update_message(socket.assigns.current_scope, message.id, message_params(params)) do
         {:ok, _message} ->
-          {:noreply, socket}
+          {:noreply, editing(socket, message.id, false)}
 
         {:error, %Ecto.Changeset{} = changeset} ->
           form = to_form(Map.put(changeset, :action, :update), as: :message)
@@ -475,6 +505,14 @@ defmodule TechatWeb.RoomLive do
       else: {:noreply, socket}
   end
 
+  # A parent's reply count or latest replier changed. A message being edited
+  # keeps its form; it is redrawn from the database when the edit ends.
+  def handle_info({:thread_changed, parent}, socket) do
+    if loaded?(socket, parent) and not MapSet.member?(socket.assigns.editing_ids, parent.id),
+      do: {:noreply, put_entry(socket, parent)},
+      else: {:noreply, socket}
+  end
+
   def handle_info({:room_updated, room}, socket), do: {:noreply, recheck(socket, room)}
 
   def handle_info({:member_left, member_id}, socket) do
@@ -494,20 +532,9 @@ defmodule TechatWeb.RoomLive do
     end
   end
 
-  # The one way an event's message id becomes a message: it must be the
-  # acting member's own, in the room on screen, and not removed. Anything
-  # else is ignored. The context checks access again when it acts.
+  # An event's message id, through the helper the thread panel shares.
   defp own_message_here(socket, id) do
-    %{current_scope: scope, room: room} = socket.assigns
-
-    with {:ok, message} <- Chat.get_message(scope, id),
-         true <- message.room_id == room.id,
-         true <- message.author_id == scope.member.id,
-         true <- is_nil(message.deleted_at) do
-      {:ok, message}
-    else
-      _ -> {:error, :not_found}
-    end
+    MessageEvents.own_message(socket.assigns.current_scope, socket.assigns.room, id)
   end
 
   # Puts a message's entry back in the stream, laid out against the message before it.
@@ -517,6 +544,9 @@ defmodule TechatWeb.RoomLive do
     entry = MessageEntries.entry(message, previous, zone, Map.new(extra))
     stream_insert(socket, :messages, entry)
   end
+
+  defp editing(socket, id, true), do: update(socket, :editing_ids, &MapSet.put(&1, id))
+  defp editing(socket, id, false), do: update(socket, :editing_ids, &MapSet.delete(&1, id))
 
   defp loaded?(%{assigns: %{oldest: %{id: oldest_id}}}, message), do: message.id >= oldest_id
   defp loaded?(_socket, _message), do: false

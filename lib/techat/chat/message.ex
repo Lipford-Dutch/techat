@@ -3,6 +3,10 @@ defmodule Techat.Chat.Message do
   A message in a room. The body is Markdown; `body_html` is its safe HTML,
   rendered once when the message is saved. A removed message keeps its place
   with both cleared.
+
+  A reply has a `parent`, the top-level message of its thread, and shows in
+  the room's list too when `also_in_room` is set. A parent keeps its
+  `reply_count`, `last_reply_at` and `last_replier`, updated with each reply.
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -24,6 +28,11 @@ defmodule Techat.Chat.Message do
     field :deleted_at, :utc_datetime
     belongs_to :room, Techat.Chat.Room
     belongs_to :author, Techat.Accounts.Member
+    belongs_to :parent, __MODULE__
+    field :also_in_room, :boolean, default: false
+    field :reply_count, :integer, default: 0
+    field :last_reply_at, :utc_datetime_usec
+    belongs_to :last_replier, Techat.Accounts.Member
 
     timestamps(type: :utc_datetime_usec)
   end
@@ -103,6 +112,10 @@ defmodule Techat.Chat.Message do
     |> String.replace(~r/(\d{3})(?=\d)/, "\\1,")
     |> String.reverse()
   end
+
+  @doc "True when the message is a thread reply."
+  def reply?(%__MODULE__{parent_id: nil}), do: false
+  def reply?(%__MODULE__{}), do: true
 
   @doc "True when the message has been removed."
   def deleted?(%__MODULE__{deleted_at: nil}), do: false

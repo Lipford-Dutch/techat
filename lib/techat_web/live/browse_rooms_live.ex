@@ -39,7 +39,12 @@ defmodule TechatWeb.BrowseRoomsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope} rooms={@sidebar_rooms}>
+    <Layouts.app
+      flash={@flash}
+      current_scope={@current_scope}
+      rooms={@sidebar_rooms}
+      threads_unread={@sidebar_threads_unread}
+    >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h1 class="text-title font-semibold">Browse rooms</h1>
         <.link navigate={~p"/rooms/new"} class="btn btn-primary btn-sm">New room</.link>

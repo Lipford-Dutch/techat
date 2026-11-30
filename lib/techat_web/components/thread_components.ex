@@ -1,0 +1,264 @@
+defmodule TechatWeb.ThreadComponents do
+  @moduledoc """
+  Threads on screen (`docs/DESIGN.md` section 6): the "Reply in thread"
+  action and the line under a parent in the room, the "replied to a thread"
+  mark on a reply also sent to the room, and the thread panel with its own
+  composer. `TechatWeb.ThreadPanel` keeps the panel's state and events.
+  """
+  use Phoenix.Component
+  use TechatWeb, :verified_routes
+
+  import TechatWeb.CoreComponents, only: [icon: 1]
+  import TechatWeb.MemberComponents, only: [avatar: 1]
+  import TechatWeb.MessageComponents, only: [message: 1]
+  import TechatWeb.MessageGroupComponents, only: [message_group: 1]
+
+  alias Phoenix.LiveView.JS
+  alias TechatWeb.Times
+
+  @doc "The path of a message's thread: its own, or its parent's for a reply."
+  def thread_path(room, message),
+    do: ~p"/rooms/#{room.slug}/threads/#{message.parent_id || message.id}"
+
+  @doc "\"Reply in thread\", for a message's actions."
+  attr :room, :map, required: true
+  attr :message, :map, required: true
+
+  def reply_action(assigns) do
+    ~H"""
+    <.link
+      id={"reply-in-thread-#{@message.id}"}
+      patch={thread_path(@room, @message)}
+      class="btn btn-ghost btn-xs btn-square"
+      aria-label="Reply in thread"
+      title="Reply in thread"
+    >
+      <.icon name="hero-chat-bubble-left-right" class="size-4" />
+    </.link>
+    """
+  end
+
+  @doc """
+  Under a message in the room: for a parent, its reply count, latest replier
+  and the time of the last reply, which opens the thread; for a reply also
+  sent to the room, "replied to a thread" linking to it.
+  """
+  attr :room, :map, required: true
+  attr :message, :map, required: true
+  attr :zone, :string, required: true
+
+  def thread_footer(assigns) do
+    ~H"""
+    <.link
+      :if={@message.parent_id}
+      id={"thread-mark-#{@message.id}"}
+      patch={thread_path(@room, @message)}
+      class="text-meta font-medium text-ink-muted underline-offset-2 hover:underline"
+    >
+      replied to a thread
+    </.link>
+    <.link
+      :if={is_nil(@message.parent_id) and @message.reply_count > 0}
+      id={"thread-link-#{@message.id}"}
+      patch={thread_path(@room, @message)}
+      class="mt-1 inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md py-0.5 pr-2 text-meta font-medium hover:bg-base-200"
+    >
+      <.avatar
+        :if={match?(%{name: _}, @message.last_replier)}
+        member={@message.last_replier}
+        size="small"
+        decorative
+      />
+      <span class="text-primary">{replies(@message.reply_count)}</span>
+      <span :if={match?(%{name: _}, @message.last_replier)} class="text-ink-muted">
+        {@message.last_replier.name}
+      </span>
+      <time
+        :if={@message.last_reply_at}
+        datetime={Times.iso(@message.last_reply_at)}
+        title={Times.full(@message.last_reply_at, @zone)}
+        class="text-ink-muted"
+      >
+        {Times.short(@message.last_reply_at, @zone, DateTime.utc_now())}
+      </time>
+    </.link>
+    """
+  end
+
+  @doc "\"1 reply\", \"2 replies\"."
+  def replies(1), do: "1 reply"
+  def replies(n), do: "#{n} replies"
+
+  @doc """
+  The thread panel on `surface-200`: beside the room on a wide screen, over
+  it on a phone (`radius-lg`). The parent, then the replies oldest first,
+  then its composer. Escape or the close button closes it; focus moves to
+  its title when a thread opens.
+  """
+  attr :thread, :map, required: true, doc: "from TechatWeb.ThreadPanel"
+  attr :replies, :any, required: true, doc: "the replies stream"
+  attr :room, :map, required: true
+  attr :zone, :string, required: true
+  attr :viewer_id, :integer, required: true
+  attr :can_post, :boolean, required: true
+
+  def thread_panel(assigns) do
+    ~H"""
+    <aside
+      id="thread-panel"
+      aria-labelledby={"thread-title-#{@thread.parent.id}"}
+      phx-keydown="close_thread"
+      phx-key="Escape"
+      class="fixed inset-2 z-20 flex flex-col overflow-hidden rounded-lg border border-line bg-base-200 shadow-lg lg:static lg:z-auto lg:w-96 lg:shrink-0 lg:rounded-none lg:border-0 lg:border-l lg:shadow-none"
+    >
+      <header class="flex items-center gap-2 border-b border-line px-4 py-3">
+        <h2
+          id={"thread-title-#{@thread.parent.id}"}
+          tabindex="-1"
+          phx-mounted={JS.focus()}
+          class="min-w-0 flex-1 truncate text-title font-semibold"
+        >
+          Thread in {@room.name}
+        </h2>
+        <button
+          :if={@thread.following?}
+          id="thread-unfollow"
+          type="button"
+          class="btn btn-ghost btn-xs"
+          phx-click="thread_unfollow"
+        >
+          Stop following
+        </button>
+        <button
+          :if={!@thread.following?}
+          id="thread-follow"
+          type="button"
+          class="btn btn-ghost btn-xs"
+          phx-click="thread_follow"
+        >
+          Follow
+        </button>
+        <button
+          id="thread-close"
+          type="button"
+          class="btn btn-ghost btn-sm btn-square"
+          phx-click="close_thread"
+          aria-label="Close the thread"
+        >
+          <.icon name="hero-x-mark" class="size-5" />
+        </button>
+      </header>
+
+      <div
+        id="thread-scroller"
+        class="min-h-0 flex-1 overflow-y-auto px-2 py-2"
+        phx-hook=".ThreadScroller"
+      >
+        <ol id="thread-parent" aria-label="Thread parent">
+          <.message_group
+            id={"thread-parent-#{@thread.parent.id}"}
+            entry={%{message: @thread.parent, day: nil, head?: true}}
+            zone={@zone}
+          >
+            <.message message={@thread.parent} viewer_id={@viewer_id} />
+          </.message_group>
+        </ol>
+        <div
+          role="separator"
+          class="flex items-center gap-3 px-3 py-2 text-meta font-medium text-ink-muted"
+        >
+          <span id="thread-count">{replies(@thread.parent.reply_count)}</span>
+          <span class="h-px flex-1 bg-line" aria-hidden="true"></span>
+        </div>
+        <p :if={@thread.more?} class="py-1 text-center">
+          <button type="button" class="btn btn-ghost btn-xs" phx-click="thread_load_older">
+            Load older replies
+          </button>
+        </p>
+        <ol id="thread-replies" phx-update="stream" aria-label="Replies">
+          <.message_group :for={{dom_id, entry} <- @replies} id={dom_id} entry={entry} zone={@zone}>
+            <.message
+              message={entry.message}
+              viewer_id={@viewer_id}
+              can_post={@can_post}
+              editing={entry.editing?}
+              edit_form={entry.edit_form}
+              scope="thread"
+            />
+          </.message_group>
+        </ol>
+      </div>
+
+      <.thread_composer :if={@can_post} form={@thread.form} error={@thread.error} />
+      <p
+        :if={!@can_post}
+        id="thread-composer-closed"
+        class="border-t border-line px-4 py-4 text-body text-ink-muted"
+      >
+        {if @room.archived_at,
+          do: "This room is archived, so it is read-only.",
+          else: "Join this room to reply in its threads."}
+      </p>
+    </aside>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".ThreadScroller">
+      // Opens at the newest reply and follows new ones while you are at the
+      // bottom; older replies loaded above keep your place.
+      export default {
+        mounted() { this.el.scrollTop = this.el.scrollHeight },
+        beforeUpdate() {
+          this.fromBottom = this.el.scrollHeight - this.el.scrollTop
+          this.atBottom = this.fromBottom - this.el.clientHeight < 80
+        },
+        updated() {
+          if (this.atBottom) this.el.scrollTop = this.el.scrollHeight
+          else this.el.scrollTop = this.el.scrollHeight - this.fromBottom
+        }
+      }
+    </script>
+    """
+  end
+
+  attr :form, :any, required: true
+  attr :error, :string, default: nil
+
+  defp thread_composer(assigns) do
+    ~H"""
+    <.form
+      for={@form}
+      id="thread-composer"
+      phx-submit="thread_send"
+      class="border-t border-line px-4 pt-3 pb-4"
+    >
+      <div class="flex items-end gap-2 rounded-md border border-line-strong bg-base-100 p-2 focus-within:border-primary">
+        <label for="thread-composer-body" class="sr-only">Reply in thread</label>
+        <textarea
+          id="thread-composer-body"
+          name={@form[:body].name}
+          rows="1"
+          placeholder="Reply in thread"
+          phx-hook="TechatWeb.ComposerComponents.Composer"
+          aria-describedby="thread-composer-error"
+          class="max-h-60 min-h-[2.25rem] flex-1 resize-none bg-transparent px-1 py-1.5 text-body outline-none focus-visible:outline-none"
+        >{Phoenix.HTML.Form.normalize_value("textarea", @form[:body].value)}</textarea>
+        <button type="submit" class="btn btn-primary btn-sm btn-square" aria-label="Send">
+          <.icon name="hero-paper-airplane" class="size-4" />
+        </button>
+      </div>
+      <label class="mt-2 flex items-center gap-2 text-meta font-medium text-ink-muted">
+        <input type="hidden" name={@form[:also_in_room].name} value="false" />
+        <input
+          id="thread-also-in-room"
+          type="checkbox"
+          name={@form[:also_in_room].name}
+          value="true"
+          checked={@form[:also_in_room].value in [true, "true"]}
+          class="checkbox checkbox-sm border-line-strong"
+        /> Also send to the room
+      </label>
+      <p id="thread-composer-error" class="mt-1 text-meta font-medium text-error" role="alert">
+        {@error}
+      </p>
+    </.form>
+    """
+  end
+end

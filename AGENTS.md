@@ -18,8 +18,10 @@ passing `scripts/accept.sh`. M1 done (2026-11-30): accounts from
 invite and reset links, the members and profile pages, the avatar and the app
 layout. M2 done (2026-11-30): open and private rooms, joining, the sidebar,
 Markdown messages with edit and remove, live delivery and catch-up on
-reconnect, history in pages, times in the viewer's zone. Next are M3, M4, M5
-and M11, which can run side by side. Issues #1 to #13 are M0 to M12.
+reconnect, history in pages, times in the viewer's zone. M4 done (2026-11-30): threads
+one level deep, the thread panel and its URL, "also send to the room",
+following and unread replies, `/threads` and the sidebar's count. Next are
+M3, M5 and M11, which can run side by side. Issues #1 to #13 are M0 to M12.
 
 ## Commands
 ```bash

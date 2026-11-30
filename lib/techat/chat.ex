@@ -1,15 +1,16 @@
 defmodule Techat.Chat do
   @moduledoc """
-  Rooms, memberships and messages. Every rule of the chat lives behind this
+  Rooms, memberships, messages and threads. Every rule of the chat lives behind this
   module; LiveViews, and later the HTTP API and the MCP endpoint, call it and
   nothing below it. Each function that acts for someone takes their
   `%Techat.Accounts.Scope{}` and checks access through `Techat.Chat.Access`.
 
-  The work is split into `Techat.Chat.Rooms`, `Techat.Chat.Memberships` and
-  `Techat.Chat.Messages`; this module hands each call to the one that does it.
+  The work is split into `Techat.Chat.Rooms`, `Techat.Chat.Memberships`,
+  `Techat.Chat.Messages` and `Techat.Chat.Threads`; this module hands each
+  call to the one that does it.
   """
 
-  alias Techat.Chat.{Access, Events, Memberships, Messages, Rooms}
+  alias Techat.Chat.{Access, Events, Memberships, Messages, Rooms, Threads}
 
   ## Access
 
@@ -56,6 +57,18 @@ defmodule Techat.Chat do
   defdelegate create_message(scope, room, attrs), to: Messages
   defdelegate update_message(scope, id, attrs), to: Messages
   defdelegate delete_message(scope, id), to: Messages
+
+  ## Threads
+
+  defdelegate get_thread(scope, room, id), to: Threads
+  defdelegate list_replies(scope, parent, opts \\ []), to: Threads
+  defdelegate replies_page_size, to: Threads, as: :page_size
+  defdelegate follow_thread(scope, message_id), to: Threads
+  defdelegate unfollow_thread(scope, message_id), to: Threads
+  defdelegate following?(scope, parent), to: Threads
+  defdelegate mark_thread_read(scope, parent), to: Threads
+  defdelegate list_followed_threads(scope, page \\ 1), to: Threads
+  defdelegate unread_thread_count(scope), to: Threads
 
   ## Live updates
 

@@ -117,6 +117,15 @@ connector/                the connector, a separate Go program (M9)
   sidebar's rooms and attaches a `handle_info` hook, so a `:rooms_changed`
   message reloads the list for every page without each LiveView handling
   it. Returning `{:halt, socket}` from the hook stops the message there.
+  `TechatWeb.ThreadPanel` does the same for the thread panel on the room
+  page, with hooks on `handle_params` (open or close for the URL),
+  `handle_event` (its `thread_*` events) and `handle_info` (replies on the
+  room's topic); `{:cont, socket}` passes something on to `RoomLive`.
+- **Subqueries with `parent_as`.** `exists(from r in Message, where:
+  r.parent_id == parent_as(:parent).id)` asks, inside one SQL query, whether
+  a row exists for each row of the outer query, which is named with `as:
+  :parent`. The threads list and the sidebar's count use it to find
+  unread replies without a query per thread.
 - **Streams.** The room page shows messages with `stream/4`: the server
   sends each message to the browser once and then forgets it, so a long
   history never sits in the LiveView's memory. To change one on screen
