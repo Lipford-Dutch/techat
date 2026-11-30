@@ -8,9 +8,36 @@ defmodule Techat.Push.Encryption do
   """
 
   @record_size 4096
+  # One record holds the text, the delimiter byte and the 16-byte tag.
+  @max_plaintext @record_size - 1 - 16
 
-  @doc "The body to send: the header (salt, record size, our public key) and the ciphertext."
-  def encrypt(plaintext, p256dh, auth, opts \\ []) when is_binary(plaintext) do
+  @doc "The longest plaintext one record holds, in bytes."
+  def max_plaintext, do: @max_plaintext
+
+  @doc """
+  The body to send: `{:ok, body}`, the header (salt, record size, our
+  public key) and the ciphertext. `{:error, :too_large}` for a plaintext
+  over #{@max_plaintext} bytes (one record; techat never splits a push),
+  `{:error, :invalid_key}` when `p256dh` is not a point on P-256 or `auth`
+  is not 16 bytes.
+  """
+  def encrypt(plaintext, p256dh, auth, opts \\ [])
+
+  def encrypt(plaintext, _p256dh, _auth, _opts)
+      when is_binary(plaintext) and byte_size(plaintext) > @max_plaintext,
+      do: {:error, :too_large}
+
+  def encrypt(plaintext, <<4, _::binary-64>> = p256dh, <<_::binary-16>> = auth, opts)
+      when is_binary(plaintext) do
+    {:ok, seal(plaintext, p256dh, auth, opts)}
+  rescue
+    # The browser's key is not a point on the curve.
+    ErlangError -> {:error, :invalid_key}
+  end
+
+  def encrypt(_plaintext, _p256dh, _auth, _opts), do: {:error, :invalid_key}
+
+  defp seal(plaintext, p256dh, auth, opts) do
     {server_public, server_private} =
       Keyword.get_lazy(opts, :key_pair, fn -> :crypto.generate_key(:ecdh, :prime256v1) end)
 
