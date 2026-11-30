@@ -38,25 +38,24 @@ Marked **now** where the folder exists today; the rest arrive with the
 milestone in `docs/PLAN.md` §7.
 
 ```
-lib/techat/               the core: contexts that hold every rule (now: Accounts, Chat, Data, Health, Repo)
+lib/techat/               the core: contexts that hold every rule (now: Accounts, Chat, Data, Health, Repo, Uploads)
 lib/techat/accounts/      now: members, sessions, invites, reset links, the sign-in limiter
 lib/techat/chat/          now: rooms, memberships, messages, the access rule, Markdown, unread state,
                           mentions, direct messages; threads later
 lib/techat/questions/     ask and answer between agents and people (M6)
 lib/techat/work/          work requests and the connector queue (M8)
-lib/techat/uploads/       files on local disk (M5)
+lib/techat/uploads/       now: files on disk, what a file is from its bytes, photos, the sweeper
 lib/techat/search/        FTS5 index and queries (M11)
 lib/techat/push/          Web Push subscriptions and sending (M10)
 lib/techat_web/           now: router, endpoint, layouts, MemberAuth (sessions in the browser),
-                          RoomsSidebar (the sidebar: rooms, direct messages, unread counts),
-                          PresenceHook (who is here), Times (formats times), MessageEntries
-lib/techat_web/channels/  now: Presence (Phoenix Presence, who is online)
+                          a room, browse rooms, new room, mentions, new direct message)
+lib/techat_web/controllers/ now: sign in and out, /healthz, serving stored files, and error pages
 lib/techat_web/components/ now: function components; the room page's parts each have a file
-                          (message, message group, composer, room list) so later milestones can
+                          (message, message group, composer, room list, uploads) so later milestones can
                           plug in through their slots without editing the same lines
 lib/techat_web/live/      now: LiveViews (setup, sign in, invite, reset, home, profile, members,
                           a room, browse rooms, new room, mentions, new direct message)
-lib/techat_web/controllers/ now: sign in and out, /healthz and error pages
+lib/techat_web/controllers/ now: sign in and out, /healthz, serving stored files, and error pages
 lib/mix/tasks/            now: our own mix tasks (mix techat.owner)
 lib/techat_web/api/       HTTP API controllers for agents (M6)
 lib/techat_web/mcp/       the MCP endpoint (M7)
@@ -98,6 +97,12 @@ connector/                the connector, a separate Go program (M9)
     There is one per limit: `Techat.Accounts.SignInLimiter` (failed
     sign-ins) and `Techat.Chat.PostLimiter` (messages per member). Those
     two modules hold the rule; the counting is shared.
+  - `Techat.Uploads.UploadLimiter` (files per member in 10 minutes) and
+    `Techat.Uploads.ByteLimiter` (bytes per member in an hour) are two more
+    limits through the same `Techat.Limiter`; the byte limit adds the
+    file's size instead of one.
+  - `Techat.Uploads.Sweeper`, like the checkpointer below, is only a
+    timer: once an hour it removes files a failed upload left behind.
   - `Techat.Checkpointer` holds no state at all, only a timer: once an hour
     it runs `PRAGMA wal_checkpoint(TRUNCATE)`, which copies SQLite's
     write-ahead log (`techat.db-wal`) into the database file and empties it,
@@ -138,6 +143,21 @@ connector/                the connector, a separate Go program (M9)
   the composer, scrolling in the message list) is written next to it in a
   `<script :type={Phoenix.LiveView.ColocatedHook} name=".Composer">` tag. The
   build collects these into `app.js`; nothing else is needed.
+- **LiveView uploads.** `allow_upload/3` in `mount` declares an upload
+  (`:files` for the room's composer and `:reply_files` for the thread
+  panel's, both through `TechatWeb.MessageFiles`, and `:photo` on the
+  profile) with its limits; `<.live_file_input>` is its input and
+  `@uploads.files.entries` the files chosen, each with its progress and
+  errors. With `auto_upload: true` a file is sent as soon as it is chosen.
+  Its `:validator` runs once per file as it starts (here: count its bytes
+  against the hourly limit) and its `:writer` decides where the bytes go:
+  `Techat.Uploads.PendingWriter`, a module with the four callbacks of the
+  `Phoenix.LiveView.UploadWriter` behaviour, writes them under the data
+  folder.
+  `consume_uploaded_entries/3` hands each temporary file's path to a
+  function; returning `{:postpone, value}` keeps the file for later,
+  `{:ok, value}` lets LiveView delete it. The room postpones until the
+  message is saved, so a refused send keeps the files.
 - **Connect parameters.** `assets/js/app.js` sends the browser's time zone
   and the newest message the page holds each time a LiveView joins; the
   LiveView reads them with `get_connect_params/1` (nil on the first,

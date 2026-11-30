@@ -8,6 +8,8 @@ defmodule Techat.Application do
   @impl true
   def start(_type, _args) do
     TechatWeb.RemoteIp.configure(Application.get_env(:techat, :trusted_proxies))
+    # Files left mid-upload by the last run are of no use now.
+    Techat.Uploads.Storage.reset_pending!()
 
     children = [
       TechatWeb.Telemetry,
@@ -21,6 +23,9 @@ defmodule Techat.Application do
       Techat.Accounts.SignInLimiter,
       Techat.Chat.PostLimiter,
       Techat.Chat.ActionLimiter,
+      Techat.Uploads.UploadLimiter,
+      Techat.Uploads.ByteLimiter,
+      Techat.Uploads.Sweeper,
       Techat.Checkpointer,
       # Start to serve requests, typically the last entry
       TechatWeb.Endpoint

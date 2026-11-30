@@ -15,6 +15,13 @@ defmodule TechatWeb.Router do
     plug :fetch_current_scope_for_member
   end
 
+  # Stored files: the session finds the member; the controller answers 404
+  # to anyone who may not have the file, signed in or not.
+  pipeline :files do
+    plug :fetch_session
+    plug :fetch_current_scope_for_member
+  end
+
   pipeline :api do
     plug :accepts, ["json"]
   end
@@ -69,6 +76,13 @@ defmodule TechatWeb.Router do
 
     post "/sign-in", MemberSessionController, :create
     delete "/sign-out", MemberSessionController, :delete
+  end
+
+  scope "/", TechatWeb do
+    pipe_through [:files]
+
+    get "/uploads/:id", UploadController, :attachment
+    get "/photos/:id", UploadController, :photo
   end
 
   scope "/", TechatWeb do

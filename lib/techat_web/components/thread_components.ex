@@ -103,6 +103,7 @@ defmodule TechatWeb.ThreadComponents do
   attr :can_post, :boolean, required: true
   attr :members, :list, default: [], doc: "who `@` offers in the reply box (M3)"
   attr :search, :boolean, default: false, doc: "ask the server who `@` offers, for a big room"
+  attr :upload, :any, default: nil, doc: "the composer's files, `@uploads.reply_files`"
 
   def thread_panel(assigns) do
     ~H"""
@@ -161,7 +162,11 @@ defmodule TechatWeb.ThreadComponents do
             entry={%{message: @thread.parent, day: nil, head?: true}}
             zone={@zone}
           >
-            <.message message={@thread.parent} viewer_id={@viewer_id} />
+            <.message message={@thread.parent} viewer_id={@viewer_id}>
+              <:footer :let={message}>
+                <TechatWeb.UploadComponents.attachments message={message} prefix="thread" />
+              </:footer>
+            </.message>
           </.message_group>
         </ol>
         <div
@@ -185,7 +190,11 @@ defmodule TechatWeb.ThreadComponents do
               editing={entry.editing?}
               edit_form={entry.edit_form}
               scope="thread"
-            />
+            >
+              <:footer :let={message}>
+                <TechatWeb.UploadComponents.attachments message={message} prefix="thread" />
+              </:footer>
+            </.message>
           </.message_group>
         </ol>
       </div>
@@ -196,6 +205,13 @@ defmodule TechatWeb.ThreadComponents do
         error={@thread.error}
         members={@members}
         search={@search}
+        upload={@upload}
+      />
+      <TechatWeb.UploadComponents.attach_form
+        :if={@can_post and @upload}
+        upload={@upload}
+        id="thread-attach-form"
+        event="thread_validate_upload"
       />
       <p
         :if={!@can_post}
@@ -248,6 +264,7 @@ defmodule TechatWeb.ThreadComponents do
   attr :error, :string, default: nil
   attr :members, :list, default: []
   attr :search, :boolean, default: false
+  attr :upload, :any, default: nil
 
   defp thread_composer(assigns) do
     ~H"""
@@ -255,6 +272,7 @@ defmodule TechatWeb.ThreadComponents do
       for={@form}
       id="thread-composer"
       phx-submit="thread_send"
+      phx-drop-target={@upload && @upload.ref}
       class="relative px-4 pt-2 pb-4"
     >
       <div
@@ -263,7 +281,18 @@ defmodule TechatWeb.ThreadComponents do
         class="absolute inset-x-4 bottom-full z-10"
       >
       </div>
+      <TechatWeb.UploadComponents.chosen_files
+        :if={@upload}
+        upload={@upload}
+        id="thread-chosen-files"
+        cancel_event="thread_cancel_upload"
+      />
       <div class="flex items-end gap-2 rounded-md border border-line-strong bg-base-100 p-2 focus-within:border-primary">
+        <TechatWeb.UploadComponents.attach_button
+          :if={@upload}
+          upload={@upload}
+          id="thread-attach-button"
+        />
         <label for="thread-composer-body" class="sr-only">Reply in thread</label>
         <textarea
           id="thread-composer-body"

@@ -1,0 +1,114 @@
+defmodule Techat.Uploads.FileType do
+  @moduledoc """
+  Decides what a file is from its first bytes, never from its name or what
+  the browser claimed. Knows the four image types techat shows (PNG, JPEG,
+  GIF and WebP) and reads their width and height from the header; anything
+  else is `application/octet-stream`.
+
+  Only the first #{div(65_536, 1024)} KB are read. Every parser here matches
+  on the rest of the binary it was given (a sub-binary, never a copy) and
+  moves forward at least one byte per step, so its work is bounded by the
+  length of its input whatever the bytes say. An image whose size is not
+  found in what was read is that image with an unknown size.
+  """
+
+  @images ~w(image/png image/jpeg image/gif image/webp)
+
+  # JPEG keeps its size in a frame header that can follow metadata blocks.
+  # Most photos put it well inside this; one that does not keeps its type.
+  @read_bytes 65_536
+
+  @doc "The content types served inline as images."
+  def image_types, do: @images
+
+  @doc "How many bytes of a file are read to decide its type."
+  def read_bytes, do: @read_bytes
+
+  @doc """
+  The type and size of the file at `path`, as `{content_type, width, height}`.
+  Width and height are nil when not found.
+  """
+  def detect(path) do
+    case File.open(path, [:read, :binary], &IO.binread(&1, @read_bytes)) do
+      {:ok, data} when is_binary(data) -> detect_binary(data)
+      _ -> {"application/octet-stream", nil, nil}
+    end
+  end
+
+  @doc "Like `detect/1`, for bytes already in memory. Reads at most the first #{@read_bytes}."
+  def detect_binary(data) when is_binary(data) do
+    data = if byte_size(data) > @read_bytes, do: binary_part(data, 0, @read_bytes), else: data
+
+    case data do
+      <<0x89, "PNG\r\n", 0x1A, "\n", _len::32, "IHDR", w::32, h::32, _::binary>> ->
+        {"image/png", positive(w), positive(h)}
+
+      <<0x89, "PNG\r\n", 0x1A, "\n", _::binary>> ->
+        {"image/png", nil, nil}
+
+      <<"GIF8", v, "a", w::little-16, h::little-16, _::binary>> when v in [?7, ?9] ->
+        {"image/gif", positive(w), positive(h)}
+
+      <<"GIF8", v, "a", _::binary>> when v in [?7, ?9] ->
+        {"image/gif", nil, nil}
+
+      <<"RIFF", _size::little-32, "WEBP", rest::binary>> ->
+        {w, h} = webp_size(rest)
+        {"image/webp", w, h}
+
+      <<0xFF, 0xD8, 0xFF, _::binary>> ->
+        {w, h} = jpeg_segments(binary_part(data, 2, byte_size(data) - 2))
+        {"image/jpeg", w, h}
+
+      _ ->
+        {"application/octet-stream", nil, nil}
+    end
+  end
+
+  # Lossy, lossless and extended WebP keep the size in different places.
+  defp webp_size(
+         <<"VP8 ", _len::32, _frame::24, 0x9D, 0x01, 0x2A, w::little-16, h::little-16, _::binary>>
+       ),
+       do: {positive(Bitwise.band(w, 0x3FFF)), positive(Bitwise.band(h, 0x3FFF))}
+
+  defp webp_size(<<"VP8L", _len::32, 0x2F, bits::little-32, _::binary>>) do
+    w = Bitwise.band(bits, 0x3FFF) + 1
+    h = Bitwise.band(Bitwise.bsr(bits, 14), 0x3FFF) + 1
+    {w, h}
+  end
+
+  defp webp_size(<<"VP8X", _len::32, _flags::32, w::little-24, h::little-24, _::binary>>),
+    do: {w + 1, h + 1}
+
+  defp webp_size(_), do: {nil, nil}
+
+  # The JPEG segments after the start marker. Each is 0xFF, then any number
+  # of 0xFF fill bytes, then a marker byte; most markers carry a two-byte
+  # length. Every clause consumes at least one byte of what it was given.
+  defp jpeg_segments(<<0xFF, rest::binary>>), do: jpeg_marker(rest)
+  defp jpeg_segments(_), do: {nil, nil}
+
+  # Fill bytes before a marker.
+  defp jpeg_marker(<<0xFF, rest::binary>>), do: jpeg_marker(rest)
+
+  # A frame header (SOF0 to SOF15, less the three that are not frames)
+  # holds the height and width.
+  defp jpeg_marker(<<marker, _len::16, _precision, h::16, w::16, _::binary>>)
+       when marker in 0xC0..0xCF and marker not in [0xC4, 0xC8, 0xCC],
+       do: {positive(w), positive(h)}
+
+  # Markers that stand alone, without a length.
+  defp jpeg_marker(<<marker, rest::binary>>) when marker in 0xD0..0xD8 or marker == 0x01,
+    do: jpeg_segments(rest)
+
+  # Any other segment: skip its length. `binary_part/3` makes a sub-binary,
+  # not a copy.
+  defp jpeg_marker(<<_marker, len::16, rest::binary>>)
+       when len >= 2 and byte_size(rest) >= len - 2,
+       do: jpeg_segments(binary_part(rest, len - 2, byte_size(rest) - (len - 2)))
+
+  defp jpeg_marker(_), do: {nil, nil}
+
+  defp positive(n) when is_integer(n) and n > 0, do: n
+  defp positive(_), do: nil
+end

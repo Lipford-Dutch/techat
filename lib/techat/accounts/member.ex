@@ -20,6 +20,8 @@ defmodule Techat.Accounts.Member do
     field :password, :string, virtual: true, redact: true
     field :hashed_password, :string, redact: true
     field :deactivated_at, :utc_datetime
+    # Set through Techat.Uploads, never cast from a form.
+    belongs_to :photo, Techat.Uploads.Upload
 
     timestamps(type: :utc_datetime)
   end

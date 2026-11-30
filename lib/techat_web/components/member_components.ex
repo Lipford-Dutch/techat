@@ -1,9 +1,10 @@
 defmodule TechatWeb.MemberComponents do
   @moduledoc """
   How a member appears on screen. `avatar/1` is the one avatar every page
-  uses; M5 adds the photo and M6 the agent ring here.
+  uses; M6 adds the agent ring here.
   """
   use Phoenix.Component
+  use TechatWeb, :verified_routes
 
   # Written out in full so Tailwind finds each class in the source.
   @tints ~w(bg-avatar-1 bg-avatar-2 bg-avatar-3 bg-avatar-4 bg-avatar-5 bg-avatar-6)
@@ -16,9 +17,12 @@ defmodule TechatWeb.MemberComponents do
   }
 
   @doc """
-  A member's avatar: their initials on a tint picked from their id, so it
-  stays the same everywhere. Sizes: `small` (24px, a thread's latest
-  replier), `sidebar` (32px), `message` (36px) and `profile` (64px). With `decorative`, screen readers skip it, for when the
+  A member's avatar: their photo, cropped to a circle by the browser, or
+  their initials on a tint picked from their id, so it stays the same
+  everywhere. The initials sit under the photo, so they show when there is
+  no photo or it fails to load. Sizes: `small` (24px, a thread's latest
+  replier), `sidebar` (32px), `message` (36px) and `profile` (64px). With
+  `decorative`, screen readers skip it, for when the
   name is printed beside it.
   """
   attr :member, :map, required: true
@@ -37,7 +41,7 @@ defmodule TechatWeb.MemberComponents do
     ~H"""
     <span
       class={[
-        "inline-flex shrink-0 select-none items-center justify-center rounded-full text-base-content",
+        "relative inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full text-base-content",
         @tint,
         @size_class,
         @class
@@ -48,9 +52,20 @@ defmodule TechatWeb.MemberComponents do
       data-initials={@initials}
     >
       <span aria-hidden="true">{@initials}</span>
+      <img
+        :if={photo_id(@member)}
+        src={~p"/photos/#{photo_id(@member)}"}
+        alt=""
+        loading="lazy"
+        class="absolute inset-0 size-full rounded-full object-cover"
+        onerror="this.remove()"
+      />
     </span>
     """
   end
+
+  defp photo_id(%{photo_id: id}) when is_integer(id), do: id
+  defp photo_id(_), do: nil
 
   @doc """
   The initials for a name: the first letter of each of its first two words,

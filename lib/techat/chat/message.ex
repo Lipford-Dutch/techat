@@ -38,6 +38,7 @@ defmodule Techat.Chat.Message do
     field :last_reply_at, :utc_datetime_usec
     belongs_to :last_replier, Techat.Accounts.Member
     has_many :mentions, Techat.Chat.Mention
+    has_many :uploads, Techat.Uploads.Upload, preload_order: [asc: :id]
 
     timestamps(type: :utc_datetime_usec)
   end
@@ -50,12 +51,20 @@ defmodule Techat.Chat.Message do
   valid, marking `@name` mentions of the candidates and putting their ids
   in `mention_ids`. `candidates` is a function from the body to the
   `{id, name}` of the members it may mention, called only for a valid body.
+  With `files?: true` in `opts` (the message carries files) a blank body is
+  allowed and saved as empty, mentioning no one.
   """
-  def body_changeset(message, attrs, candidates \\ fn _body -> [] end) do
-    message
-    |> cast(attrs, [:body], empty_values: [])
-    |> validate_body()
-    |> render_html(candidates)
+  def body_changeset(message, attrs, candidates \\ fn _body -> [] end, opts \\ []) do
+    changeset = cast(message, attrs, [:body], empty_values: [])
+
+    if opts[:files?] && not Techat.Text.visible?(get_field(changeset, :body)) do
+      changeset
+      |> put_change(:body, "")
+      |> put_change(:body_html, "")
+      |> put_change(:mention_ids, [])
+    else
+      changeset |> validate_body() |> render_html(candidates)
+    end
   end
 
   defp validate_body(changeset) do

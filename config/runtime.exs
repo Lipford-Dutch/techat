@@ -27,6 +27,27 @@ config :techat, TechatWeb.Endpoint,
 # header names the client (see TechatWeb.RemoteIp). Empty: the header is ignored.
 config :techat, :trusted_proxies, System.get_env("TECHAT_TRUSTED_PROXIES", "")
 
+# Upload limits, in MB (decimal): a file attached to a message, a member's
+# photo, and everything one member uploads in an hour. A value that is not
+# a positive whole number stops the boot.
+upload_mb = fn name, default ->
+  case String.trim(System.get_env(name, "")) do
+    "" ->
+      default
+
+    value ->
+      case Integer.parse(value) do
+        {mb, ""} when mb > 0 and mb <= 10_000 -> mb
+        _ -> raise "#{name} must be a whole number of megabytes between 1 and 10000."
+      end
+  end
+end
+
+config :techat, Techat.Uploads,
+  max_upload_mb: upload_mb.("TECHAT_MAX_UPLOAD_MB", 25),
+  max_photo_mb: upload_mb.("TECHAT_MAX_PHOTO_MB", 5),
+  max_upload_mb_per_hour: upload_mb.("TECHAT_MAX_UPLOAD_MB_PER_HOUR", 500)
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :techat, TechatWeb.Endpoint,

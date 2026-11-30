@@ -11,7 +11,8 @@ defmodule TechatWeb.RoomLive do
   use TechatWeb, :live_view
 
   alias Techat.Chat
-  alias TechatWeb.{FormParams, MessageEntries, MessageEvents, ThreadPanel, Times}
+  alias TechatWeb.{FormParams, MessageEntries, MessageEvents, MessageFiles, ThreadPanel, Times}
+  alias TechatWeb.UploadComponents
 
   import TechatWeb.ThreadComponents
 
@@ -45,6 +46,7 @@ defmodule TechatWeb.RoomLive do
          socket
          |> assign(zone: zone || "Etc/UTC", composer_error: nil, editing_ids: MapSet.new())
          |> assign(composer: to_form(Chat.change_message(), as: :message))
+         |> MessageFiles.allow(:files)
          |> assign(focused?: connect["focused"] != false, typing: %{}, typing_sent_at: nil)
          |> assign(marked_id: nil, read_upto: nil, flush_timer: nil)
          |> assign(last_read_id: shown_marker(scope, room, connect["last_read_id"]))
@@ -229,6 +231,7 @@ defmodule TechatWeb.RoomLive do
         id="message-scroller"
         class="min-h-0 flex-1 overflow-y-auto px-2 py-2 sm:px-4"
         phx-hook=".MessageList"
+        phx-drop-target={@can_post? && @uploads.files.ref}
         data-more={to_string(@more?)}
         data-oldest={@oldest && @oldest.id}
         data-newest={@newest && @newest.id}
@@ -264,6 +267,7 @@ defmodule TechatWeb.RoomLive do
             >
               <:action :let={message}><.reply_action room={@room} message={message} /></:action>
               <:footer :let={message}>
+                <UploadComponents.attachments message={message} />
                 <.thread_footer room={@room} message={message} zone={@zone} />
               </:footer>
             </.message>
@@ -280,7 +284,12 @@ defmodule TechatWeb.RoomLive do
             error={@composer_error}
             members={mention_choices(@room_members, @current_scope.member.id)}
             search={search_completion?(@room_members)}
-          />
+            drop_target={@uploads.files.ref}
+          >
+            <:above><UploadComponents.chosen_files upload={@uploads.files} /></:above>
+            <:beside><UploadComponents.attach_button upload={@uploads.files} /></:beside>
+          </.composer>
+          <UploadComponents.attach_form upload={@uploads.files} />
         <% @room.archived_at -> %>
           <p id="composer-closed" class="border-t border-line px-4 py-4 text-body text-ink-muted">
             This room is archived, so it is read-only.
@@ -305,6 +314,7 @@ defmodule TechatWeb.RoomLive do
           can_post={@can_post?}
           members={mention_choices(@room_members, @current_scope.member.id)}
           search={search_completion?(@room_members)}
+          upload={@uploads.reply_files}
         />
       </:aside>
     </Layouts.app>
@@ -523,7 +533,7 @@ defmodule TechatWeb.RoomLive do
     %{current_scope: scope, room: room} = socket.assigns
     attrs = message_params(params)
 
-    case Chat.create_message(scope, room, attrs) do
+    case MessageFiles.send(socket, :files, &Chat.create_message(scope, room, attrs, &1)) do
       {:ok, message} ->
         # The message itself arrives through the room's topic, like everyone else's.
         {:noreply,
@@ -574,6 +584,15 @@ defmodule TechatWeb.RoomLive do
   end
 
   def handle_event("load_older", _params, socket), do: {:noreply, socket}
+
+  ## Files
+
+  def handle_event("validate_upload", _params, socket), do: {:noreply, socket}
+
+  def handle_event("cancel_upload", params, socket) do
+    {:noreply,
+     socket |> MessageFiles.cancel(:files, params["ref"]) |> assign(composer_error: nil)}
+  end
 
   def handle_event("edit", %{"id" => id}, socket) do
     with {:ok, message} <- own_message_here(socket, id) do
@@ -846,14 +865,24 @@ defmodule TechatWeb.RoomLive do
     end
   end
 
-  defp refusal(:last_member),
+  defp refusal(reason) do
+    if MessageFiles.refusal?(reason),
+      do: UploadComponents.refusal(reason),
+      else: plain_refusal(reason)
+  end
+
+  defp plain_refusal(:last_member),
     do: "You are the last member. Archive the room instead of leaving it."
 
-  defp refusal(:too_fast), do: "You are posting too fast. Wait a few seconds and send again."
-  defp refusal(:archived), do: "This room is archived, so it is read-only."
-  defp refusal(:not_joined), do: "Join this room to post in it."
-  defp refusal(:not_allowed), do: "Only the room's creator or the owner can do that."
-  defp refusal(:no_member), do: "That member cannot be added. Choose someone from the list."
-  defp refusal(:direct), do: "A direct message keeps the same people, so nobody leaves it."
-  defp refusal(_), do: "That is not there any more. Reload the page to see the room as it is now."
+  defp plain_refusal(:too_fast),
+    do: "You are posting too fast. Wait a few seconds and send again."
+
+  defp plain_refusal(:archived), do: "This room is archived, so it is read-only."
+  defp plain_refusal(:not_joined), do: "Join this room to post in it."
+  defp plain_refusal(:not_allowed), do: "Only the room's creator or the owner can do that."
+  defp plain_refusal(:no_member), do: "That member cannot be added. Choose someone from the list."
+  defp plain_refusal(:direct), do: "A direct message keeps the same people, so nobody leaves it."
+
+  defp plain_refusal(_),
+    do: "That is not there any more. Reload the page to see the room as it is now."
 end

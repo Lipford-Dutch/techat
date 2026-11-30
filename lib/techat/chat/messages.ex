@@ -12,10 +12,11 @@ defmodule Techat.Chat.Messages do
   import Ecto.Query, warn: false
   alias Techat.Repo
   alias Techat.Chat.{Access, Events, Mentions, Message, PostLimiter, Room, Threads}
+  alias Techat.Uploads
 
   # What every message shown comes with: its author, the latest replier of
-  # its thread, and who it mentions.
-  @preload [:author, :last_replier, mentions: :member]
+  # its thread, who it mentions, and its files.
+  @preload [:author, :last_replier, :uploads, mentions: :member]
 
   @page_size 50
   @catch_up_limit 500
@@ -113,43 +114,45 @@ defmodule Techat.Chat.Messages do
   def change_message(attrs \\ %{}), do: Message.body_changeset(%Message{}, attrs)
 
   @doc """
-  Posts a message as the acting member. Refused with `{:error, reason}` when
-  they may not post (see `Techat.Chat.Access.check_post/2`), with
-  `{:error, :too_fast}` past the rate in `Techat.Chat.PostLimiter`, or with
-  a changeset when the body is blank, too long or too nested.
+  Posts a message as the acting member, with any files (each
+  `%{path: path, name: name}`, see `Techat.Uploads`). Refused with
+  `{:error, reason}` when they may not post (see
+  `Techat.Chat.Access.check_post/2`), when the files break a limit (see
+  `Techat.Uploads.check_attachments/1` and
+  `Techat.Uploads.count_against_limits/2`), with `{:error, :too_fast}` past
+  the rate in `Techat.Chat.PostLimiter`, or with a changeset when the body
+  is blank (with no files), too long or too nested.
 
   With a `"parent_id"` it is a thread reply (see `Techat.Chat.Threads`), and
   `"also_in_room"` shows it in the room's list too. A parent not in this
-  room answers `{:error, :not_found}`. A reply passes the same body rules
-  and the same post limit as any message.
+  room answers `{:error, :not_found}`. A reply passes the same body rules,
+  file rules and post limit as any message.
+
+  Order matters: everything that can refuse cheaply runs before any file's
+  bytes are read, and a send refused by the upload limits does not count
+  against the post limit. The message, its mentions and its file rows are
+  saved in one transaction that checks access again, so a room archived or
+  left a moment ago refuses it; then it is broadcast. Mentions are resolved
+  against the room's members other than the author.
   """
-  def create_message(scope, %Room{} = room, attrs) do
-    # Rendering happens before the write lock; every check after it, so a
-    # room archived or left a moment ago refuses the message. Mentions are
-    # resolved against the room's members other than the author.
+  def create_message(scope, %Room{} = room, attrs, files \\ []) do
     changeset =
       Message.body_changeset(
         %Message{room_id: room.id},
         attrs,
-        &Mentions.candidates(room.id, scope.member.id, &1)
+        &Mentions.candidates(room.id, scope.member.id, &1),
+        files?: files != []
       )
 
-    result =
-      Repo.transaction(fn ->
-        with :ok <- Access.check_post(scope, room),
-             {:ok, parent} <- reply_parent(scope, room, attrs),
-             true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
-             :ok <- PostLimiter.hit(scope.member.id),
-             changeset = Ecto.Changeset.put_change(changeset, :author_id, scope.member.id),
-             {:ok, message} <- insert(scope, parent, changeset, attrs) do
-          Mentions.put_mentions(message, message.mention_ids)
-          message
-        else
-          {:error, reason} -> Repo.rollback(reason)
-        end
-      end)
-
-    with {:ok, message} <- result do
+    with :ok <- Access.check_post(scope, room),
+         {:ok, _parent} <- reply_parent(scope, room, attrs),
+         true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
+         {:ok, files} <- Uploads.check_attachments(files),
+         :ok <- Uploads.count_against_limits(scope, files),
+         :ok <- hit_post_limit(scope, files),
+         {:ok, files} <- Uploads.describe_all(files),
+         {:ok, message} <-
+           Uploads.with_stored(files, &insert_message(scope, room, changeset, attrs, &1)) do
       message = Repo.preload(message, @preload)
       Events.message(:message_created, message)
       Events.activity(room.id, :created, message)
@@ -161,6 +164,28 @@ defmodule Techat.Chat.Messages do
 
       {:ok, message}
     end
+  end
+
+  # A post refused here gives back the files it counted.
+  defp hit_post_limit(scope, files) do
+    with {:error, _} = error <- PostLimiter.hit(scope.member.id) do
+      Uploads.refund_limits(scope, files)
+      error
+    end
+  end
+
+  # The checks run again under the write lock (decision 47).
+  defp insert_message(scope, room, changeset, attrs, stored) do
+    Repo.transact(fn ->
+      with :ok <- Access.check_post(scope, room),
+           {:ok, parent} <- reply_parent(scope, room, attrs),
+           changeset = Ecto.Changeset.put_change(changeset, :author_id, scope.member.id),
+           {:ok, message} <- insert(scope, parent, changeset, attrs) do
+        Mentions.put_mentions(message, message.mention_ids)
+        Uploads.insert_attachments!(message, scope.member.id, stored)
+        {:ok, message}
+      end
+    end)
   end
 
   defp reply_parent(scope, room, attrs) do
@@ -182,7 +207,8 @@ defmodule Techat.Chat.Messages do
         message
         |> Message.body_changeset(
           attrs,
-          &Mentions.candidates(message.room_id, scope.member.id, &1)
+          &Mentions.candidates(message.room_id, scope.member.id, &1),
+          files?: message.uploads != []
         )
         |> Ecto.Changeset.put_change(:edited_at, DateTime.utc_now(:second))
 
@@ -211,13 +237,14 @@ defmodule Techat.Chat.Messages do
 
   @doc """
   Removes the acting member's own message: it stays in place, marked removed,
-  and its text is gone from the database. A removed reply no longer counts
+  its text is gone from the database and its files from the disk (after the
+  commit; a file already missing is no error). A removed reply no longer counts
   in its parent's reply count or latest reply.
   """
   def delete_message(scope, id) do
     with {:ok, message} <- own_message(scope, id) do
       # A reply's parent counts it out in the same transaction.
-      {:ok, message} =
+      {:ok, {message, stored_names}} =
         Repo.transaction(fn ->
           Mentions.put_mentions(message, [])
 
@@ -231,10 +258,11 @@ defmodule Techat.Chat.Messages do
             |> Repo.update!()
 
           if removed.parent_id, do: Threads.recount(removed.parent_id)
-          removed
+          {removed, Uploads.delete_attachment_rows!(removed.id)}
         end)
 
-      message = %{message | mentions: []}
+      Uploads.remove_files(stored_names)
+      message = %{message | mentions: [], uploads: []}
       Events.message(:message_deleted, message)
       Events.activity(message.room_id, :changed, message)
       if message.parent_id, do: Threads.parent_changed(message.parent_id)

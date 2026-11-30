@@ -25,12 +25,16 @@ defmodule TechatWeb.ThreadPanel do
     ]
 
   alias Techat.Chat
-  alias TechatWeb.{FormParams, MessageEntries, MessageEvents}
+  alias TechatWeb.{FormParams, MessageEntries, MessageEvents, MessageFiles, UploadComponents}
 
-  @doc "Attaches the panel's hooks to the room page; call it from `mount/3`."
+  @doc """
+  Attaches the panel's hooks to the room page; call it from `mount/3`. The
+  panel's composer takes files as `:reply_files`, with the room's rules.
+  """
   def attach(socket) do
     socket
     |> assign(thread: nil)
+    |> MessageFiles.allow(:reply_files)
     |> attach_hook(:thread_params, :handle_params, &handle_params/3)
     |> attach_hook(:thread_events, :handle_event, &handle_event/3)
     |> attach_hook(:thread_info, :handle_info, &handle_info/2)
@@ -114,7 +118,7 @@ defmodule TechatWeb.ThreadPanel do
       "parent_id" => thread.parent.id
     }
 
-    case Chat.create_message(scope, room, attrs) do
+    case MessageFiles.send(socket, :reply_files, &Chat.create_message(scope, room, attrs, &1)) do
       {:ok, _reply} ->
         # The reply itself arrives through the room's topic.
         socket
@@ -127,6 +131,12 @@ defmodule TechatWeb.ThreadPanel do
       {:error, reason} ->
         put_thread(socket, form: to_form(attrs, as: :reply), error: refusal(reason))
     end
+  end
+
+  defp thread_event("validate_upload", _params, socket), do: socket
+
+  defp thread_event("cancel_upload", params, socket) do
+    socket |> MessageFiles.cancel(:reply_files, params["ref"]) |> put_thread(error: nil)
   end
 
   defp thread_event("load_older", _params, %{assigns: %{thread: %{more?: true} = t}} = socket) do
@@ -265,10 +275,18 @@ defmodule TechatWeb.ThreadPanel do
     end
   end
 
-  defp refusal(:too_fast), do: "You are posting too fast. Wait a few seconds and send again."
-  defp refusal(:archived), do: "This room is archived, so it is read-only."
-  defp refusal(:not_joined), do: "Join this room to reply in its threads."
+  defp refusal(reason) do
+    if MessageFiles.refusal?(reason),
+      do: UploadComponents.refusal(reason),
+      else: plain_refusal(reason)
+  end
 
-  defp refusal(_),
+  defp plain_refusal(:too_fast),
+    do: "You are posting too fast. Wait a few seconds and send again."
+
+  defp plain_refusal(:archived), do: "This room is archived, so it is read-only."
+  defp plain_refusal(:not_joined), do: "Join this room to reply in its threads."
+
+  defp plain_refusal(_),
     do: "That is not there any more. Reload the page to see the thread as it is now."
 end
