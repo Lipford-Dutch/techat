@@ -1,8 +1,9 @@
-# Only what the image build reads: mix.exs, mix.lock, config, lib, priv,
+# Only what the image build reads: mix.exs, mix.lock, VERSION, config, lib, priv,
 # assets and rel. Everything else stays out, secrets and data above all.
 *
 !mix.exs
 !mix.lock
+!VERSION
 !config/
 !lib/
 !priv/

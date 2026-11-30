@@ -1380,6 +1380,23 @@ Decided in M12 (2026-11-30):
     shown. Before this, an agent taken out of a room, or asked by someone
     who then left, got 404 and kept checking for ever. A revoked agent, or
     one whose owner was deactivated, still sees nothing: its token is dead.
+141. **The release workflow checks its tag first.** One job runs
+    `scripts/release-tag.sh` from the default branch: the tag must look
+    like `v1.2.3` (with an optional pre-release suffix), exist in the
+    repository and match the `VERSION` file at that tag, or nothing is
+    built. The connector and the image both need that job. `latest` is
+    added only when the tag is the highest release by version order, never
+    for an older tag or a pre-release; `scripts/release-tag-test.sh`
+    (run by `accept.sh`) checks it against a scratch repository. Before
+    this, the image job had no check and always moved `latest`, so a
+    branch name or an older tag started by hand replaced it.
+142. **Restore prints only its own lines.** A backup's database is a
+    `VACUUM INTO` copy, in rollback-journal mode; the restore's pool of two
+    connections both tried to switch it to WAL as they connected, and the
+    loser logged "database is locked" before the restore went on to
+    succeed. `Techat.Repo.init/2` now switches any database not yet in WAL
+    mode, alone, before the pool opens (it already did for the empty file
+    `mix ecto.create` leaves).
 <!-- decisions-next -->
 
 Proposed in planning, open to challenge:
@@ -1411,3 +1428,12 @@ Nothing is open.
 - Before a release tag: a sceptical review of main from a fresh session on each
   shipping platform, one labelled issue per confirmed bug, each fixed with a test.
 - GitHub issues are the record of what is planned and what is done.
+- **Cutting a release.** The version is one fact, the `VERSION` file at the
+  repo root (`1.0.0`, or `1.1.0-rc1` for a pre-release); `mix.exs` reads it,
+  so the app, `techatctl version`, every backup's manifest and the image's
+  `org.opencontainers.image.version` label all say the same. To release:
+  bump `VERSION` in a pull request and merge it; then tag that commit on
+  `main` with `v` plus the file's content and push the tag
+  (`git tag v1.1.0 && git push origin v1.1.0`). The release workflow
+  refuses a tag that does not match `VERSION` at that commit, and moves the
+  image's `latest` only when the tag is the highest release (decision 141).

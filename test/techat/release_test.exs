@@ -40,6 +40,15 @@ defmodule Techat.ReleaseTest do
     assert {0, :stdio, "Usage: techatctl COMMAND" <> _} = Release.outcome(["help"])
   end
 
+  test "version prints the VERSION file's version, the one mix.exs and backups use" do
+    version = File.read!("VERSION") |> String.trim()
+    assert version =~ ~r/\A\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?\z/
+    assert {0, :stdio, ^version} = Release.outcome(["version"])
+    assert Mix.Project.config()[:version] == version
+    assert Techat.Backup.Manifest.build([], %{}, 0)["version"] == version
+    refute version == "0.1.0"
+  end
+
   test "a failure is one plain sentence on standard error, exit 1" do
     for args <- [
           ["agent", "revoke", "abc"],

@@ -82,10 +82,14 @@ sign_in() {
   [ "$(visit "$base/rooms/general")" = "200" ] || fail "signing in did not open the room"
 }
 
-step "build the image"
-compose build --quiet techat
+version="$(tr -d '[:space:]' < VERSION)"
+
+step "build the image (techat $version)"
+compose build --quiet --build-arg TECHAT_VERSION="$version" techat
 size="$(docker image inspect -f '{{.Size}}' "$image")"
 echo "image $image: $((size / 1000000)) MB"
+label="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")"
+[ "$label" = "$version" ] || fail "the image's version label is \"$label\", not $version"
 
 step "start it with compose on port $port"
 compose up -d --quiet-pull techat
@@ -122,6 +126,7 @@ case "$token" in tca_*) ;; *) fail "techatctl agent add did not print a token" ;
 ctl agent list | grep -q "	Check Agent	owner@example.com	active" || fail "techatctl agent list did not list the agent"
 ctl search rebuild | grep -q '^Indexed 0 messages' || fail "techatctl search rebuild failed"
 ctl help | grep -q 'backup FILE' || fail "techatctl help did not list the commands"
+[ "$(ctl version)" = "$version" ] || fail "techatctl version did not print $version"
 # status ARGS...: techatctl's exit status, and its standard output and error.
 status() {
   st=0
@@ -209,9 +214,12 @@ compose stop techat >/dev/null
 compose run --rm -T --no-deps techat techatctl restore - <"$scratch/backup.tar.gz" >"$scratch/restore.out" 2>&1 &&
   fail "restore over existing data ran without --force"
 grep -q 'pass --force' "$scratch/restore.out" || fail "restore without --force said: $(cat "$scratch/restore.out")"
-compose run --rm -T --no-deps techat techatctl restore - --force <"$scratch/backup.tar.gz" >"$scratch/restore.out" 2>&1 ||
-  fail "restore failed: $(cat "$scratch/restore.out")"
-grep -q '^Restored 2 members, 1 room, 1 message and 1 upload' "$scratch/restore.out" ||
+compose run --rm -T --no-deps techat techatctl restore - --force <"$scratch/backup.tar.gz" \
+  >"$scratch/restore.out" 2>"$scratch/restore.err" ||
+  fail "restore failed: $(cat "$scratch/restore.out" "$scratch/restore.err")"
+# Only the documented lines: nothing at all on standard error.
+[ ! -s "$scratch/restore.err" ] || fail "a successful restore wrote to standard error: $(cat "$scratch/restore.err")"
+grep -q "^Restored 2 members, 1 room, 1 message and 1 upload from a backup made by techat $version at " "$scratch/restore.out" ||
   fail "restore said: $(cat "$scratch/restore.out")"
 grep -q 'What it replaced is in /data/before-restore-' "$scratch/restore.out" || fail "restore kept no copy of what it replaced"
 compose start techat >/dev/null

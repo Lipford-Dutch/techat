@@ -15,7 +15,7 @@ defmodule Techat.Backup.Manifest do
     %{
       "format" => @format,
       "app" => "techat",
-      "version" => to_string(Application.spec(:techat, :vsn)),
+      "version" => Techat.Release.version(),
       "created_at" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
       "schema_version" => schema_version,
       "counts" => counts,

@@ -236,11 +236,13 @@ dev_setup() {
 start_job "$scratch/dev-setup.log" dev_setup
 setup_job=$job_pid
 mix compile --warnings-as-errors
+# The release workflow's tag check, against a scratch repository.
+bash scripts/release-tag-test.sh
 # The test suite runs in the background too, and is collected after the live
 # checks (which use the dev environment and their own scratch install and
 # ports, never the suite's). The suite itself is not split or run in parallel
 # with anything of its own.
-start_job "$scratch/test.log" mix test
+start_job "$scratch/test.log" mix test --warnings-as-errors
 test_job=$job_pid
 
 echo "== connector gate"
