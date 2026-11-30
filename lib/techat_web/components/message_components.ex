@@ -43,7 +43,7 @@ defmodule TechatWeb.MessageComponents do
           <.edit_form message={@message} form={@edit_form} scope={@scope} />
         <% true -> %>
           <div class="message-body text-body break-words">
-            {Phoenix.HTML.raw(@message.body_html)}
+            {Phoenix.HTML.raw(Techat.Chat.Mentions.html(@message))}
           </div>
           <span :if={@message.edited_at} class="text-meta font-medium text-ink-muted">
             edited

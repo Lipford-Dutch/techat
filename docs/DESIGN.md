@@ -149,6 +149,58 @@ class, for example `text-title font-semibold`.
   text "Private room:" for screen readers). The room on screen is on
   `surface-300` with `aria-current="page"`. Below the list: "New room" and
   "Browse rooms". Built in `room_list_components.ex`.
+- **Unread (M3):** sidebar room and direct message names are `ink-muted`;
+  the room on screen and a room with unread messages are `ink`, the unread
+  one in `author` weight (`.room`, `.room--unread`). After the name, the
+  unread badge (`.unread`): the count in 12px at 600 weight in `on-brand`
+  on a `brand` fill, `radius-full`, at least 20 by 20px, "99+" past 99,
+  starting with "@" when some of them mention you, with the full sentence
+  for screen readers ("3 unread, 1 mentioning you"). Your own messages
+  never count. The browser tab title starts with the unread total:
+  "(3) general · techat". Built in `sidebar_components.ex`.
+- **New line (M3):** opening a room puts a `meta` "New" in `brand` with a
+  `brand` rule above the first message by someone else you had not read,
+  `role="separator"` labelled "New messages". It stays where it was for
+  the visit, also after a reconnect, and does not follow you while the
+  room is open.
+- **Mention (M3):** a chip (`.mention`): `@` and the member's current name
+  in `brand` at 600 weight on `mention-tint`, `radius-sm`, 3px each side,
+  inside the message text. A message that mentions you sits on
+  `mention-tint`, hover included (`.message-group--mention`), and its chips
+  drop their own tint. You never mention yourself. Typing `@` in the
+  composer opens a list of the room's members above the box
+  (`surface-100`, `line` border, `radius-lg`), filtered as you type (asked
+  of the server in a room of more than 50); the arrow keys move, Enter or
+  Tab picks, Escape closes, and the box carries `aria-autocomplete="list"`,
+  `aria-expanded` and the active option for screen readers. Past 50
+  mentions in one message the rest stay text and the sender is told.
+- **Mentions page (M3):** "Mentions" sits first in the sidebar with the
+  count of unread mentions as an unread badge. The page lists messages that
+  mention you, newest first, each on `mention-tint` with the author, "in"
+  the room, the time and "Open in <room>", which opens the room at that
+  message. "Load older mentions" pages back. Empty, it says how a mention
+  happens.
+- **Direct messages (M3):** a sidebar section, "Direct messages", under the
+  rooms: each conversation with the avatar of the first other member (with
+  presence), the other members' names (sorted, joined by commas) and an
+  unread badge; then "New direct message", a page of checkboxes for up to
+  seven other people with their avatar and presence. The room page of a
+  direct message has the names as its title (with "Direct message with"
+  for screen readers), no settings, and "Message <names>" in the composer.
+- **Presence (M3):** on the avatar (`.avatar-wrap`, `.presence`,
+  `.presence--away`), in a room's member list ("Members (n)", a disclosure
+  under the room header, active members only), the direct message list and
+  the new direct message page: online is a 10px `success` dot at the
+  avatar's lower right with a 2px `surface-200` border; away is the same
+  dot on `surface-200` with a 2px `ink-muted` ring inside; offline shows no
+  dot. The word ("Online", "Away", "Offline") is always there for screen
+  readers and as a title. A group direct message shows the most present of
+  its other members.
+- **Is typing (M3):** one `meta` line in `ink-muted` above the composer
+  (`.typing`: 16px tall at least, `space-4` at the sides, `space-1`
+  below): "Sam is typing", "Lee and Sam are typing", "Several people are
+  typing", announced politely (`aria-live`). It clears a few seconds after
+  the last keypress and at once when the message arrives.
 - **Room header (M2):** the room name in `title`, a lock for a private room,
   an "archived" badge when archived. "Room settings" is a disclosure under
   it with rename (creator or owner), add a member (private rooms), archive or
@@ -279,4 +331,6 @@ are chosen (see §6, "Logo and app icon").
 - Components: agent badge, question card, work status, upload preview.
   Built per milestone; re-sync the design system from code after M6.
   (Message group, message body, composer and room list item were built in
-  M2, the thread line, thread panel and threads page in M4; see §6.)
+  M2; unread badge, New line, mention, presence, typing line and the
+  direct message list in M3; the thread line, thread panel and threads page
+  in M4; see §6.)

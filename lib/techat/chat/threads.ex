@@ -34,7 +34,7 @@ defmodule Techat.Chat.Threads do
            Repo.one(from(m in Message, where: m.id == ^id and m.room_id == ^room.id)) ||
              {:error, :not_found} do
       parent = if message.parent_id, do: Repo.get!(Message, message.parent_id), else: message
-      {:ok, Repo.preload(parent, [:author, :last_replier, :room])}
+      {:ok, Repo.preload(parent, [:author, :last_replier, :room, mentions: :member])}
     end
   end
 
@@ -48,7 +48,11 @@ defmodule Techat.Chat.Threads do
          :ok <- Access.check_read(scope, room),
          {:ok, query} <- before(from(m in Message, where: m.parent_id == ^parent.id), opts) do
       replies =
-        from(m in query, order_by: [desc: m.id], limit: ^(@page_size + 1), preload: :author)
+        from(m in query,
+          order_by: [desc: m.id],
+          limit: ^(@page_size + 1),
+          preload: [:author, mentions: :member]
+        )
         |> Repo.all()
 
       {:ok, replies |> Enum.take(@page_size) |> Enum.reverse(), length(replies) > @page_size}

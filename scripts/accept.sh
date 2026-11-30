@@ -237,6 +237,31 @@ grep -q 'id="threads-link"' "$scratch/threads.html" || fail "the sidebar has no 
   fail "a thread URL that is not a number did not answer 404"
 stop_app
 
+# M3: on its own scratch install with an owner, signed in with curl:
+# /mentions answers 200 and is not stored; signed out it goes to sign-in.
+m3_data="$scratch/m3-data"
+m3_env() { MIX_ENV=dev TECHAT_DATA="$m3_data" "$@"; }
+m3_env mix ecto.create --quiet
+m3_env mix ecto.migrate --quiet
+printf '%s\n' "$owner_password" |
+  m3_env mix techat.owner --name "Mention Owner" --email owner@example.com >/dev/null ||
+  fail "mix techat.owner did not create the owner for the M3 checks"
+
+port="$(free_port)"
+base="http://127.0.0.1:$port"
+start_app "$m3_data" "$port" "$scratch/m3-server.log"
+wait_for_http "$base/healthz" 120 "$scratch/m3-server.log"
+
+jar="$scratch/m3-signed-out"
+[ "$(visit "$base/mentions")" = "302 $base/sign-in" ] || fail "signed out, /mentions did not go to sign-in"
+jar="$scratch/m3-cookies"
+[ "$(sign_in "$owner_password")" = "302 $base/" ] || fail "the owner could not sign in for the M3 checks"
+[ "$(visit "$base/mentions")" = "200 " ] || fail "/mentions did not answer 200"
+curl -sS -D - -o "$scratch/mentions.html" -b "$jar" "$base/mentions" | tr -d '\r' |
+  grep -qi '^cache-control: no-store' || fail "/mentions may be stored"
+grep -q 'id="no-mentions"' "$scratch/mentions.html" || fail "/mentions does not show its empty state"
+stop_app
+
 # M6: post and read through the API with an agent token; ask and answer a
 #     question; a missing token or a token for another room is refused.
 # M7: the MCP endpoint lists its tools to a client with a valid token.

@@ -1,6 +1,6 @@
 # techat — Build Plan
 
-Status: **M0, M1, M2 and M4 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
+Status: **M0, M1, M2, M3 and M4 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
 the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
@@ -470,6 +470,85 @@ Decided in M4 (2026-11-30):
 48. **One page parameter rule.** `TechatWeb.FormParams.page/1` takes `page`
     only as one to five digits above 0 and answers 1 for anything else (a
     list, a map, text), for every paged page.
+
+Decided in M3 (2026-11-30):
+
+49. **Unread is a last-read message id per membership**
+    (`memberships.last_read_message_id`). A new membership starts at the
+    room's newest message, so joining never brings a pile of unread history,
+    and the migration does the same for memberships that existed before.
+    Unread means newer, by someone else, not removed. Counts for all of a
+    member's rooms come from one grouped query (`Techat.Chat.Unread`).
+50. **Live counts come from signals, not reads.** Each new message is also
+    broadcast on its room's activity topic as ids only (room, message,
+    author, mentioned members); each signed-in page follows the topics of
+    its own rooms and adds one to its counts. Only an edit or removal where
+    something is unread, or a read the page cannot account for, fetches the
+    counts again. A page with the room open and the window focused keeps
+    "read up to" in its own state as messages arrive and writes it at most
+    every three seconds, at once when the window loses focus or the member
+    leaves, and when the page closes; the write is one statement on the
+    member's own membership, with no access query per message (the page is
+    subscribed only because access was checked, and checks again on every
+    change to the room or its members). A reconnecting page sends back the
+    marker it was first shown, so the "New" line stays put.
+51. **A mention is a row in `mentions` (message, member)**, resolved when
+    the message is saved or edited, in one pass over the raw text before
+    the Markdown is parsed: `@` at the start of a word (not after a letter,
+    digit, `_` or `/`) followed by the name of an active member of the room
+    other than the author, case-insensitive, the longest name, ending at a
+    word boundary. Each resolved mention becomes a numbered private-use
+    mark the parser cannot split, so names with `*`, `_`, `` ` ``, `[`, `<`
+    or `&` work; marks that land in code, raw HTML or a link address go back
+    to the typed text and mention nobody. Marks a person types are removed
+    first. Two members with the same name: the lower id. At most 50
+    mentions per message; the rest stay text and the sender is told. An
+    edit counts against the post rate like a post. The saved HTML marks each
+    mention with the member id and the page fills in the current name, so a
+    rename shows everywhere. `@` completion carries the member list in the
+    page for a room of up to 50 members and asks the server by prefix
+    (eight at most, `%` and `_` taken literally) above that.
+52. **A direct message is a room of kind `direct`** with an empty name, a
+    random `dm-` slug and `direct_key`, the sorted member ids joined by
+    commas, with a unique index. Starting one looks the key up and inserts
+    in one write transaction; the index catches the rare race. Two to eight
+    people, the starter included; active members only. Nobody joins, leaves,
+    is added, renames or archives it. Every unread message in it counts as
+    attention, like a mention (`attention` in the sidebar's counts, for
+    M10's notifications).
+53. **Presence is tracked once per page, on one app-wide topic, keyed by
+    member** (`TechatWeb.Presence`, the module `mix phx.gen.presence`
+    makes), so one person on two devices is one key. Each page says away
+    after five minutes without a key, pointer or focus in its window; a
+    member is away only when every page is, and offline when the last one
+    closes.
+54. **"Is typing" is a PubSub broadcast on the room's typing topic**, never
+    stored, sent at most every two seconds per page (the browser throttles
+    and the server ignores anything sooner), shown for five seconds after
+    the last one and cleared when that person's message arrives.
+55. **What a page can repeat is bounded.** Typing signals are limited per
+    member across all their windows (10 in any 10 seconds) as well as per
+    page (one every two seconds), member searches for completion to 30 in
+    any 10 seconds, and starting or reopening a direct message to 20 in any
+    minute, both in `Techat.Chat.ActionLimiter` on
+    `Techat.Limiter`, checked in the context. A list of more than 16 people
+    is refused before anything is looked up. A page marks each message read
+    once, so repeated focus events cost no database work. Every context
+    function this milestone added that takes a room checks that the member
+    may read it, including a direct message's label. The last-member
+    rule (decision 40) is for private rooms; a direct message is never left
+    at all.
+56. **Mentions, unread and typing with threads (M4).** A mention in a reply
+    counts like any other: it is stored, it shows on the mentions page
+    (linking to the thread, `/rooms/:slug/threads/:parent_id`) and in the
+    mention count, and the member mentioned follows the thread
+    (`Techat.Chat.follow_thread/2`, acting as them). A reply only in its
+    thread does not raise the room's unread count, because the room's list
+    does not show it (M4's thread unread covers it); a reply also sent to
+    the room does. The one exception is a thread-only reply that mentions
+    you: it counts in the room's unread and mention counts until you read
+    the room past it, so a mention is never silent. Typing in the thread
+    panel shows in the room's typing line, since both are the same room.
 
 Proposed in planning, open to challenge:
 

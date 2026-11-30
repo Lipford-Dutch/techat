@@ -27,6 +27,7 @@ defmodule TechatWeb.ConnCase do
     Techat.DataCase.setup_sandbox(tags)
     Techat.Accounts.SignInLimiter.reset()
     Techat.Chat.PostLimiter.reset()
+    Techat.Chat.ActionLimiter.reset()
     {:ok, conn: Phoenix.ConnTest.build_conn()}
   end
 

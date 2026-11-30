@@ -33,6 +33,7 @@ defmodule Techat.DataCase do
     Techat.DataCase.setup_sandbox(tags)
     Techat.Accounts.SignInLimiter.reset()
     Techat.Chat.PostLimiter.reset()
+    Techat.Chat.ActionLimiter.reset()
     :ok
   end
 

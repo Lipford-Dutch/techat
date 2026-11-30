@@ -91,6 +91,7 @@ defmodule TechatWeb do
       import TechatWeb.MessageGroupComponents
       import TechatWeb.MessageComponents
       import TechatWeb.ComposerComponents
+      import TechatWeb.SidebarComponents
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS

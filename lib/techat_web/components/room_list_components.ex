@@ -2,8 +2,10 @@ defmodule TechatWeb.RoomListComponents do
   @moduledoc """
   The room list in the sidebar: the member's rooms by name, the current one
   on `surface-300`, private rooms with a lock icon and a text alternative.
-  Plug-in point: `<:badge :let={room}>` puts something beside a room's name
-  (the unread count in M3).
+  Names are in `ink-muted`; the current room and a room with unread
+  messages (a key in `counts`) in `ink`, the unread one in `author` weight
+  (`.room` and `.room--unread` in `docs/design/components-reference.css`). Plug-in point: `<:badge :let={room}>` puts something beside a
+  room's name (the unread count).
   """
   use Phoenix.Component
   use TechatWeb, :verified_routes
@@ -12,6 +14,7 @@ defmodule TechatWeb.RoomListComponents do
 
   attr :rooms, :list, required: true
   attr :current_room_id, :integer, default: nil
+  attr :counts, :map, default: %{}, doc: "unread counts by room id"
   slot :badge, doc: "beside a room's name; receives the room"
 
   def room_list(assigns) do
@@ -24,8 +27,9 @@ defmodule TechatWeb.RoomListComponents do
         <.link
           navigate={~p"/rooms/#{room.slug}"}
           class={[
-            "flex items-center gap-2 rounded-md px-2 py-1.5 text-body hover:bg-base-300",
-            room.id == @current_room_id && "bg-base-300 font-semibold"
+            "flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-body text-ink-muted hover:bg-base-300 hover:text-base-content",
+            room.id == @current_room_id && "bg-base-300 text-base-content",
+            Map.has_key?(@counts, room.id) && "font-semibold text-base-content"
           ]}
           aria-current={if room.id == @current_room_id, do: "page"}
         >

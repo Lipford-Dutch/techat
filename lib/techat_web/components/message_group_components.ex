@@ -4,7 +4,9 @@ defmodule TechatWeb.MessageGroupComponents do
   time: a day separator when the date changes, then for the first message of
   a group the avatar, `author` name and `meta` time, and for the rest the
   time on hover in the avatar's gutter. The message itself goes in the inner
-  block. Flat, no bubbles; hover gives `surface-300`.
+  block. Flat, no bubbles; hover gives `surface-300`. A message that
+  mentions the viewer sits on `mention-tint`, and the first unread one has
+  the "New" line above it.
   """
   use Phoenix.Component
 
@@ -14,6 +16,7 @@ defmodule TechatWeb.MessageGroupComponents do
   attr :id, :string, required: true
   attr :entry, :map, required: true, doc: "from TechatWeb.MessageEntries"
   attr :zone, :string, required: true
+  attr :viewer_id, :integer, default: nil, doc: "the acting member, for the mention tint"
   attr :now, :any, default: nil, doc: "the clock, for tests"
   slot :inner_block, required: true
 
@@ -41,7 +44,23 @@ defmodule TechatWeb.MessageGroupComponents do
         <span aria-hidden="true">{Times.day(@entry.day)}</span>
         <span class="h-px flex-1 bg-line" aria-hidden="true"></span>
       </div>
-      <div class="group/message relative flex gap-3 rounded-md px-3 py-1 hover:bg-base-300">
+      <div
+        :if={@entry[:new?]}
+        id="new-line"
+        role="separator"
+        aria-label="New messages"
+        class="flex items-center gap-3 py-2 text-meta font-medium text-primary"
+      >
+        <span class="h-px flex-1 bg-primary" aria-hidden="true"></span>
+        <span aria-hidden="true">New</span>
+      </div>
+      <div class={[
+        "group/message relative flex gap-3 rounded-md px-3 py-1",
+        if(Techat.Chat.Mentions.mentions?(@message, @viewer_id),
+          do: "message-group--mention",
+          else: "hover:bg-base-300"
+        )
+      ]}>
         <div class="w-9 shrink-0">
           <.avatar :if={@entry.head?} member={@message.author} size="message" decorative />
           <time

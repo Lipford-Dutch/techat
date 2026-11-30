@@ -5,7 +5,11 @@ defmodule Techat.Chat.Markdown do
   host), links open in a new tab with `rel="noopener noreferrer nofollow"`,
   and only http, https and mailto links survive. The output then goes
   through MDEx's sanitiser, so nothing outside its allowlist reaches a page.
+  `render/2` also marks `@name` mentions of the given members (see
+  `Techat.Chat.Mentions`); mentions in code are left as text.
   """
+
+  alias Techat.Chat.Mentions
 
   @parse [
     extension: [autolink: true, strikethrough: true, table: true],
@@ -28,12 +32,40 @@ defmodule Techat.Chat.Markdown do
   ]
 
   @doc "Safe HTML for a Markdown body."
-  def to_html(markdown) when is_binary(markdown) do
-    markdown
-    |> MDEx.parse_document!(@parse)
-    |> MDEx.traverse_and_update(&image_to_link/1)
-    |> MDEx.to_html!(render: [escape: true], syntax_highlight: nil, sanitize: @sanitize)
+  def to_html(markdown) when is_binary(markdown), do: markdown |> render([]) |> elem(0)
+
+  @doc """
+  Safe HTML for a Markdown body, with `@name` mentions of the candidates
+  (`{id, name}`) as mention spans, as `{html, mentioned_ids, capped?}`.
+  Mentions are resolved on the raw text before parsing, so Markdown
+  characters in a name cannot split it; in code, raw HTML and link
+  addresses they go back to the text that was typed.
+  """
+  def render(markdown, candidates) when is_binary(markdown) do
+    {marked, refs, capped?} = markdown |> Mentions.strip_marks() |> Mentions.resolve(candidates)
+
+    html =
+      marked
+      |> MDEx.parse_document!(@parse)
+      |> MDEx.traverse_and_update(&image_to_link/1)
+      |> MDEx.traverse_and_update(&restore_outside_text(&1, refs))
+      |> MDEx.to_html!(render: [escape: true], syntax_highlight: nil, sanitize: @sanitize)
+
+    {html, ids} = Mentions.unmark(html, refs)
+    {html, ids, capped?}
   end
+
+  # A mention counts only in plain text.
+  defp restore_outside_text(node, refs) when refs == %{}, do: node
+
+  defp restore_outside_text(%type{literal: literal} = node, refs)
+       when type in [MDEx.Code, MDEx.CodeBlock, MDEx.HtmlInline, MDEx.HtmlBlock],
+       do: %{node | literal: Mentions.restore(literal, refs)}
+
+  defp restore_outside_text(%MDEx.Link{url: url, title: title} = node, refs),
+    do: %{node | url: Mentions.restore(url, refs), title: Mentions.restore(title, refs)}
+
+  defp restore_outside_text(node, _refs), do: node
 
   defp image_to_link(%MDEx.Image{url: url, title: title, nodes: nodes}),
     do: %MDEx.Link{url: url, title: title, nodes: nodes}

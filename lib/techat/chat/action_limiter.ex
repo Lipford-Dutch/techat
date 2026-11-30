@@ -1,0 +1,50 @@
+defmodule Techat.Chat.ActionLimiter do
+  @moduledoc """
+  How often one member may do the small things a page can repeat in a loop:
+  say they are typing (at most 10 in any 10 seconds, across all their
+  windows), look up members for `@` completion (30 in any 10 seconds) and
+  start or reopen a direct message (at most 20 in any 60 seconds). Set per action under this module in the config, as
+  `limits: [typing: {count, seconds}, direct: {count, seconds}]`. The table
+  is a `Techat.Limiter`, keyed by action and member id only.
+  """
+
+  alias Techat.Limiter
+
+  @table __MODULE__
+  @max_rows 100_000
+  @defaults [typing: {10, 10}, search: {30, 10}, direct: {20, 60}]
+  # The sweeper keeps two of its windows; the longest limit sets it.
+  @sweep_window 60
+
+  @doc false
+  def child_spec(_opts), do: Limiter.child_spec(name: @table, window: fn -> @sweep_window end)
+
+  @doc """
+  Counts one `action` by the member: `:ok`, or `{:error, :too_fast}` past
+  its limit (and then it is not counted).
+  """
+  def hit(action, member_id) when is_atom(action) and is_integer(member_id) do
+    {max, window} = limit(action)
+    key = {action, member_id}
+
+    with :ok <- Limiter.hit(@table, key, window, @max_rows),
+         true <- Limiter.count(@table, key, window, 2) <= max do
+      :ok
+    else
+      :full ->
+        {:error, :too_fast}
+
+      false ->
+        Limiter.unhit(@table, key, window)
+        {:error, :too_fast}
+    end
+  end
+
+  @doc "Forgets every count. For tests."
+  def reset, do: Limiter.reset(@table)
+
+  defp limit(action) do
+    limits = :techat |> Application.get_env(__MODULE__, []) |> Keyword.get(:limits, [])
+    Keyword.get(limits, action) || Keyword.fetch!(@defaults, action)
+  end
+end

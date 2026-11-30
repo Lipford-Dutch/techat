@@ -6,12 +6,13 @@ defmodule TechatWeb.Layouts do
   embed_templates "layouts/*"
 
   @doc """
-  The layout for signed-in pages: a sidebar on `surface-200` (rooms, the
-  signed-in member, profile, members for the owner, the theme toggle, sign
-  out) beside the main area on `surface-100`. On a phone the sidebar is a
-  drawer behind a menu button.
+  The layout for signed-in pages: a sidebar on `surface-200` (mentions,
+  rooms, direct messages, the signed-in member, profile, members for the
+  owner, the theme toggle, sign out) beside the main area on `surface-100`.
+  On a phone the sidebar is a drawer behind a menu button.
 
-      <Layouts.app flash={@flash} current_scope={@current_scope}>
+      <Layouts.app flash={@flash} current_scope={@current_scope}
+        rooms={@sidebar_rooms} sidebar={@sidebar} presence={@presence}>
         <h1>Content</h1>
       </Layouts.app>
   """
@@ -26,7 +27,16 @@ defmodule TechatWeb.Layouts do
     default: 0,
     doc: "threads with unread replies, for the sidebar's Threads link"
 
+  attr :sidebar, :map,
+    default: %{direct: [], counts: %{}, mentions: 0},
+    doc: "direct messages and unread counts (`TechatWeb.RoomsSidebar` assigns them)"
+
+  attr :presence, :map,
+    default: %{},
+    doc: "who is here, by member id (`TechatWeb.PresenceHook` assigns it)"
+
   attr :current_room_id, :integer, default: nil, doc: "the room on screen, marked in the sidebar"
+  attr :current_page, :atom, default: nil, doc: "a sidebar page on screen (`:mentions`)"
   attr :fill, :boolean, default: false, doc: "the page fills the main area itself (a room)"
   slot :inner_block, required: true
   slot :aside, doc: "a panel beside the main area of a `fill` page (the thread panel)"
@@ -62,30 +72,64 @@ defmodule TechatWeb.Layouts do
           </button>
         </div>
 
-        <.link id="threads-link" navigate={~p"/threads"} class="sidebar-link">
-          <.icon name="hero-chat-bubble-left-right" class="size-5" />
-          <span class="flex-1">Threads</span>
-          <span :if={@threads_unread > 0} id="threads-unread" class="badge badge-primary badge-sm">
-            {@threads_unread}<span class="sr-only"> with unread replies</span>
-          </span>
-        </.link>
-
-        <section aria-labelledby="rooms-heading" class="min-h-0 flex-1 overflow-y-auto">
-          <h2 id="rooms-heading" class="px-2 text-meta font-medium text-ink-muted">Rooms</h2>
-          <.room_list rooms={@rooms} current_room_id={@current_room_id} />
-          <ul class="mt-2 space-y-0.5">
+        <div class="min-h-0 flex-1 space-y-6 overflow-y-auto">
+          <ul class="space-y-0.5">
             <li>
-              <.link id="new-room-link" navigate={~p"/rooms/new"} class="sidebar-link">
-                <.icon name="hero-plus" class="size-5" /> New room
-              </.link>
+              <.mentions_link count={@sidebar.mentions} current={@current_page == :mentions} />
             </li>
             <li>
-              <.link id="browse-rooms-link" navigate={~p"/rooms"} class="sidebar-link">
-                <.icon name="hero-magnifying-glass" class="size-5" /> Browse rooms
+              <.link id="threads-link" navigate={~p"/threads"} class="sidebar-link">
+                <.icon name="hero-chat-bubble-left-right" class="size-5" />
+                <span class={["min-w-0 flex-1 truncate", @threads_unread > 0 && "font-semibold"]}>
+                  Threads
+                </span>
+                <.unread_badge
+                  id="threads-unread"
+                  count={@threads_unread}
+                  label="with unread replies"
+                />
               </.link>
             </li>
           </ul>
-        </section>
+
+          <section aria-labelledby="rooms-heading">
+            <h2 id="rooms-heading" class="px-2 text-meta font-medium text-ink-muted">Rooms</h2>
+            <.room_list rooms={@rooms} current_room_id={@current_room_id} counts={@sidebar.counts}>
+              <:badge :let={room}>
+                <.unread_badge
+                  id={"unread-#{room.id}"}
+                  count={get_in(@sidebar.counts, [room.id, :messages]) || 0}
+                  mentions={get_in(@sidebar.counts, [room.id, :mentions]) || 0}
+                />
+              </:badge>
+            </.room_list>
+            <ul class="mt-2 space-y-0.5">
+              <li>
+                <.link id="new-room-link" navigate={~p"/rooms/new"} class="sidebar-link">
+                  <.icon name="hero-plus" class="size-5" /> New room
+                </.link>
+              </li>
+              <li>
+                <.link id="browse-rooms-link" navigate={~p"/rooms"} class="sidebar-link">
+                  <.icon name="hero-magnifying-glass" class="size-5" /> Browse rooms
+                </.link>
+              </li>
+            </ul>
+          </section>
+
+          <section aria-labelledby="direct-heading">
+            <h2 id="direct-heading" class="px-2 text-meta font-medium text-ink-muted">
+              Direct messages
+            </h2>
+            <.direct_list
+              direct={@sidebar.direct}
+              counts={@sidebar.counts}
+              presence={@presence}
+              viewer_id={@current_scope.member.id}
+              current_room_id={@current_room_id}
+            />
+          </section>
+        </div>
 
         <section aria-label="Your account" class="space-y-3 border-t border-line pt-4">
           <div id="signed-in-member" class="flex items-center gap-3">
@@ -145,6 +189,36 @@ defmodule TechatWeb.Layouts do
     </div>
 
     <.flash_group flash={@flash} />
+    <div id="activity" phx-hook=".Activity" hidden></div>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".Activity">
+      // Says "away" after five minutes with no activity in this window, and
+      // "back" on the next key, pointer or focus. The server counts a member
+      // away only when every one of their windows is.
+      const AWAY_AFTER_MS = 5 * 60 * 1000
+      export default {
+        mounted() {
+          this.away = false
+          this.last = Date.now()
+          this.onActivity = () => {
+            this.last = Date.now()
+            if (this.away) { this.away = false; this.pushEvent("presence", {away: false}) }
+          }
+          this.events = ["keydown", "pointerdown", "pointermove", "wheel", "focus", "touchstart"]
+          this.events.forEach(e => window.addEventListener(e, this.onActivity, {passive: true}))
+          this.timer = setInterval(() => {
+            if (!this.away && Date.now() - this.last >= AWAY_AFTER_MS) {
+              this.away = true
+              this.pushEvent("presence", {away: true})
+            }
+          }, 30 * 1000)
+        },
+        reconnected() { if (this.away) this.pushEvent("presence", {away: true}) },
+        destroyed() {
+          clearInterval(this.timer)
+          this.events.forEach(e => window.removeEventListener(e, this.onActivity))
+        }
+      }
+    </script>
     """
   end
 

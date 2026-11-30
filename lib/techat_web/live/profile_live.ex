@@ -25,6 +25,8 @@ defmodule TechatWeb.ProfileLive do
       current_scope={@current_scope}
       rooms={@sidebar_rooms}
       threads_unread={@sidebar_threads_unread}
+      sidebar={@sidebar}
+      presence={@presence}
     >
       <div class="flex items-center gap-4">
         <.avatar member={@current_scope.member} size="profile" decorative />

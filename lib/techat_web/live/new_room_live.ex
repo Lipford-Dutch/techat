@@ -22,6 +22,8 @@ defmodule TechatWeb.NewRoomLive do
       current_scope={@current_scope}
       rooms={@sidebar_rooms}
       threads_unread={@sidebar_threads_unread}
+      sidebar={@sidebar}
+      presence={@presence}
     >
       <h1 class="text-title font-semibold">New room</h1>
       <.form

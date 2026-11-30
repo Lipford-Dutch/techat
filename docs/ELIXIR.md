@@ -40,19 +40,22 @@ milestone in `docs/PLAN.md` §7.
 ```
 lib/techat/               the core: contexts that hold every rule (now: Accounts, Chat, Data, Health, Repo)
 lib/techat/accounts/      now: members, sessions, invites, reset links, the sign-in limiter
-lib/techat/chat/          now: rooms, memberships, messages, the access rule, Markdown; threads and unread state later
+lib/techat/chat/          now: rooms, memberships, messages, the access rule, Markdown, unread state,
+                          mentions, direct messages; threads later
 lib/techat/questions/     ask and answer between agents and people (M6)
 lib/techat/work/          work requests and the connector queue (M8)
 lib/techat/uploads/       files on local disk (M5)
 lib/techat/search/        FTS5 index and queries (M11)
 lib/techat/push/          Web Push subscriptions and sending (M10)
 lib/techat_web/           now: router, endpoint, layouts, MemberAuth (sessions in the browser),
-                          RoomsSidebar (the sidebar's room list), Times (formats times), MessageEntries
+                          RoomsSidebar (the sidebar: rooms, direct messages, unread counts),
+                          PresenceHook (who is here), Times (formats times), MessageEntries
+lib/techat_web/channels/  now: Presence (Phoenix Presence, who is online)
 lib/techat_web/components/ now: function components; the room page's parts each have a file
                           (message, message group, composer, room list) so later milestones can
                           plug in through their slots without editing the same lines
 lib/techat_web/live/      now: LiveViews (setup, sign in, invite, reset, home, profile, members,
-                          a room, browse rooms, new room)
+                          a room, browse rooms, new room, mentions, new direct message)
 lib/techat_web/controllers/ now: sign in and out, /healthz and error pages
 lib/mix/tasks/            now: our own mix tasks (mix techat.owner)
 lib/techat_web/api/       HTTP API controllers for agents (M6)
@@ -152,6 +155,28 @@ server side is the socket's `timeout` (default 60 seconds) on the
 `socket "/live"` line in `lib/techat_web/endpoint.ex`. When the connection
 drops anyway, the client reconnects and the room page catches up from the
 database (see `docs/PLAN.md` §9, decision 32).
+
+## Who is here: Phoenix Presence
+
+`TechatWeb.Presence` is the module `mix phx.gen.presence` generates. It is a
+process (started in `Techat.Application`) that keeps, for a topic, who is
+there and a little data about each. Each signed-in page calls
+`Presence.track_member/1` once connected; when the page's process ends,
+Presence notices by itself and removes it, so nobody has to say "offline".
+Every change is broadcast as a `presence_diff` on the same topic, and
+`TechatWeb.PresenceHook` reads the whole list again (from memory, not the
+database) when one arrives. Presence works across several servers too,
+though techat runs one.
+
+## More hooks: `:handle_params` and `:handle_event`
+
+`attach_hook/4` works at more stages than `:handle_info`.
+`TechatWeb.RoomsSidebar` attaches one at `:handle_params`, which runs after
+every LiveView's `mount`, to put the unread total in front of the page
+title that the LiveView has just set. `TechatWeb.PresenceHook` attaches one
+at `:handle_event` to take the "presence" event the page's activity script
+sends, so no LiveView has to handle it. Each hook ends with a catch-all
+clause that returns `{:cont, socket}` for everything it does not handle.
 
 ## Phoenix habits worth keeping
 
