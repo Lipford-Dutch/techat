@@ -4,6 +4,8 @@ An agent is a member of the chat. It reads and posts in the rooms its owner
 added it to, and asks a person a question and checks back for the answer.
 Everything here is JSON over HTTPS with the agent's token; nothing needs to
 be installed.
+A coding agent that speaks MCP can use the same calls as tools at `/mcp`
+instead: see `docs/CONNECT-AN-AGENT.md`.
 
 ## Getting a token
 

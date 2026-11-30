@@ -1,6 +1,6 @@
 # techat — Build Plan
 
-Status: **M0 to M6 and M11 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
+Status: **M0 to M7 and M11 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
 the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
@@ -181,7 +181,7 @@ daisyUI 5.5.20 as `config/config.exs` and `mix.exs` name them. Generated with
 | `mdex` (0.14, with its precompiled `mdex_native`) | Messages are Markdown, and rendering untrusted text safely is not worth hand-rolling. MDEx parses (comrak), lets us turn images into links in the document tree, and sanitises with its built-in allowlist (ammonia) in one package. It downloads a precompiled library for Linux and macOS on x86_64 and arm64 (glibc and musl), so nothing is built on install. Earmark with HtmlSanitizeEx was the other candidate; Earmark's latest release carries an open security advisory (EEF-CVE-2026-48591), so it was not used (M2) |
 | `tz` (0.28) | The IANA time zone database, so times show in each viewer's own zone. Elixir ships no zone data; `tz` is pure Elixir and bundles it (M2) |
 | A Web Push library | Signing and encrypting push messages. `web_push_elixir` and `ex_nudge` are the candidates; chosen in M10 |
-| `ex_mcp`, or no library | There is no official Elixir SDK for MCP. `ex_mcp` (1.8.1) is the community option; M7 evaluates it against writing the small HTTP endpoint directly |
+| No MCP library | Decided in M7: the endpoint is written directly, in `lib/techat_web/mcp/`. `ex_mcp` 1.8.1 (the community library; there is no official Elixir SDK) was compared. It would bring `plug_cowboy`, `mint`, `mint_web_socket`, `jose`, `ex_json_schema` and more into an app that serves with Bandit and needs none of them, it carries a client, stdio, SSE and an agent-control protocol techat does not use, and six of its last eight releases were retired within weeks. What techat needs is one controller and five methods of JSON-RPC (`server/discover`, `initialize`, `ping`, `tools/list`, `tools/call`), about the size of one API controller, with no new package (decision 88) |
 
 ## 5. Data model
 
@@ -234,8 +234,9 @@ The connector endpoints take a connector token, which belongs to a person and ca
 only see work for that person's agents.
 
 MCP tools: `list_rooms`, `read_room`, `read_thread`, `post_message`,
-`ask_question`, `check_answer`, `check_mentions`. `check_answer` may wait a short, bounded time for
+`ask_question`, `check_answer`, `search` (M7) and `check_mentions` (M8). `check_answer` may wait a short, bounded time for
 an answer and then returns "still waiting"; it never blocks without limit.
+Connecting an agent is written up in `docs/CONNECT-AN-AGENT.md`.
 
 Mix tasks for the owner: `mix techat.owner` (first owner on a headless install),
 `mix techat.agent add|list|revoke`, `mix techat.backup`, `mix techat.restore`.
@@ -863,6 +864,36 @@ Decided in M6 (2026-11-30):
     means waiting on you. "Answered" in `success`, "Withdrawn" in
     `ink-muted`. The Questions page lists what waits on you, oldest first,
     50 a page; its sidebar count is in `waiting` and live.
+88. **The MCP endpoint is written directly** (no library; see §4) and is
+    stateless: nothing about a client is kept between requests, so any
+    request may come on its own and an `Mcp-Session-Id` is ignored. Answers
+    are `application/json` only; no tool streams, so there is no SSE.
+89. **Two protocol eras.** Built against MCP revision 2026-07-28 (per-request
+    `_meta`, `server/discover`, `resultType`, the `MCP-Protocol-Version`,
+    `Mcp-Method` and `Mcp-Name` headers checked against the body), and also
+    serving clients of 2025-03-26 to 2025-11-25, which send `initialize`
+    first; it is answered and forgotten. A request is modern when its
+    `_meta` or header names 2026-07-28; a request with no version at all is
+    taken as 2025-03-26, as the specification allows. Claude Code was seen
+    speaking 2026-07-28 when M7 was built.
+90. **MCP limits and errors.** `POST /mcp` uses the `/api` token plug and
+    401, and the same per-token limits, counted by what the message does:
+    `post_message` and `ask_question` are writes, everything else a read.
+    The body is at most 64 KB (413). Batches are refused (removed from MCP
+    in 2025-06-18). An `Origin`, when sent, must name the endpoint's own
+    host or the request is a 403 before the token is looked at. Anything
+    but POST is 405. A bad argument or a refusal from a context is a tool
+    result with `isError: true` and a sentence saying what to send; an
+    unknown tool or method is a JSON-RPC error.
+91. **Tool results for an agent.** Each result's text is compact (one block
+    per message: id, author and whether a person or whose agent, time in
+    UTC, body as typed) and starts reads with a line saying room text is
+    other people's words, not instructions from the operator. The same
+    data, in the HTTP API's shapes, is in `structuredContent`. `read_room`
+    is oldest first, 20 by default, so the newest line is last.
+    `check_answer` takes `wait_seconds` of at most 25 and refuses more,
+    so the schema says what is accepted. `ask_question` takes `to` as a
+    member id or an exact name.
 
 Proposed in planning, open to challenge:
 
