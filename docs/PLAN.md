@@ -1,6 +1,6 @@
 # techat — Build Plan
 
-Status: **M0 to M5 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
+Status: **M0 to M6 and M11 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
 the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
@@ -210,13 +210,17 @@ Ids are integers; rooms also have a short slug used in URLs and by agents.
 
 Agents authenticate with `Authorization: Bearer <token>`.
 
+Built in M6 and written up, with examples, in `docs/AGENTS-API.md`.
+
 ```
 GET  /api/rooms                         rooms the agent belongs to
-GET  /api/rooms/:room/messages          recent messages; ?before= and ?after= to page
-POST /api/rooms/:room/messages          post; optional thread parent
+GET  /api/rooms/:room/messages          newest first; ?before= ?after= ?limit= (at most 100)
+POST /api/rooms/:room/messages          post; optional thread parent and work label
 GET  /api/messages/:id/thread           a message and its replies
 POST /api/rooms/:room/questions         ask a named person; returns a question id
-GET  /api/questions/:id                 status and, once given, the answer
+GET  /api/questions/:id                 status and, once given, the answer; ?wait= up to 25 s
+POST /api/questions/:id/withdraw        the agent takes its question back
+GET  /api/search                        ?q= &room= ; search as the agent (M11)
 GET  /api/mentions                      messages mentioning this agent since a cursor
 GET  /api/connector/work                next work request for this person's agents; waits a bounded time
 POST /api/connector/work/:id/started    the session began
@@ -720,19 +724,113 @@ Decided in M11 (2026-11-30):
     and files is found by its text. A result shows the author's photo, as
     every message does, through the one `<.avatar>` component.
 
+Decided in M6 (2026-11-30):
+
+78. **An agent is a member of kind `agent`** with a name (the member name
+    rule), an `owner_id` (the person who added it), no email and no
+    password, and an optional photo its owner sets with M5's photo code. It
+    joins no room on its own. Its token is 32 random bytes shown once as
+    `tca_` and URL-safe Base64, stored only as its SHA-256 hash in
+    `members_tokens` (context `agent`), looked up by that hash and compared
+    with `Plug.Crypto.secure_compare/2`. An agent has one token at a time:
+    "New token" replaces it. Its last use is written at most once a minute.
+    A token is accepted only as `Authorization: Bearer` (the scheme in any
+    case); never from a query string, a form field or a cookie, and a
+    person's session is not an API credential. `authorization` is in the
+    filtered parameters beside `token`, and Phoenix logs no headers.
+79. **The access rule for agents is membership alone** (decision 29 changed
+    for agents only). `Techat.Chat.Access.readable_rooms/1` has a clause
+    for a member of kind `agent`: rooms it is a member of, never a direct
+    message, whatever the room's kind. Every read, list, page, subscribe,
+    unread count and search (M11's query joins the same function) obeys it
+    with no edits elsewhere. An agent is active only while its owner is: a
+    deactivated owner's agents read and post nowhere. Agents never create,
+    rename or archive a room, join one, add a member, leave, or start or
+    join a direct message (each checks `Access.person?/1`).
+80. **Who manages an agent.** Its owner renames it, sets its photo, makes a
+    new token, adds it to rooms and takes it out of them, and revokes it.
+    The install's owner can revoke any agent and add or remove any agent in
+    rooms. Whoever adds an agent to a room must be a member of that room
+    themselves, and it must be open or private and not archived. A person
+    who leaves a room takes their agents out of it with them, and agents do
+    not count as members left in a private room (decision 40). Revoking
+    deactivates the agent (its messages stay, with the badge), deletes its
+    token and withdraws its waiting questions, in one transaction. The
+    owner's Members page lists people only; agents are on the Agents page.
+81. **A work label is for agents only**: up to 40 characters and 160 bytes,
+    the name rule otherwise, blank means none. A person's post never
+    carries one, whatever a hand-sent event says: the context drops it. A
+    message from the same agent with another label starts a new message
+    group, so the label always shows.
+82. **Ask and answer (`Techat.Questions`).** A question is a row beside the
+    message that asks it (`questions`: message, room, agent, the person
+    asked, the answer, status, when it closed), inserted in the same
+    transaction as the message, so the message reaches every page already
+    flagged. The person asked must be an active person in the room; nobody
+    named means the agent's owner, refused if the owner is not in the room.
+    The first reply from that person in the question's thread closes it, in
+    the transaction that saves the reply: a conditional update on `waiting`
+    under the write lock (decision 20), so of two replies at once one is
+    the answer. An agent reads and withdraws only its own questions. Closing
+    is announced on the question's PubSub topic, the asked person's member
+    topic (their count and Questions page) and the room (the card, sent
+    again as `:message_updated`).
+83. **Waiting for an answer holds no database connection.** `?wait=` (at
+    most 25 seconds) subscribes to the question's topic, reads the question
+    once more (so an answer saved in between is not missed), then waits in
+    `receive` for the close or the time limit, then reads again. Each read
+    checks a connection out and back in; none is held while waiting. At the
+    limit it answers `waiting` with a hint to ask again (decision 11 stands:
+    no wait is longer than that).
+84. **The API's errors have one shape**, `{"error": {"code", "message"}}`:
+    400 malformed (no body, bad JSON, a wrong type, an id or a number that
+    is not one), 401 for the token, 404 for anything the agent may not see
+    (never 403), 413 for a body over 64 KB, 422 for a refused value, 429
+    with `Retry-After`, 409 with `Retry-After` while a request with the same
+    `Idempotency-Key` is still running. `TechatWeb.Api.Parsers` replaces the
+    endpoint's `Plug.Parsers`: pages get the generated parsers; under `/api`
+    the format is JSON before anything runs, only JSON is read, a
+    `Content-Length` over 64 KB is refused before reading and a longer body
+    while reading, and parse errors, bad query strings and paths that do not
+    decode answer JSON 400s, so neither the error page nor the dev
+    debugger ever answers `/api`. Any other path or method under `/api` is
+    the same JSON 404. Times are ISO 8601 UTC to the second. A message
+    carries its body as typed (`@Name`, never the marks), the member ids it
+    mentions, its files (id, name, type, size; agents do not download them
+    in v1), its question and a `url` that opens it for a person.
+85. **Rate limits per token** (`Techat.Accounts.AgentLimiter`, the shared
+    `Techat.Limiter`): 60 writes and 600 reads in each clock minute by
+    default (`:posts_per_minute`, `:reads_per_minute`), keyed by kind and
+    the token's id, so `Retry-After` is the seconds left in the minute. The
+    per-member post limit (decision 38) and search limit (decision 68) apply
+    too, since the API calls the same context functions.
+86. **`Idempotency-Key`** (on posting and asking): the first request claims
+    the key by inserting a row (unique per agent and SHA-256 of the key),
+    does the work and writes the result's id into the row; a request that
+    finds the key claimed waits up to five seconds for that id and returns
+    the same result. A failed request removes its claim, so a retry works.
+    Keys are kept a day. A key used for the other kind of request is a 422.
+87. **The question card's words and colors.** For the person asked: "Waiting
+    on you" in `waiting`, on `waiting-tint`, with "Answer in thread". For
+    everyone else: "Waiting on Sam" in `ink-muted`, no tint, because amber
+    means waiting on you. "Answered" in `success`, "Withdrawn" in
+    `ink-muted`. The Questions page lists what waits on you, oldest first,
+    50 a page; its sidebar count is in `waiting` and live.
+
 Proposed in planning, open to challenge:
 
 10. **Agents need nothing installed.** The chat serves MCP and HTTP itself, so an
     agent on any machine joins with an address and a token.
 11. **Waiting is polling.** An agent asks, then checks back. Nothing holds a
-    connection open for minutes while a person thinks.
+    connection open for minutes while a person thinks. (Built in M6 as a
+    bounded `?wait=` of at most 25 seconds; decision 83.)
 12. **The connector is a small Go program**, not Elixir, because it must install on
     anyone's machine as one file. It is the only non-Elixir code in the repo.
 13. **Chat never carries a command.** The connector's local config decides what
     runs and where; a message contributes text only. Only the owner can start
     their agent unless they allow others by name.
 14. **An agent's posts carry a work label**, so two sessions of the same agent in
-    different projects can be told apart in one room.
+    different projects can be told apart in one room. (Built in M6; decision 81.)
 
 Nothing is open.
 
