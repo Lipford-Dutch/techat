@@ -1,6 +1,8 @@
 defmodule TechatWeb.Router do
   use TechatWeb, :router
 
+  import TechatWeb.MemberAuth
+
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
@@ -8,26 +10,56 @@ defmodule TechatWeb.Router do
     plug :put_root_layout, html: {TechatWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+    plug :no_store
+    plug :redirect_to_setup_if_needed
+    plug :fetch_current_scope_for_member
   end
 
   pipeline :api do
     plug :accepts, ["json"]
   end
 
+  # Signed-in pages. `:require_authenticated_member` guards the first HTTP
+  # request; the live_session hook guards the WebSocket and live navigation.
   scope "/", TechatWeb do
-    pipe_through :browser
+    pipe_through [:browser, :require_authenticated_member]
 
-    live "/", HomeLive
+    live_session :signed_in, on_mount: [{TechatWeb.MemberAuth, :require_authenticated}] do
+      live "/", HomeLive
+      live "/profile", ProfileLive
+    end
+
+    live_session :owner,
+      on_mount: [
+        {TechatWeb.MemberAuth, :require_authenticated},
+        {TechatWeb.MemberAuth, :require_owner}
+      ] do
+      live "/members", MembersLive
+    end
+  end
+
+  # Signed-out pages: first run, sign-in, joining by invite, password reset.
+  scope "/", TechatWeb do
+    pipe_through [:browser]
+
+    live_session :setup, on_mount: [{TechatWeb.MemberAuth, :require_setup}] do
+      live "/setup", SetupLive
+    end
+
+    live_session :signed_out,
+      on_mount: [{TechatWeb.MemberAuth, :redirect_if_authenticated}] do
+      live "/sign-in", SignInLive
+      live "/invite", InviteLive
+      live "/reset-password", ResetPasswordLive
+    end
+
+    post "/sign-in", MemberSessionController, :create
+    delete "/sign-out", MemberSessionController, :delete
   end
 
   scope "/", TechatWeb do
     get "/healthz", HealthController, :show
   end
-
-  # Other scopes may use custom stacks.
-  # scope "/api", TechatWeb do
-  #   pipe_through :api
-  # end
 
   # Enable LiveDashboard in development
   if Application.compile_env(:techat, :dev_routes) do

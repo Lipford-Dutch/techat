@@ -1,14 +1,17 @@
 defmodule TechatWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :techat
 
-  # The session will be stored in the cookie and signed,
-  # this means its contents can be read but not tampered with.
-  # Set :encryption_salt if you would also like to encrypt it.
+  # The session lives in a signed cookie that scripts cannot read. It holds
+  # the session token, which the server can end at any time (see
+  # Techat.Accounts); the cookie itself lasts 30 days from the last time the
+  # server wrote it.
   @session_options [
     store: :cookie,
     key: "_techat_key",
     signing_salt: "fgB5SWK4",
-    same_site: "Lax"
+    same_site: "Lax",
+    http_only: true,
+    max_age: 30 * 24 * 60 * 60
   ]
 
   socket "/live", Phoenix.LiveView.Socket,
@@ -40,6 +43,8 @@ defmodule TechatWeb.Endpoint do
     param_key: "request_logger",
     cookie_key: "request_logger"
 
+  # Before anything that reads the client's address (the sign-in limit).
+  plug TechatWeb.RemoteIp
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 

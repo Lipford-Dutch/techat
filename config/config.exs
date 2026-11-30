@@ -7,6 +7,28 @@
 # General application configuration
 import Config
 
+# Read by Phoenix generators, so generated code takes the acting member's scope.
+config :techat, :scopes,
+  member: [
+    default: true,
+    module: Techat.Accounts.Scope,
+    assign_key: :current_scope,
+    access_path: [:member, :id],
+    schema_key: :member_id,
+    schema_type: :id,
+    schema_table: :members,
+    test_data_fixture: Techat.AccountsFixtures,
+    test_setup_helper: :register_and_sign_in_member
+  ]
+
+# Every transaction takes SQLite's write lock when it begins, so a check and
+# the write that depends on it ("only one owner", "the last owner") cannot
+# interleave with another request's.
+config :techat, Techat.Repo, default_transaction_mode: :immediate
+
+# Never write passwords or one-time tokens (invite and reset links) to the log.
+config :phoenix, :filter_parameters, ["password", "token"]
+
 config :techat,
   ecto_repos: [Techat.Repo],
   generators: [timestamp_type: :utc_datetime]

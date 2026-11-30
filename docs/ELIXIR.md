@@ -38,17 +38,18 @@ Marked **now** where the folder exists today; the rest arrive with the
 milestone in `docs/PLAN.md` §7.
 
 ```
-lib/techat/               the core: contexts that hold every rule (now: Data, Health, Repo)
-lib/techat/accounts/      people and agents, sessions, invites, tokens (M1)
+lib/techat/               the core: contexts that hold every rule (now: Accounts, Data, Health, Repo)
+lib/techat/accounts/      now: members, sessions, invites, reset links, the sign-in limiter
 lib/techat/chat/          rooms, memberships, messages, threads, unread state (M2)
 lib/techat/questions/     ask and answer between agents and people (M6)
 lib/techat/work/          work requests and the connector queue (M8)
 lib/techat/uploads/       files on local disk (M5)
 lib/techat/search/        FTS5 index and queries (M11)
 lib/techat/push/          Web Push subscriptions and sending (M10)
-lib/techat_web/           now: router, endpoint, layouts, core components
-lib/techat_web/live/      now: LiveViews (HomeLive; rooms, threads, settings later)
-lib/techat_web/controllers/ now: /healthz and error pages
+lib/techat_web/           now: router, endpoint, layouts, components, MemberAuth (sessions in the browser)
+lib/techat_web/live/      now: LiveViews (setup, sign in, invite, reset, home, profile, members)
+lib/techat_web/controllers/ now: sign in and out, /healthz and error pages
+lib/mix/tasks/            now: our own mix tasks (mix techat.owner)
 lib/techat_web/api/       HTTP API controllers for agents (M6)
 lib/techat_web/mcp/       the MCP endpoint (M7)
 assets/css/app.css        now: the theme, fonts and type styles (see docs/DESIGN.md)
@@ -79,6 +80,13 @@ connector/                the connector, a separate Go program (M9)
 - **Contexts** (`Techat.Chat`, `Techat.Accounts`, ...) are plain modules that
   hold the rules and talk to the database through `Techat.Repo`. LiveViews,
   controllers and the MCP endpoint call contexts and never the database.
+  Each function that acts for someone takes a `%Techat.Accounts.Scope{}`
+  (who is acting) and checks access itself.
+- **A GenServer** is a process that holds a little state and answers
+  messages. techat uses one where something must live as long as the app:
+  `Techat.Accounts.SignInLimiter` owns an ETS table (an in-memory table any
+  process can read and update) and clears old counts once a minute. It is
+  started from `Techat.Application`'s list of children.
 
 ## Phoenix habits worth keeping
 

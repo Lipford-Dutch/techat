@@ -7,6 +7,8 @@ defmodule Techat.Application do
 
   @impl true
   def start(_type, _args) do
+    TechatWeb.RemoteIp.configure(Application.get_env(:techat, :trusted_proxies))
+
     children = [
       TechatWeb.Telemetry,
       Techat.Repo,
@@ -14,8 +16,7 @@ defmodule Techat.Application do
        repos: Application.fetch_env!(:techat, :ecto_repos), skip: skip_migrations?()},
       {DNSCluster, query: Application.get_env(:techat, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Techat.PubSub},
-      # Start a worker by calling: Techat.Worker.start_link(arg)
-      # {Techat.Worker, arg},
+      Techat.Accounts.SignInLimiter,
       # Start to serve requests, typically the last entry
       TechatWeb.Endpoint
     ]

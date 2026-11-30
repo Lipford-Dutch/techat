@@ -1,5 +1,5 @@
 defmodule TechatWeb.HomeLive do
-  @moduledoc "The placeholder home page until rooms exist."
+  @moduledoc "The signed-in home page until rooms exist."
   use TechatWeb, :live_view
 
   @impl true
@@ -10,14 +10,14 @@ defmodule TechatWeb.HomeLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash}>
-      <section id="home" class="space-y-3">
-        <h1 class="text-display font-semibold">techat</h1>
+    <Layouts.app flash={@flash} current_scope={@current_scope}>
+      <section id="home" class="space-y-3 py-6">
+        <h1 class="text-display font-semibold">No rooms yet</h1>
         <p class="text-body">
-          A small self-hosted team chat where people and their coding agents work in the same rooms.
-        </p>
-        <p class="text-meta font-medium text-ink-muted">
-          Rooms, threads and direct messages arrive in later milestones.
+          Rooms arrive in the next version. Until then you can set your name on your <.link
+            navigate={~p"/profile"}
+            class="link link-primary"
+          >profile</.link>.
         </p>
       </section>
     </Layouts.app>

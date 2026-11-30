@@ -1,52 +1,164 @@
 defmodule TechatWeb.Layouts do
-  @moduledoc """
-  This module holds layouts and related functionality
-  used by your application.
-  """
+  @moduledoc "The page layouts: `app/1` for signed-in pages, `signed_out/1` for the rest."
   use TechatWeb, :html
 
-  # Embed all files in layouts/* within this module.
-  # The default root.html.heex file contains the HTML
-  # skeleton of your application, namely HTML headers
-  # and other static content.
+  # root.html.heex is the HTML skeleton around every page.
   embed_templates "layouts/*"
 
   @doc """
-  Renders your app layout.
+  The layout for signed-in pages: a sidebar on `surface-200` (rooms, the
+  signed-in member, profile, members for the owner, the theme toggle, sign
+  out) beside the main area on `surface-100`. On a phone the sidebar is a
+  drawer behind a menu button.
 
-  This function is typically invoked from every template,
-  and it often contains your application menu, sidebar,
-  or similar.
-
-  ## Examples
-
-      <Layouts.app flash={@flash}>
+      <Layouts.app flash={@flash} current_scope={@current_scope}>
         <h1>Content</h1>
       </Layouts.app>
-
   """
   attr :flash, :map, required: true, doc: "the map of flash messages"
-
-  attr :current_scope, :map,
-    default: nil,
-    doc: "the current [scope](https://phoenix.hexdocs.pm/scopes.html)"
-
+  attr :current_scope, :map, required: true, doc: "the signed-in member's scope"
   slot :inner_block, required: true
 
   def app(assigns) do
     ~H"""
-    <header class="flex items-center justify-between gap-4 border-b border-line px-4 py-3 sm:px-6">
-      <a href={~p"/"} class="text-title font-semibold">techat</a>
+    <.skip_link />
+    <div class="flex min-h-screen">
+      <div
+        id="sidebar-backdrop"
+        class="fixed inset-0 z-30 hidden bg-base-content/40 lg:hidden"
+        phx-click={close_sidebar()}
+        aria-hidden="true"
+      />
+      <nav
+        id="sidebar"
+        aria-label="Main"
+        class="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col gap-6 border-r border-line bg-base-200 p-4 max-lg:hidden lg:static lg:w-64"
+        phx-window-keydown={close_sidebar()}
+        phx-key="Escape"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <.link navigate={~p"/"} class="text-title font-semibold">techat</.link>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm btn-square lg:hidden"
+            phx-click={close_sidebar()}
+            aria-label="Close the menu"
+          >
+            <.icon name="hero-x-mark" class="size-5" />
+          </button>
+        </div>
+
+        <section aria-labelledby="rooms-heading" class="flex-1">
+          <h2 id="rooms-heading" class="text-meta font-medium text-ink-muted">Rooms</h2>
+          <ul id="room-list" class="mt-2 space-y-1">
+            <li class="text-meta font-medium text-ink-muted">No rooms yet.</li>
+          </ul>
+        </section>
+
+        <section aria-label="Your account" class="space-y-3 border-t border-line pt-4">
+          <div id="signed-in-member" class="flex items-center gap-3">
+            <.avatar member={@current_scope.member} size="sidebar" decorative />
+            <span class="truncate text-author font-semibold">{@current_scope.member.name}</span>
+          </div>
+          <ul class="space-y-1">
+            <li>
+              <.link navigate={~p"/profile"} class="sidebar-link">
+                <.icon name="hero-user-circle" class="size-5" /> Profile
+              </.link>
+            </li>
+            <li :if={@current_scope.member.role == "owner"}>
+              <.link navigate={~p"/members"} class="sidebar-link">
+                <.icon name="hero-users" class="size-5" /> Members
+              </.link>
+            </li>
+            <li>
+              <.link href={~p"/sign-out"} method="delete" class="sidebar-link">
+                <.icon name="hero-arrow-right-start-on-rectangle" class="size-5" /> Sign out
+              </.link>
+            </li>
+          </ul>
+          <.theme_toggle />
+        </section>
+      </nav>
+
+      <div class="flex min-w-0 flex-1 flex-col">
+        <header class="flex items-center gap-2 border-b border-line bg-base-200 px-4 py-2 lg:hidden">
+          <button
+            id="sidebar-open"
+            type="button"
+            class="btn btn-ghost btn-sm btn-square"
+            phx-click={open_sidebar()}
+            aria-controls="sidebar"
+            aria-expanded="false"
+            aria-label="Open the menu"
+          >
+            <.icon name="hero-bars-3" class="size-5" />
+          </button>
+          <span class="text-title font-semibold">techat</span>
+        </header>
+        <main id="main" tabindex="-1" class="flex-1 bg-base-100 px-4 py-6 sm:px-6">
+          <div class="mx-auto max-w-3xl space-y-6">
+            {render_slot(@inner_block)}
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <.flash_group flash={@flash} />
+    """
+  end
+
+  defp open_sidebar do
+    JS.remove_class("max-lg:hidden", to: "#sidebar")
+    |> JS.remove_class("hidden", to: "#sidebar-backdrop")
+    |> JS.set_attribute({"aria-expanded", "true"}, to: "#sidebar-open")
+    |> JS.focus_first(to: "#sidebar")
+  end
+
+  defp close_sidebar do
+    JS.add_class("max-lg:hidden", to: "#sidebar")
+    |> JS.add_class("hidden", to: "#sidebar-backdrop")
+    |> JS.set_attribute({"aria-expanded", "false"}, to: "#sidebar-open")
+  end
+
+  @doc """
+  The layout for signed-out pages (setup, sign in, invite, password reset):
+  no sidebar, a centred column and the page title in the `display` style.
+  """
+  attr :flash, :map, required: true, doc: "the map of flash messages"
+  attr :title, :string, required: true, doc: "the page heading"
+  slot :subtitle
+  slot :inner_block, required: true
+
+  def signed_out(assigns) do
+    ~H"""
+    <.skip_link />
+    <header class="flex items-center justify-between gap-4 px-4 py-3 sm:px-6">
+      <span class="text-title font-semibold">techat</span>
       <.theme_toggle />
     </header>
-
-    <main class="px-4 py-6 sm:px-6">
-      <div class="mx-auto max-w-2xl space-y-4">
+    <main id="main" tabindex="-1" class="px-4 pt-6 pb-12 sm:px-6">
+      <div class="mx-auto max-w-sm space-y-6">
+        <div class="space-y-2">
+          <h1 class="text-display font-semibold">{@title}</h1>
+          <p :if={@subtitle != []} class="text-body text-ink-muted">{render_slot(@subtitle)}</p>
+        </div>
         {render_slot(@inner_block)}
       </div>
     </main>
 
     <.flash_group flash={@flash} />
+    """
+  end
+
+  defp skip_link(assigns) do
+    ~H"""
+    <a
+      href="#main"
+      class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-base-100 focus:px-4 focus:py-2"
+    >
+      Skip to content
+    </a>
     """
   end
 
@@ -69,7 +181,7 @@ defmodule TechatWeb.Layouts do
       <.flash
         id="client-error"
         kind={:error}
-        title={gettext("We can't find the internet")}
+        title="Connection lost"
         phx-disconnected={
           show(".phx-client-error #client-error")
           |> JS.remove_attribute("hidden", to: ".phx-client-error #client-error")
@@ -77,14 +189,14 @@ defmodule TechatWeb.Layouts do
         phx-connected={hide("#client-error") |> JS.set_attribute({"hidden", ""})}
         hidden
       >
-        {gettext("Attempting to reconnect")}
+        Trying to reconnect. If this lasts, check your connection.
         <.icon name="hero-arrow-path" class="ml-1 size-3 motion-safe:animate-spin" />
       </.flash>
 
       <.flash
         id="server-error"
         kind={:error}
-        title={gettext("Something went wrong!")}
+        title="Something went wrong on the server"
         phx-disconnected={
           show(".phx-server-error #server-error")
           |> JS.remove_attribute("hidden", to: ".phx-server-error #server-error")
@@ -92,7 +204,7 @@ defmodule TechatWeb.Layouts do
         phx-connected={hide("#server-error") |> JS.set_attribute({"hidden", ""})}
         hidden
       >
-        {gettext("Attempting to reconnect")}
+        Trying to reconnect. If this lasts, reload the page.
         <.icon name="hero-arrow-path" class="ml-1 size-3 motion-safe:animate-spin" />
       </.flash>
     </div>
