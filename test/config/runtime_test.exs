@@ -6,7 +6,7 @@ defmodule Techat.RuntimeConfigTest do
 
   @vars ~w(TECHAT_DATA SECRET_KEY_BASE PHX_HOST PHX_SCHEME PORT PHX_SERVER POOL_SIZE
            TECHAT_TRUSTED_PROXIES TECHAT_ALLOWED_ORIGINS TECHAT_MAX_UPLOAD_MB
-           TECHAT_MAX_PHOTO_MB TECHAT_MAX_UPLOAD_MB_PER_HOUR)
+           TECHAT_MAX_PHOTO_MB TECHAT_MAX_UPLOAD_MB_PER_HOUR TECHAT_MAX_RESTORE_GB)
   @secret String.duplicate("s", 64)
 
   setup do
@@ -42,6 +42,7 @@ defmodule Techat.RuntimeConfigTest do
     assert endpoint(config)[:check_origin] == {TechatWeb.Origins, :allowed?, []}
     assert config[:techat][:allowed_origins] == []
     assert config[:techat][:secure_cookies] == false
+    assert config[:techat][Techat.Backup][:max_restore_gb] == 100
   end
 
   # The origin rule (TechatWeb.Origins) against the address this config makes.
@@ -113,6 +114,7 @@ defmodule Techat.RuntimeConfigTest do
     {"TECHAT_MAX_UPLOAD_MB", "-1"},
     {"TECHAT_MAX_PHOTO_MB", "five"},
     {"TECHAT_MAX_UPLOAD_MB_PER_HOUR", "0"},
+    {"TECHAT_MAX_RESTORE_GB", "0.5"},
     {"TECHAT_DATA", " "}
   ]
 
@@ -137,7 +139,8 @@ defmodule Techat.RuntimeConfigTest do
           "POOL_SIZE" => "3",
           "TECHAT_TRUSTED_PROXIES" => "10.47.53.0/24, 127.0.0.1, ::1",
           "TECHAT_ALLOWED_ORIGINS" => "https://chat2.example.com",
-          "TECHAT_MAX_UPLOAD_MB" => "50"
+          "TECHAT_MAX_UPLOAD_MB" => "50",
+          "TECHAT_MAX_RESTORE_GB" => "20"
         })
       )
 
@@ -149,6 +152,7 @@ defmodule Techat.RuntimeConfigTest do
 
     assert config[:techat][Techat.Repo][:pool_size] == 3
     assert config[:techat][Techat.Uploads][:max_upload_mb] == 50
+    assert config[:techat][Techat.Backup][:max_restore_gb] == 20
   end
 
   test "the secret: made once by the server, 0600, kept; a command makes none", ctx do

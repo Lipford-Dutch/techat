@@ -69,8 +69,15 @@ container on that network is trusted with
 | `TECHAT_MAX_PHOTO_MB` | `5` | A member's photo (PNG, JPEG or WebP). |
 | `TECHAT_MAX_UPLOAD_MB_PER_HOUR` | `500` | Everything one member uploads in any hour, counted when each upload starts. |
 
-Each must be a whole number from 1 to 10000. A member may also store at
-most 100 files in any 10 minutes.
+| `TECHAT_MAX_RESTORE_GB` | `100` | The most a restore may unpack, in gigabytes, a whole number from 1 to 100000. |
+
+The upload limits must each be a whole number from 1 to 10000. A member
+may also store at most 100 files in any 10 minutes.
+
+A restore adds up the sizes the backup's files declare before it unpacks
+anything, and refuses one larger than `TECHAT_MAX_RESTORE_GB` or than the
+free space on the data folder's disk less 256 MB. While it unpacks, it
+stops if more arrives than the backup declared.
 
 Uploaded files and members' photos are kept in `uploads/` in the data
 folder, never among the web server's public files, and served only to

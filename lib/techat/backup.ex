@@ -192,11 +192,12 @@ defmodule Techat.Backup do
          {:ok, staging} <- Staging.open(dir, :restore) do
       try do
         with {:ok, archive} <- fetch(source, staging),
-             {:ok, names} <- Archive.entries(archive),
+             {:ok, names, bytes} <- Archive.entries(archive),
              :ok <- empty_or_forced(dir, opts[:force]),
+             :ok <- fits(bytes, dir, opts),
              new = Path.join(staging.path, "new"),
              :ok <- File.mkdir(new),
-             :ok <- Archive.unpack(archive, new),
+             :ok <- Archive.unpack(archive, new, bytes),
              :ok <- private_plain_files(new),
              {:ok, manifest} <- verify(new, names),
              {:ok, ran, indexed} <- migrate(Path.join(new, @db)),
@@ -237,6 +238,56 @@ defmodule Techat.Backup do
     path = Path.expand(path)
     if File.regular?(path), do: {:ok, path}, else: {:error, "#{path} is not a file"}
   end
+
+  # Room left free on the data folder's file system after a restore.
+  @margin_bytes 256 * 1_000_000
+
+  # What the archive's entries declare fits under the ceiling
+  # (`TECHAT_MAX_RESTORE_GB`) and in the free space on the data folder's
+  # file system less a margin, checked before anything is unpacked.
+  defp fits(bytes, dir, opts) do
+    ceiling = opts[:max_bytes] || max_restore_bytes()
+    free = free_bytes(dir)
+
+    cond do
+      bytes > ceiling ->
+        {:error,
+         "it would unpack to #{gb(bytes)}, more than the #{gb(ceiling)} TECHAT_MAX_RESTORE_GB allows"}
+
+      free != nil and bytes > free - @margin_bytes ->
+        {:error,
+         "it would unpack to #{gb(bytes)}, and #{dir} has only #{gb(free)} free; " <>
+           "free some space (keep #{gb(@margin_bytes)} spare) and try again"}
+
+      true ->
+        :ok
+    end
+  end
+
+  @doc "The most a restore may unpack, in bytes (`TECHAT_MAX_RESTORE_GB`)."
+  def max_restore_bytes do
+    Application.get_env(:techat, __MODULE__, [])
+    |> Keyword.get(:max_restore_gb, 100)
+    |> Kernel.*(1_000_000_000)
+  end
+
+  # Free bytes on the file system holding `dir`, from POSIX `df -Pk`; nil
+  # when that cannot be read, and then only the ceiling applies.
+  defp free_bytes(dir) do
+    with {out, 0} <- System.cmd("df", ["-Pk", dir], stderr_to_stdout: true),
+         [_header, line | _] <- String.split(out, "\n", trim: true),
+         [_fs, _blocks, _used, avail | _] <- String.split(line),
+         {kb, ""} <- Integer.parse(avail) do
+      kb * 1024
+    else
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp gb(bytes) when bytes < 1_000_000_000, do: "#{div(bytes, 1_000_000)} MB"
+  defp gb(bytes), do: "#{Float.round(bytes / 1_000_000_000, 1)} GB"
 
   defp empty_or_forced(_dir, true), do: :ok
 

@@ -115,7 +115,7 @@ defmodule Techat.BackupTest do
     assert manifest["missing"] == []
     assert manifest["schema_version"] == Database.latest_migration()
     assert mode(archive) == 0o600
-    {:ok, entries} = Archive.entries(archive)
+    {:ok, entries, _bytes} = Archive.entries(archive)
 
     assert Enum.sort(entries) ==
              Enum.sort([
@@ -244,7 +244,8 @@ defmodule Techat.BackupTest do
       {:ok, _} = Backup.create(ctx.dir, archive)
       unpacked = Path.join(ctx.root, "unpacked")
       File.mkdir_p!(unpacked)
-      :ok = Archive.unpack(archive, unpacked)
+      {:ok, _names, bytes} = Archive.entries(archive)
+      :ok = Archive.unpack(archive, unpacked, bytes)
       %{unpacked: unpacked}
     end
 
@@ -358,6 +359,49 @@ defmodule Techat.BackupTest do
         end)
 
       refused(ctx, craft(ctx, with_manifest(ctx, [{"techat.db", other}])), "not one techat made")
+    end
+
+    test "one that would unpack to more than the ceiling, though it is small", ctx do
+      # 50 MB of zeros as an upload: a few kilobytes compressed.
+      big = Path.join(ctx.root, "zeros")
+      File.write!(big, :binary.copy(<<0>>, 50_000_000))
+      archive = craft(ctx, base(ctx) ++ [{"uploads/ab/cd/" <> String.duplicate("ef", 16), big}])
+      assert File.stat!(archive).size < 1_000_000
+
+      before = listing(ctx.dir)
+
+      assert {:error, reason} =
+               Backup.restore(archive, ctx.dir, force: true, max_bytes: 10_000_000)
+
+      assert reason =~ "would unpack to 50 MB, more than the 10 MB TECHAT_MAX_RESTORE_GB allows"
+      assert listing(ctx.dir) == before
+      # Nothing was unpacked: the staging folder is gone and held no 50 MB.
+      assert Path.wildcard(Path.join(ctx.dir, ".restore-*"), match_dot: true) == []
+    end
+
+    test "unpacking stops once more is written than the entries declared", ctx do
+      big = Path.join(ctx.root, "zeros")
+      File.write!(big, :binary.copy(<<0>>, 5_000_000))
+      archive = craft(ctx, base(ctx) ++ [{"uploads/ab/cd/" <> String.duplicate("ef", 16), big}])
+      {:ok, _names, bytes} = Archive.entries(archive)
+      assert bytes > 5_000_000
+
+      into = Path.join(ctx.root, "into")
+      File.mkdir_p!(into)
+      # An archive that declares less than it holds, as `unpack` sees it.
+      assert {:error, reason} = Archive.unpack(archive, into, 1_000_000)
+      assert reason =~ "holds more than its entries declare"
+
+      assert :ok =
+               Archive.unpack(
+                 archive,
+                 Path.join(ctx.root, "into2") |> tap(&File.mkdir_p!/1),
+                 bytes
+               )
+    end
+
+    test "the ceiling defaults to TECHAT_MAX_RESTORE_GB, 100 GB" do
+      assert Backup.max_restore_bytes() == 100_000_000_000
     end
 
     test "odd mode bits in the archive never reach the data folder", ctx do
@@ -478,7 +522,7 @@ defmodule Techat.BackupTest do
     write_upload(ctx.dir, "cd/ef/" <> String.duplicate("cd", 16), "an orphan")
     archive = Path.join(ctx.root, "backup.tar.gz")
 
-    {:ok, entries} =
+    {:ok, entries, _bytes} =
       with({:ok, _} <- Backup.create(ctx.dir, archive), do: Archive.entries(archive))
 
     assert ("uploads/" <> name) in entries

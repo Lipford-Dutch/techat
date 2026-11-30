@@ -38,26 +38,75 @@ defmodule Techat.Backup.Archive do
   end
 
   @doc """
-  Lists the archive at `path` without unpacking it. Returns `{:ok, names}`
-  when every entry is a plain file at an allowed path, each once, or
-  `{:error, reason}` naming what is wrong.
+  Lists the archive at `path` without unpacking it. Returns `{:ok, names,
+  bytes}`, `bytes` being the sizes its entries declare added up, when every
+  entry is a plain file at an allowed path, each once, or `{:error, reason}`
+  naming what is wrong.
   """
   def entries(path) do
     case :erl_tar.table(String.to_charlist(path), [:compressed, :verbose]) do
-      {:ok, table} -> check(Enum.map(table, &entry/1))
-      {:error, _} -> {:error, "it is not a techat backup (not a .tar.gz file)"}
+      {:ok, table} ->
+        entries = Enum.map(table, &entry/1)
+
+        with {:ok, names} <- check(Enum.map(entries, &Tuple.delete_at(&1, 2))),
+             do: {:ok, names, entries |> Enum.map(&elem(&1, 2)) |> Enum.sum()}
+
+      {:error, _} ->
+        {:error, "it is not a techat backup (not a .tar.gz file)"}
     end
   end
 
-  @doc "Unpacks the archive at `path` into `dir`. Call `entries/1` first."
-  def unpack(path, dir) do
-    case :erl_tar.extract(String.to_charlist(path), [:compressed, cwd: String.to_charlist(dir)]) do
-      :ok -> :ok
-      {:error, reason} -> {:error, "it could not be unpacked: #{inspect(reason)}"}
+  # How often a running unpack is measured against what the archive declared.
+  @watch_ms 200
+
+  @doc """
+  Unpacks the archive at `path` into `dir`, the empty folder it gets alone.
+  Call `entries/1` first. Stops, with `{:error, reason}`, as soon as the
+  bytes written into `dir` pass `max_bytes` (what the entries declared), so
+  an archive that says one size and holds another cannot fill the disk.
+  """
+  def unpack(path, dir, max_bytes) do
+    task =
+      Task.async(fn ->
+        :erl_tar.extract(String.to_charlist(path), [:compressed, cwd: String.to_charlist(dir)])
+      end)
+
+    watch(task, dir, max_bytes)
+  end
+
+  defp watch(task, dir, max_bytes) do
+    result = Task.yield(task, @watch_ms)
+
+    cond do
+      written(dir) > max_bytes ->
+        if result == nil, do: Task.shutdown(task, :brutal_kill)
+        {:error, "it holds more than its entries declare, so unpacking was stopped"}
+
+      result == nil ->
+        watch(task, dir, max_bytes)
+
+      result == {:ok, :ok} ->
+        :ok
+
+      true ->
+        reason = with {:ok, {:error, reason}} <- result, do: reason
+        {:error, "it could not be unpacked: #{inspect(reason)}"}
     end
   end
 
-  defp entry({name, type, _size, _mtime, _mode, _uid, _gid}), do: {to_string(name), type}
+  # The bytes of every plain file under `dir`.
+  defp written(dir) do
+    Path.join(dir, "**")
+    |> Path.wildcard(match_dot: true)
+    |> Enum.reduce(0, fn file, sum ->
+      case File.lstat(file) do
+        {:ok, %{type: :regular, size: size}} -> sum + size
+        _ -> sum
+      end
+    end)
+  end
+
+  defp entry({name, type, size, _mtime, _mode, _uid, _gid}), do: {to_string(name), type, size}
 
   defp check(entries) do
     names = Enum.map(entries, &elem(&1, 0))

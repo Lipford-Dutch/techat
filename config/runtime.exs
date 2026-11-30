@@ -85,6 +85,11 @@ config :techat, Techat.Uploads,
   max_photo_mb: upload_mb.("TECHAT_MAX_PHOTO_MB", 5),
   max_upload_mb_per_hour: upload_mb.("TECHAT_MAX_UPLOAD_MB_PER_HOUR", 500)
 
+# The most a restore may unpack, in GB (decimal): an archive whose entries
+# declare more is refused before anything is written (Techat.Backup).
+config :techat, Techat.Backup,
+  max_restore_gb: whole_number.("TECHAT_MAX_RESTORE_GB", 100, 1, 100_000, 100)
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :techat, TechatWeb.Endpoint,
