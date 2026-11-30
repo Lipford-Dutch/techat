@@ -1013,8 +1013,10 @@ Decided in M9 (2026-11-30):
     sample can carry comments and every mistake names its line. Unknown
     keys are refused. Folders are absolute (`~/` expanded); a command is a
     list, never a shell string; `{text}` counts only as a whole argument.
-    A token is read from `token_file` or `token_env`; one written into the
-    config is accepted only while the file is 0600.
+    A token is read from `token_file` or `token_env`; a token file others
+    can read is refused, and a token written into the config is accepted
+    only while the config is 0600. Agents match by id first, then name;
+    two entries one request could match are refused.
 106. **The connector takes work only when every agent of that server has a
     free place** (`max_sessions`, default 1). The contract cannot ask for
     one agent's work, so this is the way to never take what it cannot
@@ -1031,11 +1033,14 @@ Decided in M9 (2026-11-30):
     program could not be used, 127 when the program was not found, 128
     plus the signal for a session ended by one. `finished` carries no
     reason, so these numbers are how the thread can tell why.
-109. **A request is saved to the state file before `started` is sent**, and
-    never started again by that connector, even if the server hands it out
-    a second time. A record left unfinished by a crash is reported at the
-    next start (125, or the exit status it had saved). One connector runs
-    per state folder (a lock file).
+109. **A request is saved to the state file before `started` is sent**, in
+    phases: starting, running (saved before the process exists, then with
+    its pid, start time and marker), to report, done. Only a request the
+    connector ran a process for is refused a second start; one never
+    acknowledged as started (after a minute of retrying 5xx, 429 and an
+    unreachable server) is taken up normally when handed out again. One
+    connector runs per state folder (a lock file); ids read back from the
+    file are checked again (digits only) before they go into a URL.
 110. **What a session learns from a request** is the text (standard input,
     or the one `{text}` argument, with null characters removed there) and
     the variables in `docs/CONNECTOR.md`, each value checked against a
@@ -1044,6 +1049,35 @@ Decided in M9 (2026-11-30):
     state folder, never to chat or to the connector's log.
 111. **A 404 from `declined`** is read as a server without the route (pmb
     today): the request is dropped and left to the server's time limit.
+112. **An exit status is never lost.** It is saved the moment the session
+    ends and reported by a separate reporter, with capped backoff and
+    `Retry-After`, across restarts, until the server gives a final answer
+    (200; 409, 404 or 422, which are logged and not sent again) or 12 hours
+    pass. The agent's place is freed when the process is gone, not when the
+    report lands.
+113. **What "stopped" means.** Each session runs in its own process group
+    with a random `CONNECTOR_SESSION` marker in its environment. Stopping
+    (cancel, shutdown, or after the first process exits, on every path)
+    sends SIGTERM, waits the grace period, then SIGKILL, to the group and,
+    on Linux, to every same-user process whose `/proc/<pid>/environ` holds
+    the marker. macOS has no reliable way to read another process's
+    environment from the standard library, so there only the group is
+    stopped. A process that leaves the group and clears its environment is
+    not found; containers or a dedicated user account are the answer for
+    that, not in v1. SIGINT, SIGTERM and SIGHUP all stop the connector
+    cleanly.
+114. **After a crash, an orphaned session is stopped only when confirmed.**
+    Its process is signalled only if the pid still has the start time saved
+    for it (`/proc/<pid>/stat` field 22 on Linux, `ps -o lstart=` on macOS),
+    so a reused pid is never signalled; marker matches count as confirmed
+    on Linux. Anything unconfirmed is logged with its pid. Then 125 is
+    reported.
+115. **Small bounds.** Each session's saved output is capped
+    (`session_log_max_mb`, default 50). A request handed out again that the
+    connector will not take up counts as a failed take for backoff.
+    `CONNECTOR_SOURCE_URL` holds only the server's address followed by
+    letters, digits and `-._~:/?#[]@%=+,`; `CONNECTOR_SCOPE_KIND` only
+    `room` or `project`. `init` warns about a folder others can write to.
 
 Proposed in planning, open to challenge:
 

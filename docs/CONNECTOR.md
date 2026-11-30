@@ -48,7 +48,8 @@ another machine, set `GOOS` (`linux` or `darwin`) and `GOARCH` (`amd64` or
    It goes to `~/.config/techat-connector/config.toml` on Linux (or under
    `$XDG_CONFIG_HOME`) and `~/Library/Application Support/techat-connector/config.toml`
    on macOS, with mode 0600. `--config PATH` puts it elsewhere; every command
-   takes the same flag. `init` never overwrites a file that is there.
+   takes the same flag. `init` never overwrites a file that is there, and
+   warns if other users can write to the folder it writes into.
 
 3. Check it:
 
@@ -69,8 +70,9 @@ another machine, set `GOOS` (`linux` or `darwin`) and `GOARCH` (`amd64` or
    techat-connector run
    ```
 
-   It logs one line per event to standard error. Stop it with Ctrl-C (or
-   SIGTERM): it stops any running sessions and reports them before exiting.
+   It logs one line per event to standard error. Stop it with Ctrl-C, SIGTERM
+   or SIGHUP (a closed terminal): it stops any running sessions and reports
+   them before exiting.
 
 Exit status, for every command: 0 ok, 1 a failure (a server unreachable, a
 token refused), 2 a usage or config mistake.
@@ -125,8 +127,14 @@ token_file = "~/.config/techat-connector/techat.token"
 ```
 
 - **The token** comes from exactly one of `token_file` or `token_env`. A
-  `token = "..."` written in the config itself is accepted only while the
-  file is mode 0600. The token is never logged and never passed to a session.
+  token file must be readable by you alone (mode 0600); `check` and `run`
+  refuse one that others can read. A `token = "..."` written in the config
+  itself is accepted only while the config is mode 0600. The token is never
+  logged and never passed to a session.
+- **Agents** are matched by `id` first, then by `name` (exactly). Two
+  entries for the same name, or the same id, on one server are refused.
+- **`session_log_max_mb`** (top level, default 50) caps each session's saved
+  output; past it the rest is discarded and one line says so.
 - **Folders** are full paths (`~/` is expanded). A relative folder is refused.
 - **`command`** is a list: the program, then each argument. It is never a
   shell string and never runs through a shell. The program is a name found
@@ -156,8 +164,9 @@ check is left unset and the log says so.
 | `TECHAT_THREAD` | The thread's message id: digits only |
 | `TECHAT_WORK_ID` | The work request's id: digits only |
 | `CONNECTOR_SERVER_URL`, `CONNECTOR_WORK_ID` | The same, under names any server uses |
-| `CONNECTOR_SCOPE_KIND`, `CONNECTOR_SCOPE_ID` | `room` or `project`, and its id (digits only) |
-| `CONNECTOR_SOURCE_URL` | The link back to the message, only if it starts with the server's `url` |
+| `CONNECTOR_SCOPE_KIND`, `CONNECTOR_SCOPE_ID` | `room` or `project` (nothing else), and its id (digits only) |
+| `CONNECTOR_SOURCE_URL` | The link back to the message, only if it starts with the server's `url` followed by `/` and nothing but letters, digits and `-._~:/?#[]@%=+,` (no `..`) |
+| `CONNECTOR_SESSION` | A random marker (32 hex digits) for this session, which the connector uses to find its processes |
 
 The `TECHAT_` names are set only for a room. Otherwise the session gets the
 connector's own environment, minus the variables holding connector tokens.
@@ -177,24 +186,64 @@ For each server, the connector:
    time limit.)
 3. Reports the request started, then runs the command in the mapped folder.
    If the server says no (the request was cancelled, or its hand-out
-   expired), it starts nothing.
+   expired), it starts nothing. If the server is unreachable or answers with
+   an error (5xx, 429), it tries again for up to a minute; a request it could
+   not report started is not run, and is taken up normally if the server
+   hands it out again.
 4. Reads the request back every 5 seconds while it runs. On a cancel it
-   stops the session and everything it started: SIGTERM to the session's
-   process group, then SIGKILL after `stop_grace_seconds`.
-5. Reports the exit status: 0 finishes the request, anything else fails it.
+   stops the session (see "What is stopped" below).
+5. When the session's first process exits, stops anything it left behind,
+   frees the agent's place, and reports the exit status: 0 finishes the
+   request, anything else fails it.
 
 It asks for work only while every agent of that server has a free place
 (`max_sessions`), so it never takes a request it cannot start; other requests
-wait in techat's queue. Before reporting a request started it saves it in a
-small state file, `state.json` in the state folder, so a request is never
-started twice, even across a restart. A session cut off when the connector
-died is reported at the next start (exit status 125). Each session's output
-goes to `sessions/<server>-<id>.log` in the state folder (kept 14 days).
+wait in techat's queue.
+
+**Nothing is started twice, and nothing is lost.** Before reporting a request
+started it saves it in a small state file, `state.json` in the state folder,
+with the session's process id, its start time and its marker once it runs.
+A request this connector ran a process for is never run again, even if the
+server hands it out again. The exit status is saved the moment the session
+ends and reported until the server accepts it, with growing waits and
+`Retry-After`, across restarts, for up to 12 hours; a final refusal (404,
+409, 422) is logged and not sent again. When the connector starts after a
+crash, a session it finds still running is stopped first, but only when the
+process is confirmed to be the same one (same process id and start time);
+a process it cannot confirm is never signalled, and the log names it. That
+session is reported ended with exit status 125.
+
+**Session output** goes to `sessions/<server>-<id>.log` in the state folder
+(mode 0600, up to `session_log_max_mb` per session, kept 14 days), never to
+chat and never to the connector's log.
 
 When a server is unreachable it tries again with growing waits (1 second,
-doubling, at most a minute, with jitter). It honours `Retry-After`. If a
-server refuses the token (401) it stops work for that server, with a log
-line naming the token's source, and keeps serving the others.
+doubling, at most a minute, with jitter), and a server that keeps handing
+out a request it will not start is asked with the same growing waits. It
+honours `Retry-After`. If a server refuses the token (401) it stops work for
+that server, with a log line naming the token's source, and keeps serving
+the others.
+
+### What is stopped
+
+A session is started in its own process group. Stopping it (on a cancel,
+when the connector stops, or after its first process exits) sends SIGTERM,
+waits `stop_grace_seconds`, then sends SIGKILL to whatever is left of:
+
+- **On Linux and macOS:** the session's process group, which holds
+  everything it started unless a process moved itself out (`setsid`,
+  `setpgid`, a tool that daemonises).
+- **On Linux also:** every process of yours whose environment still holds
+  the session's `CONNECTOR_SESSION` marker, wherever it moved to. This
+  catches a daemonised child that kept its environment.
+- **Not found on either:** a process that both left the session's group and
+  cleared its environment (or, on macOS, any process that left the group:
+  macOS offers no reliable way to read another process's environment
+  without extra libraries). Such a process keeps running.
+
+If you need a hard boundary around everything a session can start, run the
+connector, or the agent tool, in a container or under a dedicated user
+account. The connector itself does not do that in v1.
 
 ## Start at login
 
