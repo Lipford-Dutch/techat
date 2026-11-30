@@ -1,11 +1,10 @@
 defmodule Techat.Push.Endpoint do
   @moduledoc """
   Which push service addresses techat will contact. An endpoint must be
-  `https`, and its host must resolve only to public addresses: never a
-  private, loopback, link-local, shared, multicast or reserved one, so a
-  subscription cannot make the server call inside the network it runs in.
-  The check runs when a subscription is saved and again before each send,
-  and the send connects to the address that was checked.
+  `https`, and its host must resolve only to public addresses (the table
+  below), so a subscription cannot make the server call inside the network
+  it runs in. The check runs when a subscription is saved and again before
+  each send, and the send connects to the address that was checked.
 
   Tests open the rule to `http` on loopback for a fake push service
   (`allow_loopback: true` under `Techat.Push` in the config), and may name a
@@ -15,6 +14,66 @@ defmodule Techat.Push.Endpoint do
   import Bitwise
 
   defstruct [:scheme, :host, :port, :path, :ip]
+
+  # Never contacted: the IANA special-purpose address registries (IPv4 and
+  # IPv6, as of 2026-11-30), every range not globally reachable, plus
+  # relays and translators that would carry the request somewhere else.
+  # `{address, prefix length}`.
+  @blocked_v4 [
+    # "This network"
+    {{0, 0, 0, 0}, 8},
+    # Private use
+    {{10, 0, 0, 0}, 8},
+    # Shared address space (carrier-grade NAT)
+    {{100, 64, 0, 0}, 10},
+    # Loopback
+    {{127, 0, 0, 0}, 8},
+    # Link-local (cloud metadata services live here)
+    {{169, 254, 0, 0}, 16},
+    # Private use
+    {{172, 16, 0, 0}, 12},
+    # IETF protocol assignments
+    {{192, 0, 0, 0}, 24},
+    # Documentation (TEST-NET-1)
+    {{192, 0, 2, 0}, 24},
+    # 6to4 relay anycast (deprecated)
+    {{192, 88, 99, 0}, 24},
+    # Private use
+    {{192, 168, 0, 0}, 16},
+    # Benchmarking
+    {{198, 18, 0, 0}, 15},
+    # Documentation (TEST-NET-2)
+    {{198, 51, 100, 0}, 24},
+    # Documentation (TEST-NET-3)
+    {{203, 0, 113, 0}, 24},
+    # Multicast
+    {{224, 0, 0, 0}, 4},
+    # Reserved, and the limited broadcast 255.255.255.255
+    {{240, 0, 0, 0}, 4}
+  ]
+
+  @blocked_v6 [
+    # IPv4-IPv6 translation (NAT64), well-known and local-use prefixes
+    {{0x64, 0xFF9B, 0, 0, 0, 0, 0, 0}, 96},
+    {{0x64, 0xFF9B, 1, 0, 0, 0, 0, 0}, 48},
+    # Discard-only
+    {{0x100, 0, 0, 0, 0, 0, 0, 0}, 64},
+    # IETF protocol assignments: Teredo 2001::/32, benchmarking 2001:2::/48,
+    # ORCHID 2001:10::/28, ORCHIDv2 2001:20::/28 and the rest of the block
+    {{0x2001, 0, 0, 0, 0, 0, 0, 0}, 23},
+    # Documentation
+    {{0x2001, 0x0DB8, 0, 0, 0, 0, 0, 0}, 32},
+    # 6to4: carries an IPv4 address and is relayed; refused outright
+    {{0x2002, 0, 0, 0, 0, 0, 0, 0}, 16},
+    # Documentation
+    {{0x3FFF, 0, 0, 0, 0, 0, 0, 0}, 20},
+    # Unique local
+    {{0xFC00, 0, 0, 0, 0, 0, 0, 0}, 7},
+    # Link-local
+    {{0xFE80, 0, 0, 0, 0, 0, 0, 0}, 10},
+    # Multicast
+    {{0xFF00, 0, 0, 0, 0, 0, 0, 0}, 8}
+  ]
 
   @doc """
   Checks an endpoint and resolves its host: `{:ok, %Endpoint{}}` with the
@@ -28,7 +87,7 @@ defmodule Techat.Push.Endpoint do
       {:ok,
        %__MODULE__{
          scheme: uri.scheme,
-         host: uri.host,
+         host: String.downcase(uri.host),
          port: uri.port,
          path: (uri.path || "/") <> if(uri.query, do: "?" <> uri.query, else: ""),
          ip: hd(ips)
@@ -37,6 +96,24 @@ defmodule Techat.Push.Endpoint do
   end
 
   def check(_endpoint), do: {:error, :invalid}
+
+  @doc """
+  The origin of an endpoint, as a VAPID token's audience names it: the
+  scheme and host in lower case, an IPv6 host in brackets, and the port
+  only when it is not the scheme's default. `https://[::1]:8443`.
+  """
+  def origin(endpoint) when is_binary(endpoint) do
+    %URI{scheme: scheme, host: host, port: port} = URI.parse(endpoint)
+    String.downcase(scheme) <> "://" <> authority(String.downcase(scheme), host, port)
+  end
+
+  @doc "Host and port as a `Host` header carries them: `[::1]:8443`, `push.example.net`."
+  def authority(scheme, host, port) do
+    host = String.downcase(host)
+    host = if String.contains?(host, ":"), do: "[#{host}]", else: host
+    default? = (scheme == "https" and port == 443) or (scheme == "http" and port == 80)
+    if default?, do: host, else: "#{host}:#{port}"
+  end
 
   defp parse(endpoint) do
     with true <- String.valid?(endpoint) and not String.contains?(endpoint, [" ", "\\"]),
@@ -50,9 +127,9 @@ defmodule Techat.Push.Endpoint do
   end
 
   defp resolve(host) do
-    case :inet.parse_strict_address(
-           String.to_charlist(String.trim(host, "[") |> String.trim("]"))
-         ) do
+    literal = host |> String.trim_leading("[") |> String.trim_trailing("]")
+
+    case :inet.parse_strict_address(String.to_charlist(literal)) do
       {:ok, ip} -> {:ok, [ip]}
       {:error, _} -> resolve_name(host)
     end
@@ -86,43 +163,32 @@ defmodule Techat.Push.Endpoint do
     end
   end
 
-  @doc "True for an address on the public internet."
-  def public?({a, b, _c, _d} = ip) when tuple_size(ip) == 4 do
-    not (a == 0 or a == 10 or a == 127 or a >= 224 or
-           (a == 100 and b in 64..127) or
-           (a == 169 and b == 254) or
-           (a == 172 and b in 16..31) or
-           (a == 192 and b == 168) or
-           (a == 192 and b == 0 and elem(ip, 2) in [0, 2]) or
-           (a == 198 and b in 18..19) or
-           (a == 198 and b == 51 and elem(ip, 2) == 100) or
-           (a == 203 and b == 0 and elem(ip, 2) == 113))
-  end
+  @doc "True for an address on the public internet: in no blocked range."
+  def public?({_, _, _, _} = ip),
+    do: valid?(ip, 255) and not Enum.any?(@blocked_v4, &in_range?(ip, &1, 8))
 
-  def public?({a, b, c, d, e, f, g, h}) do
-    cond do
-      # :: and ::1, and IPv4 written inside IPv6 (mapped, compatible,
-      # translated): judged as the IPv4 address they carry.
-      a == 0 and b == 0 and c == 0 and d == 0 and e == 0 and f in [0, 0xFFFF] ->
-        public?({g >>> 8, g &&& 0xFF, h >>> 8, h &&& 0xFF})
+  # An IPv4 address mapped into IPv6 (::ffff:a.b.c.d) is judged as itself;
+  # anything else must be global unicast (2000::/3) and in no blocked range.
+  def public?({0, 0, 0, 0, 0, 0xFFFF, g, h}),
+    do: public?({g >>> 8, g &&& 0xFF, h >>> 8, h &&& 0xFF})
 
-      a == 0x64 and b == 0xFF9B ->
-        false
-
-      # Unique local fc00::/7, link-local fe80::/10, multicast ff00::/8,
-      # documentation 2001:db8::/32, and everything outside 2000::/3.
-      (a &&& 0xFE00) == 0xFC00 or (a &&& 0xFFC0) == 0xFE80 or (a &&& 0xFF00) == 0xFF00 ->
-        false
-
-      a == 0x2001 and b == 0x0DB8 ->
-        false
-
-      true ->
-        (a &&& 0xE000) == 0x2000
-    end
+  def public?({a, _, _, _, _, _, _, _} = ip) do
+    valid?(ip, 0xFFFF) and (a &&& 0xE000) == 0x2000 and
+      not Enum.any?(@blocked_v6, &in_range?(ip, &1, 16))
   end
 
   def public?(_ip), do: false
+
+  defp valid?(ip, max), do: ip |> Tuple.to_list() |> Enum.all?(&(is_integer(&1) and &1 in 0..max))
+
+  defp in_range?(ip, {base, bits}, width) do
+    size = tuple_size(ip) * width
+    shift = size - bits
+    to_integer(ip, width) >>> shift == to_integer(base, width) >>> shift
+  end
+
+  defp to_integer(ip, width),
+    do: ip |> Tuple.to_list() |> Enum.reduce(0, fn part, acc -> (acc <<< width) + part end)
 
   defp loopback?({127, _, _, _}), do: true
   defp loopback?({0, 0, 0, 0, 0, 0, 0, 1}), do: true

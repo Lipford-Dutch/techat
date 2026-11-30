@@ -19,12 +19,8 @@ defmodule Techat.Push.Vapid do
     "vapid t=#{token(keys, audience(endpoint), subject, now)}, k=#{Keys.public_key_text(keys)}"
   end
 
-  @doc "The origin of an endpoint, which a token names as its audience."
-  def audience(endpoint) do
-    %URI{scheme: scheme, host: host, port: port} = URI.parse(endpoint)
-    default? = (scheme == "https" and port == 443) or (scheme == "http" and port == 80)
-    if default?, do: "#{scheme}://#{host}", else: "#{scheme}://#{host}:#{port}"
-  end
+  @doc "The origin of an endpoint, which a token names as its audience (`Techat.Push.Endpoint.origin/1`)."
+  def audience(endpoint), do: Techat.Push.Endpoint.origin(endpoint)
 
   defp token(keys, audience, subject, now) do
     header = encode(%{"typ" => "JWT", "alg" => "ES256"})
