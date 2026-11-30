@@ -46,3 +46,6 @@ npm-debug.log
 /data/
 .env
 /backups/
+
+# The built documentation site
+/site/

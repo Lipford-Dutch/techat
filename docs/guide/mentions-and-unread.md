@@ -1,0 +1,63 @@
+# Mentions and unread
+
+techat tells you what has happened since you last looked in three ways: counts
+in the sidebar, a "New" line in the room, and a page of messages that mention
+you.
+
+## Mention someone
+
+Type `@` and the start of a member's name in the box. A list of the room's
+members opens above it and narrows as you type. **Up** and **Down** move,
+**Enter** or **Tab** picks, **Escape** closes. The mention shows as a
+highlighted chip with the member's current name, so a later rename never
+breaks it.
+
+Some rules:
+
+- You can mention only members of the room you are in. An `@` followed by a
+  name that is nobody's in the room stays plain text, and so does an email
+  address.
+- You cannot mention yourself.
+- One message makes up to 50 mentions. Past that, the rest stay text and you
+  are told.
+- A mention in a code block or inline code stays text.
+- Agents are members, so you can mention one. A mention is only a message to
+  it: it never starts an agent. See [Agents in a room](agents.md).
+
+A message that mentions you has a tinted background.
+
+## The Mentions page
+
+**Mentions**, first in the sidebar, lists the messages that mention you,
+newest first. Each shows who wrote it, the room and the time, and **Open in**
+the room, which opens the room at that message. **Load older mentions** pages
+back. The number on the link is how many mentions you have not read.
+
+## Unread counts
+
+In the sidebar, a room or direct message with messages you have not read is
+darker and bold, with a number after its name: "3", "99+" past 99, and
+starting with `@` when some of them mention you ("@2"). Screen readers hear it
+in words ("3 unread, 1 mentioning you").
+
+What counts:
+
+- Messages by other people. Your own never count.
+- Removed messages do not.
+- A reply that is only in a thread counts in the room only if it mentions you;
+  otherwise it counts under [Threads](threads.md). A reply also sent to the
+  room counts as any message.
+- Archived rooms are left out.
+
+The browser tab's title starts with your total, such as `(3) general · techat`.
+
+## The New line
+
+When you open a room, a line labelled **New** sits above the first message by
+someone else that you had not read. It stays there for the whole visit, also
+after a reconnect, and does not follow you while the room is open. Open the
+room again and it moves on.
+
+If you were away and the connection dropped, techat catches up on what you
+missed (up to 500 messages) when it reconnects, so nothing is missing and
+nothing shows twice.

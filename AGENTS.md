@@ -85,6 +85,7 @@ bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 - `docs/NOTIFICATIONS.md` — installing the app and turning notifications on, per platform.
 - `docs/ELIXIR.md` — for contributors new to Elixir: toolchain, commands, where things live, Phoenix habits.
 - `docs/CONNECTOR.md` — installing, configuring and running the connector, and its security model.
+- `mkdocs.yml`, `docs/guide/`, `docs/README.md` — the public documentation site (MkDocs) built from `docs/`: the guide pages are written from what the app does, so check them against the code when a screen changes. Preview with `uvx --with-requirements requirements-docs.txt mkdocs serve`; `Docs` in CI runs `mkdocs build --strict`.
 
 ## Conventions & Gotchas
 - Prefer what Phoenix generates and the plain OTP way over a cleverer structure, and say why in `docs/PLAN.md` §4
