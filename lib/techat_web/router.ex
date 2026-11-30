@@ -24,15 +24,20 @@ defmodule TechatWeb.Router do
   scope "/", TechatWeb do
     pipe_through [:browser, :require_authenticated_member]
 
-    live_session :signed_in, on_mount: [{TechatWeb.MemberAuth, :require_authenticated}] do
+    live_session :signed_in,
+      on_mount: [{TechatWeb.MemberAuth, :require_authenticated}, TechatWeb.RoomsSidebar] do
       live "/", HomeLive
       live "/profile", ProfileLive
+      live "/rooms", BrowseRoomsLive
+      live "/rooms/new", NewRoomLive
+      live "/rooms/:slug", RoomLive
     end
 
     live_session :owner,
       on_mount: [
         {TechatWeb.MemberAuth, :require_authenticated},
-        {TechatWeb.MemberAuth, :require_owner}
+        {TechatWeb.MemberAuth, :require_owner},
+        TechatWeb.RoomsSidebar
       ] do
       live "/members", MembersLive
     end

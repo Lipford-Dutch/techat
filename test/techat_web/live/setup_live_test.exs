@@ -30,8 +30,12 @@ defmodule TechatWeb.SetupLiveTest do
     assert redirected_to(conn) == "/"
     assert [%Member{role: "owner", name: "Sam Owner"}] = Repo.all(Member)
 
+    # Lands in general, which every new person joins.
     conn = get(recycle(conn), ~p"/")
-    assert html_response(conn, 200) =~ "Sam Owner"
+    assert redirected_to(conn) == "/rooms/general"
+    html = html_response(get(recycle(conn), ~p"/rooms/general"), 200)
+    assert html =~ "Sam Owner"
+    assert html =~ ~s(id="composer")
   end
 
   test "keeps what was typed and says what to fix", %{conn: conn} do

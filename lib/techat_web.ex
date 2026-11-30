@@ -87,6 +87,10 @@ defmodule TechatWeb do
       # Core UI components
       import TechatWeb.CoreComponents
       import TechatWeb.MemberComponents
+      import TechatWeb.RoomListComponents
+      import TechatWeb.MessageGroupComponents
+      import TechatWeb.MessageComponents
+      import TechatWeb.ComposerComponents
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS

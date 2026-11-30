@@ -19,12 +19,14 @@ defmodule TechatWeb.ConnCase do
       import Phoenix.ConnTest
       import TechatWeb.ConnCase
       import Techat.AccountsFixtures
+      import Techat.ChatFixtures
     end
   end
 
   setup tags do
     Techat.DataCase.setup_sandbox(tags)
     Techat.Accounts.SignInLimiter.reset()
+    Techat.Chat.PostLimiter.reset()
     {:ok, conn: Phoenix.ConnTest.build_conn()}
   end
 

@@ -102,6 +102,7 @@ defmodule Techat.Accounts.Invites do
                  ),
                  set: [used_at: now, member_id: member.id, updated_at: now]
                ) do
+          Techat.Chat.Memberships.join_default_rooms(member)
           {:ok, member}
         else
           {0, _} -> {:error, :invalid_invite}

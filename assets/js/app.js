@@ -26,9 +26,20 @@ import {hooks as colocatedHooks} from "phoenix-colocated/techat"
 import topbar from "../vendor/topbar"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
+// Sent each time a LiveView joins: the browser's time zone, so times show in
+// the viewer's zone, and the newest message the page already holds, so a room
+// that reconnects is sent what it missed and nothing twice.
+const connectParams = el => {
+  const ids = Array.from(el.querySelectorAll("#messages [data-message-id]"), m => Number(m.dataset.messageId))
+  return {
+    _csrf_token: csrfToken,
+    time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    last_message_id: ids.length > 0 ? Math.max(...ids) : null,
+  }
+}
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
-  params: {_csrf_token: csrfToken},
+  params: connectParams,
   hooks: {...colocatedHooks},
 })
 

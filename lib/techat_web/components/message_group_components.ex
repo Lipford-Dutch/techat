@@ -1,0 +1,69 @@
+defmodule TechatWeb.MessageGroupComponents do
+  @moduledoc """
+  The message group from `docs/DESIGN.md` section 6, one stream item at a
+  time: a day separator when the date changes, then for the first message of
+  a group the avatar, `author` name and `meta` time, and for the rest the
+  time on hover in the avatar's gutter. The message itself goes in the inner
+  block. Flat, no bubbles; hover gives `surface-300`.
+  """
+  use Phoenix.Component
+
+  import TechatWeb.MemberComponents, only: [avatar: 1]
+  alias TechatWeb.Times
+
+  attr :id, :string, required: true
+  attr :entry, :map, required: true, doc: "from TechatWeb.MessageEntries"
+  attr :zone, :string, required: true
+  attr :now, :any, default: nil, doc: "the clock, for tests"
+  slot :inner_block, required: true
+
+  def message_group(assigns) do
+    message = assigns.entry.message
+    now = assigns.now || DateTime.utc_now()
+
+    assigns =
+      assign(assigns,
+        message: message,
+        short: Times.short(message.inserted_at, assigns.zone, now),
+        full: Times.full(message.inserted_at, assigns.zone),
+        iso: Times.iso(message.inserted_at)
+      )
+
+    ~H"""
+    <li id={@id} data-message-id={@message.id} class={[@entry.head? && "pt-3"]}>
+      <div
+        :if={@entry.day}
+        role="separator"
+        aria-label={Times.day(@entry.day)}
+        class="flex items-center gap-3 py-2 text-meta font-medium text-ink-muted"
+      >
+        <span class="h-px flex-1 bg-line" aria-hidden="true"></span>
+        <span aria-hidden="true">{Times.day(@entry.day)}</span>
+        <span class="h-px flex-1 bg-line" aria-hidden="true"></span>
+      </div>
+      <div class="group/message relative flex gap-3 rounded-md px-3 py-1 hover:bg-base-300">
+        <div class="w-9 shrink-0">
+          <.avatar :if={@entry.head?} member={@message.author} size="message" decorative />
+          <time
+            :if={not @entry.head?}
+            datetime={@iso}
+            title={@full}
+            class="invisible block pt-1 text-meta font-medium text-ink-muted group-hover/message:visible"
+          >
+            {Times.local(@message.inserted_at, @zone) |> Calendar.strftime("%H:%M")}
+          </time>
+        </div>
+        <div class="min-w-0 flex-1">
+          <div :if={@entry.head?} class="flex flex-wrap items-baseline gap-x-2">
+            <span class="text-author font-semibold">{@message.author.name}</span>
+            <time datetime={@iso} title={@full} class="text-meta font-medium text-ink-muted">
+              {@short}
+            </time>
+          </div>
+          {render_slot(@inner_block)}
+        </div>
+      </div>
+    </li>
+    """
+  end
+end

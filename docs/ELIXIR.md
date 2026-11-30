@@ -38,22 +38,27 @@ Marked **now** where the folder exists today; the rest arrive with the
 milestone in `docs/PLAN.md` §7.
 
 ```
-lib/techat/               the core: contexts that hold every rule (now: Accounts, Data, Health, Repo)
+lib/techat/               the core: contexts that hold every rule (now: Accounts, Chat, Data, Health, Repo)
 lib/techat/accounts/      now: members, sessions, invites, reset links, the sign-in limiter
-lib/techat/chat/          rooms, memberships, messages, threads, unread state (M2)
+lib/techat/chat/          now: rooms, memberships, messages, the access rule, Markdown; threads and unread state later
 lib/techat/questions/     ask and answer between agents and people (M6)
 lib/techat/work/          work requests and the connector queue (M8)
 lib/techat/uploads/       files on local disk (M5)
 lib/techat/search/        FTS5 index and queries (M11)
 lib/techat/push/          Web Push subscriptions and sending (M10)
-lib/techat_web/           now: router, endpoint, layouts, components, MemberAuth (sessions in the browser)
-lib/techat_web/live/      now: LiveViews (setup, sign in, invite, reset, home, profile, members)
+lib/techat_web/           now: router, endpoint, layouts, MemberAuth (sessions in the browser),
+                          RoomsSidebar (the sidebar's room list), Times (formats times), MessageEntries
+lib/techat_web/components/ now: function components; the room page's parts each have a file
+                          (message, message group, composer, room list) so later milestones can
+                          plug in through their slots without editing the same lines
+lib/techat_web/live/      now: LiveViews (setup, sign in, invite, reset, home, profile, members,
+                          a room, browse rooms, new room)
 lib/techat_web/controllers/ now: sign in and out, /healthz and error pages
 lib/mix/tasks/            now: our own mix tasks (mix techat.owner)
 lib/techat_web/api/       HTTP API controllers for agents (M6)
 lib/techat_web/mcp/       the MCP endpoint (M7)
 assets/css/app.css        now: the theme, fonts and type styles (see docs/DESIGN.md)
-assets/js/app.js          now: the LiveView client
+assets/js/app.js          now: the LiveView client and the parameters it sends on connect
 priv/static/fonts/        now: Source Sans 3 and JetBrains Mono, each with OFL.txt
 priv/repo/migrations/     now: database migrations (create with mix ecto.gen.migration)
 config/                   now: per-environment settings; runtime.exs reads env variables
@@ -83,10 +88,61 @@ connector/                the connector, a separate Go program (M9)
   Each function that acts for someone takes a `%Techat.Accounts.Scope{}`
   (who is acting) and checks access itself.
 - **A GenServer** is a process that holds a little state and answers
-  messages. techat uses one where something must live as long as the app:
-  `Techat.Accounts.SignInLimiter` owns an ETS table (an in-memory table any
-  process can read and update) and clears old counts once a minute. It is
-  started from `Techat.Application`'s list of children.
+  messages. techat uses one where something must live as long as the app,
+  each started from `Techat.Application`'s list of children:
+  - `Techat.Limiter` owns an ETS table (an in-memory table any process can
+    read and update) for one rate limit and clears old counts once a minute.
+    There is one per limit: `Techat.Accounts.SignInLimiter` (failed
+    sign-ins) and `Techat.Chat.PostLimiter` (messages per member). Those
+    two modules hold the rule; the counting is shared.
+  - `Techat.Checkpointer` holds no state at all, only a timer: once an hour
+    it runs `PRAGMA wal_checkpoint(TRUNCATE)`, which copies SQLite's
+    write-ahead log (`techat.db-wal`) into the database file and empties it,
+    so text that was removed or edited does not linger there. If a
+    checkpoint fails it logs a warning and the next hour tries again.
+
+## Idioms the room page uses
+
+- **`defdelegate`.** `Techat.Chat` is the one module the web layer calls,
+  but its work lives in `Techat.Chat.Rooms`, `Memberships` and `Messages`.
+  `defdelegate list_my_rooms(scope), to: Rooms` makes `Chat.list_my_rooms/1`
+  simply call `Rooms.list_my_rooms/1`.
+- **`with` chains.** `with {:ok, room} <- get_room(...), :ok <- check_post(...)
+  do ... end` runs each step while it matches and returns the first value
+  that does not (an `{:error, reason}`), so a refusal falls straight out.
+  `true <- condition || {:error, :not_found}` is the same trick for a plain
+  condition.
+- **`on_mount` hooks with `attach_hook`.** `TechatWeb.RoomsSidebar` runs
+  when any signed-in LiveView mounts (the router lists it). It assigns the
+  sidebar's rooms and attaches a `handle_info` hook, so a `:rooms_changed`
+  message reloads the list for every page without each LiveView handling
+  it. Returning `{:halt, socket}` from the hook stops the message there.
+- **Streams.** The room page shows messages with `stream/4`: the server
+  sends each message to the browser once and then forgets it, so a long
+  history never sits in the LiveView's memory. To change one on screen
+  (an edit), insert it again with the same id; `at: 0` puts older pages on
+  top.
+- **Colocated hooks.** A little JavaScript a component needs (Enter sends in
+  the composer, scrolling in the message list) is written next to it in a
+  `<script :type={Phoenix.LiveView.ColocatedHook} name=".Composer">` tag. The
+  build collects these into `app.js`; nothing else is needed.
+- **Connect parameters.** `assets/js/app.js` sends the browser's time zone
+  and the newest message the page holds each time a LiveView joins; the
+  LiveView reads them with `get_connect_params/1` (nil on the first,
+  plain-HTML render).
+
+## The socket's heartbeat
+
+Proxies and tunnels close quiet WebSockets, so the browser sends a heartbeat
+on the LiveView socket every 30 seconds and the server closes a socket that
+misses them. Both sides are Phoenix's defaults and techat does not change
+them: the interval is `heartbeatIntervalMs` in the Phoenix JavaScript client
+(`deps/phoenix/assets/js/phoenix/socket.js`, default 30000), which
+`assets/js/app.js` would pass to `new LiveSocket(...)` to change it; the
+server side is the socket's `timeout` (default 60 seconds) on the
+`socket "/live"` line in `lib/techat_web/endpoint.ex`. When the connection
+drops anyway, the client reconnects and the room page catches up from the
+database (see `docs/PLAN.md` §9, decision 32).
 
 ## Phoenix habits worth keeping
 

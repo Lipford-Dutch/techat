@@ -1,0 +1,178 @@
+defmodule Techat.Chat.Memberships do
+  @moduledoc """
+  Who is in which room: joining and leaving, adding someone to a private
+  room, the rooms everyone joins on arrival, and the room a member last had
+  open. Reached through `Techat.Chat`.
+  """
+
+  import Ecto.Query, warn: false
+  alias Techat.Repo
+  alias Techat.Accounts.{Member, Scope}
+  alias Techat.Chat.{Access, Events, Membership, Room, Rooms}
+
+  @addable_limit 200
+
+  @doc "True when the member belongs to the room."
+  def member?(%Scope{member: %Member{id: member_id}}, %Room{id: room_id}) do
+    Repo.exists?(
+      from(m in Membership, where: m.room_id == ^room_id and m.member_id == ^member_id)
+    )
+  end
+
+  def member?(_scope, _room), do: false
+
+  @doc """
+  Joins an open room that is not archived. Joining twice is harmless. A
+  private room cannot be joined this way; someone in it adds you.
+  """
+  def join_room(scope, room_id) do
+    with {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
+         true <- room.kind == "open" || {:error, :not_found},
+         true <- not Room.archived?(room) || {:error, :archived} do
+      insert_membership(room.id, scope.member.id)
+      Events.rooms_changed(scope.member.id)
+      {:ok, room}
+    end
+  end
+
+  @doc """
+  Leaves a room. Anyone in a room may leave it, except the last active
+  member of a private room (`{:error, :last_member}`): nobody could reach the
+  room after them, so they archive it instead. The count and the delete run
+  in one write transaction, so of two last members leaving at once one is
+  refused.
+  """
+  def leave_room(scope, room_id) do
+    with {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
+         {:ok, _} <- Repo.transact(fn -> delete_membership(scope, room) end) do
+      Events.rooms_changed(scope.member.id)
+      # Any page the member has open on the room checks its access again.
+      Events.to_room(room.id, {:member_left, scope.member.id})
+      {:ok, room}
+    end
+  end
+
+  defp delete_membership(scope, room) do
+    others =
+      from(m in Membership,
+        join: p in Member,
+        on: p.id == m.member_id,
+        where: m.room_id == ^room.id and m.member_id != ^scope.member.id,
+        where: is_nil(p.deactivated_at)
+      )
+
+    if room.kind == "private" and not Repo.exists?(others) do
+      {:error, :last_member}
+    else
+      Repo.delete_all(
+        from(m in Membership, where: m.room_id == ^room.id and m.member_id == ^scope.member.id)
+      )
+
+      {:ok, :left}
+    end
+  end
+
+  @doc """
+  Adds an active person to a private room. Only someone already in the room
+  may, and not while it is archived.
+  """
+  def add_member(scope, room_id, member_id) do
+    with {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
+         true <- room.kind == "private" || {:error, :not_found},
+         :ok <- Access.check_post(scope, room),
+         {:ok, member_id} <- Techat.Accounts.parse_id(member_id),
+         %Member{} = member <- active_person(member_id) || {:error, :no_member} do
+      insert_membership(room.id, member.id)
+      Events.rooms_changed(member.id)
+      {:ok, member}
+    end
+  end
+
+  @doc """
+  Active people who are not yet in the room, by name, at most
+  #{@addable_limit}: the choices for "Add a member". Empty for anyone who may
+  not add to it.
+  """
+  def list_addable_members(scope, %Room{kind: "private"} = room) do
+    if Access.can_post?(scope, room) do
+      from(m in Member,
+        where: m.kind == "person" and is_nil(m.deactivated_at),
+        where:
+          m.id not in subquery(
+            from(ms in Membership, where: ms.room_id == ^room.id, select: ms.member_id)
+          ),
+        order_by: [asc: fragment("lower(?)", m.name), asc: m.id],
+        limit: @addable_limit
+      )
+      |> Repo.all()
+    else
+      []
+    end
+  end
+
+  def list_addable_members(_scope, _room), do: []
+
+  @doc false
+  # Adds a new member to every room joined by default (`general` at the
+  # start). Runs inside the transaction that creates the member.
+  def join_default_rooms(%Member{id: member_id}) do
+    now = DateTime.utc_now(:second)
+
+    rows =
+      from(r in Room, where: r.join_by_default and is_nil(r.archived_at), select: r.id)
+      |> Repo.all()
+      |> Enum.map(&%{room_id: &1, member_id: member_id, inserted_at: now, updated_at: now})
+
+    Repo.insert_all(Membership, rows, on_conflict: :nothing)
+    :ok
+  end
+
+  @doc "Notes that the member has the room open, for where they land after signing in."
+  def mark_viewed(%Scope{member: %Member{id: member_id}}, %Room{id: room_id}) do
+    Repo.update_all(
+      from(m in Membership, where: m.room_id == ^room_id and m.member_id == ^member_id),
+      set: [last_viewed_at: DateTime.utc_now()]
+    )
+
+    :ok
+  end
+
+  @doc """
+  The room a member lands in after signing in: the one they last had open,
+  else `general`, else their first room, else nil.
+  """
+  def landing_room(%Scope{} = scope) do
+    last_viewed_room(scope) || general_room(scope) || List.first(Rooms.list_my_rooms(scope))
+  end
+
+  defp last_viewed_room(scope) do
+    from(r in Access.readable_rooms(scope),
+      join: m in Membership,
+      on: m.room_id == r.id and m.member_id == ^scope.member.id,
+      where: is_nil(r.archived_at) and not is_nil(m.last_viewed_at),
+      order_by: [desc: m.last_viewed_at],
+      limit: 1
+    )
+    |> Repo.one()
+  end
+
+  defp general_room(scope) do
+    case Rooms.get_room(scope, "general") do
+      {:ok, %Room{archived_at: nil} = room} -> room
+      _ -> nil
+    end
+  end
+
+  defp insert_membership(room_id, member_id) do
+    Repo.insert!(%Membership{room_id: room_id, member_id: member_id},
+      on_conflict: :nothing,
+      conflict_target: [:room_id, :member_id]
+    )
+  end
+
+  defp active_person(id) do
+    Repo.one(
+      from(m in Member, where: m.id == ^id and m.kind == "person" and is_nil(m.deactivated_at))
+    )
+  end
+end

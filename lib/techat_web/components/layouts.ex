@@ -17,12 +17,19 @@ defmodule TechatWeb.Layouts do
   """
   attr :flash, :map, required: true, doc: "the map of flash messages"
   attr :current_scope, :map, required: true, doc: "the signed-in member's scope"
+
+  attr :rooms, :list,
+    default: [],
+    doc: "the sidebar's rooms (`TechatWeb.RoomsSidebar` assigns them)"
+
+  attr :current_room_id, :integer, default: nil, doc: "the room on screen, marked in the sidebar"
+  attr :fill, :boolean, default: false, doc: "the page fills the main area itself (a room)"
   slot :inner_block, required: true
 
   def app(assigns) do
     ~H"""
     <.skip_link />
-    <div class="flex min-h-screen">
+    <div class={["flex", if(@fill, do: "h-dvh", else: "min-h-screen")]}>
       <div
         id="sidebar-backdrop"
         class="fixed inset-0 z-30 hidden bg-base-content/40 lg:hidden"
@@ -48,10 +55,20 @@ defmodule TechatWeb.Layouts do
           </button>
         </div>
 
-        <section aria-labelledby="rooms-heading" class="flex-1">
-          <h2 id="rooms-heading" class="text-meta font-medium text-ink-muted">Rooms</h2>
-          <ul id="room-list" class="mt-2 space-y-1">
-            <li class="text-meta font-medium text-ink-muted">No rooms yet.</li>
+        <section aria-labelledby="rooms-heading" class="min-h-0 flex-1 overflow-y-auto">
+          <h2 id="rooms-heading" class="px-2 text-meta font-medium text-ink-muted">Rooms</h2>
+          <.room_list rooms={@rooms} current_room_id={@current_room_id} />
+          <ul class="mt-2 space-y-0.5">
+            <li>
+              <.link id="new-room-link" navigate={~p"/rooms/new"} class="sidebar-link">
+                <.icon name="hero-plus" class="size-5" /> New room
+              </.link>
+            </li>
+            <li>
+              <.link id="browse-rooms-link" navigate={~p"/rooms"} class="sidebar-link">
+                <.icon name="hero-magnifying-glass" class="size-5" /> Browse rooms
+              </.link>
+            </li>
           </ul>
         </section>
 
@@ -96,7 +113,15 @@ defmodule TechatWeb.Layouts do
           </button>
           <span class="text-title font-semibold">techat</span>
         </header>
-        <main id="main" tabindex="-1" class="flex-1 bg-base-100 px-4 py-6 sm:px-6">
+        <main
+          :if={@fill}
+          id="main"
+          tabindex="-1"
+          class="flex min-h-0 flex-1 flex-col bg-base-100"
+        >
+          {render_slot(@inner_block)}
+        </main>
+        <main :if={!@fill} id="main" tabindex="-1" class="flex-1 bg-base-100 px-4 py-6 sm:px-6">
           <div class="mx-auto max-w-3xl space-y-6">
             {render_slot(@inner_block)}
           </div>

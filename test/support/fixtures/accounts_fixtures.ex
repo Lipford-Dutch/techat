@@ -29,9 +29,14 @@ defmodule Techat.AccountsFixtures do
   defp insert_member(role, attrs) do
     attrs = Map.new(attrs, fn {k, v} -> {to_string(k), v} end)
 
-    %Member{role: role}
-    |> Member.registration_changeset(valid_member_attributes(attrs))
-    |> Repo.insert!()
+    member =
+      %Member{role: role}
+      |> Member.registration_changeset(valid_member_attributes(attrs))
+      |> Repo.insert!()
+
+    # As on joining for real: every new person is in the rooms joined by default.
+    Techat.Chat.Memberships.join_default_rooms(member)
+    member
   end
 
   @doc "A pending invite made by `owner`, with its token."

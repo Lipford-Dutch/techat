@@ -41,6 +41,8 @@ defmodule Techat.MixProject do
   defp deps do
     [
       {:pbkdf2_elixir, "~> 2.0"},
+      {:mdex, "~> 0.14"},
+      {:tz, "~> 0.28"},
       {:phoenix, "~> 1.8.17"},
       {:phoenix_ecto, "~> 4.5"},
       {:ecto_sql, "~> 3.13"},

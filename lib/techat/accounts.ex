@@ -28,7 +28,14 @@ defmodule Techat.Accounts do
 
     if changeset.valid? do
       Repo.transact(fn ->
-        if setup_needed?(), do: Repo.insert(changeset), else: {:error, :already_set_up}
+        if setup_needed?() do
+          with {:ok, owner} <- Repo.insert(changeset) do
+            Techat.Chat.Memberships.join_default_rooms(owner)
+            {:ok, owner}
+          end
+        else
+          {:error, :already_set_up}
+        end
       end)
     else
       {:error, Map.put(changeset, :action, :insert)}

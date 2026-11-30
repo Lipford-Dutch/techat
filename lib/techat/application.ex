@@ -17,6 +17,8 @@ defmodule Techat.Application do
       {DNSCluster, query: Application.get_env(:techat, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Techat.PubSub},
       Techat.Accounts.SignInLimiter,
+      Techat.Chat.PostLimiter,
+      Techat.Checkpointer,
       # Start to serve requests, typically the last entry
       TechatWeb.Endpoint
     ]

@@ -24,7 +24,13 @@ config :techat, :scopes,
 # Every transaction takes SQLite's write lock when it begins, so a check and
 # the write that depends on it ("only one owner", "the last owner") cannot
 # interleave with another request's.
-config :techat, Techat.Repo, default_transaction_mode: :immediate
+#
+# `secure_delete` overwrites deleted and replaced content with zeros, so a
+# removed message's text does not linger in free pages of the database file
+# (docs/PLAN.md section 9, "removed").
+config :techat, Techat.Repo,
+  default_transaction_mode: :immediate,
+  secure_delete: :on
 
 # Never write passwords or one-time tokens (invite and reset links) to the log.
 config :phoenix, :filter_parameters, ["password", "token"]
@@ -75,6 +81,9 @@ config :tailwind,
 config :logger, :default_formatter,
   format: "$time $metadata[$level] $message\n",
   metadata: [:request_id]
+
+# The time zone database, so times show in each viewer's own zone (TechatWeb.Times).
+config :elixir, :time_zone_database, Tz.TimeZoneDatabase
 
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason

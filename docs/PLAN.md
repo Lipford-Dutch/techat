@@ -1,6 +1,6 @@
 # techat — Build Plan
 
-Status: **M0 and M1 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
+Status: **M0, M1 and M2 done** (2026-11-30); first drafted 2026-11-28. Written from the original idea brief,
 the decisions made the same day (§9) and the research in `docs/RESEARCH.md`, which says what was checked and what was not.
 
 ## 1. Goal
@@ -155,7 +155,8 @@ daisyUI 5.5.20 as `config/config.exs` and `mix.exs` name them. Generated with
 | `pbkdf2_elixir` (2.3, with `comeonin`) | Password hashing for `phx.gen.auth`, which needs one of bcrypt, Argon2 or PBKDF2. PBKDF2 runs on Erlang's own `:crypto`, so unlike the other two it needs no C compiler on Linux, macOS or in Docker (M1) |
 | `ecto_sqlite3` (0.26.0) | SQLite for Ecto, so there is no database server to run. One writer at a time, which suits one small server; tests cannot use the async sandbox |
 | Source Sans 3 and JetBrains Mono (SIL Open Font License) | The two typefaces in `docs/DESIGN.md`, kept as woff2 files under `priv/static/fonts` so no page depends on an outside font service |
-| A Markdown renderer with HTML sanitising | Messages are Markdown; rendering untrusted text safely is not worth hand-rolling |
+| `mdex` (0.14, with its precompiled `mdex_native`) | Messages are Markdown, and rendering untrusted text safely is not worth hand-rolling. MDEx parses (comrak), lets us turn images into links in the document tree, and sanitises with its built-in allowlist (ammonia) in one package. It downloads a precompiled library for Linux and macOS on x86_64 and arm64 (glibc and musl), so nothing is built on install. Earmark with HtmlSanitizeEx was the other candidate; Earmark's latest release carries an open security advisory (EEF-CVE-2026-48591), so it was not used (M2) |
+| `tz` (0.28) | The IANA time zone database, so times show in each viewer's own zone. Elixir ships no zone data; `tz` is pure Elixir and bundles it (M2) |
 | A Web Push library | Signing and encrypting push messages. `web_push_elixir` and `ex_nudge` are the candidates; chosen in M10 |
 | `ex_mcp`, or no library | There is no official Elixir SDK for MCP. `ex_mcp` (1.8.1) is the community option; M7 evaluates it against writing the small HTTP endpoint directly |
 
@@ -339,6 +340,81 @@ Decided in M1 (2026-11-30):
     isolates and direction marks are refused; zero-width characters are
     trimmed from the ends but kept inside (emoji and some scripts need the
     joiners); at least one letter, digit or symbol must remain.
+
+Decided in M2 (2026-11-30):
+
+28. **`general` is made by the migration** that creates rooms, as an open
+    room marked `join_by_default`, with no creator (so only the owner renames
+    or archives it). Every new person joins each room marked that way when
+    they are created: the first owner, `mix techat.owner` and everyone who
+    joins by invite. Only `general` is marked at the start.
+29. **One access rule, in `Techat.Chat.Access`.** Any active member may read
+    an open room, joined or not, so "Browse rooms" can show one before you
+    join; posting needs membership. A private room is readable only by its
+    members, and a non-member gets the same `{:error, :not_found}` (and the
+    same 404 page) as for a room that does not exist. A deactivated member
+    can read and post nowhere; their memberships and messages stay.
+30. **Slugs are made once from the name** (accents dropped, then lowercase
+    letters, digits and hyphens, at most 40 characters, `room` when nothing
+    is left) and never change on a rename. A taken slug gets `-2`, `-3` and
+    so on; `new` is reserved because `/rooms/new` is a page. The slug is
+    picked and the room inserted in one write transaction, with a unique
+    index behind it.
+31. **Messages render to HTML once, when saved** (`messages.body_html`), so a
+    page of history is never re-parsed. A removed message keeps its row with
+    the body and HTML cleared. History pages by message id, 50 at a time.
+32. **A reconnecting room page says the newest message it holds** (a connect
+    parameter), and is sent the page up to it and everything after, up to
+    500; past that it gets the newest page. A message that arrives twice is
+    shown once.
+33. **After sign-in a member lands in the room they last had open**
+    (`memberships.last_viewed_at`, so it follows them across devices), else
+    `general`, else their first room.
+
+34. **Room names follow the display-name rule** (decision 27), which now
+    lives in one module, `Techat.Names`, used by `Member` and `Room`.
+35. **A new database is switched to WAL before the pool opens**
+    (`Techat.Repo.init/2`). `mix ecto.create` leaves an empty file, and WAL
+    mode is only stored once the file has a header, so the pool's first
+    connections all tried to switch it at once; SQLite refuses the loser
+    without waiting (waiting could deadlock), and the pool logged "database
+    is locked … failed to connect" and reconnected. One connection now does
+    it first. Seen in about one `mix ecto.migrate` in four on a fresh data
+    folder before; none in 40 runs after.
+
+36. **Text is capped in bytes as well as characters.** A character as a
+    person sees it can be megabytes (a letter under a pile of combining
+    accents), so a message body is at most 10,000 characters and 40,000
+    bytes, a name (room or member) 80 characters and 320 bytes, an email 160
+    characters and 320 bytes, and a password 200 bytes, the most sign-in
+    accepts. A body or name must also hold something visible once spaces,
+    zero-width and filler characters (U+3164, U+2800 and the like) are
+    taken out.
+37. **One message's cost is bounded.** Markdown turns a deep run of `>`
+    into nested quotes: 10,000 of them took most of a second to render and
+    made 270 KB of HTML that every member's page then carries. So quote
+    nesting deeper than 50 is refused before rendering, and any body whose
+    HTML would pass 200,000 bytes is refused after it ("This message has
+    too much nested formatting. Simplify it and send again."). Ordinary
+    messages render in well under a millisecond and to a few kilobytes.
+38. **A member posts at most 30 messages in any 10 seconds**
+    (`Techat.Chat.PostLimiter`, configurable), checked in the context so the
+    HTTP API and MCP get it too. A refused send keeps its text and says "You
+    are posting too fast. Wait a few seconds and send again." Counting the
+    previous window as well as the current one keeps any 10-second stretch
+    under the limit. The counting is `Techat.Limiter`, shared with sign-in.
+39. **What "removed" guarantees.** Removing a message clears its text from
+    the table at once (the row stays, marked removed). With `secure_delete`
+    on, SQLite overwrites the old bytes instead of leaving them in free
+    space, and `Techat.Checkpointer` empties the write-ahead log once an
+    hour, so the text is gone from `techat.db` and `techat.db-wal` by the
+    next checkpoint. It is not gone from a backup or copy made before that.
+    The same holds for the earlier text of an edited message.
+40. **The last member of a private room cannot leave it.** Nobody could
+    reach the room after them, so they are told "You are the last member.
+    Archive the room instead of leaving it." Deactivated members do not
+    count as members left. The count and the leave run in one write
+    transaction, so of two last members leaving at once one is refused.
 
 Proposed in planning, open to challenge:
 

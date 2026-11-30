@@ -39,7 +39,7 @@ defmodule TechatWeb.MembersLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
+    <Layouts.app flash={@flash} current_scope={@current_scope} rooms={@sidebar_rooms}>
       <h1 class="text-title font-semibold">Members</h1>
       <.one_time_link :if={@new_link} id="new-link" link={@new_link} />
 

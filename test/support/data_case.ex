@@ -25,12 +25,14 @@ defmodule Techat.DataCase do
       import Ecto.Query
       import Techat.DataCase
       import Techat.AccountsFixtures
+      import Techat.ChatFixtures
     end
   end
 
   setup tags do
     Techat.DataCase.setup_sandbox(tags)
     Techat.Accounts.SignInLimiter.reset()
+    Techat.Chat.PostLimiter.reset()
     :ok
   end
 
