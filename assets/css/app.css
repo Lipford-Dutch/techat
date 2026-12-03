@@ -198,9 +198,9 @@ a, button, .btn, summary {
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* A row in the sidebar's account menu: icon and label, surface-300 on hover. */
+/* A compact row in the sidebar or account menu: icon and label, surface-300 on hover. */
 .sidebar-link {
-  @apply flex items-center gap-2 rounded-md px-2 py-2 text-body hover:bg-base-300;
+  @apply flex items-center gap-2 rounded-md px-2 py-1.5 text-body text-ink-muted hover:bg-base-300 hover:text-base-content;
   transition-property: background-color, border-color, color, opacity;
   transition-duration: 150ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);

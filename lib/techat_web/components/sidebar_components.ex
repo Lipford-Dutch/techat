@@ -121,11 +121,13 @@ defmodule TechatWeb.SidebarComponents do
     <.link
       id="mentions-link"
       navigate={~p"/mentions"}
-      class={["sidebar-link", @current && "bg-base-300 font-semibold"]}
+      class={["sidebar-link", @current && "bg-base-300 font-semibold text-base-content"]}
       aria-current={if @current, do: "page"}
     >
-      <.icon name="hero-at-symbol" class="size-5" />
-      <span class={["min-w-0 flex-1 truncate", @count > 0 && "font-semibold"]}>Mentions</span>
+      <.icon name="hero-at-symbol" class="size-4 shrink-0" />
+      <span class={["min-w-0 flex-1 truncate", @count > 0 && "font-semibold text-base-content"]}>
+        Mentions
+      </span>
       <.unread_badge id="mentions-count" count={@count} label="unread mentions" />
     </.link>
     """
@@ -143,11 +145,13 @@ defmodule TechatWeb.SidebarComponents do
     <.link
       id="questions-link"
       navigate={~p"/questions"}
-      class={["sidebar-link", @current && "bg-base-300 font-semibold"]}
+      class={["sidebar-link", @current && "bg-base-300 font-semibold text-base-content"]}
       aria-current={if @current, do: "page"}
     >
-      <.icon name="hero-question-mark-circle" class="size-5" />
-      <span class={["min-w-0 flex-1 truncate", @count > 0 && "font-semibold"]}>Questions</span>
+      <.icon name="hero-question-mark-circle" class="size-4 shrink-0" />
+      <span class={["min-w-0 flex-1 truncate", @count > 0 && "font-semibold text-base-content"]}>
+        Questions
+      </span>
       <.unread_badge id="questions-count" count={@count} label="waiting on you" tone="waiting" />
     </.link>
     """
@@ -155,7 +159,7 @@ defmodule TechatWeb.SidebarComponents do
 
   @doc """
   The member's direct messages: the other members' names, a presence dot
-  and the unread count, then "New direct message".
+  and the unread count.
   """
   attr :direct, :list, required: true
   attr :counts, :map, required: true
@@ -165,12 +169,12 @@ defmodule TechatWeb.SidebarComponents do
 
   def direct_list(assigns) do
     ~H"""
-    <ul id="direct-list" class="mt-2 space-y-0.5">
+    <ul id="direct-list" class="mt-1 space-y-0.5">
       <li :for={room <- @direct} id={"direct-link-#{room.id}"}>
         <.link
           navigate={~p"/rooms/#{room.slug}"}
           class={[
-            "flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-body text-ink-muted hover:bg-base-300 hover:text-base-content",
+            "flex items-center gap-2 rounded-md px-2 py-1.5 text-body text-ink-muted hover:bg-base-300 hover:text-base-content",
             room.id == @current_room_id && "bg-base-300 text-base-content",
             Map.has_key?(@counts, room.id) && "font-semibold text-base-content"
           ]}
@@ -180,17 +184,13 @@ defmodule TechatWeb.SidebarComponents do
             :if={face = direct_face(room, @viewer_id)}
             member={face}
             status={direct_status(room, @viewer_id, @presence)}
+            size="small"
           />
           <span class="min-w-0 flex-1 truncate">{Room.label(room, @viewer_id)}</span>
           <.unread_badge
             count={get_in(@counts, [room.id, :messages]) || 0}
             mentions={get_in(@counts, [room.id, :mentions]) || 0}
           />
-        </.link>
-      </li>
-      <li>
-        <.link id="new-direct-link" navigate={~p"/direct/new"} class="sidebar-link">
-          <.icon name="hero-plus" class="size-5" /> New direct message
         </.link>
       </li>
     </ul>

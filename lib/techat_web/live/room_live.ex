@@ -465,19 +465,21 @@ defmodule TechatWeb.RoomLive do
 
   defp room_header(assigns) do
     ~H"""
-    <header class="border-b border-line px-4 py-3 sm:px-6">
-      <div class="flex flex-wrap items-center gap-2">
-        <h1 id="room-title" class="flex min-w-0 flex-1 items-center gap-2 text-title font-semibold">
-          <span :if={@room.kind == "private"} class="text-ink-muted">
-            <.icon name="hero-lock-closed" class="size-5" />
-            <span class="sr-only">Private room:</span>
-          </span>
-          <span :if={@room.kind == "direct"} class="sr-only">Direct message with</span>
-          <span class="truncate">{@label}</span>
-          <span :if={@room.archived_at} class="badge badge-ghost text-meta font-medium">
-            archived
-          </span>
-        </h1>
+    <header class="flex min-h-14 items-center justify-between gap-3 border-b border-line px-4 sm:px-6">
+      <h1 id="room-title" class="flex min-w-0 flex-1 items-center gap-2 text-title font-semibold">
+        <span :if={@room.kind == "open"} class="shrink-0 text-ink-muted" aria-hidden="true">#</span>
+        <span :if={@room.kind == "private"} class="shrink-0 text-ink-muted">
+          <.icon name="hero-lock-closed-mini" class="size-4" />
+          <span class="sr-only">Private room:</span>
+        </span>
+        <span :if={@room.kind == "direct"} class="sr-only">Direct message with</span>
+        <span class="truncate">{@label}</span>
+        <span :if={@room.archived_at} class="badge badge-ghost shrink-0 text-meta font-medium">
+          archived
+        </span>
+      </h1>
+
+      <div class="flex shrink-0 items-center gap-1.5">
         <button
           :if={!@member? and @room.kind == "open" and is_nil(@room.archived_at)}
           type="button"
@@ -486,100 +488,118 @@ defmodule TechatWeb.RoomLive do
         >
           Join room
         </button>
-      </div>
 
-      <details id="room-members" class="mt-2">
-        <summary class="cursor-pointer text-meta font-medium text-ink-muted">
-          Members ({length(@members)})
-        </summary>
-        <ul class="mt-2 space-y-1">
-          <li
-            :for={member <- @members}
-            id={"room-member-#{member.id}"}
-            class="flex items-center gap-2 text-body"
+        <details id="room-members" class="relative" phx-hook="Popover">
+          <summary class="btn btn-ghost btn-sm list-none gap-1.5 font-medium text-ink-muted hover:text-base-content [&::-webkit-details-marker]:hidden">
+            <.icon name="hero-users-micro" class="size-4" />
+            <span>Members ({length(@members)})</span>
+          </summary>
+          <div
+            role="dialog"
+            aria-label="Room members"
+            class="absolute right-0 top-full z-20 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-line bg-base-100 p-4 shadow-lg"
           >
-            <.presence_avatar
-              member={member}
-              status={TechatWeb.PresenceHook.status(@presence, member.id)}
-            />
-            <.member_name member={member} />
-            <span :if={agent?(member)} class="text-meta font-medium text-ink-muted">agent</span>
-            <span :if={member.id == @viewer_id} class="text-meta font-medium text-ink-muted">
-              you
-            </span>
-          </li>
-        </ul>
-      </details>
-
-      <details
-        :if={@room.kind != "direct" and (@member? or @can_manage?)}
-        id="room-settings"
-        class="mt-2"
-      >
-        <summary class="cursor-pointer text-meta font-medium text-ink-muted">Room settings</summary>
-        <div class="mt-3 space-y-4">
-          <.form
-            :if={@can_manage?}
-            for={@rename_form}
-            id="rename-form"
-            phx-submit="rename"
-            class="flex flex-wrap items-end gap-2"
-          >
-            <div class="min-w-0 flex-1">
-              <.input field={@rename_form[:name]} type="text" label="Room name" required />
-            </div>
-            <button type="submit" class="btn btn-sm mb-2">Rename</button>
-          </.form>
-
-          <form
-            :if={@room.kind == "private" and @can_post? and @addable != []}
-            id="add-member-form"
-            phx-submit="add_member"
-            class="flex flex-wrap items-end gap-2"
-          >
-            <label class="min-w-0 flex-1">
-              <span class="label mb-1">Add a member</span>
-              <select name="member_id" class="select w-full">
-                <option :for={member <- @addable} value={member.id}>{member.name}</option>
-              </select>
-            </label>
-            <button type="submit" class="btn btn-sm">Add</button>
-          </form>
-
-          <div class="flex flex-wrap gap-2">
-            <button
-              :if={@can_manage? and is_nil(@room.archived_at)}
-              type="button"
-              class="btn btn-sm"
-              phx-click="archive"
-              data-confirm="Archive this room? It becomes read-only and leaves everyone's sidebar."
-            >
-              Archive room
-            </button>
-            <button
-              :if={@can_manage? and @room.archived_at}
-              type="button"
-              class="btn btn-sm"
-              phx-click="unarchive"
-            >
-              Unarchive room
-            </button>
-            <button
-              :if={@member?}
-              type="button"
-              class="btn btn-sm"
-              phx-click="leave"
-              data-confirm={
-                if @room.kind == "private",
-                  do: "Leave this private room? Someone in it will have to add you back.",
-                  else: "Leave this room?"
-              }
-            >
-              Leave room
-            </button>
+            <ul class="max-h-80 space-y-2 overflow-y-auto">
+              <li
+                :for={member <- @members}
+                id={"room-member-#{member.id}"}
+                class="flex items-center gap-2 text-body"
+              >
+                <.presence_avatar
+                  member={member}
+                  status={TechatWeb.PresenceHook.status(@presence, member.id)}
+                />
+                <.member_name member={member} />
+                <span :if={agent?(member)} class="text-meta font-medium text-ink-muted">agent</span>
+                <span :if={member.id == @viewer_id} class="text-meta font-medium text-ink-muted">
+                  you
+                </span>
+              </li>
+            </ul>
           </div>
-        </div>
-      </details>
+        </details>
+
+        <details
+          :if={@room.kind != "direct" and (@member? or @can_manage?)}
+          id="room-settings"
+          class="relative"
+          phx-hook="Popover"
+        >
+          <summary class="btn btn-ghost btn-sm list-none gap-1.5 font-medium text-ink-muted hover:text-base-content [&::-webkit-details-marker]:hidden">
+            <.icon name="hero-cog-6-tooth-micro" class="size-4" />
+            <span class="hidden sm:inline">Room settings</span>
+            <span class="sr-only sm:hidden">Room settings</span>
+          </summary>
+          <div
+            role="dialog"
+            aria-label="Room settings"
+            class="absolute right-0 top-full z-20 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-line bg-base-100 p-4 shadow-lg"
+          >
+            <div class="space-y-4">
+              <.form
+                :if={@can_manage?}
+                for={@rename_form}
+                id="rename-form"
+                phx-submit="rename"
+                class="flex flex-wrap items-end gap-2"
+              >
+                <div class="min-w-0 flex-1">
+                  <.input field={@rename_form[:name]} type="text" label="Room name" required />
+                </div>
+                <button type="submit" class="btn btn-sm mb-2">Rename</button>
+              </.form>
+
+              <form
+                :if={@room.kind == "private" and @can_post? and @addable != []}
+                id="add-member-form"
+                phx-submit="add_member"
+                class="flex flex-wrap items-end gap-2"
+              >
+                <label class="min-w-0 flex-1">
+                  <span class="label mb-1">Add a member</span>
+                  <select name="member_id" class="select w-full">
+                    <option :for={member <- @addable} value={member.id}>{member.name}</option>
+                  </select>
+                </label>
+                <button type="submit" class="btn btn-sm">Add</button>
+              </form>
+
+              <div class="flex flex-wrap gap-2">
+                <button
+                  :if={@can_manage? and is_nil(@room.archived_at)}
+                  type="button"
+                  class="btn btn-sm"
+                  phx-click="archive"
+                  data-confirm="Archive this room? It becomes read-only and leaves everyone's sidebar."
+                >
+                  Archive room
+                </button>
+                <button
+                  :if={@can_manage? and @room.archived_at}
+                  type="button"
+                  class="btn btn-sm"
+                  phx-click="unarchive"
+                >
+                  Unarchive room
+                </button>
+                <button
+                  :if={@member?}
+                  type="button"
+                  class="btn btn-sm"
+                  phx-click="leave"
+                  data-confirm={
+                    if @room.kind == "private",
+                      do: "Leave this private room? Someone in it will have to add you back.",
+                      else: "Leave this room?"
+                  }
+                >
+                  Leave room
+                </button>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
     </header>
     """
   end

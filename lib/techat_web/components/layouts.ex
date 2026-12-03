@@ -39,7 +39,8 @@ defmodule TechatWeb.Layouts do
 
   attr :current_page, :atom,
     default: nil,
-    doc: "a sidebar page on screen (`:mentions`, `:questions`, `:work`, `:search`)"
+    doc:
+      "a sidebar page on screen (`:mentions`, `:questions`, `:work`, `:threads`, `:search`, `:notifications`)"
 
   attr :fill, :boolean, default: false, doc: "the page fills the main area itself (a room)"
   slot :inner_block, required: true
@@ -58,11 +59,11 @@ defmodule TechatWeb.Layouts do
       <nav
         id="sidebar"
         aria-label="Main"
-        class="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col gap-6 border-r border-line bg-base-200 p-4 max-lg:hidden lg:static lg:w-64"
+        class="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col gap-4 border-r border-line bg-base-200 p-3 max-lg:hidden lg:static lg:w-64"
         phx-window-keydown={close_sidebar()}
         phx-key="Escape"
       >
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center justify-between gap-2 px-1">
           <.link navigate={~p"/"} class="inline-flex items-center gap-2 text-title font-semibold">
             <.logo_mark class="size-6" /> techat
           </.link>
@@ -76,7 +77,28 @@ defmodule TechatWeb.Layouts do
           </button>
         </div>
 
-        <div class="min-h-0 flex-1 space-y-6 overflow-y-auto">
+        <.link
+          id="search-link"
+          navigate={~p"/search"}
+          class={[
+            "flex items-center gap-2 rounded-md border border-line bg-base-100 px-2.5 py-1.5 text-body text-ink-muted hover:border-line-strong hover:text-base-content",
+            @current_page == :search && "border-primary font-semibold text-base-content"
+          ]}
+          aria-current={if @current_page == :search, do: "page"}
+          aria-keyshortcuts="/"
+          phx-hook=".SearchKey"
+        >
+          <.icon name="hero-magnifying-glass" class="size-4 shrink-0" />
+          <span class="min-w-0 flex-1 truncate">Search…</span>
+          <kbd
+            aria-hidden="true"
+            class="rounded-sm border border-line bg-base-200 px-1.5 py-0.5 font-mono text-meta leading-none text-ink-muted"
+          >
+            /
+          </kbd>
+        </.link>
+
+        <div class="min-h-0 flex-1 space-y-4 overflow-y-auto">
           <ul class="space-y-0.5">
             <li>
               <.mentions_link count={@sidebar.mentions} current={@current_page == :mentions} />
@@ -91,17 +113,31 @@ defmodule TechatWeb.Layouts do
               <.link
                 id="work-link"
                 navigate={~p"/work"}
-                class={["sidebar-link", @current_page == :work && "bg-base-300 font-semibold"]}
+                class={[
+                  "sidebar-link",
+                  @current_page == :work && "bg-base-300 font-semibold text-base-content"
+                ]}
                 aria-current={if @current_page == :work, do: "page"}
               >
-                <.icon name="hero-play-circle" class="size-5" />
+                <.icon name="hero-play-circle" class="size-4 shrink-0" />
                 <span class="min-w-0 flex-1 truncate">Work</span>
               </.link>
             </li>
             <li>
-              <.link id="threads-link" navigate={~p"/threads"} class="sidebar-link">
-                <.icon name="hero-chat-bubble-left-right" class="size-5" />
-                <span class={["min-w-0 flex-1 truncate", @threads_unread > 0 && "font-semibold"]}>
+              <.link
+                id="threads-link"
+                navigate={~p"/threads"}
+                class={[
+                  "sidebar-link",
+                  @current_page == :threads && "bg-base-300 font-semibold text-base-content"
+                ]}
+                aria-current={if @current_page == :threads, do: "page"}
+              >
+                <.icon name="hero-chat-bubble-left-right" class="size-4 shrink-0" />
+                <span class={[
+                  "min-w-0 flex-1 truncate",
+                  @threads_unread > 0 && "font-semibold text-base-content"
+                ]}>
                   Threads
                 </span>
                 <.unread_badge
@@ -111,26 +147,37 @@ defmodule TechatWeb.Layouts do
                 />
               </.link>
             </li>
-            <li>
-              <.link
-                id="search-link"
-                navigate={~p"/search"}
-                class={["sidebar-link", @current_page == :search && "bg-base-300 font-semibold"]}
-                aria-current={if @current_page == :search, do: "page"}
-                aria-keyshortcuts="/"
-                phx-hook=".SearchKey"
-              >
-                <.icon name="hero-document-magnifying-glass" class="size-5" />
-                <span class="min-w-0 flex-1 truncate">Search messages</span>
-              </.link>
-            </li>
           </ul>
 
           <section aria-labelledby="rooms-heading">
             <%!-- Labels, not headings: the sidebar comes first in the page, and
                   its parts must not come before the page's own h1 when a
                   screen reader lists the headings. The sections are named by them. --%>
-            <p id="rooms-heading" class="px-2 text-meta font-medium text-ink-muted">Rooms</p>
+            <div class="flex items-center justify-between gap-1 px-2">
+              <p id="rooms-heading" class="text-meta font-medium text-ink-muted">Rooms</p>
+              <div class="flex items-center gap-0.5">
+                <.link
+                  id="browse-rooms-link"
+                  navigate={~p"/rooms"}
+                  class="inline-flex size-6 items-center justify-center rounded-md text-ink-muted hover:bg-base-300 hover:text-base-content"
+                  aria-label="Browse rooms"
+                  title="Browse rooms"
+                >
+                  <.icon name="hero-squares-2x2-micro" class="size-4" />
+                  <span class="sr-only">Browse rooms</span>
+                </.link>
+                <.link
+                  id="new-room-link"
+                  navigate={~p"/rooms/new"}
+                  class="inline-flex size-6 items-center justify-center rounded-md text-ink-muted hover:bg-base-300 hover:text-base-content"
+                  aria-label="New room"
+                  title="New room"
+                >
+                  <.icon name="hero-plus-micro" class="size-4" />
+                  <span class="sr-only">New room</span>
+                </.link>
+              </div>
+            </div>
             <.room_list rooms={@rooms} current_room_id={@current_room_id} counts={@sidebar.counts}>
               <:badge :let={room}>
                 <.unread_badge
@@ -140,24 +187,24 @@ defmodule TechatWeb.Layouts do
                 />
               </:badge>
             </.room_list>
-            <ul class="mt-2 space-y-0.5">
-              <li>
-                <.link id="new-room-link" navigate={~p"/rooms/new"} class="sidebar-link">
-                  <.icon name="hero-plus" class="size-5" /> New room
-                </.link>
-              </li>
-              <li>
-                <.link id="browse-rooms-link" navigate={~p"/rooms"} class="sidebar-link">
-                  <.icon name="hero-magnifying-glass" class="size-5" /> Browse rooms
-                </.link>
-              </li>
-            </ul>
           </section>
 
           <section aria-labelledby="direct-heading">
-            <p id="direct-heading" class="px-2 text-meta font-medium text-ink-muted">
-              Direct messages
-            </p>
+            <div class="flex items-center justify-between gap-1 px-2">
+              <p id="direct-heading" class="text-meta font-medium text-ink-muted">
+                Direct messages
+              </p>
+              <.link
+                id="new-direct-link"
+                navigate={~p"/direct/new"}
+                class="inline-flex size-6 items-center justify-center rounded-md text-ink-muted hover:bg-base-300 hover:text-base-content"
+                aria-label="New direct message"
+                title="New direct message"
+              >
+                <.icon name="hero-plus-micro" class="size-4" />
+                <span class="sr-only">New direct message</span>
+              </.link>
+            </div>
             <.direct_list
               direct={@sidebar.direct}
               counts={@sidebar.counts}
@@ -168,47 +215,64 @@ defmodule TechatWeb.Layouts do
           </section>
         </div>
 
-        <section aria-label="Your account" class="space-y-3 border-t border-line pt-4">
-          <div id="signed-in-member" class="flex items-center gap-3">
-            <.avatar member={@current_scope.member} size="sidebar" decorative />
-            <span class="truncate text-author font-semibold">{@current_scope.member.name}</span>
-          </div>
-          <ul class="space-y-1">
-            <li>
-              <.link navigate={~p"/profile"} class="sidebar-link">
-                <.icon name="hero-user-circle" class="size-5" /> Profile
+        <section aria-label="Your account" class="border-t border-line pt-3">
+          <details id="account-menu" class="relative" phx-hook="Popover">
+            <summary
+              id="signed-in-member"
+              class="flex cursor-pointer list-none items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-base-300 [&::-webkit-details-marker]:hidden"
+            >
+              <.avatar member={@current_scope.member} size="sidebar" decorative />
+              <span class="min-w-0 flex-1 truncate text-author font-semibold">
+                {@current_scope.member.name}
+              </span>
+              <.icon name="hero-chevron-up-down-micro" class="size-4 shrink-0 text-ink-muted" />
+            </summary>
+            <div
+              role="menu"
+              class="absolute right-0 bottom-full left-0 z-30 mb-2 rounded-lg border border-line bg-base-100 p-2 shadow-lg"
+            >
+              <ul class="space-y-0.5">
+                <li>
+                  <.link navigate={~p"/profile"} class="sidebar-link" role="menuitem">
+                    <.icon name="hero-user-circle" class="size-4 shrink-0" /> Profile
+                  </.link>
+                </li>
+                <li>
+                  <.link navigate={~p"/agents"} class="sidebar-link" role="menuitem">
+                    <.icon name="hero-cpu-chip" class="size-4 shrink-0" /> Agents
+                  </.link>
+                </li>
+                <li>
+                  <.link
+                    id="notifications-link"
+                    navigate={~p"/settings/notifications"}
+                    role="menuitem"
+                    class={[
+                      "sidebar-link",
+                      @current_page == :notifications && "bg-base-300 font-semibold text-base-content"
+                    ]}
+                    aria-current={if @current_page == :notifications, do: "page"}
+                  >
+                    <.icon name="hero-bell" class="size-4 shrink-0" /> Notifications
+                  </.link>
+                </li>
+                <li :if={@current_scope.member.role == "owner"}>
+                  <.link navigate={~p"/members"} class="sidebar-link" role="menuitem">
+                    <.icon name="hero-users" class="size-4 shrink-0" /> Members
+                  </.link>
+                </li>
+              </ul>
+              <div class="my-2 border-t border-line" />
+              <div class="flex items-center justify-between gap-2 px-2 py-1">
+                <span class="text-meta font-medium text-ink-muted">Theme</span>
+                <.theme_toggle />
+              </div>
+              <div class="my-2 border-t border-line" />
+              <.link href={~p"/sign-out"} method="delete" class="sidebar-link" role="menuitem">
+                <.icon name="hero-arrow-right-start-on-rectangle" class="size-4 shrink-0" /> Sign out
               </.link>
-            </li>
-            <li>
-              <.link navigate={~p"/agents"} class="sidebar-link">
-                <.icon name="hero-cpu-chip" class="size-5" /> Agents
-              </.link>
-            </li>
-            <li>
-              <.link
-                id="notifications-link"
-                navigate={~p"/settings/notifications"}
-                class={[
-                  "sidebar-link",
-                  @current_page == :notifications && "bg-base-300 font-semibold"
-                ]}
-                aria-current={if @current_page == :notifications, do: "page"}
-              >
-                <.icon name="hero-bell" class="size-5" /> Notifications
-              </.link>
-            </li>
-            <li :if={@current_scope.member.role == "owner"}>
-              <.link navigate={~p"/members"} class="sidebar-link">
-                <.icon name="hero-users" class="size-5" /> Members
-              </.link>
-            </li>
-            <li>
-              <.link href={~p"/sign-out"} method="delete" class="sidebar-link">
-                <.icon name="hero-arrow-right-start-on-rectangle" class="size-5" /> Sign out
-              </.link>
-            </li>
-          </ul>
-          <.theme_toggle />
+            </div>
+          </details>
         </section>
       </nav>
 
@@ -297,15 +361,39 @@ defmodule TechatWeb.Layouts do
   end
 
   defp open_sidebar do
-    JS.remove_class("max-lg:hidden", to: "#sidebar")
-    |> JS.remove_class("hidden", to: "#sidebar-backdrop")
+    JS.remove_class("max-lg:hidden",
+      to: "#sidebar",
+      transition:
+        {"max-lg:transition-transform max-lg:duration-150 max-lg:ease-out motion-reduce:transition-none",
+         "max-lg:-translate-x-full", "max-lg:translate-x-0"},
+      time: 150
+    )
+    |> JS.remove_class("hidden",
+      to: "#sidebar-backdrop",
+      transition:
+        {"transition-opacity duration-150 ease-out motion-reduce:transition-none", "opacity-0",
+         "opacity-100"},
+      time: 150
+    )
     |> JS.set_attribute({"aria-expanded", "true"}, to: "#sidebar-open")
     |> JS.focus_first(to: "#sidebar")
   end
 
   defp close_sidebar do
-    JS.add_class("max-lg:hidden", to: "#sidebar")
-    |> JS.add_class("hidden", to: "#sidebar-backdrop")
+    JS.add_class("max-lg:hidden",
+      to: "#sidebar",
+      transition:
+        {"max-lg:transition-transform max-lg:duration-150 max-lg:ease-out motion-reduce:transition-none",
+         "max-lg:translate-x-0", "max-lg:-translate-x-full"},
+      time: 150
+    )
+    |> JS.add_class("hidden",
+      to: "#sidebar-backdrop",
+      transition:
+        {"transition-opacity duration-150 ease-out motion-reduce:transition-none", "opacity-100",
+         "opacity-0"},
+      time: 150
+    )
     |> JS.set_attribute({"aria-expanded", "false"}, to: "#sidebar-open")
   end
 
@@ -461,35 +549,46 @@ defmodule TechatWeb.Layouts do
   """
   def theme_toggle(assigns) do
     ~H"""
-    <div class="card relative flex flex-row items-center border-2 border-base-300 bg-base-300 rounded-full">
-      <div class="absolute w-1/3 h-full rounded-full border-1 border-base-200 bg-base-100 brightness-200 left-0 [[data-theme=light]_&]:left-1/3 [[data-theme=dark]_&]:left-2/3 [[data-theme-source=system]_&]:!left-0 transition-[left]" />
+    <div class="inline-flex rounded-full border border-line bg-base-200 p-0.5">
+      <div class="relative grid grid-cols-3 items-center">
+        <div
+          aria-hidden="true"
+          class="pointer-events-none absolute inset-y-0 left-0 w-1/3 rounded-full border border-line/60 bg-base-100 shadow-xs transition-[left] duration-150 ease-out [[data-theme=light]_&]:left-1/3 [[data-theme=dark]_&]:left-2/3 [[data-theme-source=system]_&]:!left-0 motion-reduce:transition-none"
+        />
 
-      <button
-        class="flex p-2 cursor-pointer w-1/3 rounded-full"
-        phx-click={JS.dispatch("phx:set-theme")}
-        data-phx-theme="system"
-        aria-label="Use the system theme"
-      >
-        <.icon name="hero-computer-desktop-micro" class="size-4 opacity-75 hover:opacity-100" />
-      </button>
+        <button
+          type="button"
+          class="relative z-10 flex size-7 cursor-pointer items-center justify-center rounded-full text-ink-muted hover:text-base-content"
+          phx-click={JS.dispatch("phx:set-theme")}
+          data-phx-theme="system"
+          aria-label="Use the system theme"
+          title="System theme"
+        >
+          <.icon name="hero-computer-desktop-micro" class="size-4" />
+        </button>
 
-      <button
-        class="flex p-2 cursor-pointer w-1/3 rounded-full"
-        phx-click={JS.dispatch("phx:set-theme")}
-        data-phx-theme="light"
-        aria-label="Use the light theme"
-      >
-        <.icon name="hero-sun-micro" class="size-4 opacity-75 hover:opacity-100" />
-      </button>
+        <button
+          type="button"
+          class="relative z-10 flex size-7 cursor-pointer items-center justify-center rounded-full text-ink-muted hover:text-base-content"
+          phx-click={JS.dispatch("phx:set-theme")}
+          data-phx-theme="light"
+          aria-label="Use the light theme"
+          title="Light theme"
+        >
+          <.icon name="hero-sun-micro" class="size-4" />
+        </button>
 
-      <button
-        class="flex p-2 cursor-pointer w-1/3 rounded-full"
-        phx-click={JS.dispatch("phx:set-theme")}
-        data-phx-theme="dark"
-        aria-label="Use the dark theme"
-      >
-        <.icon name="hero-moon-micro" class="size-4 opacity-75 hover:opacity-100" />
-      </button>
+        <button
+          type="button"
+          class="relative z-10 flex size-7 cursor-pointer items-center justify-center rounded-full text-ink-muted hover:text-base-content"
+          phx-click={JS.dispatch("phx:set-theme")}
+          data-phx-theme="dark"
+          aria-label="Use the dark theme"
+          title="Dark theme"
+        >
+          <.icon name="hero-moon-micro" class="size-4" />
+        </button>
+      </div>
     </div>
     """
   end

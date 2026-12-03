@@ -79,10 +79,39 @@ const LiveLog = {
   },
 }
 
+// Closes a `<details>` popover on outside click, on Escape (in capture phase,
+// so an open header or account popover closes before a thread panel or mobile
+// sidebar drawer underneath), or when navigating via a link inside it.
+const Popover = {
+  mounted() {
+    this.onPointerDown = e => {
+      if (this.el.open && !this.el.contains(e.target)) this.el.open = false
+    }
+    this.onKeyDown = e => {
+      if (e.key !== "Escape" || !this.el.open) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      this.el.open = false
+      this.el.querySelector("summary")?.focus()
+    }
+    this.onClick = e => {
+      if (this.el.open && e.target.closest("a[href]")) this.el.open = false
+    }
+    document.addEventListener("pointerdown", this.onPointerDown)
+    window.addEventListener("keydown", this.onKeyDown, true)
+    this.el.addEventListener("click", this.onClick)
+  },
+  destroyed() {
+    document.removeEventListener("pointerdown", this.onPointerDown)
+    window.removeEventListener("keydown", this.onKeyDown, true)
+    this.el.removeEventListener("click", this.onClick)
+  },
+}
+
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: connectParams,
-  hooks: {...colocatedHooks, LiveLog},
+  hooks: {...colocatedHooks, LiveLog, Popover},
 })
 
 // Show progress bar on live navigation and form submits
