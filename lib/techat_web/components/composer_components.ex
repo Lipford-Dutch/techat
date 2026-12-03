@@ -46,7 +46,7 @@ defmodule TechatWeb.ComposerComponents do
     >
       <div id="mention-box" phx-update="ignore" class="absolute inset-x-4 bottom-full z-10"></div>
       {render_slot(@above)}
-      <div class="flex items-end gap-2 rounded-md border border-line-strong bg-base-100 p-2 focus-within:border-primary">
+      <div class="flex items-end gap-2 rounded-md border border-line-strong/80 bg-base-100 p-2 transition-[border-color,box-shadow] duration-150 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
         {render_slot(@beside)}
         <label for="composer-body" class="sr-only">Message {@room_name}</label>
         <textarea
@@ -73,7 +73,7 @@ defmodule TechatWeb.ComposerComponents do
           type="submit"
           name="intent"
           value="start"
-          class="btn btn-sm whitespace-nowrap"
+          class="btn btn-sm whitespace-nowrap border-secondary/30 bg-agent-tint text-secondary hover:border-secondary/50 hover:bg-secondary/15"
           hidden
           phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["hidden"])}
         >
@@ -246,11 +246,13 @@ defmodule TechatWeb.ComposerComponents do
             li.setAttribute("aria-selected", i === this.active ? "true" : "false")
             li.className = "cursor-pointer rounded-md px-2 py-1 text-body" + (i === this.active ? " bg-base-300" : "")
             li.textContent = member.name
-            // An agent carries its badge, the same text and look as everywhere else.
+            // An agent carries its compact owner badge so its name is not repeated.
             if (member.agent) {
               const badge = document.createElement("span")
               badge.className = "agent-badge ml-1 inline-flex h-5 items-center whitespace-nowrap rounded-sm bg-agent-tint px-1.5 text-meta font-semibold text-secondary"
-              badge.textContent = member.agent
+              badge.title = member.agent
+              const parts = member.agent.split(" · ")
+              badge.textContent = parts.length > 1 ? `· ${parts.slice(1).join(" · ")}` : member.agent
               li.appendChild(badge)
               const word = document.createElement("span")
               word.className = "ml-1 text-meta font-medium text-ink-muted"

@@ -52,7 +52,7 @@ defmodule TechatWeb.QuestionsLive do
         <li
           :for={q <- @questions}
           id={"question-#{q.id}"}
-          class="grid grid-cols-1 gap-2 rounded-md bg-waiting-tint p-3"
+          class="grid grid-cols-1 gap-2 rounded-md border border-warning/30 bg-waiting-tint p-3"
         >
           <p class="inline-flex items-center gap-1 text-meta font-semibold text-warning">
             <.icon name="hero-question-mark-circle" class="size-3.5" /> Waiting on you
@@ -81,9 +81,9 @@ defmodule TechatWeb.QuestionsLive do
             <.link
               id={"answer-#{q.id}"}
               navigate={~p"/rooms/#{q.room.slug}/threads/#{q.message_id}"}
-              class="btn btn-sm"
+              class="btn btn-warning btn-sm gap-1.5"
             >
-              Answer in thread
+              <.icon name="hero-chat-bubble-left-right" class="size-3.5" /> Answer in thread
             </.link>
           </div>
         </li>

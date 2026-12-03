@@ -4,7 +4,7 @@ defmodule TechatWeb.MessageGroupComponents do
   time: a day separator when the date changes, then for the first message of
   a group the avatar, `author` name and `meta` time, and for the rest the
   time on hover in the avatar's gutter. The message itself goes in the inner
-  block. Flat, no bubbles; hover gives `surface-300`. A message that
+  block. Flat, no bubbles; hover gives a soft `surface-200` wash. A message that
   mentions the viewer sits on `mention-tint`, and the first unread one has
   the "New" line above it. An agent's message is the same group with the
   agent ring on the avatar, the agent badge after the name and its work
@@ -61,7 +61,7 @@ defmodule TechatWeb.MessageGroupComponents do
         "group/message relative flex gap-3 rounded-md px-3 py-1",
         if(Techat.Chat.Mentions.mentions?(@message, @viewer_id),
           do: "message-group--mention",
-          else: "hover:bg-base-300"
+          else: "hover:bg-base-200/70 transition-colors duration-150"
         )
       ]}>
         <div class="w-9 shrink-0">

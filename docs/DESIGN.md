@@ -64,9 +64,9 @@ those ratios.
 
 | Token | Use |
 |---|---|
-| `surface-100` | Room background: message list, composer |
-| `surface-200` | Sidebar, thread panel, settings |
-| `surface-300` | Hovered message, selected room, code blocks |
+| `surface-100` | Room background: message list, thread panel, composer |
+| `surface-200` | Sidebar, settings, hovered message wash, work label chip |
+| `surface-300` | Selected room, code blocks |
 | `line` | Panel dividers, day separator. Decorative only |
 | `line-strong` | Composer, input, checkbox borders |
 | `ink` | Message text, author names |
@@ -74,9 +74,9 @@ those ratios.
 | `brand` | Send, links, unread badge, focus ring, your @mention |
 | `on-brand` | Text on a brand fill |
 | `mention-tint` | Background of a message that mentions you |
-| `agent` | Agent badge, work label, avatar ring |
+| `agent` | Agent badge, avatar ring, "Ask to start" composer button |
 | `on-agent` | Text on an agent fill |
-| `agent-tint` | Agent badge and work label chip background |
+| `agent-tint` | Agent badge and "Ask to start" composer button background |
 | `waiting` | Question waiting on you; queued and started work |
 | `waiting-tint` | Question card waiting on you |
 | `success` | Finished, answered, online dot |
@@ -125,12 +125,15 @@ code blocks and tables use the full available width.
 ## 6. Patterns (firm up as each milestone builds them)
 
 - **Message group (M2):** avatar, `author` name, `meta` time, then each
-  message as `body`. Hover gives `surface-300`. A message mentioning you
-  gets `mention-tint`. A flat list, no bubbles: a new group starts when the
-  author changes, more than five minutes pass, or the day changes. Later
-  messages in a group show their `HH:MM` in the avatar's gutter on hover.
-  Every time is a `<time>` with the full local time and zone in `title` and
-  ISO 8601 UTC in `datetime`. Built in
+  message as `body`. Hover gives a soft `surface-200` wash (`hover:bg-base-200/70`,
+  `150ms`). A message mentioning you gets `mention-tint`. A flat list, no
+  bubbles: a new group starts when the author changes, more than five minutes
+  pass, or the day changes. Later messages in a group show their `HH:MM` in
+  the avatar's gutter on hover. Scrolling more than 400px above the bottom of
+  the room reveals a floating "Jump to latest" pill button centered above the
+  composer that scrolls smoothly back to the bottom (instantly under reduced
+  motion). Every time is a `<time>` with the full local time and zone in
+  `title` and ISO 8601 UTC in `datetime`. Built in
   `lib/techat_web/components/message_group_components.ex`.
 - **Day separator (M2):** a `meta` line in `ink-muted` with the absolute
   date (`2026-11-28`) between two `line` rules, `role="separator"`. Never
@@ -140,15 +143,20 @@ code blocks and tables use the full available width.
   `surface-300` (`radius-sm` inline, `radius-md` blocks); a Markdown image
   shows as a link to it. An edited message ends with "edited" in `meta`
   `ink-muted`. A removed one reads "This message was removed." in italic
-  `ink-muted`. The author's actions (edit, remove) sit in a small bar at the
-  message's top right on `surface-100` with a `line` border, shown on hover
-  and on keyboard focus; remove asks first and is in `danger`. Built in
+  `ink-muted`. The author's actions (edit, remove) sit in a small bar floating
+  slightly above the message's top right (`-top-3 right-3`, `shadow-sm`) on
+  `surface-100` with a `line` border, shown with a `150ms` opacity fade on
+  hover and on keyboard focus so it never overlaps the first line of text;
+  remove asks first and is in `danger`. Built in
   `message_components.ex`.
 - **Composer (M2):** at the bottom of the room on `surface-100`, a
-  `radius-md` box with a `line-strong` border (`brand` while focused), the
-  placeholder "Message <room>", and an icon-only `btn-primary` send button
+  `radius-md` box with a softened `line-strong` border (`border-line-strong/80`,
+  transitioning to `brand` with a subtle `brand` focus ring while focused),
+  the placeholder "Message <room>", and an icon-only `btn-primary` send button
   (a paper plane) labelled "Send" for screen readers, with the attach
-  button (M5) on the box's other side. Enter sends, Shift+Enter makes a new line; the box grows to a
+  button (M5) on the box's other side. Dragging files over a drop target
+  (`phx-drop-target`) highlights it with a dashed `brand` outline and light
+  wash (`.phx-drop-target-active`). Enter sends, Shift+Enter makes a new line; the box grows to a
   limit. When a send fails, the text stays and the reason shows under the
   box in `meta` `danger`. Where posting is not possible the composer is
   replaced by one line saying why ("This room is archived, so it is
@@ -232,38 +240,43 @@ code blocks and tables use the full available width.
   agent with a different work label starts a new group, so every label
   shows. A revoked agent's old messages keep the badge.
 - **Agent badge (M6):** `.agent-badge` in the component reference. The chip
-  icon (`hero-cpu-chip-micro`, 12px, `space-1` before the text), then the
-  agent's name, a middle dot and its owner's name ("Claude · Sam") in
-  `meta` at 600 weight, `agent` on `agent-tint`, `radius-sm`, 20px tall,
-  6px each side, never wrapped, with "Agent:" for screen readers. The icon
-  and the text, never the color alone, say it is an agent, and no name may
-  hold a middle dot or a look-alike (PLAN decision 89), so no person's name
-  reads like a badge. The room's member list and `@` completion also say
-  "agent" in `meta` `ink-muted` after the badge. One component, `<.agent_badge>`, used through
-  `<.member_name>` wherever a member's name is printed: a message group,
-  the room's member list, the thread line's latest replier, the threads,
-  mentions and search pages, and the agents pages. `@` completion shows the
-  same badge, same classes, after an agent's name, and the search page's
-  "From" list and the avatar's label read "Claude · Sam". Built in
-  `member_components.ex`.
+  icon (`hero-cpu-chip-micro`, 12px, `space-1` before the text), then
+  "Claude · Sam" when shown standalone (work request status, agent chooser),
+  or the compact owner attribution "· Sam" when placed immediately after the
+  agent's printed name via `<.member_name>` (so the agent's name is never
+  repeated), in `meta` at 600 weight, `agent` on `agent-tint`, `radius-sm`,
+  20px tall, 6px each side, never wrapped, with `"Agent:"` (or `"Agent: Claude · Sam"`
+  when compact) for screen readers and the full `"Claude · Sam"` in `title`.
+  The icon and the text, never the color alone, say it is an agent, and no
+  name may hold a middle dot or a look-alike (PLAN decision 89), so no
+  person's name reads like a badge. The room's member list and `@` completion
+  also say "agent" in `meta` `ink-muted` after the badge. One component,
+  `<.agent_badge>`, used through `<.member_name>` wherever a member's name is
+  printed: a message group, the room's member list, the thread line's latest
+  replier, the threads, mentions and search pages, and the agents pages. `@`
+  completion shows the compact owner badge after an agent's name, and the
+  search page's "From" list and the avatar's label read "Claude · Sam". Built
+  in `member_components.ex`.
 - **Work label (M6, feature 9a):** `.work-label` in the component
-  reference. The label in `font-mono` at `meta` size and 400 weight, `ink`
-  on `agent-tint`, `radius-sm`, 20px tall, 6px each side, cut with an
-  ellipsis; "Work label:" for screen readers. Only an agent's post carries
-  one (40 characters at most). Built in `member_components.ex`.
+  reference. Subtle inline monospace metadata in `font-mono` at `meta` size
+  and 400 weight, `ink-muted` on `surface-200` with a `line` border,
+  `radius-sm`, 20px tall, 6px each side, cut with an ellipsis; "Work label:"
+  for screen readers. Only an agent's post carries one (40 characters at
+  most). Built in `member_components.ex`.
 - **Question card (M6):** `.question` in the component reference, in the
   room and as the thread's parent. For the person asked, while it waits: on
-  `waiting-tint`, `radius-md`, `space-3` padding, `space-1` above, a
-  "Waiting on you" label (`meta` 600, a question-mark icon) in `waiting`
-  above the question, and an "Answer in thread" button that opens its
-  thread (in the thread panel it moves focus to the reply box). For everyone
-  else it is a plain message with "Waiting on Sam" above it in `ink-muted`:
-  amber means waiting on you, so nobody else's screen turns amber. Once
-  answered every viewer sees a plain message with "Answered" (a check icon)
-  in `success`; withdrawn, "Withdrawn" in `ink-muted`, and when it was
-  withdrawn for the agent the reason under the label in `meta` `ink-muted`
-  ("The person asked left the room."). A question whose message was
-  removed keeps its label and reads "This message was removed." Never a colored
+  `waiting-tint` with a crisp `warning/30` border, `radius-md`, `space-3`
+  padding, `space-1` above, a "Waiting on you" label (`meta` 600, a
+  question-mark icon) in `waiting` above the question, and a high-contrast
+  `btn-warning btn-sm` "Answer in thread" button with a reply icon that opens
+  its thread (in the thread panel it moves focus to the reply box). For
+  everyone else it is a plain message with "Waiting on Sam" above it in
+  `ink-muted`: amber means waiting on you, so nobody else's screen turns
+  amber. Once answered every viewer sees a plain message with "Answered" (a
+  check icon) in `success`; withdrawn, "Withdrawn" in `ink-muted`, and when it
+  was withdrawn for the agent the reason under the label in `meta` `ink-muted`
+  ("The person asked left the room."). A question whose message was removed
+  keeps its label and reads "This message was removed." Never a colored
   left-border stripe, and the state is always a word. It changes live for
   everyone when the question is answered or withdrawn. Built in
   `message_components.ex`.
@@ -307,8 +320,9 @@ code blocks and tables use the full available width.
   Built in `work_components.ex`.
 - **Ask to start (M8):** a person asks an agent to start work only on
   purpose; a mention alone never does. In the composer, "Ask to start" (a
-  small `btn` with a play icon, beside the send button) shows when the
-  text mentions exactly one of the room's agents that the viewer may ask;
+  small `agent`-styled button on `agent-tint` with `agent` text, a
+  `secondary/30` border and a play icon, beside the send button) shows when
+  the text mentions exactly one of the room's agents that the viewer may ask;
   it sends the message and queues the request together, and when that is
   refused nothing is sent and the reason shows under the box like any
   failed send ("Only Sam can start Claude · Sam. Ask Sam to allow you.").
@@ -420,7 +434,7 @@ code blocks and tables use the full available width.
   `ink-muted` link under it reading "replied to a thread". A removed parent
   keeps its thread line. Built in `thread_components.ex`.
 - **Thread panel (M4):** `.thread` in the component reference. On
-  `surface-200`, beside the room from 1024px (380px wide, a `line` border on
+  `surface-100`, beside the room from 1024px (420px wide, a `line` border on
   its left), over the room below that (inset 8px, `radius-lg`, a `line`
   border). A header at least 56px tall with `space-4` sides and a `line`
   border below: "Thread in <room>" in `title`, a "Follow" or "Stop
@@ -500,9 +514,9 @@ code blocks and tables use the full available width.
   server), with the initials underneath, so they show if the photo fails to
   load. It carries `role="img"` and the name as its label ("Claude · Sam"
   for an agent), or `decorative` when the name is printed beside it. An
-  agent's avatar has the 2px `agent` ring with a 2px `surface-100` gap
-  (`ring-2 ring-secondary ring-offset-2 ring-offset-base-100`,
-  `.avatar--agent`) wherever it shows (M6). The tints are neither `brand` nor `agent`, so an
+  agent's avatar has a clean 2px `agent` ring (`ring-2 ring-secondary`,
+  `.avatar--agent`) with no surface-specific ring offset, so it sits cleanly
+  on `surface-100`, `surface-200`, `surface-300` and `mention-tint` (M6). The tints are neither `brand` nor `agent`, so an
   avatar never reads as a mention or as an agent.
 - **App layout (M1):** `Layouts.app`. A compact sidebar on `surface-200`: the
   wordmark, the search trigger bar (`Search…` with `/`), compact navigation
