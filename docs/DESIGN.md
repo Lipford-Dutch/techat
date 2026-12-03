@@ -10,9 +10,10 @@ the names and the rules. Change both in the same PR.
   An agent looks like a person in the room (same message layout, same
   avatar spot) plus one consistent mark: the `agent` color and a badge
   reading "Claude · Sam". Never color alone; the badge always has text.
-- **Two sides, two colors.** `brand` (clay) is the people side: send, links,
-  unread, your mentions. `agent` (slate blue) only ever marks an agent.
-  Blue against orange stays distinct for color-blind readers.
+- **Two sides, two colors.** `brand` (emerald-teal) is the people side: send,
+  links, unread, your mentions. `agent` (steel-indigo) only ever marks an agent.
+  Emerald-teal and steel-indigo stay distinct for color-blind readers, and
+  every agent mark also carries text and an icon.
 - **What waits on you is amber.** Questions waiting on you and work in
   progress use `waiting`. You should be able to scan a room and find them.
 - **Flat, not bubbly.** Messages sit in a list grouped by author, like
@@ -54,10 +55,12 @@ the names and the rules. Change both in the same PR.
 
 ## 3. Color
 
-Each token has a light and a dark value in `assets/css/app.css`. Contrast
-checked 2026-11-30: every text token passes 4.5:1 on every surface and tint
-below, in both themes. `line-strong` passes 3:1 for control borders. A new
-value keeps those ratios.
+Each token has a light and a dark value in `assets/css/app.css`. Surfaces use
+crisp gallery whites and cool stone in light mode and graphite/obsidian in dark
+mode; `brand` is emerald-teal and `agent` is steel-indigo. Contrast checked
+2026-12-03: every text token passes 4.5:1 on every surface and tint below, in
+both themes. `line-strong` passes 3:1 for control borders. A new value keeps
+those ratios.
 
 | Token | Use |
 |---|---|
@@ -92,12 +95,16 @@ class, for example `text-title font-semibold`.
 
 | Style | Classes | Family | Size / line | Weight | Use |
 |---|---|---|---|---|---|
-| `display` | `text-display font-semibold` | Sans | 28 / 34px | 600 | Sign-in, first run, empty rooms |
-| `title` | `text-title font-semibold` | Sans | 18 / 24px | 600 | Room header, thread panel title |
+| `display` | `text-display font-semibold` | Sans | 28 / 34px (`-0.025em`) | 600 | Sign-in, first run, empty rooms |
+| `title` | `text-title font-semibold` | Sans | 18 / 24px (`-0.015em`) | 600 | Room header, thread panel title |
 | `author` | `text-author font-semibold` | Sans | 15 / 22px | 600 | Author name above a message group; unread rooms |
 | `body` | `text-body` | Sans | 15 / 22px | 400 | Messages, composer, room names |
 | `meta` | `text-meta font-medium` | Sans | 12 / 16px | 500 | Timestamps, reply counts, agent badge, work state |
 | `code` | `text-code font-mono` | Mono | 13 / 20px | 400 | Code in Markdown messages, work labels |
+
+Timestamps (`<time>`) and unread count badges use `tabular-nums` so digits align
+cleanly. Message prose (`p`, `ul`, `ol`, `blockquote`) is capped at `72ch` while
+code blocks and tables use the full available width.
 
 ## 5. Space and shape
 

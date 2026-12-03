@@ -27,27 +27,27 @@
   default: false;
   prefersdark: true;
   color-scheme: "dark";
-  --color-base-100: #18171a;
-  --color-base-200: #211f23;
-  --color-base-300: #2c2a2f;
-  --color-base-content: #eeebe6;
-  --color-primary: #f08a5d;
-  --color-primary-content: #1f0f08;
-  --color-secondary: #8fb3e6;
-  --color-secondary-content: #0f1724;
-  --color-accent: oklch(60% 0.25 292.717);
-  --color-accent-content: oklch(96% 0.016 293.756);
-  --color-neutral: oklch(37% 0.044 257.287);
-  --color-neutral-content: oklch(98% 0.003 247.858);
-  --color-info: oklch(58% 0.158 241.966);
-  --color-info-content: oklch(97% 0.013 236.62);
-  --color-success: #6fcf87;
-  --color-success-content: #0c1f12;
-  --color-warning: #e8b34a;
-  --color-warning-content: #1f1608;
-  --color-error: #f97066;
-  --color-error-content: #2a0b08;
-  --radius-selector: 9999px;
+  --color-base-100: #111317;
+  --color-base-200: #171a20;
+  --color-base-300: #22262f;
+  --color-base-content: #edf0f5;
+  --color-primary: #3dd6b5;
+  --color-primary-content: #06241f;
+  --color-secondary: #8baeff;
+  --color-secondary-content: #0b162c;
+  --color-accent: #56c2d6;
+  --color-accent-content: #071f24;
+  --color-neutral: #2c323f;
+  --color-neutral-content: #edf0f5;
+  --color-info: #67b2f5;
+  --color-info-content: #081b2e;
+  --color-success: #5cd67a;
+  --color-success-content: #072410;
+  --color-warning: #eab347;
+  --color-warning-content: #211504;
+  --color-error: #f87171;
+  --color-error-content: #2b0909;
+  --radius-selector: 4px;
   --radius-field: 8px;
   --radius-box: 8px;
   --size-selector: 0.21875rem;
@@ -62,27 +62,27 @@
   default: true;
   prefersdark: false;
   color-scheme: "light";
-  --color-base-100: #faf9f7;
-  --color-base-200: #f1efeb;
-  --color-base-300: #e5e2dc;
-  --color-base-content: #1f1d1a;
-  --color-primary: #a33b17;
+  --color-base-100: #ffffff;
+  --color-base-200: #f6f7f9;
+  --color-base-300: #eaedf2;
+  --color-base-content: #14171f;
+  --color-primary: #0f6a5e;
   --color-primary-content: #ffffff;
-  --color-secondary: #3a5f8f;
+  --color-secondary: #3b569c;
   --color-secondary-content: #ffffff;
-  --color-accent: oklch(0% 0 0);
-  --color-accent-content: oklch(100% 0 0);
-  --color-neutral: oklch(44% 0.017 285.786);
-  --color-neutral-content: oklch(98% 0 0);
-  --color-info: oklch(62% 0.214 259.815);
-  --color-info-content: oklch(97% 0.014 254.604);
-  --color-success: #2f6b3a;
+  --color-accent: #0e6678;
+  --color-accent-content: #ffffff;
+  --color-neutral: #343b48;
+  --color-neutral-content: #ffffff;
+  --color-info: #1d5fa7;
+  --color-info-content: #ffffff;
+  --color-success: #1f6f3d;
   --color-success-content: #ffffff;
-  --color-warning: #8a5a00;
+  --color-warning: #8f5700;
   --color-warning-content: #ffffff;
-  --color-error: #b42318;
+  --color-error: #be2222;
   --color-error-content: #ffffff;
-  --radius-selector: 9999px;
+  --radius-selector: 4px;
   --radius-field: 8px;
   --radius-box: 8px;
   --size-selector: 0.21875rem;
@@ -94,23 +94,23 @@
 
 /* techat-only tokens, switched with the theme */
 :root, [data-theme="light"] {
-  --tc-line: #ddd9d2; --tc-line-strong: #8b867e; --tc-ink-muted: #5f5a53;
-  --tc-mention-tint: #fbe6dc; --tc-agent-tint: #e3ebf5; --tc-waiting-tint: #fbf0d9;
-  --tc-avatar-1: #efe0c8; --tc-avatar-2: #d9e7d3; --tc-avatar-3: #f3d9dc;
-  --tc-avatar-4: #e2daf0; --tc-avatar-5: #d3e9e6; --tc-avatar-6: #efe4bd;
+  --tc-line: #e2e5ec; --tc-line-strong: #7f8799; --tc-ink-muted: #525a6a;
+  --tc-mention-tint: #e6f5f2; --tc-agent-tint: #eaf0fb; --tc-waiting-tint: #fcf1d8;
+  --tc-avatar-1: #dfe8f5; --tc-avatar-2: #dceee5; --tc-avatar-3: #f3e1e8;
+  --tc-avatar-4: #e6e2f5; --tc-avatar-5: #d9edf0; --tc-avatar-6: #f1ead7;
 }
 [data-theme="dark"] {
-  --tc-line: #35323a; --tc-line-strong: #6f6a75; --tc-ink-muted: #a7a19a;
-  --tc-mention-tint: #3b2018; --tc-agent-tint: #1f2b3b; --tc-waiting-tint: #3a2d10;
-  --tc-avatar-1: #433726; --tc-avatar-2: #2b3d2c; --tc-avatar-3: #4a2a31;
-  --tc-avatar-4: #372d48; --tc-avatar-5: #21403f; --tc-avatar-6: #423a1e;
+  --tc-line: #282d38; --tc-line-strong: #677084; --tc-ink-muted: #98a1b3;
+  --tc-mention-tint: #102a27; --tc-agent-tint: #182338; --tc-waiting-tint: #33260e;
+  --tc-avatar-1: #223047; --tc-avatar-2: #1d372c; --tc-avatar-3: #3f2430;
+  --tc-avatar-4: #2e2747; --tc-avatar-5: #1b373d; --tc-avatar-6: #3b331d;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --tc-line: #35323a; --tc-line-strong: #6f6a75; --tc-ink-muted: #a7a19a;
-    --tc-mention-tint: #3b2018; --tc-agent-tint: #1f2b3b; --tc-waiting-tint: #3a2d10;
-    --tc-avatar-1: #433726; --tc-avatar-2: #2b3d2c; --tc-avatar-3: #4a2a31;
-    --tc-avatar-4: #372d48; --tc-avatar-5: #21403f; --tc-avatar-6: #423a1e;
+    --tc-line: #282d38; --tc-line-strong: #677084; --tc-ink-muted: #98a1b3;
+    --tc-mention-tint: #102a27; --tc-agent-tint: #182338; --tc-waiting-tint: #33260e;
+    --tc-avatar-1: #223047; --tc-avatar-2: #1d372c; --tc-avatar-3: #3f2430;
+    --tc-avatar-4: #2e2747; --tc-avatar-5: #1b373d; --tc-avatar-6: #3b331d;
   }
 }
 
@@ -153,8 +153,10 @@
 @theme {
   --text-display: 28px;
   --text-display--line-height: 34px;
+  --text-display--letter-spacing: -0.025em;
   --text-title: 18px;
   --text-title--line-height: 24px;
+  --text-title--letter-spacing: -0.015em;
   --text-author: 15px;
   --text-author--line-height: 22px;
   --text-body: 15px;
@@ -184,15 +186,32 @@
 
 /* This file is for your main application CSS */
 
+/* Timestamps and unread badges align their digits cleanly. */
+time, .unread {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Brisk, calibrated transitions on interactive surfaces; explicit properties only. */
+a, button, .btn, summary {
+  transition-property: background-color, border-color, color, opacity;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* A row in the sidebar's account menu: icon and label, surface-300 on hover. */
 .sidebar-link {
   @apply flex items-center gap-2 rounded-md px-2 py-2 text-body hover:bg-base-300;
+  transition-property: background-color, border-color, color, opacity;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* A message's Markdown (docs/DESIGN.md section 6, "Message body"): links in
-   brand, code in the code style on surface-300, nothing wider than the room. */
+   brand, code in the code style on surface-300, prose capped at 72ch while
+   code blocks and tables use full available width. */
 .message-body {
   & > * + * { @apply mt-2; }
+  & p, & ul, & ol, & blockquote { max-width: 72ch; }
   & a { @apply text-primary underline; }
   & code { @apply rounded-sm bg-base-300 px-1 font-mono text-code; }
   & pre { @apply overflow-x-auto rounded-md bg-base-300 p-3; }
@@ -225,5 +244,6 @@ mark {
 }
 .search-hit > div { animation: search-hit 3s ease-out; }
 @media (prefers-reduced-motion: reduce) {
+  a, button, .btn, summary, .sidebar-link { transition-duration: 0.01ms; }
   .search-hit > div { animation: none; background-color: color-mix(in oklab, var(--color-primary) 20%, transparent); }
 }
