@@ -288,3 +288,72 @@ for (const evt of ["drop", "dragend"]) {
     })
   })
 }
+
+// Styled confirmation dialog replacing native window.confirm() for any control
+// with `data-confirm`. Keeps `data-confirm` on the element for progressive
+// enhancement and LiveView tests; on Confirm, sets a one-shot bypass and
+// temporarily removes `data-confirm` during the re-triggered click so LiveView
+// and phoenix_html proceed without invoking window.confirm().
+let confirmPending = null
+let confirmBypass = null
+
+document.addEventListener("click", e => {
+  const trigger = e.target instanceof Element ? e.target.closest("[data-confirm]") : null
+  if (!trigger || trigger === confirmBypass) return
+
+  const dialog = document.getElementById("confirm-dialog")
+  const messageEl = document.getElementById("confirm-dialog-message")
+  const message = trigger.getAttribute("data-confirm")
+  if (!dialog || !messageEl || !message || typeof dialog.showModal !== "function") return
+
+  e.preventDefault()
+  e.stopImmediatePropagation()
+
+  confirmPending = trigger
+  messageEl.textContent = message
+  dialog.addEventListener("close", () => {
+    if (confirmPending) {
+      const toFocus = confirmPending
+      confirmPending = null
+      if (toFocus.isConnected) toFocus.focus()
+    }
+  }, {once: true})
+  dialog.showModal()
+}, true)
+
+document.addEventListener("click", e => {
+  if (!(e.target instanceof Element)) return
+  const dialog = document.getElementById("confirm-dialog")
+  if (!dialog?.open) return
+
+  if (e.target.closest("#confirm-dialog-cancel")) {
+    dialog.close("cancel")
+    return
+  }
+
+  if (e.target.closest("#confirm-dialog-confirm")) {
+    const trigger = confirmPending
+    confirmPending = null
+    dialog.close("confirm")
+    if (trigger && trigger.isConnected) {
+      const msg = trigger.getAttribute("data-confirm")
+      confirmBypass = trigger
+      trigger.removeAttribute("data-confirm")
+      try {
+        trigger.click()
+      } finally {
+        if (msg !== null && trigger.isConnected) trigger.setAttribute("data-confirm", msg)
+        confirmBypass = null
+      }
+    }
+  }
+})
+
+window.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return
+  const dialog = document.getElementById("confirm-dialog")
+  if (!dialog?.open) return
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  dialog.close("cancel")
+}, true)

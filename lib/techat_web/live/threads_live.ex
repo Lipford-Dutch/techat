@@ -43,7 +43,9 @@ defmodule TechatWeb.ThreadsLive do
       presence={@presence}
       current_page={:threads}
     >
-      <h1 class="text-title font-semibold">Threads</h1>
+      <:header>
+        <h1 class="text-title font-semibold">Threads</h1>
+      </:header>
       <p :if={@threads == [] and @page == 1} id="threads-empty" class="text-body text-ink-muted">
         You follow no threads yet. You follow a thread when you start it or reply in it.
       </p>
@@ -99,14 +101,10 @@ defmodule TechatWeb.ThreadsLive do
           </button>
         </li>
       </ul>
-      <nav :if={@page > 1 or @more?} aria-label="Pages" class="flex gap-2">
-        <.link :if={@page > 1} patch={~p"/threads?page=#{@page - 1}"} class="btn btn-sm">
-          Previous page
-        </.link>
-        <.link :if={@more?} patch={~p"/threads?page=#{@page + 1}"} class="btn btn-sm">
-          Next page
-        </.link>
-      </nav>
+      <.pagination
+        prev_patch={if @page > 1, do: ~p"/threads?page=#{@page - 1}"}
+        next_patch={if @more?, do: ~p"/threads?page=#{@page + 1}"}
+      />
     </Layouts.app>
     """
   end

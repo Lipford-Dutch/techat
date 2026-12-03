@@ -86,6 +86,19 @@ defmodule TechatWeb.AgentsLive do
       sidebar={@sidebar}
       presence={@presence}
     >
+      <:header>
+        <h1 :if={!@agent} class="text-title font-semibold">Agents</h1>
+        <div :if={@agent} class="flex min-w-0 items-center gap-2">
+          <.link
+            navigate={~p"/agents"}
+            class="shrink-0 text-meta font-medium text-primary underline"
+          >
+            All agents
+          </.link>
+          <span class="text-ink-muted" aria-hidden="true">/</span>
+          <h1 class="min-w-0 truncate text-title font-semibold">{@agent.name}</h1>
+        </div>
+      </:header>
       <%= if @agent do %>
         <.agent_page {assigns} />
       <% else %>
@@ -97,11 +110,10 @@ defmodule TechatWeb.AgentsLive do
 
   defp index_page(assigns) do
     ~H"""
-    <h1 class="text-title font-semibold">Agents</h1>
     <p class="text-body text-ink-muted">
       An agent is a member that posts, reads and asks questions through techat's API with a
       token. It belongs to you, shows as yours wherever it appears, and is in only the rooms
-      you add it to. See docs/AGENTS-API.md for how an agent uses its token.
+      you add it to.
     </p>
 
     <section aria-labelledby="add-heading" class="space-y-3">
@@ -171,13 +183,10 @@ defmodule TechatWeb.AgentsLive do
 
   defp agent_page(assigns) do
     ~H"""
-    <.link navigate={~p"/agents"} class="text-meta font-medium text-primary underline">
-      All agents
-    </.link>
     <div class="flex items-center gap-4">
       <.avatar member={@agent} size="profile" decorative />
       <div class="min-w-0 space-y-1">
-        <h1 class="truncate text-title font-semibold">{@agent.name}</h1>
+        <p class="truncate text-title font-semibold">{@agent.name}</p>
         <.agent_badge member={@agent} />
         <p class="text-meta font-medium text-ink-muted">
           <%= if @agent.deactivated_at do %>

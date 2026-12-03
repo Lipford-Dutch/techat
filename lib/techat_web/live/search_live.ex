@@ -122,7 +122,9 @@ defmodule TechatWeb.SearchLive do
       presence={@presence}
       current_page={:search}
     >
-      <h1 class="text-title font-semibold">Search messages</h1>
+      <:header>
+        <h1 class="text-title font-semibold">Search messages</h1>
+      </:header>
 
       <form
         id="search-form"
@@ -225,29 +227,16 @@ defmodule TechatWeb.SearchLive do
                 </.link>
               </.message_group>
             </ol>
-            <nav
-              :if={found.page > 1 or found.more?}
-              aria-label="More results"
-              class="flex flex-wrap items-center gap-2"
-            >
-              <.link
-                :if={found.page > 1}
-                id="newer-results"
-                patch={page_path(assigns, found.page - 1)}
-                class="btn btn-sm"
-              >
-                Newer results
-              </.link>
-              <.link
-                :if={found.more?}
-                id="older-results"
-                patch={page_path(assigns, found.page + 1)}
-                class="btn btn-sm"
-              >
-                Older results
-              </.link>
-              <span class="text-meta font-medium text-ink-muted">Page {found.page}</span>
-            </nav>
+            <.pagination
+              prev_patch={if found.page > 1, do: page_path(assigns, found.page - 1)}
+              next_patch={if found.more?, do: page_path(assigns, found.page + 1)}
+              prev_id="newer-results"
+              next_id="older-results"
+              prev_label="Newer results"
+              next_label="Older results"
+              page={found.page}
+              aria_label="More results"
+            />
         <% end %>
       </section>
     </Layouts.app>

@@ -6,17 +6,18 @@ defmodule TechatWeb.ProfileLive do
   """
   use TechatWeb, :live_view
 
-  alias TechatWeb.FormParams
+  alias TechatWeb.{FormParams, Times}
 
   alias Techat.{Accounts, Uploads, Work}
 
   @impl true
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
+    zone = if connected?(socket), do: Times.zone((get_connect_params(socket) || %{})["time_zone"])
 
     {:ok,
      socket
-     |> assign(page_title: "Profile")
+     |> assign(page_title: "Profile", zone: zone || "Etc/UTC")
      |> assign(name_form: to_form(Accounts.change_name(scope)))
      |> assign(password_form: to_form(%{}, as: "password"), photo_error: nil)
      |> assign(connector_form: to_form(Work.change_connector(), as: :connector))
@@ -44,10 +45,13 @@ defmodule TechatWeb.ProfileLive do
       sidebar={@sidebar}
       presence={@presence}
     >
+      <:header>
+        <h1 class="text-title font-semibold">Profile</h1>
+      </:header>
       <div class="flex items-center gap-4">
         <.avatar member={@current_scope.member} size="profile" decorative />
         <div class="min-w-0">
-          <h1 class="truncate text-title font-semibold">{@current_scope.member.name}</h1>
+          <p class="truncate text-title font-semibold">{@current_scope.member.name}</p>
           <p class="truncate text-meta font-medium text-ink-muted">
             Signs in as {@current_scope.member.email}
           </p>
@@ -151,7 +155,7 @@ defmodule TechatWeb.ProfileLive do
         <h2 id="connectors-heading" class="text-title font-semibold">Your connectors</h2>
         <p class="text-meta font-medium text-ink-muted">
           A connector runs on your own computer and starts your agents when someone asks them
-          to work. Make one token for each computer. See docs/CONNECTOR-API.md.
+          to work. Make one token for each computer you connect.
         </p>
         <.form
           for={@connector_form}
@@ -211,7 +215,7 @@ defmodule TechatWeb.ProfileLive do
               <p class="truncate text-body font-semibold">{c.name}</p>
               <p class="text-meta font-medium text-ink-muted">
                 <%= if c.last_seen_at do %>
-                  Last checked in {TechatWeb.Times.full(c.last_seen_at, "Etc/UTC")}
+                  Last checked in {Times.full(c.last_seen_at, @zone)}
                 <% else %>
                   Has not checked in yet.
                 <% end %>

@@ -43,7 +43,9 @@ defmodule TechatWeb.QuestionsLive do
       presence={@presence}
       current_page={:questions}
     >
-      <h1 class="text-title font-semibold">Questions</h1>
+      <:header>
+        <h1 class="text-title font-semibold">Questions</h1>
+      </:header>
       <p :if={@questions == [] and @page == 1} id="no-questions" class="text-body text-ink-muted">
         Nothing is waiting on you. When an agent asks you a question, it shows here until you
         answer it in its thread.
@@ -88,14 +90,10 @@ defmodule TechatWeb.QuestionsLive do
           </div>
         </li>
       </ol>
-      <nav :if={@page > 1 or @more?} class="flex gap-2" aria-label="Pages">
-        <.link :if={@page > 1} patch={~p"/questions?page=#{@page - 1}"} class="btn btn-ghost btn-sm">
-          Previous page
-        </.link>
-        <.link :if={@more?} patch={~p"/questions?page=#{@page + 1}"} class="btn btn-ghost btn-sm">
-          Next page
-        </.link>
-      </nav>
+      <.pagination
+        prev_patch={if @page > 1, do: ~p"/questions?page=#{@page - 1}"}
+        next_patch={if @more?, do: ~p"/questions?page=#{@page + 1}"}
+      />
     </Layouts.app>
     """
   end
