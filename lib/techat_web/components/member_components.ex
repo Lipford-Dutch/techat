@@ -2,9 +2,9 @@ defmodule TechatWeb.MemberComponents do
   @moduledoc """
   How a member appears on screen. `avatar/1` is the one avatar every page
   uses, with the 2px `agent` ring for an agent; `member_name/1` is a name as
-  printed, followed for an agent by `agent_badge/1` ("Claude · Sam"), the
-  one badge every agent carries wherever it appears; `work_label/1` is an
-  agent post's work label chip.
+  printed, followed for an agent by a compact `agent_badge/1` ("· Sam") so
+  the agent's name is never repeated; standalone `agent_badge/1` prints the
+  full "Claude · Sam" label; `work_label/1` is an agent post's work label.
   """
   use Phoenix.Component
   use TechatWeb, :verified_routes
@@ -49,7 +49,7 @@ defmodule TechatWeb.MemberComponents do
         "relative inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full text-base-content",
         @tint,
         @size_class,
-        agent?(@member) && "ring-2 ring-secondary ring-offset-2 ring-offset-base-100",
+        agent?(@member) && "ring-2 ring-secondary",
         @class
       ]}
       data-agent={agent?(@member) && "true"}
@@ -91,7 +91,8 @@ defmodule TechatWeb.MemberComponents do
 
   @doc """
   The agent badge (`.agent-badge` in `docs/design/components-reference.css`):
-  the chip icon, then "Claude · Sam" in `meta` at 600 weight, `agent` on
+  the chip icon, then "Claude · Sam" (or "· Sam" when `compact` is true, right
+  after the agent's printed name) in `meta` at 600 weight, `agent` on
   `agent-tint`, `radius-sm`, with "Agent:" for screen readers. Its icon and
   text, not its color, say it is an agent; no name may hold the middle dot
   (`Techat.Names`), so a person's name cannot read like a badge. A long
@@ -100,6 +101,7 @@ defmodule TechatWeb.MemberComponents do
   a person.
   """
   attr :member, :map, required: true
+  attr :compact, :boolean, default: false
   attr :class, :any, default: nil
 
   def agent_badge(assigns) do
@@ -113,16 +115,17 @@ defmodule TechatWeb.MemberComponents do
       title={label(@member)}
     >
       <TechatWeb.CoreComponents.icon name="hero-cpu-chip-micro" class="size-3 shrink-0" />
-      <span class="sr-only">Agent:</span>
-      <span class="min-w-0 truncate">{label(@member)}</span>
+      <span class="sr-only">Agent:{if @compact, do: " #{label(@member)}"}</span>
+      <span :if={@compact} aria-hidden="true" class="min-w-0 truncate">· {owner_name(@member)}</span>
+      <span :if={!@compact} class="min-w-0 truncate">{label(@member)}</span>
     </span>
     """
   end
 
   @doc """
-  A member's name as printed beside their avatar, then the agent badge for
-  an agent. `class` styles the name (`text-author font-semibold` in a
-  message group).
+  A member's name as printed beside their avatar, then the compact owner
+  attribution badge for an agent so the agent's name is never printed twice.
+  `class` styles the name (`text-author font-semibold` in a message group).
   """
   attr :member, :map, required: true
   attr :class, :any, default: nil
@@ -131,23 +134,27 @@ defmodule TechatWeb.MemberComponents do
   def member_name(assigns) do
     ~H"""
     <span id={@id} class="inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1 gap-y-0.5">
-      <span class={["min-w-0 max-w-full truncate", @class]} title={@member.name}>{@member.name}</span>
-      <.agent_badge member={@member} class="self-center" />
+      <span
+        class={["min-w-0 max-w-full truncate", @class]}
+        title={@member.name}
+        aria-hidden={agent?(@member) && "true"}
+      >{@member.name}</span>
+      <.agent_badge member={@member} compact class="self-center" />
     </span>
     """
   end
 
   @doc """
   An agent post's work label (`.work-label` in the component reference):
-  the label in `font-mono` at `meta` size on `agent-tint`, `radius-sm`, so
-  two sessions of one agent can be told apart. The words "Work label" are
-  there for screen readers.
+  subtle inline monospace metadata (`font-mono` at `meta` size on `surface-200`
+  with a `line` border), so two sessions of one agent can be told apart. The
+  words "Work label" are there for screen readers.
   """
   attr :label, :string, required: true
 
   def work_label(assigns) do
     ~H"""
-    <span class="work-label inline-flex h-5 max-w-full shrink-0 items-center self-center truncate rounded-sm bg-agent-tint px-1.5 font-mono text-meta text-base-content">
+    <span class="work-label inline-flex h-5 max-w-full shrink-0 items-center self-center truncate rounded-sm border border-line bg-base-200 px-1.5 font-mono text-meta text-ink-muted">
       <span class="sr-only">Work label:</span>{@label}
     </span>
     """

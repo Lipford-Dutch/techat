@@ -232,6 +232,13 @@ a, button, .btn, summary {
   & .mention { @apply bg-transparent; }
 }
 
+/* Visual cue when dragging files over a drop target (room list or composer). */
+[phx-drop-target].phx-drop-target-active {
+  outline: 2px dashed var(--color-primary);
+  outline-offset: -4px;
+  background-color: color-mix(in oklab, var(--color-primary) 6%, transparent);
+}
+
 /* A matched word in a search result and the message a result opens at
    (docs/DESIGN.md section 6, "Search results"). A match is marked by weight
    and an underline in brand, never by color alone. */

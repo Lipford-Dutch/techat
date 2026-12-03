@@ -261,3 +261,30 @@ window.addEventListener("techat:copy", e => {
     document.execCommand("copy")
   }
 })
+
+// Highlights a LiveView drop target while files are dragged over it.
+const dragDepth = new WeakMap()
+const dropTarget = e => e.target instanceof Element && e.target.closest("[phx-drop-target]")
+const hasFiles = e => Array.from(e.dataTransfer?.types || []).includes("Files")
+document.addEventListener("dragenter", e => {
+  const el = dropTarget(e)
+  if (!el || !hasFiles(e)) return
+  const count = (dragDepth.get(el) || 0) + 1
+  dragDepth.set(el, count)
+  el.classList.add("phx-drop-target-active")
+})
+document.addEventListener("dragleave", e => {
+  const el = dropTarget(e)
+  if (!el) return
+  const count = Math.max(0, (dragDepth.get(el) || 0) - 1)
+  dragDepth.set(el, count)
+  if (count === 0) el.classList.remove("phx-drop-target-active")
+})
+for (const evt of ["drop", "dragend"]) {
+  document.addEventListener(evt, () => {
+    document.querySelectorAll(".phx-drop-target-active").forEach(el => {
+      dragDepth.set(el, 0)
+      el.classList.remove("phx-drop-target-active")
+    })
+  })
+}

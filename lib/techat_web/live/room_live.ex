@@ -268,79 +268,90 @@ defmodule TechatWeb.RoomLive do
         rename_form={@rename_form}
       />
 
-      <div
-        id="message-scroller"
-        class="min-h-0 flex-1 overflow-y-auto px-2 py-2 sm:px-4"
-        phx-hook=".MessageList"
-        phx-drop-target={@can_post? && @uploads.files.ref}
-        data-more={to_string(@more?)}
-        data-oldest={@oldest && @oldest.id}
-        data-newest={@newest && @newest.id}
-        data-focus={@focus_id}
-        data-last-read={@last_read_id}
-      >
-        <p :if={@more?} class="py-2 text-center text-meta font-medium text-ink-muted">
-          <button type="button" class="btn btn-ghost btn-xs" phx-click="load_older" data-loads-older>
-            Load older messages
-          </button>
-        </p>
-        <p
-          :if={!@more?}
-          id="room-start"
-          class="px-3 py-4 text-meta font-medium text-ink-muted"
+      <div class="relative flex min-h-0 flex-1 flex-col">
+        <div
+          id="message-scroller"
+          class="min-h-0 flex-1 overflow-y-auto px-2 py-2 sm:px-4"
+          phx-hook=".MessageList"
+          phx-drop-target={@can_post? && @uploads.files.ref}
+          data-more={to_string(@more?)}
+          data-oldest={@oldest && @oldest.id}
+          data-newest={@newest && @newest.id}
+          data-focus={@focus_id}
+          data-last-read={@last_read_id}
         >
-          This is the start of {@room_label}.
-        </p>
-        <ol
-          id="messages"
-          phx-update="stream"
-          phx-hook="LiveLog"
-          data-room-id={@room.id}
-          role="log"
-          aria-live="off"
-          aria-relevant="additions"
-          aria-label="Messages"
-        >
-          <.message_group
-            :for={{dom_id, entry} <- @streams.messages}
-            id={dom_id}
-            entry={entry}
-            zone={@zone}
-            viewer_id={@current_scope.member.id}
+          <p :if={@more?} class="py-2 text-center text-meta font-medium text-ink-muted">
+            <button type="button" class="btn btn-ghost btn-xs" phx-click="load_older" data-loads-older>
+              Load older messages
+            </button>
+          </p>
+          <p
+            :if={!@more?}
+            id="room-start"
+            class="px-3 py-4 text-meta font-medium text-ink-muted"
           >
-            <.message
-              message={entry.message}
+            This is the start of {@room_label}.
+          </p>
+          <ol
+            id="messages"
+            phx-update="stream"
+            phx-hook="LiveLog"
+            data-room-id={@room.id}
+            role="log"
+            aria-live="off"
+            aria-relevant="additions"
+            aria-label="Messages"
+          >
+            <.message_group
+              :for={{dom_id, entry} <- @streams.messages}
+              id={dom_id}
+              entry={entry}
+              zone={@zone}
               viewer_id={@current_scope.member.id}
-              can_post={@can_post?}
-              editing={entry.editing?}
-              edit_form={entry.edit_form}
-              answer_path={thread_path(@room, entry.message)}
             >
-              <:action :let={message}>
-                <.reply_action room={@room} message={message} />
-                <.start_action :if={@startable_agents != []} message={message} />
-              </:action>
-              <:footer :let={message}>
-                <UploadComponents.attachments message={message} />
-                <.work_status message={message} viewer_id={@current_scope.member.id} />
-                <.thread_footer room={@room} message={message} zone={@zone} />
-              </:footer>
-            </.message>
-          </.message_group>
-        </ol>
-        <p
-          :if={!@following?}
-          id="room-not-latest"
-          class="flex flex-wrap items-center gap-2 px-3 py-4 text-meta font-medium text-ink-muted"
+              <.message
+                message={entry.message}
+                viewer_id={@current_scope.member.id}
+                can_post={@can_post?}
+                editing={entry.editing?}
+                edit_form={entry.edit_form}
+                answer_path={thread_path(@room, entry.message)}
+              >
+                <:action :let={message}>
+                  <.reply_action room={@room} message={message} />
+                  <.start_action :if={@startable_agents != []} message={message} />
+                </:action>
+                <:footer :let={message}>
+                  <UploadComponents.attachments message={message} />
+                  <.work_status message={message} viewer_id={@current_scope.member.id} />
+                  <.thread_footer room={@room} message={message} zone={@zone} />
+                </:footer>
+              </.message>
+            </.message_group>
+          </ol>
+          <p
+            :if={!@following?}
+            id="room-not-latest"
+            class="flex flex-wrap items-center gap-2 px-3 py-4 text-meta font-medium text-ink-muted"
+          >
+            These are older messages.
+            <button type="button" class="btn btn-ghost btn-xs" phx-click="load_newer">
+              Load newer messages
+            </button>
+            <.link navigate={~p"/rooms/#{@room.slug}"} class="btn btn-ghost btn-xs">
+              Go to the latest
+            </.link>
+          </p>
+        </div>
+        <button
+          id="jump-to-latest"
+          type="button"
+          hidden
+          phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["hidden"])}
+          class="btn btn-sm absolute bottom-3 left-1/2 z-10 -translate-x-1/2 gap-1.5 rounded-full border border-line bg-base-100 px-3.5 text-meta font-semibold text-base-content shadow-md hover:border-line-strong hover:bg-base-200"
         >
-          These are older messages.
-          <button type="button" class="btn btn-ghost btn-xs" phx-click="load_newer">
-            Load newer messages
-          </button>
-          <.link navigate={~p"/rooms/#{@room.slug}"} class="btn btn-ghost btn-xs">
-            Go to the latest
-          </.link>
-        </p>
+          <.icon name="hero-arrow-down-micro" class="size-4 text-primary" /> Jump to latest
+        </button>
       </div>
 
       <.typing_line typing={@typing} />
@@ -415,7 +426,15 @@ defmodule TechatWeb.RoomLive do
           window.addEventListener("focus", this.onFocus)
           window.addEventListener("blur", this.onFocus)
           document.addEventListener("visibilitychange", this.onFocus)
+          this.jumpBtn = document.getElementById("jump-to-latest")
+          this.onJump = () => {
+            const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+            this.el.scrollTo({top: this.el.scrollHeight, behavior: reduced ? "auto" : "smooth"})
+          }
+          this.jumpBtn?.addEventListener("click", this.onJump)
+          this.updateJump()
           this.el.addEventListener("scroll", () => {
+            this.updateJump()
             if (this.el.scrollTop < 200 && this.el.dataset.more === "true" && !this.loading) {
               this.loading = true
               // The log stays quiet while older messages arrive (LiveLog in app.js).
@@ -439,12 +458,19 @@ defmodule TechatWeb.RoomLive do
           const anchor = this.anchor && document.getElementById(this.anchor.id)
           if (this.atBottom) this.toBottom()
           else if (anchor) this.el.scrollTop += anchor.getBoundingClientRect().bottom - this.anchor.bottom
+          this.updateJump()
         },
-        reconnected() { if (this.atBottom !== false) this.toBottom() },
+        reconnected() { if (this.atBottom !== false) this.toBottom(); this.updateJump() },
         destroyed() {
           window.removeEventListener("focus", this.onFocus)
           window.removeEventListener("blur", this.onFocus)
           document.removeEventListener("visibilitychange", this.onFocus)
+          this.jumpBtn?.removeEventListener("click", this.onJump)
+        },
+        updateJump() {
+          if (!this.jumpBtn) return
+          const distance = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight
+          this.jumpBtn.hidden = distance <= 400
         },
         toBottom() { this.el.scrollTop = this.el.scrollHeight }
       }

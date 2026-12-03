@@ -9,7 +9,7 @@ defmodule TechatWeb.ThreadComponents do
   use TechatWeb, :verified_routes
 
   import TechatWeb.CoreComponents, only: [icon: 1]
-  import TechatWeb.MemberComponents, only: [avatar: 1, agent_badge: 1]
+  import TechatWeb.MemberComponents, only: [avatar: 1, member_name: 1]
   import TechatWeb.MessageComponents, only: [message: 1]
   import TechatWeb.MessageGroupComponents, only: [message_group: 1]
 
@@ -70,14 +70,11 @@ defmodule TechatWeb.ThreadComponents do
         decorative
       />
       <span>{replies(@message.reply_count)}</span>
-      <span
+      <.member_name
         :if={match?(%{name: _}, @message.last_replier)}
-        class="min-w-0 max-w-full truncate font-medium text-ink-muted"
-        title={@message.last_replier.name}
-      >
-        {@message.last_replier.name}
-      </span>
-      <.agent_badge :if={match?(%{name: _}, @message.last_replier)} member={@message.last_replier} />
+        member={@message.last_replier}
+        class="font-medium text-ink-muted"
+      />
       <time
         :if={@message.last_reply_at}
         datetime={Times.iso(@message.last_reply_at)}
@@ -95,10 +92,10 @@ defmodule TechatWeb.ThreadComponents do
   def replies(n), do: "#{n} replies"
 
   @doc """
-  The thread panel on `surface-200`: beside the room on a wide screen, over
-  it on a phone (`radius-lg`). The parent, then the replies oldest first,
-  then its composer. Escape or the close button closes it; focus moves to
-  its title when a thread opens.
+  The thread panel on `surface-100`: beside the room on a wide screen (420px
+  with a left `line` border), over it on a phone (`radius-lg`). The parent,
+  then the replies oldest first, then its composer. Escape or the close button
+  closes it; focus moves to its title when a thread opens.
   """
   attr :thread, :map, required: true, doc: "from TechatWeb.ThreadPanel"
   attr :replies, :any, required: true, doc: "the replies stream"
@@ -122,7 +119,7 @@ defmodule TechatWeb.ThreadComponents do
       id="thread-panel"
       aria-labelledby={"thread-title-#{@thread.parent.id}"}
       phx-hook=".ThreadEscape"
-      class="fixed inset-2 z-20 flex flex-col overflow-hidden rounded-lg border border-line bg-base-200 shadow-lg lg:static lg:z-auto lg:w-95 lg:shrink-0 lg:rounded-none lg:border-0 lg:border-l lg:shadow-none"
+      class="fixed inset-2 z-20 flex flex-col overflow-hidden rounded-lg border border-line bg-base-100 shadow-lg lg:static lg:z-auto lg:w-[420px] lg:shrink-0 lg:rounded-none lg:border-0 lg:border-l lg:border-line lg:shadow-none"
     >
       <header class="flex min-h-14 items-center gap-2 border-b border-line px-4">
         <h2
@@ -369,7 +366,7 @@ defmodule TechatWeb.ThreadComponents do
         id="thread-chosen-files"
         cancel_event="thread_cancel_upload"
       />
-      <div class="flex items-end gap-2 rounded-md border border-line-strong bg-base-100 p-2 focus-within:border-primary">
+      <div class="flex items-end gap-2 rounded-md border border-line-strong/80 bg-base-100 p-2 transition-[border-color,box-shadow] duration-150 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
         <TechatWeb.UploadComponents.attach_button
           :if={@upload}
           upload={@upload}
@@ -400,7 +397,7 @@ defmodule TechatWeb.ThreadComponents do
           type="submit"
           name="intent"
           value="start"
-          class="btn btn-sm whitespace-nowrap"
+          class="btn btn-sm whitespace-nowrap border-secondary/30 bg-agent-tint text-secondary hover:border-secondary/50 hover:bg-secondary/15"
           hidden
           phx-mounted={JS.ignore_attributes(["hidden"])}
         >

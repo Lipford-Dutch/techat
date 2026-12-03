@@ -65,7 +65,7 @@ defmodule TechatWeb.MessageComponents do
       <div :if={@footer != []}>{render_slot(@footer, @message)}</div>
       <div
         :if={not @deleted? and not @editing and ((@own? and @can_post) or @action != [])}
-        class="absolute top-1 right-2 flex gap-1 rounded-md border border-line bg-base-100 p-0.5 opacity-0 group-hover/message:opacity-100 focus-within:opacity-100"
+        class="absolute -top-3 right-3 z-10 flex gap-1 rounded-md border border-line bg-base-100 p-0.5 opacity-0 shadow-sm transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100"
       >
         {render_slot(@action, @message)}
         <button
@@ -133,7 +133,7 @@ defmodule TechatWeb.MessageComponents do
       data-question={@q.status}
       class={[
         "question grid gap-2",
-        @on_viewer? && "question--on-you mt-1 rounded-md bg-waiting-tint p-3"
+        @on_viewer? && "question--on-you mt-1 rounded-md border border-warning/30 bg-waiting-tint p-3"
       ]}
     >
       <p class={[
@@ -155,19 +155,19 @@ defmodule TechatWeb.MessageComponents do
         <.link
           :if={@answer_path}
           patch={@answer_path}
-          class="btn btn-sm"
+          class="btn btn-warning btn-sm gap-1.5"
           id={"#{@dom}-answer"}
         >
-          Answer in thread
+          <.icon name="hero-chat-bubble-left-right" class="size-3.5" /> Answer in thread
         </.link>
         <button
           :if={!@answer_path}
           type="button"
-          class="btn btn-sm"
+          class="btn btn-warning btn-sm gap-1.5"
           id={"#{@dom}-answer"}
           phx-click={Phoenix.LiveView.JS.focus(to: "#thread-composer-body")}
         >
-          Answer in thread
+          <.icon name="hero-chat-bubble-left-right" class="size-3.5" /> Answer in thread
         </button>
       </div>
     </div>
