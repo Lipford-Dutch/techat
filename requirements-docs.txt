@@ -2,3 +2,5 @@
 #   uvx --with-requirements requirements-docs.txt mkdocs serve
 mkdocs==1.6.1
 mkdocs-material==9.8.2
+certifi>=2026.10.18
+idna>=3.15
