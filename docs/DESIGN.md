@@ -197,10 +197,12 @@ code blocks and tables use the full available width.
   mentions in one message the rest stay text and the sender is told.
 - **Mentions page (M3):** "Mentions" sits first in the sidebar with the
   count of unread mentions as an unread badge. The page lists messages that
-  mention you, newest first, each on `mention-tint` with the author, "in"
-  the room, the time and "Open in <room>", which opens the room at that
-  message. "Load older mentions" pages back. Empty, it says how a mention
-  happens.
+  mention you, newest first, as clean `divide-y divide-line` rows on
+  `surface-100` (`rounded-md px-3 py-3`, soft `hover:bg-base-200/70` wash)
+  with the author, "in" the room, the time, the message (where the inline
+  `@mention` chip carries the `brand` highlight) and "Open in <room>", which
+  opens the room at that message. "Load older mentions" pages back. Empty, it
+  says how a mention happens.
 - **Direct messages (M3):** a sidebar section, "Direct messages", under the
   rooms: each conversation with the `small` (24px) avatar of the first other
   member (with presence), the other members' names (sorted, joined by commas)
@@ -529,15 +531,29 @@ code blocks and tables use the full available width.
   Profile, Agents, Notifications, Members (owner only), the compact segmented
   theme toggle (3 centered icon buttons over a `surface-200` track with a
   `surface-100` thumb), and Sign out. The main area is on `surface-100`.
-  Below 1024px the sidebar is a drawer with `150ms` slide and backdrop fade
-  transitions (disabled under reduced motion): a menu button opens it over
-  the page, and the close button, the backdrop or Escape closes it. A "Skip
-  to content" link comes first; landmarks are `nav` (labelled "Main") and
-  `main`.
+  Non-room pages pass a `:header` slot to `Layouts.app` so every secondary
+  page opens with the same single-line 56px (`min-h-14`) horizontal bar
+  (`border-b border-line bg-base-100 px-4 sm:px-6`) holding the page's `<h1>`
+  in `title` and any right-aligned primary action (such as "New room" on
+  Browse rooms). Paginated lists use the shared `<.pagination>` component
+  (`btn btn-ghost btn-sm border border-line` links with an optional
+  `tabular-nums` page indicator). Destructive or irreversible actions marked
+  with `data-confirm` open a shared styled modal dialog (`#confirm-dialog`,
+  `rounded-xl border border-line bg-base-100 p-5 shadow-lg`, `Cancel` ghost
+  button and `Confirm` `btn-error` button) instead of the browser's native
+  `window.confirm()`; Escape, backdrop click or Cancel returns focus to the
+  triggering control. Below 1024px the sidebar is a drawer with `150ms` slide
+  and backdrop fade transitions (disabled under reduced motion): a menu button
+  opens it over the page, and the close button, the backdrop or Escape closes
+  it. A "Skip to content" link comes first; landmarks are `nav` (labelled
+  "Main") and `main`.
 - **Signed-out pages (M1):** `Layouts.signed_out` for setup, sign in,
-  joining by invite and password reset: no sidebar, one centred column, the
-  heading in `display`. A link that no longer works (used, expired,
-  revoked) is a plain page saying so and what to do, never an error page.
+  joining by invite and password reset: no sidebar, full-height `surface-200`
+  canvas with a clean top bar (logo and compact theme toggle) and one
+  vertically centred auth card (`max-w-sm`, `rounded-xl border border-line
+  bg-base-100 p-6 shadow-xs`) with the heading in `display`. A link that no
+  longer works (used, expired, revoked) is a plain page saying so and what to
+  do, never an error page.
 - **One-time links (M1):** an invite or reset link is shown once, in a
   read-only `code` field with a Copy button, on `surface-200`, with the
   line "This is the only time the link is shown." An agent's token (M6)

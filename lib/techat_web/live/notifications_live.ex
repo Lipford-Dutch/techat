@@ -56,7 +56,9 @@ defmodule TechatWeb.NotificationsLive do
       presence={@presence}
       current_page={:notifications}
     >
-      <h1 class="text-title font-semibold">Notifications</h1>
+      <:header>
+        <h1 class="text-title font-semibold">Notifications</h1>
+      </:header>
       <p class="text-body text-ink-muted">
         techat can tell your phone or computer when someone needs you, even when techat is
         closed. Turn it on in each browser you use.
@@ -188,7 +190,7 @@ defmodule TechatWeb.NotificationsLive do
         </.form>
         <p class="text-meta font-medium text-ink-muted">
           Nothing is sent about a room you have open in front of you. Several messages in one
-          conversation close together make one notification. See docs/NOTIFICATIONS.md.
+          conversation close together make one notification.
         </p>
       </section>
     </Layouts.app>

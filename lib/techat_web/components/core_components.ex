@@ -313,6 +313,49 @@ defmodule TechatWeb.CoreComponents do
   end
 
   @doc """
+  Renders consistent previous/next pagination links with an optional page
+  indicator. Hidden when neither `prev_patch` nor `next_patch` is given.
+  """
+  attr :prev_patch, :string, default: nil
+  attr :next_patch, :string, default: nil
+  attr :prev_label, :string, default: "Previous page"
+  attr :next_label, :string, default: "Next page"
+  attr :prev_id, :string, default: nil
+  attr :next_id, :string, default: nil
+  attr :page, :integer, default: nil
+  attr :aria_label, :string, default: "Pages"
+
+  def pagination(assigns) do
+    ~H"""
+    <nav
+      :if={@prev_patch || @next_patch}
+      aria-label={@aria_label}
+      class="flex flex-wrap items-center gap-2 pt-2"
+    >
+      <.link
+        :if={@prev_patch}
+        id={@prev_id}
+        patch={@prev_patch}
+        class="btn btn-ghost btn-sm border border-line"
+      >
+        {@prev_label}
+      </.link>
+      <.link
+        :if={@next_patch}
+        id={@next_id}
+        patch={@next_patch}
+        class="btn btn-ghost btn-sm border border-line"
+      >
+        {@next_label}
+      </.link>
+      <span :if={@page} class="text-meta font-medium text-ink-muted tabular-nums">
+        Page {@page}
+      </span>
+    </nav>
+    """
+  end
+
+  @doc """
   Renders a header with title.
   """
   slot :inner_block, required: true

@@ -43,7 +43,9 @@ defmodule TechatWeb.MembersLive do
       sidebar={@sidebar}
       presence={@presence}
     >
-      <h1 class="text-title font-semibold">Members</h1>
+      <:header>
+        <h1 class="text-title font-semibold">Members</h1>
+      </:header>
       <.one_time_link :if={@new_link} id="new-link" link={@new_link} />
 
       <section aria-labelledby="invite-heading" class="space-y-3">
@@ -104,14 +106,11 @@ defmodule TechatWeb.MembersLive do
             </div>
           </li>
         </ul>
-        <nav aria-label="Member pages" class="flex gap-3">
-          <.link :if={@page > 1} patch={~p"/members?page=#{@page - 1}"} class="link link-primary">
-            Previous page
-          </.link>
-          <.link :if={@more?} patch={~p"/members?page=#{@page + 1}"} class="link link-primary">
-            Next page
-          </.link>
-        </nav>
+        <.pagination
+          prev_patch={if @page > 1, do: ~p"/members?page=#{@page - 1}"}
+          next_patch={if @more?, do: ~p"/members?page=#{@page + 1}"}
+          aria_label="Member pages"
+        />
       </section>
 
       <section aria-labelledby="invites-heading" class="space-y-2">

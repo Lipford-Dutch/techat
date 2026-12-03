@@ -46,15 +46,22 @@ defmodule TechatWeb.MentionsLive do
       presence={@presence}
       current_page={:mentions}
     >
-      <h1 class="text-title font-semibold">Mentions</h1>
+      <:header>
+        <h1 class="text-title font-semibold">Mentions</h1>
+      </:header>
       <p :if={@empty?} id="no-mentions" class="text-body text-ink-muted">
         Nobody has mentioned you yet. When someone writes @ and your name, it shows here.
       </p>
-      <ol id="mentions" phx-update="stream" class="space-y-2" aria-label="Messages that mention you">
+      <ol
+        id="mentions"
+        phx-update="stream"
+        class="divide-y divide-line"
+        aria-label="Messages that mention you"
+      >
         <li
           :for={{dom_id, message} <- @streams.mentions}
           id={dom_id}
-          class="rounded-md bg-mention-tint px-3 py-2"
+          class="space-y-1 rounded-md bg-base-100 px-3 py-3 transition-colors duration-150 hover:bg-base-200/70"
         >
           <div class="flex flex-wrap items-baseline gap-x-2">
             <.member_name member={message.author} class="text-author font-semibold" />

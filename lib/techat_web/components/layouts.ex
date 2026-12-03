@@ -43,6 +43,7 @@ defmodule TechatWeb.Layouts do
       "a sidebar page on screen (`:mentions`, `:questions`, `:work`, `:threads`, `:search`, `:notifications`)"
 
   attr :fill, :boolean, default: false, doc: "the page fills the main area itself (a room)"
+  slot :header, doc: "an optional 56px page header bar for non-`fill` pages"
   slot :inner_block, required: true
   slot :aside, doc: "a panel beside the main area of a `fill` page (the thread panel)"
 
@@ -299,15 +300,44 @@ defmodule TechatWeb.Layouts do
           </main>
           {render_slot(@aside)}
         </div>
-        <main :if={!@fill} id="main" tabindex="-1" class="flex-1 bg-base-100 px-4 py-6 sm:px-6">
-          <div class="mx-auto max-w-3xl space-y-6">
-            {render_slot(@inner_block)}
+        <main :if={!@fill} id="main" tabindex="-1" class="flex-1 bg-base-100">
+          <header
+            :if={@header != []}
+            class="flex min-h-14 items-center justify-between gap-3 border-b border-line bg-base-100 px-4 sm:px-6"
+          >
+            {render_slot(@header)}
+          </header>
+          <div class="px-4 py-6 sm:px-6">
+            <div class="mx-auto max-w-3xl space-y-6">
+              {render_slot(@inner_block)}
+            </div>
           </div>
         </main>
       </div>
     </div>
 
     <.flash_group flash={@flash} />
+    <dialog
+      id="confirm-dialog"
+      class="modal"
+      aria-labelledby="confirm-dialog-message"
+      phx-update="ignore"
+    >
+      <div class="modal-box max-w-sm rounded-xl border border-line bg-base-100 p-5 shadow-lg">
+        <p id="confirm-dialog-message" class="text-body text-base-content"></p>
+        <div class="mt-5 flex justify-end gap-2">
+          <button id="confirm-dialog-cancel" type="button" class="btn btn-ghost btn-sm">
+            Cancel
+          </button>
+          <button id="confirm-dialog-confirm" type="button" class="btn btn-error btn-sm">
+            Confirm
+          </button>
+        </div>
+      </div>
+      <form method="dialog" class="modal-backdrop">
+        <button type="submit" tabindex="-1">Close</button>
+      </form>
+    </dialog>
     <div id="activity" phx-hook=".Activity" hidden></div>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".Activity">
       // Says "away" after five minutes with no activity in this window, and
@@ -409,19 +439,21 @@ defmodule TechatWeb.Layouts do
   def signed_out(assigns) do
     ~H"""
     <.skip_link />
-    <header class="flex items-center justify-between gap-4 px-4 py-3 sm:px-6">
-      <.logo />
-      <.theme_toggle />
-    </header>
-    <main id="main" tabindex="-1" class="px-4 pt-6 pb-12 sm:px-6">
-      <div class="mx-auto max-w-sm space-y-6">
-        <div class="space-y-2">
-          <h1 class="text-display font-semibold">{@title}</h1>
-          <p :if={@subtitle != []} class="text-body text-ink-muted">{render_slot(@subtitle)}</p>
+    <div class="flex min-h-dvh flex-col bg-base-200">
+      <header class="flex items-center justify-between gap-4 px-4 py-3 sm:px-6">
+        <.logo />
+        <.theme_toggle />
+      </header>
+      <main id="main" tabindex="-1" class="flex flex-1 items-center justify-center px-4 py-8 sm:px-6">
+        <div class="w-full max-w-sm space-y-6 rounded-xl border border-line bg-base-100 p-6 shadow-xs">
+          <div class="space-y-2">
+            <h1 class="text-display font-semibold">{@title}</h1>
+            <p :if={@subtitle != []} class="text-body text-ink-muted">{render_slot(@subtitle)}</p>
+          </div>
+          {render_slot(@inner_block)}
         </div>
-        {render_slot(@inner_block)}
-      </div>
-    </main>
+      </main>
+    </div>
 
     <.flash_group flash={@flash} />
     """

@@ -41,10 +41,10 @@ defmodule TechatWeb.BrowseRoomsLive do
       sidebar={@sidebar}
       presence={@presence}
     >
-      <div class="flex flex-wrap items-center justify-between gap-2">
+      <:header>
         <h1 class="text-title font-semibold">Browse rooms</h1>
-        <.link navigate={~p"/rooms/new"} class="btn btn-primary btn-sm">New room</.link>
-      </div>
+        <.link navigate={~p"/rooms/new"} class="btn btn-primary btn-sm shrink-0">New room</.link>
+      </:header>
 
       <section aria-labelledby="open-rooms-heading" class="space-y-2">
         <h2 id="open-rooms-heading" class="text-author font-semibold">Open rooms</h2>
@@ -73,14 +73,10 @@ defmodule TechatWeb.BrowseRoomsLive do
             <% end %>
           </li>
         </ul>
-        <nav :if={@page > 1 or @more?} aria-label="Pages" class="flex gap-2">
-          <.link :if={@page > 1} patch={~p"/rooms?page=#{@page - 1}"} class="btn btn-sm">
-            Previous page
-          </.link>
-          <.link :if={@more?} patch={~p"/rooms?page=#{@page + 1}"} class="btn btn-sm">
-            Next page
-          </.link>
-        </nav>
+        <.pagination
+          prev_patch={if @page > 1, do: ~p"/rooms?page=#{@page - 1}"}
+          next_patch={if @more?, do: ~p"/rooms?page=#{@page + 1}"}
+        />
       </section>
 
       <section :if={@archived != []} aria-labelledby="archived-heading" class="space-y-2">

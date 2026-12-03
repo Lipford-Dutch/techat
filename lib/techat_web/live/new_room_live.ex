@@ -25,7 +25,9 @@ defmodule TechatWeb.NewRoomLive do
       sidebar={@sidebar}
       presence={@presence}
     >
-      <h1 class="text-title font-semibold">New room</h1>
+      <:header>
+        <h1 class="text-title font-semibold">New room</h1>
+      </:header>
       <.form
         for={@form}
         id="new-room-form"

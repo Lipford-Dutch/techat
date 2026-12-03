@@ -28,7 +28,9 @@ defmodule TechatWeb.NewDirectLive do
       sidebar={@sidebar}
       presence={@presence}
     >
-      <h1 class="text-title font-semibold">New direct message</h1>
+      <:header>
+        <h1 class="text-title font-semibold">New direct message</h1>
+      </:header>
       <p :if={@choices == []} id="no-choices" class="text-body text-ink-muted">
         Nobody else is here yet. Invite someone first.
       </p>

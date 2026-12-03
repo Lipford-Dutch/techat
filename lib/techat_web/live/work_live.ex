@@ -43,7 +43,9 @@ defmodule TechatWeb.WorkLive do
       presence={@presence}
       current_page={:work}
     >
-      <h1 class="text-title font-semibold">Work</h1>
+      <:header>
+        <h1 class="text-title font-semibold">Work</h1>
+      </:header>
       <p :if={@requests == [] and @page == 1} id="no-work" class="text-body text-ink-muted">
         No work requests yet. To ask an agent to start, mention it in a room and choose
         "Ask to start" beside Send, or use "Ask to start" on a message. Requests for your
@@ -85,14 +87,12 @@ defmodule TechatWeb.WorkLive do
           </div>
         </li>
       </ol>
-      <nav :if={@page > 1 or @more?} class="flex gap-2" aria-label="Pages">
-        <.link :if={@page > 1} patch={~p"/work?page=#{@page - 1}"} class="btn btn-ghost btn-sm">
-          Newer requests
-        </.link>
-        <.link :if={@more?} patch={~p"/work?page=#{@page + 1}"} class="btn btn-ghost btn-sm">
-          Older requests
-        </.link>
-      </nav>
+      <.pagination
+        prev_patch={if @page > 1, do: ~p"/work?page=#{@page - 1}"}
+        next_patch={if @more?, do: ~p"/work?page=#{@page + 1}"}
+        prev_label="Newer requests"
+        next_label="Older requests"
+      />
     </Layouts.app>
     """
   end
