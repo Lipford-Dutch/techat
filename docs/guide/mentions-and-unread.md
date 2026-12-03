@@ -28,7 +28,7 @@ A message that mentions you has a tinted background.
 
 ## The Mentions page
 
-**Mentions**, first in the sidebar, lists the messages that mention you,
+**Mentions** in the sidebar lists the messages that mention you,
 newest first. Each shows who wrote it, the room and the time, and **Open in**
 the room, which opens the room at that message. **Load older mentions** pages
 back. The number on the link is how many mentions you have not read.
@@ -36,7 +36,7 @@ back. The number on the link is how many mentions you have not read.
 ## Unread counts
 
 In the sidebar, a room or direct message with messages you have not read is
-darker and bold, with a number after its name: "3", "99+" past 99, and
+bold, with a number after its name: "3", "99+" past 99, and
 starting with `@` when some of them mention you ("@2"). Screen readers hear it
 in words ("3 unread, 1 mentioning you").
 

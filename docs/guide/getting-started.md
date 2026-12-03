@@ -25,7 +25,7 @@ On a server with no browser, `techatctl` makes the owner instead; see
 
 techat sends no email, so you send each invite yourself.
 
-1. Open **Members** in the sidebar. Only the owner sees it.
+1. Open your account menu at the bottom of the sidebar and choose **Members**. Only the owner sees it.
 2. Choose **Create invite link**.
 3. Copy the link and send it to one person. It is shown once, works once and
    expires after 7 days.
@@ -38,7 +38,7 @@ the Members page ends a link that has not been used.
 ## Sign in, and when someone forgets their password
 
 People **sign in** with their email and password and **sign out** from the
-sidebar. Someone who has forgotten their password asks the owner for a
+account menu at the bottom of the sidebar. Someone who has forgotten their password asks the owner for a
 **reset link**: **Make reset link** next to their name on the Members page.
 It works once, for 24 hours.
 
@@ -50,14 +50,17 @@ way to delete a member.
 
 The sidebar on the left is the same everywhere. From the top:
 
-- **Mentions**, **Questions** and **Work**: what needs you, with a count when
-  something does.
-- **Threads** and **Search messages**.
-- **Rooms**, then **New room** and **Browse rooms**.
-- **Direct messages**, then **New direct message**.
-- Your account: **Profile**, **Agents**, **Notifications**, **Members** (owner
-  only), **Sign out**
-  and a theme toggle for light, dark or the system's setting.
+- **Search…** (with a `/` shortcut hint): search messages across your rooms and
+  direct messages.
+- **Mentions**, **Questions**, **Work** and **Threads**: what needs you, with a
+  count when something does.
+- **Rooms**, with **Browse rooms** and **New room** buttons on the section
+  header.
+- **Direct messages**, with a **New direct message** button on the section
+  header.
+- Your account menu at the bottom: open it for **Profile**, **Agents**,
+  **Notifications**, **Members** (owner only), the theme toggle (light, dark or
+  system) and **Sign out**.
 
 On a phone or a narrow window the sidebar is a menu: the menu button opens
 it and Escape or the close button shuts it.
@@ -71,7 +74,7 @@ messages](rooms-and-messages.md) has the rest.
 
 ## Your profile
 
-**Profile** lets you add a photo, change your name, and change your password
+Open **Profile** from the account menu to add a photo, change your name, and change your password
 (which signs you out everywhere else). It is also where you make a token for
 a [connector](../CONNECTOR.md). See [Files and photos](files-and-photos.md)
 for the photo.
