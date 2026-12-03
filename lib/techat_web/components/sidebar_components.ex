@@ -34,7 +34,7 @@ defmodule TechatWeb.SidebarComponents do
       :if={@count > 0}
       id={@id}
       class={[
-        "inline-grid h-5 min-w-5 shrink-0 place-items-center rounded-full px-1.5 text-meta leading-none font-semibold",
+        "inline-grid h-5 min-w-5 shrink-0 place-items-center rounded-full px-1.5 text-meta leading-none font-semibold tabular-nums",
         if(@tone == "waiting",
           do: "bg-warning text-warning-content",
           else: "bg-primary text-primary-content"

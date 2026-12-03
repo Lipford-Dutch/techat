@@ -315,7 +315,7 @@ curl -fsS -o "$scratch/app.css" "$base/assets/css/app.css" || fail "the built CS
 found="$( (cat "$scratch/home.html"; perl -0pe 's{/\*.*?\*/}{}gs' "$scratch/app.css") | outside_urls)"
 [ -z "$found" ] || fail "the page or its CSS names another host: $found"
 
-for want in '#a33b17' '#f08a5d' '#3a5f8f' '#faf9f7' '#18171a' 'Source Sans 3' 'JetBrains Mono' \
+for want in '#0f6a5e' '#3dd6b5' '#3b569c' '#ffffff' '#111317' 'Source Sans 3' 'JetBrains Mono' \
   '/fonts/source-sans-3/SourceSans3VF-Upright.woff2' '/fonts/jetbrains-mono/JetBrainsMono-Regular.woff2'; do
   grep -qi -- "$want" "$scratch/app.css" || fail "the built CSS lacks $want"
 done
