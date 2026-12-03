@@ -41,6 +41,7 @@ defmodule TechatWeb.ThreadsLive do
       threads_unread={@sidebar_threads_unread}
       sidebar={@sidebar}
       presence={@presence}
+      current_page={:threads}
     >
       <h1 class="text-title font-semibold">Threads</h1>
       <p :if={@threads == [] and @page == 1} id="threads-empty" class="text-body text-ink-muted">

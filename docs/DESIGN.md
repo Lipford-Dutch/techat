@@ -156,10 +156,12 @@ code blocks and tables use the full available width.
   in `composer_components.ex`.
 - **Room list (M2):** in the sidebar under "Rooms", each room by name in
   `body`, `#` before an open room and a lock before a private one (with the
-  text "Private room:" for screen readers). The room on screen is on
-  `surface-300` with `aria-current="page"`. With no rooms it reads "You are
-  in no rooms yet." in `meta` `ink-muted`. Below the list: "New room" and
-  "Browse rooms". Built in `room_list_components.ex`.
+  text "Private room:" for screen readers). Rows use compact `py-1.5` padding
+  and `size-4` icons. The room on screen is on `surface-300` with
+  `aria-current="page"`. With no rooms it reads "You are in no rooms yet." in
+  `meta` `ink-muted`. "Browse rooms" and "New room" sit as compact icon
+  triggers on the "Rooms" section header row (with `aria-label`, `title` and
+  `sr-only` text). Built in `room_list_components.ex`.
 - **Unread (M3):** sidebar room and direct message names are `ink-muted`;
   the room on screen and a room with unread messages are `ink`, the unread
   one in `author` weight (`.room`, `.room--unread`). After the name, the
@@ -192,16 +194,17 @@ code blocks and tables use the full available width.
   message. "Load older mentions" pages back. Empty, it says how a mention
   happens.
 - **Direct messages (M3):** a sidebar section, "Direct messages", under the
-  rooms: each conversation with the avatar of the first other member (with
-  presence), the other members' names (sorted, joined by commas) and an
-  unread badge; then "New direct message", a page of checkboxes for up to
-  seven other people with their avatar and presence. The room page of a
-  direct message has the names as its title (with "Direct message with"
+  rooms: each conversation with the `small` (24px) avatar of the first other
+  member (with presence), the other members' names (sorted, joined by commas)
+  and an unread badge; "New direct message" sits as a compact `+` icon trigger
+  on the "Direct messages" section header row, opening a page of checkboxes
+  for up to seven other people with their avatar and presence. The room page
+  of a direct message has the names as its title (with "Direct message with"
   for screen readers), no settings, and "Message <names>" in the composer.
 - **Presence (M3):** on the avatar (`.avatar-wrap`, `.presence`,
-  `.presence--away`), in a room's member list ("Members (n)", a disclosure
-  under the room header, active members only), the direct message list and
-  the new direct message page: online is a 10px `success` dot at the
+  `.presence--away`), in a room's member list ("Members (n)", a floating
+  popover from the room header, active members only), the direct message list
+  and the new direct message page: online is a 10px `success` dot at the
   avatar's lower right with a 2px `surface-200` border; away is the same
   dot on `surface-200` with a 2px `ink-muted` ring inside; offline shows no
   dot. The word ("Online", "Away", "Offline") is always there for screen
@@ -212,10 +215,17 @@ code blocks and tables use the full available width.
   below): "Sam is typing", "Lee and Sam are typing", "Several people are
   typing", announced politely (`aria-live`). It clears a few seconds after
   the last keypress and at once when the message arrives.
-- **Room header (M2):** the room name in `title`, a lock for a private room,
-  an "archived" badge when archived. "Room settings" is a disclosure under
-  it with rename (creator or owner), add a member (private rooms), archive or
-  unarchive (creator or owner) and leave.
+- **Room header (M2):** a single-line 56px (`min-h-14`) horizontal bar with a
+  `line` border below: on the left, `#` for an open room or a lock for a
+  private room, the truncated room name in `title`, and an "archived" badge
+  when archived. On the right, a compact `Join room` button (when not a
+  member of an open, active room), plus `Members (n)` and `Room settings`
+  `btn-ghost btn-sm` triggers (no native disclosure triangles). Each opens a
+  right-aligned floating popover (`surface-100`, `line` border, `radius-lg`,
+  `shadow-lg`) over the message stream rather than pushing messages down,
+  closing on outside click or `Escape` (before closing an open thread panel
+  underneath). "Room settings" holds rename (creator or owner), add a member
+  (private rooms), archive or unarchive (creator or owner) and leave.
 - **Agent message (M6):** the message group's layout, with the agent ring
   on the avatar, the agent badge after the name and, when the post carries
   one, the work label chip after the badge. A later message from the same
@@ -461,14 +471,15 @@ code blocks and tables use the full available width.
   search for.", "That search is too long. Use up to 200 characters and 12
   words.", "You are searching too fast. Wait a few seconds and try again.",
   "No messages match "…" here. Check the spelling, or try fewer words." The
-  sidebar has "Search messages" under "Browse rooms"; the `/` key opens the
-  page, or focuses its box, unless a field has focus.
+  sidebar has a compact search trigger bar ("Search…" with a `/` `<kbd>`
+  hint) near the top under the wordmark; the `/` key opens the page, or
+  focuses its box, unless a field has focus.
 - **Search and the rest of the app (M11):** a mention in a result is the
   room's chip; a direct message shows the other members' names where a room
   shows its name; the "From" select lists active members, then "Former
   members" for deactivated ones with messages the member can read. The
-  sidebar's "Search messages" is a `sidebar-link` like Mentions and Threads
-  (`bg-base-300 font-semibold` and `aria-current="page"` on its own page).
+  sidebar's search trigger bar highlights its border in `brand` with
+  `aria-current="page"` on its own page.
 - **Opened from a result (M11):** the room page scrolls the message to the
   middle and fades a `brand` wash (20%) behind it over three seconds
   (`search-hit` in `app.css`), a still wash under reduced motion. The page
@@ -493,13 +504,22 @@ code blocks and tables use the full available width.
   (`ring-2 ring-secondary ring-offset-2 ring-offset-base-100`,
   `.avatar--agent`) wherever it shows (M6). The tints are neither `brand` nor `agent`, so an
   avatar never reads as a mention or as an agent.
-- **App layout (M1):** `Layouts.app`. A sidebar on `surface-200`: the
-  wordmark, the "Threads" link (M4), the room list (empty until M2), then the signed-in member with
-  their avatar, Profile, Members (owner only), Sign out and the theme
-  toggle. The main area is on `surface-100`. Below 1024px the sidebar is a
-  drawer: a menu button opens it over the page, and the close button, the
-  backdrop or Escape closes it. A "Skip to content" link comes first;
-  landmarks are `nav` (labelled "Main") and `main`.
+- **App layout (M1):** `Layouts.app`. A compact sidebar on `surface-200`: the
+  wordmark, the search trigger bar (`Search…` with `/`), compact navigation
+  links (`Mentions`, `Questions`, `Work`, `Threads`, each with `size-4` icons
+  and `bg-base-300 font-semibold` active state), the room list and direct
+  messages sections (with inline icon actions on their section headers), and
+  a compact account footer bar (`#signed-in-member`, avatar + name + chevron)
+  that opens an upward popover menu (`surface-100`, `line` border,
+  `radius-lg`, `shadow-lg`, closing on outside click or `Escape`) holding
+  Profile, Agents, Notifications, Members (owner only), the compact segmented
+  theme toggle (3 centered icon buttons over a `surface-200` track with a
+  `surface-100` thumb), and Sign out. The main area is on `surface-100`.
+  Below 1024px the sidebar is a drawer with `150ms` slide and backdrop fade
+  transitions (disabled under reduced motion): a menu button opens it over
+  the page, and the close button, the backdrop or Escape closes it. A "Skip
+  to content" link comes first; landmarks are `nav` (labelled "Main") and
+  `main`.
 - **Signed-out pages (M1):** `Layouts.signed_out` for setup, sign in,
   joining by invite and password reset: no sidebar, one centred column, the
   heading in `display`. A link that no longer works (used, expired,
