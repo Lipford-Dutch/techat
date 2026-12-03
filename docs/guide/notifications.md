@@ -29,7 +29,8 @@ window with its own icon.
 
 ## Turn notifications on for a device
 
-1. Open **Notifications** in the sidebar, under **Agents**.
+1. Open your account menu at the bottom of the sidebar and choose
+   **Notifications**.
 2. Under **This device**, choose **Turn on notifications for this device**.
    Your browser asks for permission only now: choose **Allow**.
 3. Choose **Send a test notification**. A notification reading "Notifications

@@ -20,6 +20,8 @@
 :root {
   --md-text-font: "Source Sans 3", system-ui, sans-serif;
   --md-code-font: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --techat-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --techat-duration: 150ms;
 }
 
 /* Light: the default scheme. brand is emerald-teal, agent is steel-indigo. */
@@ -33,7 +35,7 @@
   --md-primary-fg-color--light: #188778;
   --md-primary-fg-color--dark: #0a5248;
   --md-primary-bg-color: #ffffff;          /* on-brand */
-  --md-primary-bg-color--light: rgb(255 255 255 / 0.7);
+  --md-primary-bg-color--light: rgb(255 255 255 / 0.78);
   --md-accent-fg-color: #3b569c;           /* agent */
   --md-accent-fg-color--transparent: #eaf0fb; /* agent-tint */
   --md-accent-bg-color: #ffffff;           /* on-agent */
@@ -47,39 +49,46 @@
   --md-footer-fg-color: #edf0f5;
   --md-footer-fg-color--light: #98a1b3;
   --md-footer-fg-color--lighter: #677084;
-  --md-admonition-bg-color: #f6f7f9;
-  --techat-surface: #f6f7f9;
-  --techat-border: #e2e5ec;
+  --md-admonition-bg-color: #ffffff;
+  --md-shadow-z1: none;
+  --md-shadow-z2: none;
+  --md-shadow-z3: none;
+  --techat-surface: #f6f7f9;               /* surface-200 */
+  --techat-surface-strong: #eaedf2;        /* surface-300 */
+  --techat-border: #e2e5ec;                /* line */
   --techat-agent: #3b569c;
   --techat-agent-tint: #eaf0fb;
   --techat-waiting: #8f5700;
   --techat-waiting-tint: #fcf1d8;
   --techat-success: #1f6f3d;
+  --techat-success-tint: #ebf7ef;
   --techat-danger: #be2222;
+  --techat-danger-tint: #fdf0f0;
+  --techat-mention-tint: #e6f5f2;
 }
 
 /* Dark: Material's slate scheme with techat's dark values. */
 [data-md-color-scheme="slate"][data-md-color-primary] {
-  --md-default-bg-color: #111317;
+  --md-default-bg-color: #111317;          /* surface-100 */
   --md-default-bg-color--light: rgb(17 19 23 / 0.54);
   --md-default-bg-color--lighter: rgb(17 19 23 / 0.26);
   --md-default-bg-color--lightest: rgb(17 19 23 / 0.07);
-  --md-default-fg-color: #edf0f5;
-  --md-default-fg-color--light: #98a1b3;
-  --md-default-fg-color--lighter: #677084;
-  --md-default-fg-color--lightest: #282d38;
+  --md-default-fg-color: #edf0f5;          /* ink */
+  --md-default-fg-color--light: #98a1b3;   /* ink-muted */
+  --md-default-fg-color--lighter: #677084; /* line-strong */
+  --md-default-fg-color--lightest: #282d38; /* line */
   --md-primary-fg-color: #0f6a5e;          /* brand as a fill keeps white text */
   --md-primary-fg-color--light: #188778;
   --md-primary-fg-color--dark: #0a5248;
   --md-primary-bg-color: #ffffff;
-  --md-primary-bg-color--light: rgb(255 255 255 / 0.7);
+  --md-primary-bg-color--light: rgb(255 255 255 / 0.78);
   --md-accent-fg-color: #8baeff;           /* agent */
   --md-accent-fg-color--transparent: #182338;
   --md-accent-bg-color: #0b162c;
   --md-typeset-a-color: #3dd6b5;           /* brand, dark value */
-  --md-code-bg-color: #171a20;
+  --md-code-bg-color: #171a20;             /* surface-200 */
   --md-code-fg-color: #edf0f5;
-  --md-typeset-mark-color: #102a27;
+  --md-typeset-mark-color: #102a27;        /* mention-tint */
   --md-typeset-table-color: #282d38;
   --md-footer-bg-color: #171a20;
   --md-footer-bg-color--dark: #111317;
@@ -87,64 +96,275 @@
   --md-shadow-z1: none;
   --md-shadow-z2: none;
   --md-shadow-z3: none;
-  --techat-surface: #171a20;
-  --techat-border: #282d38;
+  --techat-surface: #171a20;               /* surface-200 */
+  --techat-surface-strong: #22262f;        /* surface-300 */
+  --techat-border: #282d38;                /* line */
   --techat-agent: #8baeff;
   --techat-agent-tint: #182338;
   --techat-waiting: #eab347;
   --techat-waiting-tint: #33260e;
   --techat-success: #5cd67a;
+  --techat-success-tint: #12291a;
   --techat-danger: #f87171;
+  --techat-danger-tint: #2e1515;
+  --techat-mention-tint: #102a27;
 }
 
 /* Type, from DESIGN.md section 4, scaled to Material's base size. */
-.md-typeset h1 { font-weight: 600; letter-spacing: -0.01em; color: var(--md-default-fg-color); }
-.md-typeset h2 { font-weight: 600; }
-.md-typeset h3 { font-weight: 600; }
+.md-typeset h1 {
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--md-default-fg-color);
+}
+.md-typeset h2 {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.md-typeset h3,
+.md-typeset h4 {
+  font-weight: 600;
+}
+.md-typeset table,
+.md-search-result__meta,
+.md-nav__link {
+  font-variant-numeric: tabular-nums;
+}
 
-/* Borders, not shadows; one surface per thing. */
+/* Header and navigation chrome: crisp hairline separation, zero Material shadow. */
+.md-header {
+  box-shadow: none;
+  border-bottom: 1px solid var(--techat-border);
+}
+.md-tabs {
+  box-shadow: none;
+  border-bottom: 1px solid var(--techat-border);
+}
+.md-header__title {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.md-nav__title {
+  font-weight: 600;
+  color: var(--md-default-fg-color);
+}
+.md-nav__link {
+  border-radius: 0.375rem;
+  transition-property: background-color, border-color, color, opacity;
+  transition-duration: var(--techat-duration);
+  transition-timing-function: var(--techat-ease);
+}
+.md-nav--primary .md-nav__link {
+  padding: 0.25rem 0.5rem;
+  margin-top: 0.125rem;
+}
+.md-nav--primary .md-nav__link:hover,
+.md-nav--primary .md-nav__link:focus-visible {
+  background-color: var(--techat-surface);
+  color: var(--md-default-fg-color);
+}
+.md-nav--primary .md-nav__link--active,
+.md-nav--primary .md-nav__link--active:hover {
+  background-color: var(--techat-surface-strong);
+  color: var(--md-default-fg-color);
+  font-weight: 600;
+}
+.md-nav--secondary .md-nav__link--active {
+  color: var(--md-typeset-a-color);
+  font-weight: 600;
+}
+
+/* Interactive transitions on explicit properties only. */
+.md-typeset a,
+.md-header__button,
+.md-footer__link,
+.md-clipboard,
+.md-top {
+  transition-property: background-color, border-color, color, opacity;
+  transition-duration: var(--techat-duration);
+  transition-timing-function: var(--techat-ease);
+}
+
+/* Borders, not shadows; refined content surfaces. */
 .md-typeset table:not([class]) {
   border: 1px solid var(--techat-border);
   border-radius: 0.5rem;
-  background: var(--techat-surface);
+  background: var(--md-default-bg-color);
   box-shadow: none;
+  overflow: hidden;
 }
-.md-typeset pre > code { border-radius: 0.5rem; }
-.md-typeset code { border-radius: 0.25rem; }
-.md-typeset img { border: 1px solid var(--techat-border); border-radius: 0.5rem; }
-.md-header, .md-tabs { box-shadow: none; }
-.md-typeset .admonition, .md-typeset details { box-shadow: none; border-radius: 0.5rem; }
+.md-typeset table:not([class]) th {
+  background-color: var(--techat-surface);
+  color: var(--md-default-fg-color);
+  font-weight: 600;
+  border-bottom: 1px solid var(--techat-border);
+}
+.md-typeset table:not([class]) td {
+  border-top: 1px solid var(--techat-border);
+}
+.md-typeset table:not([class]) tr:hover td {
+  background-color: var(--techat-surface);
+}
+
+.md-typeset pre > code {
+  border: 1px solid var(--techat-border);
+  border-radius: 0.5rem;
+}
+.md-typeset code {
+  border-radius: 0.25rem;
+}
+.md-typeset .md-clipboard {
+  color: var(--md-default-fg-color--light);
+  border-radius: 0.375rem;
+}
+.md-typeset .md-clipboard:hover,
+.md-typeset .md-clipboard:focus-visible {
+  color: var(--md-typeset-a-color);
+  background-color: var(--techat-surface-strong);
+}
+
+.md-typeset img {
+  border: 1px solid var(--techat-border);
+  border-radius: 12px;
+}
+
+.md-typeset .admonition,
+.md-typeset details {
+  box-shadow: none;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+.md-typeset .admonition-title,
+.md-typeset summary {
+  border-bottom: 1px solid var(--techat-border);
+  font-weight: 600;
+}
 
 /* Links are underlined, as in the app, so color is never the only cue. */
-.md-typeset a:not(.headerlink) { text-decoration: underline; text-underline-offset: 0.15em; }
-.md-typeset a:not(.headerlink):hover { color: var(--md-accent-fg-color); }
-:focus-visible { outline: 2px solid var(--md-typeset-a-color); outline-offset: 2px; }
+.md-typeset a:not(.headerlink) {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.md-typeset a:not(.headerlink):hover {
+  color: var(--md-accent-fg-color);
+}
+:focus-visible {
+  outline: 2px solid var(--md-typeset-a-color);
+  outline-offset: 2px;
+}
 
 /* Admonitions: Material gives each kind its own colors; these are techat's.
-   Notes are the agent's blue, warnings the amber of what waits on you. */
-.md-typeset .admonition.note, .md-typeset .admonition.info, .md-typeset .admonition.abstract,
-.md-typeset details.note, .md-typeset details.info, .md-typeset details.abstract { border-color: var(--techat-agent); }
-.md-typeset .note > .admonition-title, .md-typeset .info > .admonition-title, .md-typeset .abstract > .admonition-title,
-.md-typeset .note > summary, .md-typeset .info > summary, .md-typeset .abstract > summary { background-color: var(--techat-agent-tint); }
-.md-typeset .note > .admonition-title::before, .md-typeset .info > .admonition-title::before, .md-typeset .abstract > .admonition-title::before,
-.md-typeset .note > summary::before, .md-typeset .info > summary::before, .md-typeset .abstract > summary::before { background-color: var(--techat-agent); }
+   Notes use the agent's steel-indigo, warnings the amber of what waits on you. */
+.md-typeset .admonition.note,
+.md-typeset .admonition.info,
+.md-typeset .admonition.abstract,
+.md-typeset details.note,
+.md-typeset details.info,
+.md-typeset details.abstract {
+  border-color: color-mix(in oklab, var(--techat-agent) 35%, var(--techat-border));
+  background-color: var(--techat-agent-tint);
+}
+.md-typeset .note > .admonition-title,
+.md-typeset .info > .admonition-title,
+.md-typeset .abstract > .admonition-title,
+.md-typeset .note > summary,
+.md-typeset .info > summary,
+.md-typeset .abstract > summary {
+  background-color: var(--techat-agent-tint);
+  border-bottom-color: color-mix(in oklab, var(--techat-agent) 22%, transparent);
+}
+.md-typeset .note > .admonition-title::before,
+.md-typeset .info > .admonition-title::before,
+.md-typeset .abstract > .admonition-title::before,
+.md-typeset .note > summary::before,
+.md-typeset .info > summary::before,
+.md-typeset .abstract > summary::before {
+  background-color: var(--techat-agent);
+}
 
-.md-typeset .admonition.warning, .md-typeset .admonition.question, .md-typeset .admonition.example,
-.md-typeset details.warning, .md-typeset details.question, .md-typeset details.example { border-color: var(--techat-waiting); }
-.md-typeset .warning > .admonition-title, .md-typeset .question > .admonition-title, .md-typeset .example > .admonition-title,
-.md-typeset .warning > summary, .md-typeset .question > summary, .md-typeset .example > summary { background-color: var(--techat-waiting-tint); }
-.md-typeset .warning > .admonition-title::before, .md-typeset .question > .admonition-title::before, .md-typeset .example > .admonition-title::before,
-.md-typeset .warning > summary::before, .md-typeset .question > summary::before, .md-typeset .example > summary::before { background-color: var(--techat-waiting); }
+.md-typeset .admonition.warning,
+.md-typeset .admonition.question,
+.md-typeset .admonition.example,
+.md-typeset details.warning,
+.md-typeset details.question,
+.md-typeset details.example {
+  border-color: color-mix(in oklab, var(--techat-waiting) 35%, var(--techat-border));
+  background-color: var(--techat-waiting-tint);
+}
+.md-typeset .warning > .admonition-title,
+.md-typeset .question > .admonition-title,
+.md-typeset .example > .admonition-title,
+.md-typeset .warning > summary,
+.md-typeset .question > summary,
+.md-typeset .example > summary {
+  background-color: var(--techat-waiting-tint);
+  border-bottom-color: color-mix(in oklab, var(--techat-waiting) 22%, transparent);
+}
+.md-typeset .warning > .admonition-title::before,
+.md-typeset .question > .admonition-title::before,
+.md-typeset .example > .admonition-title::before,
+.md-typeset .warning > summary::before,
+.md-typeset .question > summary::before,
+.md-typeset .example > summary::before {
+  background-color: var(--techat-waiting);
+}
 
-.md-typeset .admonition.tip, .md-typeset .admonition.success, .md-typeset details.tip, .md-typeset details.success { border-color: var(--techat-success); }
-.md-typeset .tip > .admonition-title, .md-typeset .success > .admonition-title,
-.md-typeset .tip > summary, .md-typeset .success > summary { background-color: var(--techat-surface); }
-.md-typeset .tip > .admonition-title::before, .md-typeset .success > .admonition-title::before,
-.md-typeset .tip > summary::before, .md-typeset .success > summary::before { background-color: var(--techat-success); }
+.md-typeset .admonition.tip,
+.md-typeset .admonition.success,
+.md-typeset details.tip,
+.md-typeset details.success {
+  border-color: color-mix(in oklab, var(--techat-success) 35%, var(--techat-border));
+  background-color: var(--techat-success-tint);
+}
+.md-typeset .tip > .admonition-title,
+.md-typeset .success > .admonition-title,
+.md-typeset .tip > summary,
+.md-typeset .success > summary {
+  background-color: var(--techat-success-tint);
+  border-bottom-color: color-mix(in oklab, var(--techat-success) 22%, transparent);
+}
+.md-typeset .tip > .admonition-title::before,
+.md-typeset .success > .admonition-title::before,
+.md-typeset .tip > summary::before,
+.md-typeset .success > summary::before {
+  background-color: var(--techat-success);
+}
 
-.md-typeset .admonition.danger, .md-typeset .admonition.failure, .md-typeset .admonition.bug,
-.md-typeset details.danger, .md-typeset details.failure, .md-typeset details.bug { border-color: var(--techat-danger); }
-.md-typeset .danger > .admonition-title, .md-typeset .failure > .admonition-title, .md-typeset .bug > .admonition-title,
-.md-typeset .danger > summary, .md-typeset .failure > summary, .md-typeset .bug > summary { background-color: var(--techat-surface); }
-.md-typeset .danger > .admonition-title::before, .md-typeset .failure > .admonition-title::before, .md-typeset .bug > .admonition-title::before,
-.md-typeset .danger > summary::before, .md-typeset .failure > summary::before, .md-typeset .bug > summary::before { background-color: var(--techat-danger); }
+.md-typeset .admonition.danger,
+.md-typeset .admonition.failure,
+.md-typeset .admonition.bug,
+.md-typeset details.danger,
+.md-typeset details.failure,
+.md-typeset details.bug {
+  border-color: color-mix(in oklab, var(--techat-danger) 35%, var(--techat-border));
+  background-color: var(--techat-danger-tint);
+}
+.md-typeset .danger > .admonition-title,
+.md-typeset .failure > .admonition-title,
+.md-typeset .bug > .admonition-title,
+.md-typeset .danger > summary,
+.md-typeset .failure > summary,
+.md-typeset .bug > summary {
+  background-color: var(--techat-danger-tint);
+  border-bottom-color: color-mix(in oklab, var(--techat-danger) 22%, transparent);
+}
+.md-typeset .danger > .admonition-title::before,
+.md-typeset .failure > .admonition-title::before,
+.md-typeset .bug > .admonition-title::before,
+.md-typeset .danger > summary::before,
+.md-typeset .failure > summary::before,
+.md-typeset .bug > summary::before {
+  background-color: var(--techat-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-nav__link,
+  .md-typeset a,
+  .md-header__button,
+  .md-footer__link,
+  .md-clipboard,
+  .md-top {
+    transition-duration: 0.01ms;
+  }
+}

@@ -24,8 +24,10 @@ the owner included.
 
 ## The room page
 
-The room's name is at the top. Under it, **Members** lists who is in the room
-and who is online, away or offline, and **Room settings** holds:
+The room header bar at the top shows the room's name on the left, with
+**Members** and **Room settings** buttons on the right. Each opens a popover
+over the message stream. **Members** lists who is in the room and who is online,
+away or offline, and **Room settings** holds:
 
 - **Rename**, for the person who made the room and for the owner. Links to
   the room keep working after a rename.
@@ -40,7 +42,9 @@ Messages are grouped by author: a new group starts when the author changes,
 more than five minutes pass or the day changes. Times in your own time zone
 show as `09:41` for today and as `2026-11-28 16:53` for anything older;
 hover a time for the full date and zone. History loads 50 messages at a
-time, with a button to load older ones.
+time, with a button to load older ones. When you scroll up in a room, a
+floating **Jump to latest** button appears above the composer to bring you back
+to the bottom.
 
 ## Write a message
 

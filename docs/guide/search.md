@@ -4,7 +4,7 @@ Search finds what was said, in every room and direct message you can read.
 
 ## Run a search
 
-Choose **Search messages** in the sidebar, or press `/` anywhere on a page
+Click **Search…** at the top of the sidebar, or press `/` anywhere on a page
 where no box has focus. Type the words and choose **Search**.
 
 - All the words must be in the message. Capitals and accents do not matter.

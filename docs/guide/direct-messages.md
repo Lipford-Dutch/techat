@@ -6,8 +6,9 @@ other people's names.
 
 ## Start one
 
-Choose **New direct message** in the sidebar, tick the people you want and
-choose **Open direct message**. Pick one person for a pair, or several for a group.
+Choose **New direct message** (the `+` button on the **Direct messages** header
+in the sidebar), tick the people you want and choose **Open direct message**.
+Pick one person for a pair, or several for a group.
 
 If a conversation with exactly those people already exists, techat opens it
 instead of making a second one.

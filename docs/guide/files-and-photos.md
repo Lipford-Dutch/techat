@@ -44,7 +44,8 @@ message has files but cannot download or upload any.
 
 ## A profile photo
 
-Open **Profile**. Under **Photo**, choose a PNG, JPEG or WebP image of up to
+Open **Profile** from the account menu at the bottom of the sidebar. Under
+**Photo**, choose a PNG, JPEG or WebP image of up to
 5 MB (the limit your techat sets), check the round preview, and choose
 **Save photo**. **Remove photo** takes it away. A GIF cannot be a photo. The
 photo shows in a circle wherever you appear; without one you show your
