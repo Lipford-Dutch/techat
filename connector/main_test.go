@@ -316,6 +316,17 @@ func TestRestartMidRequestDoesNotStartItAgain(t *testing.T) {
 			}
 			pid := firstPid(t, filepath.Join(dir, "runs"))
 			t.Cleanup(func() { syscall.Kill(-pid, syscall.SIGKILL) })
+			// The connector saves the session's process and start time just
+			// after starting it, and a restart stops only a session it can
+			// identify: kill the connector once that is saved, not in the
+			// moment between (which a slow machine makes long enough to hit).
+			saved := func() bool {
+				b, _ := os.ReadFile(filepath.Join(s.dir, "state", "state.json"))
+				return strings.Contains(string(b), `"start_time"`)
+			}
+			if !f.WaitFor(10*time.Second, saved) {
+				t.Fatalf("the first connector did not save the session it started:\n%s", first.log)
+			}
 			first.cmd.Process.Signal(syscall.SIGKILL)
 			first.cmd.Wait()
 			if rehand {
