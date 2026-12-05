@@ -871,6 +871,25 @@ def search(run):
     expect(page.locator("#search-q")).to_be_focused()
 
 
+@check("room header: at 320px wide each popover stays inside the window")
+def header_popovers_narrow(run):
+    page = run.owner.page
+    page.set_viewport_size({"width": 320, "height": 640})
+    try:
+        page = run.owner.goto(ROOM)
+        for selector in ("#room-members", "#room-settings"):
+            page.locator(f"{selector} > summary").click()
+            panel = page.locator(f"{selector} > [role=dialog]")
+            expect(panel).to_be_visible()
+            page.wait_for_timeout(0)
+            edges = panel.evaluate("el => { const r = el.getBoundingClientRect(); return [r.left, r.right] }")
+            ensure(edges[0] >= 0 and edges[1] <= 320, f"the {selector} popover runs from {edges[0]:.0f} to {edges[1]:.0f}px in a 320px window")
+            page.keyboard.press("Escape")
+            no_sideways_overflow(page, f"the room with {selector} open")
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+
+
 @check("agents: add an agent; its token shows once")
 def add_agent(run):
     page = run.owner.goto("/agents")
