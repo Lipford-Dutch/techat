@@ -49,7 +49,11 @@ for the connector and the image, `docs/DEPLOY.md` and
 (`scripts/browser-check.sh`), the documentation site (`mkdocs.yml`), a faster
 `scripts/accept.sh`, and round 1 of the sceptical review of main with its fixes
 (#33, #35, #36 and #37 closed; #34, whether GitHub should require checks before
-a merge, is open for the maintainers). What remains is outside the repo: the
+a merge, is open for the maintainers). Round 2 (2026-12-05, main at `9e07623`)
+fixed #45 to #55: the browser check running again after the redesign (53
+checks), Escape on the thread panel, message actions by touch, the header
+popovers and the confirm dialog, the drawer's focus, a read-only data folder
+and a docs table; #34 is still open. What remains is outside the repo: the
 first `v*` tag and release (`VERSION` holds 1.0.0), making the ghcr.io package
 public, one macOS run of CI started by hand, and the first test with two people
 (`docs/DEPLOY.md` section 6). Issues #1 to #13 are M0 to M12.
