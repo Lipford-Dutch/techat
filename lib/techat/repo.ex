@@ -13,8 +13,33 @@ defmodule Techat.Repo do
   @impl true
   def init(context, config) do
     path = config[:database] || Techat.Data.database_path!()
-    if context == :supervisor, do: prepare_wal(path)
+
+    if context == :supervisor do
+      writable!(Path.dirname(path))
+      prepare_wal(path)
+    end
+
     {:ok, Keyword.put(config, :database, path)}
+  end
+
+  # SQLite writes the database, its WAL and its shared-memory file in the
+  # same folder. A folder that cannot be written stops the start here with
+  # a sentence, as a bad setting does in config/runtime.exs, rather than
+  # with a match error from the first open.
+  defp writable!(dir) do
+    probe = Path.join(dir, ".write-check-#{System.unique_integer([:positive])}")
+
+    with :ok <- File.mkdir_p(dir), :ok <- File.write(probe, "") do
+      File.rm(probe)
+    else
+      {:error, reason} -> raise not_writable(dir, reason)
+    end
+  end
+
+  defp not_writable(dir, reason) do
+    "techat cannot write to #{dir} (#{:file.format_error(reason)}), where its database lives; " <>
+      "TECHAT_DATA must name a folder the user running techat can write, " <>
+      "for example TECHAT_DATA=/var/lib/techat."
   end
 
   # Every pool connection asks for WAL as it connects. WAL mode is stored in
@@ -27,17 +52,27 @@ defmodule Techat.Repo do
   # WAL mode (bytes 18 and 19 of its header are 2) is not opened at all.
   defp prepare_wal(path) do
     if not wal?(path) do
-      File.mkdir_p!(Path.dirname(path))
-      {:ok, db} = Exqlite.Sqlite3.open(path)
+      db =
+        case Exqlite.Sqlite3.open(path) do
+          {:ok, db} -> db
+          {:error, reason} -> raise cannot_open(path, reason)
+        end
 
       try do
-        :ok = Exqlite.Sqlite3.execute(db, "PRAGMA journal_mode = WAL")
+        with {:error, reason} <- Exqlite.Sqlite3.execute(db, "PRAGMA journal_mode = WAL") do
+          raise cannot_open(path, reason)
+        end
       after
         Exqlite.Sqlite3.close(db)
       end
     end
 
     :ok
+  end
+
+  defp cannot_open(path, reason) do
+    "techat cannot open its database #{path} for writing (#{inspect(reason)}); " <>
+      "the file and the folder TECHAT_DATA names must belong to the user running techat."
   end
 
   @doc false

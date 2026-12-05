@@ -72,6 +72,29 @@ defmodule Techat.RepoTest do
     refute log =~ "[error]"
   end
 
+  test "a data folder techat cannot write stops the start with a sentence naming TECHAT_DATA",
+       %{path: path} do
+    dir = Path.dirname(path)
+    File.mkdir_p!(dir)
+    File.chmod!(dir, 0o500)
+    on_exit(fn -> File.chmod(dir, 0o700) end)
+
+    error = assert_raise RuntimeError, fn -> Techat.Repo.init(:supervisor, []) end
+    assert error.message =~ "techat cannot write to #{dir} (permission denied)"
+    assert error.message =~ "TECHAT_DATA must name a folder"
+  end
+
+  test "a database file techat cannot write stops the start with a sentence", %{path: path} do
+    File.mkdir_p!(Path.dirname(path))
+    {:ok, db} = Exqlite.Sqlite3.open(path)
+    :ok = Exqlite.Sqlite3.execute(db, "PRAGMA journal_mode = DELETE; CREATE TABLE t (x)")
+    Exqlite.Sqlite3.close(db)
+    File.chmod!(path, 0o400)
+
+    error = assert_raise RuntimeError, fn -> Techat.Repo.init(:supervisor, []) end
+    assert error.message =~ "techat cannot open its database #{path} for writing"
+  end
+
   test "only starting the repo touches the file, not reading its config", %{path: path} do
     assert {:ok, _} = Techat.Repo.init(:runtime, [])
     refute File.exists?(path)
