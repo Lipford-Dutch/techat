@@ -2,13 +2,9 @@ name: CI
 
 on:
   pull_request:
+    # Nothing is skipped: main requires the Ubuntu accept job, so every
+    # pull request must get one.
     types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
-      - "mkdocs.yml"
-      - "requirements-docs.txt"
-      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
 concurrency:
