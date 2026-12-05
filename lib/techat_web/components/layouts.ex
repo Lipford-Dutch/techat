@@ -392,19 +392,22 @@ defmodule TechatWeb.Layouts do
     """
   end
 
+  # The drawer shows at once and then slides in: a class removed with a
+  # transition goes only when the transition ends, and the drawer must be
+  # showing for focus to move into it.
   defp open_sidebar do
-    JS.remove_class("max-lg:hidden",
+    JS.remove_class("max-lg:hidden", to: "#sidebar")
+    |> JS.transition(
+      {"max-lg:transition-transform max-lg:duration-150 max-lg:ease-out motion-reduce:transition-none",
+       "max-lg:-translate-x-full", "max-lg:translate-x-0"},
       to: "#sidebar",
-      transition:
-        {"max-lg:transition-transform max-lg:duration-150 max-lg:ease-out motion-reduce:transition-none",
-         "max-lg:-translate-x-full", "max-lg:translate-x-0"},
       time: 150
     )
-    |> JS.remove_class("hidden",
+    |> JS.remove_class("hidden", to: "#sidebar-backdrop")
+    |> JS.transition(
+      {"transition-opacity duration-150 ease-out motion-reduce:transition-none", "opacity-0",
+       "opacity-100"},
       to: "#sidebar-backdrop",
-      transition:
-        {"transition-opacity duration-150 ease-out motion-reduce:transition-none", "opacity-0",
-         "opacity-100"},
       time: 150
     )
     |> JS.set_attribute({"aria-expanded", "true"}, to: "#sidebar-open")
