@@ -889,6 +889,27 @@ def search(run):
     expect(page.locator("#search-q")).to_be_focused()
 
 
+@check("room header: opening one popover closes the other, by keyboard as by mouse")
+def header_popovers(run):
+    page = run.owner.goto(ROOM)
+    members, settings = "#room-members", "#room-settings"
+    for first, second in ((members, settings), (settings, members)):
+        page.locator(f"{first} > summary").focus()
+        page.keyboard.press("Enter")
+        expect(page.locator(first)).to_have_attribute("open", "")
+        page.locator(f"{second} > summary").focus()
+        page.keyboard.press("Enter")
+        expect(page.locator(second)).to_have_attribute("open", "")
+        expect(page.locator(first)).not_to_have_attribute("open", "")
+        page.keyboard.press("Escape")
+        expect(page.locator(second)).not_to_have_attribute("open", "")
+    page.locator(f"{members} > summary").click()
+    page.locator(f"{settings} > summary").click()
+    expect(page.locator(settings)).to_have_attribute("open", "")
+    expect(page.locator(members)).not_to_have_attribute("open", "")
+    page.keyboard.press("Escape")
+
+
 @check("room header: Cancel in the confirm dialog keeps Room settings open, focus on Leave room")
 def confirm_cancel_in_popover(run):
     page = run.owner.goto(ROOM)
