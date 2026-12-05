@@ -116,7 +116,7 @@ class Run:
         page.on("console", lambda m: self.console(who, m))
         page.on("requestfailed", lambda r: self.request_failed(who, r))
         page.on("response", lambda r: self.response(who, r))
-        page.on("dialog", lambda d: d.accept())  # data-confirm
+        page.on("dialog", lambda d: d.accept())  # a native dialog, should one ever open
 
     def console(self, who, message):
         text = message.text
@@ -192,6 +192,31 @@ def post(page, text, composer="#composer-body"):
     expect(box).to_have_value("")
 
 
+def account_menu(page, item):
+    """Opens the account popover at the foot of the sidebar and picks one of its items."""
+    menu = page.locator("#account-menu")
+    if menu.get_attribute("open") is None:
+        page.locator("#signed-in-member").click()
+    expect(menu).to_have_attribute("open", "")
+    page.locator("#account-menu [role=menu]").get_by_role("menuitem", name=item).click()
+
+
+def theme_button(page, name):
+    """A theme button in the account popover, opened when it is closed."""
+    if page.locator("#account-menu").get_attribute("open") is None:
+        page.locator("#signed-in-member").click()
+    return page.locator("#account-menu").get_by_role("button", name=name)
+
+
+def confirm(page, trigger):
+    """Clicks a control marked data-confirm and confirms in the styled dialog."""
+    trigger.click()
+    dialog = page.locator("#confirm-dialog")
+    expect(dialog).to_have_attribute("open", "")
+    page.locator("#confirm-dialog-confirm").click()
+    expect(dialog).not_to_have_attribute("open", "")
+
+
 def fill_registration(page, person):
     page.locator("#member_name").fill(person.name)
     page.locator("#member_email").fill(person.email)
@@ -233,7 +258,7 @@ def self_tests(page):
 @check("sign out, then a wrong password is refused and the right one signs in")
 def sign_out_in(run):
     page = run.owner.page
-    page.get_by_role("link", name="Sign out").click()
+    account_menu(page, "Sign out")
     page.wait_for_url(re.compile(r"/sign-in$"))
     connected(page)
     page.get_by_label("Email").fill(run.owner.email)
@@ -336,7 +361,7 @@ def edit_delete(run):
     expect(theirs).to_contain_text("edited")
     mine = message_by_text(page, "an edited message")
     mine.hover()
-    mine.get_by_role("button", name="Remove this message").click()
+    confirm(page, mine.get_by_role("button", name="Remove this message"))
     expect(message_by_text(other, "This message was removed.")).to_have_count(1)
     expect(message_by_text(other, "an edited message")).to_have_count(0)
 
@@ -903,15 +928,15 @@ def theme(page):
 def theme_toggle(run):
     page = run.owner.goto(ROOM)
     light_bg = theme(page)[1]
-    page.get_by_role("button", name="Use the dark theme").click()
+    theme_button(page, "Use the dark theme").click()
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
     dark_bg = theme(page)[1]
     ensure(dark_bg != light_bg, "the dark theme did not change the page's background")
     page = run.owner.goto(ROOM)
     ensure(theme(page) == ["dark", dark_bg], f"after a reload the theme is {theme(page)}")
-    page.get_by_role("button", name="Use the light theme").click()
+    theme_button(page, "Use the light theme").click()
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
-    page.get_by_role("button", name="Use the system theme").click()
+    theme_button(page, "Use the system theme").click()
     expect(page.locator("html")).to_have_attribute("data-theme-source", "system")
     page.emulate_media(color_scheme="dark")
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
@@ -983,8 +1008,11 @@ TABBABLE = """() => Array.from(document.querySelectorAll(
 
 # The focused control: its tag, whether it shows the focus ring (the 2px
 # brand outline, or for the composer its box's brand border) and is not
-# see-through, and where it is.
-FOCUSED = """() => {
+# see-through, and where it is. Read once the fades focus starts have run
+# (a message's action bar fades in over 150ms).
+FOCUSED = """async () => {
+  await Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition)
+    .map(a => a.finished.catch(() => null)))
   const el = document.activeElement
   if (el === document.body) return {key: 'body'}
   const style = getComputedStyle(el)
@@ -1134,7 +1162,7 @@ def notifications(run):
     device.get_by_role("button", name="Save name").click()
     expect(device).to_contain_text("Browser check laptop")
     expect(state).to_have_text("Notifications are on for this device (Browser check laptop).")
-    device.get_by_role("button", name="Remove").click()
+    confirm(page, device.get_by_role("button", name="Remove"))
     expect(page.locator("#no-devices")).to_be_visible()
     page.wait_for_function("() => window.__pushUnsubscribed === true")
     expect(state).to_have_text("Notifications are off on this device.")
@@ -1166,7 +1194,7 @@ def sign_out_elsewhere(run):
     page = run.lee.goto(ROOM)
     other = run.lee.goto(ROOM, run.lee.new_page())
     started = time.monotonic()
-    other.get_by_role("link", name="Sign out").click()
+    account_menu(other, "Sign out")
     other.wait_for_url(re.compile(r"/sign-in$"))
     sent_to_sign_in(page, started)
     other.close()
@@ -1177,7 +1205,7 @@ def deactivate(run):
     other = run.kai.goto(ROOM)
     page = run.owner.goto("/members")
     started = time.monotonic()
-    page.locator("#members li", has_text="Kai Moss").get_by_role("button", name=re.compile("^Deactivate")).click()
+    confirm(page, page.locator("#members li", has_text="Kai Moss").get_by_role("button", name=re.compile("^Deactivate")))
     expect(page.locator("#members li", has_text="Kai Moss")).to_contain_text("deactivated")
     sent_to_sign_in(other, started)
     other.get_by_label("Email").fill(run.kai.email)
