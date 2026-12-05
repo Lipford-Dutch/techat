@@ -393,6 +393,24 @@ def markdown(run):
     ensure("noopener" in rel and "noreferrer" in rel, f"the link's rel is {rel!r}")
 
 
+@check("rooms: no shortcut fires while the confirm dialog is open (/ stays put)")
+def slash_in_dialog(run):
+    page = run.owner.page
+    post(page, "a message to keep")
+    mine = message_by_text(page, "a message to keep")
+    mine.hover()
+    mine.get_by_role("button", name="Remove this message").click()
+    dialog = page.locator("#confirm-dialog")
+    expect(dialog).to_have_attribute("open", "")
+    page.keyboard.press("/")
+    page.wait_for_timeout(300)  # a navigation, had one started, has by now
+    expect(page).to_have_url(re.compile(ROOM + "$"))
+    expect(dialog).to_have_attribute("open", "")
+    page.keyboard.press("Escape")
+    expect(dialog).not_to_have_attribute("open", "")
+    expect(mine).to_have_count(1)
+
+
 SEED_HISTORY = """
 Application.put_env(:techat, Techat.Chat.PostLimiter, per_member: 1000)
 Techat.Release.start()

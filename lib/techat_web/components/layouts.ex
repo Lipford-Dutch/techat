@@ -370,7 +370,8 @@ defmodule TechatWeb.Layouts do
     </script>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".SearchKey">
       // The / key opens search, or focuses its box when already there, unless
-      // a field has focus (then it types a slash).
+      // a field has focus (then it types a slash) or a dialog is open (it
+      // keeps the page until it is answered).
       export default {
         mounted() {
           this.onKey = event => {
@@ -378,6 +379,7 @@ defmodule TechatWeb.Layouts do
             const typing = target instanceof HTMLElement &&
               (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
             if (event.key !== "/" || typing || event.ctrlKey || event.metaKey || event.altKey) return
+            if (document.querySelector("dialog[open]")) return
             event.preventDefault()
             const box = document.getElementById("search-q")
             if (box) box.focus(); else this.el.click()
