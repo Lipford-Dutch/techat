@@ -68,7 +68,6 @@ container on that network is trusted with
 | `TECHAT_MAX_UPLOAD_MB` | `25` | One file attached to a message, in megabytes (a message carries up to 10 files). |
 | `TECHAT_MAX_PHOTO_MB` | `5` | A member's photo (PNG, JPEG or WebP). |
 | `TECHAT_MAX_UPLOAD_MB_PER_HOUR` | `500` | Everything one member uploads in any hour, counted when each upload starts. |
-
 | `TECHAT_MAX_RESTORE_GB` | `100` | The most a restore may unpack, in gigabytes, a whole number from 1 to 100000. |
 
 The upload limits must each be a whole number from 1 to 10000. A member
