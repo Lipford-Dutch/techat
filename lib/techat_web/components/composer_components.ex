@@ -278,6 +278,9 @@ defmodule TechatWeb.ComposerComponents do
           this.el.selectionStart = this.el.selectionEnd = start + insert.length
           this.close()
           this.resize()
+          // Setting the value fires no input event, so say here whether
+          // the text now mentions an agent the viewer may ask.
+          this.updateStart()
         },
         close() {
           this.matches = []

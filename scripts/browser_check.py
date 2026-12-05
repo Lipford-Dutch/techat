@@ -691,6 +691,48 @@ def thread_phone(run):
         page.set_viewport_size({"width": 1280, "height": 800})
 
 
+def shown(locator):
+    """Waits until the element and every element around it are fully opaque."""
+    locator.page.wait_for_function(
+        """el => { for (let n = el; n; n = n.parentElement)
+                     if (parseFloat(getComputedStyle(n).opacity) < 0.99) return false
+                   return true }""",
+        arg=locator.element_handle(),
+    )
+
+
+@check("touch (390px, no hover): a tap on a message shows its actions, and they work")
+def touch_actions(run):
+    context = run.browser.new_context(
+        base_url=run.base, viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
+    )
+    run.watch_context(context)
+    try:
+        page = context.new_page()
+        run.watch(page, "touch")
+        ensure(page.evaluate("() => matchMedia('(hover: none)').matches"), "the touch browser says it can hover")
+        page.goto("/sign-in")
+        connected(page)
+        page.get_by_label("Email").fill(run.owner.email)
+        page.get_by_label("Password").fill(PASSWORD)
+        page.get_by_role("button", name="Sign in").click()
+        page.wait_for_url(re.compile(r"/rooms/[^/]+$"))
+        page.goto(ROOM)
+        connected(page)
+        parent = message_by_text(page, "a thread parent")
+        parent.locator(".message-body").tap()
+        reply = parent.get_by_role("link", name="Reply in thread")
+        try:
+            shown(reply)
+        except Exception:  # noqa: BLE001 - said in a sentence below
+            raise Failure("a tap on a message did not show its actions") from None
+        reply.tap()
+        page.wait_for_url(re.compile(r"/threads/\d+$"))
+        expect(page.locator("#thread-panel")).to_be_visible()
+    finally:
+        context.close()
+
+
 def png(width=8, height=6):
     """A small valid PNG, one color."""
 
