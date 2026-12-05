@@ -146,7 +146,8 @@ code blocks and tables use the full available width.
   `ink-muted`. The author's actions (edit, remove) sit in a small bar floating
   slightly above the message's top right (`-top-3 right-3`, `shadow-sm`) on
   `surface-100` with a `line` border, shown with a `150ms` opacity fade on
-  hover and on keyboard focus so it never overlaps the first line of text;
+  hover and on keyboard focus (on a device without hover, such as a phone, on
+  a tap of the message) so it never overlaps the first line of text;
   remove asks first and is in `danger`. Built in
   `message_components.ex`.
 - **Composer (M2):** at the bottom of the room on `surface-100`, a

@@ -81,11 +81,16 @@ const LiveLog = {
 
 // Closes a `<details>` popover on outside click, on Escape (in capture phase,
 // so an open header or account popover closes before a thread panel or mobile
-// sidebar drawer underneath), or when navigating via a link inside it.
+// sidebar drawer underneath), or when navigating via a link inside it. A
+// click in an open dialog (the confirm dialog a control in the popover
+// opened) is not outside it. Opening one popover, by mouse or keyboard,
+// closes any other.
 const Popover = {
   mounted() {
     this.onPointerDown = e => {
-      if (this.el.open && !this.el.contains(e.target)) this.el.open = false
+      if (!this.el.open || this.el.contains(e.target)) return
+      if (e.target instanceof Element && e.target.closest("dialog[open]")) return
+      this.el.open = false
     }
     this.onKeyDown = e => {
       if (e.key !== "Escape" || !this.el.open) return
@@ -94,8 +99,15 @@ const Popover = {
       this.el.open = false
       this.el.querySelector("summary")?.focus()
     }
+    // A click on the summary, which Enter and Space on it make too, comes
+    // just before it opens: then any other popover closes.
     this.onClick = e => {
       if (this.el.open && e.target.closest("a[href]")) this.el.open = false
+      if (!this.el.open && e.target.closest("summary")?.parentElement === this.el) {
+        document.querySelectorAll("details[open][phx-hook=Popover]").forEach(other => {
+          if (other !== this.el) other.open = false
+        })
+      }
     }
     document.addEventListener("pointerdown", this.onPointerDown)
     window.addEventListener("keydown", this.onKeyDown, true)

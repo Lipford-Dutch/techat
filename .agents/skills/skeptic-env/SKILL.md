@@ -15,7 +15,7 @@ in `docs/PLAN.md` section 3 working, with the three scripts below passing.
 ```bash
 eval "$(mise activate bash)"          # Erlang, Elixir and Go as pinned in mise.toml
 bash scripts/accept.sh                # the gate (format, warnings as errors, mix test, the connector's go vet and test) and the live checks; needs no Docker and no browser
-bash scripts/browser-check.sh         # 43 checks in headless Chromium through Playwright for Python (uvx); builds what it needs
+bash scripts/browser-check.sh         # 53 checks in headless Chromium through Playwright for Python (uvx); builds what it needs
 bash scripts/docker-check.sh          # builds the image and checks the release, techatctl, backup and restore; needs Docker
 mix test path/to/file_test.exs        # one file; tests are not async (SQLite has one writer)
 cd connector && go test -race ./...   # the connector alone
@@ -100,5 +100,8 @@ made, never by glob.
 
 ## Earlier rounds
 
-None. Each pull request for M1 to M12 had its own edge-case pass and fix
-round before merging; this file's first use is the release gate on main.
+Each pull request for M1 to M12 had its own edge-case pass and fix round
+before merging. On main:
+
+- 2026-11-30, main at 58846ed, worklog/reports/techat-review-2026-11-30.md, issues #33 to #37
+- 2026-12-05, main at 9e07623, worklog/reports/techat-review-2026-12-05.md, issues #45 to #55

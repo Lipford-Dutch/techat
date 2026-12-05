@@ -65,7 +65,7 @@ defmodule TechatWeb.MessageComponents do
       <div :if={@footer != []}>{render_slot(@footer, @message)}</div>
       <div
         :if={not @deleted? and not @editing and ((@own? and @can_post) or @action != [])}
-        class="absolute -top-3 right-3 z-10 flex gap-1 rounded-md border border-line bg-base-100 p-0.5 opacity-0 shadow-sm transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100"
+        class="absolute -top-3 right-3 z-10 flex gap-1 rounded-md border border-line bg-base-100 p-0.5 opacity-0 shadow-sm transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100 [@media(hover:none)]:group-focus-within/message:opacity-100"
       >
         {render_slot(@action, @message)}
         <button

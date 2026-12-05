@@ -293,7 +293,11 @@ defmodule TechatWeb.ThreadComponents do
         mounted() {
           this.onKey = e => {
             if (e.key !== "Escape" || e.defaultPrevented) return
-            if (document.querySelector("dialog[open], [role=menu]:not([hidden])")) return
+            if (document.querySelector("dialog[open]")) return
+            // A menu counts only while it shows: the account menu sits in a
+            // <details>, hidden while that is closed, with no hidden attribute.
+            const menus = Array.from(document.querySelectorAll("[role=menu]"))
+            if (menus.some(m => !m.closest("[hidden], details:not([open])"))) return
             const drawer = document.getElementById("sidebar-backdrop")
             if (drawer && !drawer.classList.contains("hidden")) return
             this.pushEvent("close_thread", {})

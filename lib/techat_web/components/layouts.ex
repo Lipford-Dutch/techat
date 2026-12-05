@@ -370,7 +370,8 @@ defmodule TechatWeb.Layouts do
     </script>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".SearchKey">
       // The / key opens search, or focuses its box when already there, unless
-      // a field has focus (then it types a slash).
+      // a field has focus (then it types a slash) or a dialog is open (it
+      // keeps the page until it is answered).
       export default {
         mounted() {
           this.onKey = event => {
@@ -378,6 +379,7 @@ defmodule TechatWeb.Layouts do
             const typing = target instanceof HTMLElement &&
               (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
             if (event.key !== "/" || typing || event.ctrlKey || event.metaKey || event.altKey) return
+            if (document.querySelector("dialog[open]")) return
             event.preventDefault()
             const box = document.getElementById("search-q")
             if (box) box.focus(); else this.el.click()
@@ -390,19 +392,22 @@ defmodule TechatWeb.Layouts do
     """
   end
 
+  # The drawer shows at once and then slides in: a class removed with a
+  # transition goes only when the transition ends, and the drawer must be
+  # showing for focus to move into it.
   defp open_sidebar do
-    JS.remove_class("max-lg:hidden",
+    JS.remove_class("max-lg:hidden", to: "#sidebar")
+    |> JS.transition(
+      {"max-lg:transition-transform max-lg:duration-150 max-lg:ease-out motion-reduce:transition-none",
+       "max-lg:-translate-x-full", "max-lg:translate-x-0"},
       to: "#sidebar",
-      transition:
-        {"max-lg:transition-transform max-lg:duration-150 max-lg:ease-out motion-reduce:transition-none",
-         "max-lg:-translate-x-full", "max-lg:translate-x-0"},
       time: 150
     )
-    |> JS.remove_class("hidden",
+    |> JS.remove_class("hidden", to: "#sidebar-backdrop")
+    |> JS.transition(
+      {"transition-opacity duration-150 ease-out motion-reduce:transition-none", "opacity-0",
+       "opacity-100"},
       to: "#sidebar-backdrop",
-      transition:
-        {"transition-opacity duration-150 ease-out motion-reduce:transition-none", "opacity-0",
-         "opacity-100"},
       time: 150
     )
     |> JS.set_attribute({"aria-expanded", "true"}, to: "#sidebar-open")

@@ -2,7 +2,8 @@
 # Checks scripts/release-tag.sh, which the release workflow runs, against a
 # scratch repository: a branch is refused, a missing tag is refused, a tag
 # that disagrees with VERSION is refused, an older release does not take
-# `latest`, the highest does, and a pre-release never does.
+# `latest`, the highest does, a pre-release never does, and a branch or
+# other ref named like the tag does not change which VERSION is read.
 set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/release-tag.sh"
@@ -53,6 +54,14 @@ expect false v1.2.0-rc1
 release 1.10.0
 expect true v1.10.0              # version order, not text order
 expect false v1.2.0
+# Another ref with the tag's name (git looks in refs/ before refs/tags/)
+# pointing at a VERSION that disagrees: the tag's own VERSION decides.
+release 3.0.0
+printf '3.0.1\n' > "$repo/VERSION"
+git -C "$repo" commit -qam other
+git -C "$repo" update-ref refs/v3.0.0 HEAD
+git -C "$repo" branch v3.0.0
+expect true v3.0.0
 # A tag whose VERSION file says something else.
 printf '2.0.0\n' > "$repo/VERSION"
 git -C "$repo" commit -qam mismatch

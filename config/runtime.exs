@@ -213,7 +213,7 @@ if config_env() == :prod do
     |> Enum.map(fn origin ->
       case URI.new(origin) do
         {:ok, %URI{scheme: s, host: h, path: p}}
-        when s in ["http", "https"] and is_binary(h) and p in [nil, ""] ->
+        when s in ["http", "https"] and is_binary(h) and h != "" and p in [nil, ""] ->
           origin
 
         _ ->

@@ -491,7 +491,9 @@ defmodule TechatWeb.RoomLive do
 
   defp room_header(assigns) do
     ~H"""
-    <header class="flex min-h-14 items-center justify-between gap-3 border-b border-line px-4 sm:px-6">
+    <%!-- Below 640px the popovers hang from the header's right edge, not
+         their button's, so a narrow phone does not push them off the left. --%>
+    <header class="relative flex min-h-14 items-center justify-between gap-3 border-b border-line px-4 sm:px-6">
       <h1 id="room-title" class="flex min-w-0 flex-1 items-center gap-2 text-title font-semibold">
         <span :if={@room.kind == "open"} class="shrink-0 text-ink-muted" aria-hidden="true">#</span>
         <span :if={@room.kind == "private"} class="shrink-0 text-ink-muted">
@@ -515,7 +517,7 @@ defmodule TechatWeb.RoomLive do
           Join room
         </button>
 
-        <details id="room-members" class="relative" phx-hook="Popover">
+        <details id="room-members" class="sm:relative" phx-hook="Popover">
           <summary class="btn btn-ghost btn-sm list-none gap-1.5 font-medium text-ink-muted hover:text-base-content [&::-webkit-details-marker]:hidden">
             <.icon name="hero-users-micro" class="size-4" />
             <span>Members ({length(@members)})</span>
@@ -523,7 +525,7 @@ defmodule TechatWeb.RoomLive do
           <div
             role="dialog"
             aria-label="Room members"
-            class="absolute right-0 top-full z-20 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-line bg-base-100 p-4 shadow-lg"
+            class="absolute right-4 top-full z-20 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-line bg-base-100 p-4 shadow-lg sm:right-0"
           >
             <ul class="max-h-80 space-y-2 overflow-y-auto">
               <li
@@ -548,7 +550,7 @@ defmodule TechatWeb.RoomLive do
         <details
           :if={@room.kind != "direct" and (@member? or @can_manage?)}
           id="room-settings"
-          class="relative"
+          class="sm:relative"
           phx-hook="Popover"
         >
           <summary class="btn btn-ghost btn-sm list-none gap-1.5 font-medium text-ink-muted hover:text-base-content [&::-webkit-details-marker]:hidden">
@@ -559,7 +561,7 @@ defmodule TechatWeb.RoomLive do
           <div
             role="dialog"
             aria-label="Room settings"
-            class="absolute right-0 top-full z-20 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-line bg-base-100 p-4 shadow-lg"
+            class="absolute right-4 top-full z-20 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-line bg-base-100 p-4 shadow-lg sm:right-0"
           >
             <div class="space-y-4">
               <.form

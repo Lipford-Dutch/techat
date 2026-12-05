@@ -6,7 +6,7 @@ joins the same thread.
 
 ## Start or open a thread
 
-Hover a message and choose **Reply in thread**. The thread opens in a panel
+Hover a message (on a phone or tablet, tap it) and choose **Reply in thread**. The thread opens in a panel
 beside the room (over the room on a narrow screen). Type in the box that says
 "Reply in thread" and press **Enter**.
 

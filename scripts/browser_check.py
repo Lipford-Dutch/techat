@@ -116,7 +116,7 @@ class Run:
         page.on("console", lambda m: self.console(who, m))
         page.on("requestfailed", lambda r: self.request_failed(who, r))
         page.on("response", lambda r: self.response(who, r))
-        page.on("dialog", lambda d: d.accept())  # data-confirm
+        page.on("dialog", lambda d: d.accept())  # a native dialog, should one ever open
 
     def console(self, who, message):
         text = message.text
@@ -192,6 +192,31 @@ def post(page, text, composer="#composer-body"):
     expect(box).to_have_value("")
 
 
+def account_menu(page, item):
+    """Opens the account popover at the foot of the sidebar and picks one of its items."""
+    menu = page.locator("#account-menu")
+    if menu.get_attribute("open") is None:
+        page.locator("#signed-in-member").click()
+    expect(menu).to_have_attribute("open", "")
+    page.locator("#account-menu [role=menu]").get_by_role("menuitem", name=item).click()
+
+
+def theme_button(page, name):
+    """A theme button in the account popover, opened when it is closed."""
+    if page.locator("#account-menu").get_attribute("open") is None:
+        page.locator("#signed-in-member").click()
+    return page.locator("#account-menu").get_by_role("button", name=name)
+
+
+def confirm(page, trigger):
+    """Clicks a control marked data-confirm and confirms in the styled dialog."""
+    trigger.click()
+    dialog = page.locator("#confirm-dialog")
+    expect(dialog).to_have_attribute("open", "")
+    page.locator("#confirm-dialog-confirm").click()
+    expect(dialog).not_to_have_attribute("open", "")
+
+
 def fill_registration(page, person):
     page.locator("#member_name").fill(person.name)
     page.locator("#member_email").fill(person.email)
@@ -233,7 +258,7 @@ def self_tests(page):
 @check("sign out, then a wrong password is refused and the right one signs in")
 def sign_out_in(run):
     page = run.owner.page
-    page.get_by_role("link", name="Sign out").click()
+    account_menu(page, "Sign out")
     page.wait_for_url(re.compile(r"/sign-in$"))
     connected(page)
     page.get_by_label("Email").fill(run.owner.email)
@@ -336,7 +361,7 @@ def edit_delete(run):
     expect(theirs).to_contain_text("edited")
     mine = message_by_text(page, "an edited message")
     mine.hover()
-    mine.get_by_role("button", name="Remove this message").click()
+    confirm(page, mine.get_by_role("button", name="Remove this message"))
     expect(message_by_text(other, "This message was removed.")).to_have_count(1)
     expect(message_by_text(other, "an edited message")).to_have_count(0)
 
@@ -366,6 +391,24 @@ def markdown(run):
     expect(link).to_have_attribute("target", "_blank")
     rel = link.get_attribute("rel") or ""
     ensure("noopener" in rel and "noreferrer" in rel, f"the link's rel is {rel!r}")
+
+
+@check("rooms: no shortcut fires while the confirm dialog is open (/ stays put)")
+def slash_in_dialog(run):
+    page = run.owner.page
+    post(page, "a message to keep")
+    mine = message_by_text(page, "a message to keep")
+    mine.hover()
+    mine.get_by_role("button", name="Remove this message").click()
+    dialog = page.locator("#confirm-dialog")
+    expect(dialog).to_have_attribute("open", "")
+    page.keyboard.press("/")
+    page.wait_for_timeout(300)  # a navigation, had one started, has by now
+    expect(page).to_have_url(re.compile(ROOM + "$"))
+    expect(dialog).to_have_attribute("open", "")
+    page.keyboard.press("Escape")
+    expect(dialog).not_to_have_attribute("open", "")
+    expect(mine).to_have_count(1)
 
 
 SEED_HISTORY = """
@@ -666,6 +709,48 @@ def thread_phone(run):
         page.set_viewport_size({"width": 1280, "height": 800})
 
 
+def shown(locator):
+    """Waits until the element and every element around it are fully opaque."""
+    locator.page.wait_for_function(
+        """el => { for (let n = el; n; n = n.parentElement)
+                     if (parseFloat(getComputedStyle(n).opacity) < 0.99) return false
+                   return true }""",
+        arg=locator.element_handle(),
+    )
+
+
+@check("touch (390px, no hover): a tap on a message shows its actions, and they work")
+def touch_actions(run):
+    context = run.browser.new_context(
+        base_url=run.base, viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
+    )
+    run.watch_context(context)
+    try:
+        page = context.new_page()
+        run.watch(page, "touch")
+        ensure(page.evaluate("() => matchMedia('(hover: none)').matches"), "the touch browser says it can hover")
+        page.goto("/sign-in")
+        connected(page)
+        page.get_by_label("Email").fill(run.owner.email)
+        page.get_by_label("Password").fill(PASSWORD)
+        page.get_by_role("button", name="Sign in").click()
+        page.wait_for_url(re.compile(r"/rooms/[^/]+$"))
+        page.goto(ROOM)
+        connected(page)
+        parent = message_by_text(page, "a thread parent")
+        parent.locator(".message-body").tap()
+        reply = parent.get_by_role("link", name="Reply in thread")
+        try:
+            shown(reply)
+        except Exception:  # noqa: BLE001 - said in a sentence below
+            raise Failure("a tap on a message did not show its actions") from None
+        reply.tap()
+        page.wait_for_url(re.compile(r"/threads/\d+$"))
+        expect(page.locator("#thread-panel")).to_be_visible()
+    finally:
+        context.close()
+
+
 def png(width=8, height=6):
     """A small valid PNG, one color."""
 
@@ -804,6 +889,64 @@ def search(run):
     expect(page.locator("#search-q")).to_be_focused()
 
 
+@check("room header: opening one popover closes the other, by keyboard as by mouse")
+def header_popovers(run):
+    page = run.owner.goto(ROOM)
+    members, settings = "#room-members", "#room-settings"
+    for first, second in ((members, settings), (settings, members)):
+        page.locator(f"{first} > summary").focus()
+        page.keyboard.press("Enter")
+        expect(page.locator(first)).to_have_attribute("open", "")
+        page.locator(f"{second} > summary").focus()
+        page.keyboard.press("Enter")
+        expect(page.locator(second)).to_have_attribute("open", "")
+        expect(page.locator(first)).not_to_have_attribute("open", "")
+        page.keyboard.press("Escape")
+        expect(page.locator(second)).not_to_have_attribute("open", "")
+    page.locator(f"{members} > summary").click()
+    page.locator(f"{settings} > summary").click()
+    expect(page.locator(settings)).to_have_attribute("open", "")
+    expect(page.locator(members)).not_to_have_attribute("open", "")
+    page.keyboard.press("Escape")
+
+
+@check("room header: Cancel in the confirm dialog keeps Room settings open, focus on Leave room")
+def confirm_cancel_in_popover(run):
+    page = run.owner.goto(ROOM)
+    page.locator("#room-settings > summary").click()
+    leave = page.locator("#room-settings").get_by_role("button", name="Leave room")
+    leave.click()
+    dialog = page.locator("#confirm-dialog")
+    expect(dialog).to_have_attribute("open", "")
+    page.locator("#confirm-dialog-cancel").click()
+    expect(dialog).not_to_have_attribute("open", "")
+    expect(page.locator("#room-settings")).to_have_attribute("open", "")
+    expect(leave).to_be_visible()
+    expect(leave).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.locator("#room-settings")).not_to_have_attribute("open", "")
+    expect(page.locator("#composer-body")).to_be_visible()  # still in the room
+
+
+@check("room header: at 320px wide each popover stays inside the window")
+def header_popovers_narrow(run):
+    page = run.owner.page
+    page.set_viewport_size({"width": 320, "height": 640})
+    try:
+        page = run.owner.goto(ROOM)
+        for selector in ("#room-members", "#room-settings"):
+            page.locator(f"{selector} > summary").click()
+            panel = page.locator(f"{selector} > [role=dialog]")
+            expect(panel).to_be_visible()
+            page.wait_for_timeout(0)
+            edges = panel.evaluate("el => { const r = el.getBoundingClientRect(); return [r.left, r.right] }")
+            ensure(edges[0] >= 0 and edges[1] <= 320, f"the {selector} popover runs from {edges[0]:.0f} to {edges[1]:.0f}px in a 320px window")
+            page.keyboard.press("Escape")
+            no_sideways_overflow(page, f"the room with {selector} open")
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+
+
 @check("agents: add an agent; its token shows once")
 def add_agent(run):
     page = run.owner.goto("/agents")
@@ -867,6 +1010,21 @@ def agent_chooser(run):
     expect(chooser).to_have_count(0)
 
 
+@check('agents: picking an agent from the @ list shows "Ask to start" at once')
+def pick_shows_start(run):
+    page = run.owner.goto(ROOM)
+    box = page.locator("#composer-body")
+    start = page.locator("#composer-start")
+    expect(start).to_be_hidden()
+    box.click()
+    box.press_sequentially("@Bui")
+    expect(page.locator("#mention-box-list [role=option]")).to_have_count(1)
+    box.press("Enter")
+    expect(box).to_have_value("@Builder ")
+    expect(start).to_be_visible()
+    box.fill("")
+
+
 @check('agents: "Ask to start" queues work; the status goes queued, started, finished live')
 def ask_to_start(run):
     profile = run.owner.goto("/profile")
@@ -903,15 +1061,15 @@ def theme(page):
 def theme_toggle(run):
     page = run.owner.goto(ROOM)
     light_bg = theme(page)[1]
-    page.get_by_role("button", name="Use the dark theme").click()
+    theme_button(page, "Use the dark theme").click()
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
     dark_bg = theme(page)[1]
     ensure(dark_bg != light_bg, "the dark theme did not change the page's background")
     page = run.owner.goto(ROOM)
     ensure(theme(page) == ["dark", dark_bg], f"after a reload the theme is {theme(page)}")
-    page.get_by_role("button", name="Use the light theme").click()
+    theme_button(page, "Use the light theme").click()
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
-    page.get_by_role("button", name="Use the system theme").click()
+    theme_button(page, "Use the system theme").click()
     expect(page.locator("html")).to_have_attribute("data-theme-source", "system")
     page.emulate_media(color_scheme="dark")
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
@@ -983,8 +1141,11 @@ TABBABLE = """() => Array.from(document.querySelectorAll(
 
 # The focused control: its tag, whether it shows the focus ring (the 2px
 # brand outline, or for the composer its box's brand border) and is not
-# see-through, and where it is.
-FOCUSED = """() => {
+# see-through, and where it is. Read once the fades focus starts have run
+# (a message's action bar fades in over 150ms).
+FOCUSED = """async () => {
+  await Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition)
+    .map(a => a.finished.catch(() => null)))
   const el = document.activeElement
   if (el === document.body) return {key: 'body'}
   const style = getComputedStyle(el)
@@ -1134,7 +1295,7 @@ def notifications(run):
     device.get_by_role("button", name="Save name").click()
     expect(device).to_contain_text("Browser check laptop")
     expect(state).to_have_text("Notifications are on for this device (Browser check laptop).")
-    device.get_by_role("button", name="Remove").click()
+    confirm(page, device.get_by_role("button", name="Remove"))
     expect(page.locator("#no-devices")).to_be_visible()
     page.wait_for_function("() => window.__pushUnsubscribed === true")
     expect(state).to_have_text("Notifications are off on this device.")
@@ -1166,7 +1327,7 @@ def sign_out_elsewhere(run):
     page = run.lee.goto(ROOM)
     other = run.lee.goto(ROOM, run.lee.new_page())
     started = time.monotonic()
-    other.get_by_role("link", name="Sign out").click()
+    account_menu(other, "Sign out")
     other.wait_for_url(re.compile(r"/sign-in$"))
     sent_to_sign_in(page, started)
     other.close()
@@ -1177,7 +1338,7 @@ def deactivate(run):
     other = run.kai.goto(ROOM)
     page = run.owner.goto("/members")
     started = time.monotonic()
-    page.locator("#members li", has_text="Kai Moss").get_by_role("button", name=re.compile("^Deactivate")).click()
+    confirm(page, page.locator("#members li", has_text="Kai Moss").get_by_role("button", name=re.compile("^Deactivate")))
     expect(page.locator("#members li", has_text="Kai Moss")).to_contain_text("deactivated")
     sent_to_sign_in(other, started)
     other.get_by_label("Email").fill(run.kai.email)

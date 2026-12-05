@@ -57,13 +57,18 @@ defmodule TechatWeb.MessageGroupComponents do
         <span class="h-px flex-1 bg-primary" aria-hidden="true"></span>
         <span aria-hidden="true">New</span>
       </div>
-      <div class={[
-        "group/message relative flex gap-3 rounded-md px-3 py-1",
-        if(Techat.Chat.Mentions.mentions?(@message, @viewer_id),
-          do: "message-group--mention",
-          else: "hover:bg-base-200/70 transition-colors duration-150"
-        )
-      ]}>
+      <%!-- tabindex="-1": a tap on a device without hover focuses the
+           message, which shows its actions (message_components.ex). --%>
+      <div
+        tabindex="-1"
+        class={[
+          "group/message relative flex gap-3 rounded-md px-3 py-1",
+          if(Techat.Chat.Mentions.mentions?(@message, @viewer_id),
+            do: "message-group--mention",
+            else: "hover:bg-base-200/70 transition-colors duration-150"
+          )
+        ]}
+      >
         <div class="w-9 shrink-0">
           <.avatar :if={@entry.head?} member={@message.author} size="message" decorative />
           <time

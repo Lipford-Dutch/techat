@@ -77,8 +77,8 @@ Things that are deliberately not allowed:
 
 ## Edit and remove
 
-Hover a message of yours, or focus it with the keyboard, and a small bar shows
-at its top right:
+Hover a message of yours, focus it with the keyboard, or tap it on a phone or
+tablet, and a small bar shows at its top right:
 
 - **Edit this message** opens the text in place. **Save** keeps the change;
   **Cancel**, or **Escape**, drops it. An edited message ends with "edited".

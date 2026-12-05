@@ -124,6 +124,24 @@ defmodule Techat.Chat.AgentAccessTest do
     assert Chat.list_my_direct(scope(agent)) == []
   end
 
+  # Agents.add_to_room refuses a direct message; this proves Access refuses
+  # one on its own, should a membership row for an agent ever get there.
+  test "a membership row on a direct message still gives the agent nothing",
+       %{sam: sam, agent: agent, rooms: r, messages: m} do
+    Techat.Repo.insert!(%Techat.Chat.Membership{room_id: r.direct.id, member_id: agent.id})
+    message_fixture(sam, r.direct, "zebra in direct")
+    a = scope(agent)
+
+    assert {:error, :not_found} = Chat.check_read(a, r.direct)
+    assert {:error, :not_found} = Chat.check_post(a, r.direct)
+    assert {:error, :not_found} = Chat.get_room(a, r.direct.slug)
+    assert {:error, :not_found} = Chat.list_messages(a, r.direct)
+    assert {:error, :not_found} = Chat.get_message(a, m.direct.id)
+    refute Enum.any?(Chat.list_my_rooms(a), &(&1.id == r.direct.id))
+    assert Chat.list_my_direct(a) == []
+    assert {:ok, %{results: []}} = Techat.Search.search(a, "zebra")
+  end
+
   test "an archived room it was added to stays readable but not postable",
        %{sam: sam, agent: agent} do
     room = room_fixture(sam, %{name: "Later archived"})
