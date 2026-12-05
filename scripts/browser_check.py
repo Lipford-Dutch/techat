@@ -871,6 +871,24 @@ def search(run):
     expect(page.locator("#search-q")).to_be_focused()
 
 
+@check("room header: Cancel in the confirm dialog keeps Room settings open, focus on Leave room")
+def confirm_cancel_in_popover(run):
+    page = run.owner.goto(ROOM)
+    page.locator("#room-settings > summary").click()
+    leave = page.locator("#room-settings").get_by_role("button", name="Leave room")
+    leave.click()
+    dialog = page.locator("#confirm-dialog")
+    expect(dialog).to_have_attribute("open", "")
+    page.locator("#confirm-dialog-cancel").click()
+    expect(dialog).not_to_have_attribute("open", "")
+    expect(page.locator("#room-settings")).to_have_attribute("open", "")
+    expect(leave).to_be_visible()
+    expect(leave).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.locator("#room-settings")).not_to_have_attribute("open", "")
+    expect(page.locator("#composer-body")).to_be_visible()  # still in the room
+
+
 @check("room header: at 320px wide each popover stays inside the window")
 def header_popovers_narrow(run):
     page = run.owner.page

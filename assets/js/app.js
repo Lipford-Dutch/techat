@@ -81,11 +81,15 @@ const LiveLog = {
 
 // Closes a `<details>` popover on outside click, on Escape (in capture phase,
 // so an open header or account popover closes before a thread panel or mobile
-// sidebar drawer underneath), or when navigating via a link inside it.
+// sidebar drawer underneath), or when navigating via a link inside it. A
+// click in an open dialog (the confirm dialog a control in the popover
+// opened) is not outside it.
 const Popover = {
   mounted() {
     this.onPointerDown = e => {
-      if (this.el.open && !this.el.contains(e.target)) this.el.open = false
+      if (!this.el.open || this.el.contains(e.target)) return
+      if (e.target instanceof Element && e.target.closest("dialog[open]")) return
+      this.el.open = false
     }
     this.onKeyDown = e => {
       if (e.key !== "Escape" || !this.el.open) return
