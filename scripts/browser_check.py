@@ -934,6 +934,21 @@ def agent_chooser(run):
     expect(chooser).to_have_count(0)
 
 
+@check('agents: picking an agent from the @ list shows "Ask to start" at once')
+def pick_shows_start(run):
+    page = run.owner.goto(ROOM)
+    box = page.locator("#composer-body")
+    start = page.locator("#composer-start")
+    expect(start).to_be_hidden()
+    box.click()
+    box.press_sequentially("@Bui")
+    expect(page.locator("#mention-box-list [role=option]")).to_have_count(1)
+    box.press("Enter")
+    expect(box).to_have_value("@Builder ")
+    expect(start).to_be_visible()
+    box.fill("")
+
+
 @check('agents: "Ask to start" queues work; the status goes queued, started, finished live')
 def ask_to_start(run):
     profile = run.owner.goto("/profile")
