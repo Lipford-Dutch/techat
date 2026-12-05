@@ -110,6 +110,8 @@ defmodule Techat.RuntimeConfigTest do
     {"TECHAT_TRUSTED_PROXIES", "cloudflared"},
     {"TECHAT_ALLOWED_ORIGINS", "chat2.example.com"},
     {"TECHAT_ALLOWED_ORIGINS", "https://chat2.example.com/path"},
+    {"TECHAT_ALLOWED_ORIGINS", "https://"},
+    {"TECHAT_ALLOWED_ORIGINS", "http://:4000"},
     {"SECRET_KEY_BASE", "too-short"},
     {"TECHAT_MAX_UPLOAD_MB", "-1"},
     {"TECHAT_MAX_PHOTO_MB", "five"},
