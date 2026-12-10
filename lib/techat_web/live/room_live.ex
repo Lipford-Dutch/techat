@@ -118,7 +118,9 @@ defmodule TechatWeb.RoomLive do
   # page), the page up to it and what follows, or, when that message is too
   # far back for that, the page around it (which stops short of the newest
   # message); or, for a client that reconnects holding messages, the page up
-  # to its newest one and everything it missed since.
+  # to its newest one and everything it missed since. A client holding older
+  # messages only (the "older messages" notice) gets back the page it held,
+  # not the newest one.
   defp load_history(socket, at) do
     zone = socket.assigns.zone
     {messages, more?, focus_id, following?} = history(socket, at)
@@ -132,48 +134,73 @@ defmodule TechatWeb.RoomLive do
     )
   end
 
+  # `{messages, more?, focus_id, following?}`. The browser sends the messages
+  # it holds on its first connection too (the page as first rendered), so `at`
+  # is tried before them; it gives way only to a client that has since read
+  # on past the page around that message.
   defp history(socket, at) do
-    %{current_scope: scope, room: room} = socket.assigns
     connect = get_connect_params(socket) || %{}
-    reconnecting? = connect["last_message_id"] not in [nil, ""]
+    held = held_id(connect["last_message_id"])
+    at_page = is_binary(at) && page_at(socket, at)
 
-    {messages, more?} = newest_history(socket, at)
-    focus_id = focus_in(messages, at)
-
-    with true <- is_binary(at) and is_nil(focus_id) and not reconnecting?,
-         {:ok, around, older?, newer?} <- Chat.list_messages_around(scope, room, at) do
-      {around, older?, focus_in(around, at), not newer?}
-    else
-      _ -> {messages, more?, focus_id, true}
+    cond do
+      at_page && covers?(at_page, held) -> at_page
+      held && connect["following"] == false -> page_held(socket, held)
+      true -> newest_history(socket, held)
     end
   end
 
-  defp newest_history(socket, at) do
+  defp held_id(id) do
+    case Techat.Accounts.parse_id(id) do
+      {:ok, id} -> id
+      _ -> nil
+    end
+  end
+
+  # The page `at` opens, or nil when it names no message of this room.
+  defp page_at(socket, at) do
     %{current_scope: scope, room: room} = socket.assigns
 
-    result =
-      case get_connect_params(socket) do
-        %{"last_message_id" => last_id} when last_id not in [nil, ""] ->
-          Chat.catch_up(scope, room, last_id)
+    with {:ok, around, older?, newer?} <- Chat.list_messages_around(scope, room, at) do
+      focus_id = focus_in(around, at)
+      {messages, more?} = Chat.catch_up(scope, room, at) |> page!()
 
-        _ when is_binary(at) ->
-          Chat.catch_up(scope, room, at)
-
-        _ ->
-          Chat.list_messages(scope, room)
-      end
-
-    # Access can end between finding the room and reading it.
-    case result do
-      {:ok, messages, more?} -> {messages, more?}
-      {:error, _} -> raise TechatWeb.NotFoundError
+      if focus_in(messages, at),
+        do: {messages, more?, focus_id, true},
+        else: {around, older?, focus_id, not newer?}
+    else
+      {:error, _} -> nil
     end
   end
+
+  defp covers?({_messages, _more?, _focus_id, true}, _held), do: true
+  defp covers?(_page, nil), do: true
+  defp covers?({messages, _more?, _focus_id, false}, held), do: held <= List.last(messages).id
+
+  # The page up to the newest message the client held, which stops short of
+  # the newest in the room unless there is none after it.
+  defp page_held(socket, held) do
+    %{current_scope: scope, room: room} = socket.assigns
+    {messages, more?} = Chat.list_messages(scope, room, before: held + 1) |> page!()
+    {newer, _} = Chat.list_messages_after(scope, room, held, limit: 1) |> page!()
+    {messages, more?, nil, newer == []}
+  end
+
+  defp newest_history(socket, held) do
+    %{current_scope: scope, room: room} = socket.assigns
+
+    page = if held, do: Chat.catch_up(scope, room, held), else: Chat.list_messages(scope, room)
+    {messages, more?} = page!(page)
+    {messages, more?, nil, true}
+  end
+
+  # Access can end between finding the room and reading it.
+  defp page!({:ok, messages, more?}), do: {messages, more?}
+  defp page!({:error, _}), do: raise(TechatWeb.NotFoundError)
 
   # The id `at` names, when that message is in the page.
   defp focus_in(messages, at) do
-    with true <- is_binary(at),
-         {:ok, id} <- Techat.Accounts.parse_id(at),
+    with {:ok, id} <- Techat.Accounts.parse_id(at),
          true <- Enum.any?(messages, &(&1.id == id)) do
       id
     else
@@ -435,6 +462,7 @@ defmodule TechatWeb.RoomLive do
           this.updateJump()
           this.el.addEventListener("scroll", () => {
             this.updateJump()
+            if (this.held && !this.liveSocket.isConnected()) this.held = this.placeNow()
             if (this.el.scrollTop < 200 && this.el.dataset.more === "true" && !this.loading) {
               this.loading = true
               // The log stays quiet while older messages arrive (LiveLog in app.js).
@@ -447,20 +475,20 @@ defmodule TechatWeb.RoomLive do
         // whatever is added above or below it. Its bottom edge is the anchor:
         // the first message of a page loses its name and day line when older
         // ones join its group, which changes its top.
-        beforeUpdate() {
-          this.atBottom = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 80
-          const top = this.el.getBoundingClientRect().top
-          const first = Array.from(this.el.querySelectorAll("#messages > li"))
-            .find(li => li.getBoundingClientRect().bottom > top)
-          this.anchor = first && {id: first.id, bottom: first.getBoundingClientRect().bottom}
-        },
+        beforeUpdate() { if (!this.held) this.place = this.placeNow() },
         updated() {
-          const anchor = this.anchor && document.getElementById(this.anchor.id)
-          if (this.atBottom) this.toBottom()
-          else if (anchor) this.el.scrollTop += anchor.getBoundingClientRect().bottom - this.anchor.bottom
+          if (!this.held) this.restore(this.place)
           this.updateJump()
         },
-        reconnected() { if (this.atBottom !== false) this.toBottom(); this.updateJump() },
+        // A reconnect empties the list and fills it again, so the place is
+        // the one taken while the connection was down.
+        disconnected() { this.held ||= this.placeNow() },
+        reconnected() {
+          const place = this.held
+          this.held = null
+          if (place && !this.restore(place)) this.toBottom()
+          this.updateJump()
+        },
         destroyed() {
           window.removeEventListener("focus", this.onFocus)
           window.removeEventListener("blur", this.onFocus)
@@ -471,6 +499,21 @@ defmodule TechatWeb.RoomLive do
           if (!this.jumpBtn) return
           const distance = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight
           this.jumpBtn.hidden = distance <= 400
+        },
+        // Where the view is: at the bottom, or at the message at its top.
+        placeNow() {
+          if (this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 80) return {atBottom: true}
+          const top = this.el.getBoundingClientRect().top
+          const first = Array.from(this.el.querySelectorAll("#messages > li"))
+            .find(li => li.getBoundingClientRect().bottom > top)
+          return first && {id: first.id, bottom: first.getBoundingClientRect().bottom}
+        },
+        // Puts the view back there; false when that message is not on the page.
+        restore(place) {
+          const anchor = place?.id && document.getElementById(place.id)
+          if (place?.atBottom) this.toBottom()
+          else if (anchor) this.el.scrollTop += anchor.getBoundingClientRect().bottom - place.bottom
+          return Boolean(place?.atBottom || anchor)
         },
         toBottom() { this.el.scrollTop = this.el.scrollHeight }
       }

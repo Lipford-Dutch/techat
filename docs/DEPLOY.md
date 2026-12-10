@@ -480,7 +480,9 @@ A file deleted in chat while a backup ran may be listed in the backup as
 missing (the backup says how many); its message shows the file as gone,
 as it would have a moment later anyway. A backup or restore that was killed
 leaves a working folder (`/data/.backup-…` or `/data/.restore-…`); the next
-backup, restore or start of techat removes it and says so.
+backup, restore or start of techat removes it and says so. A restore killed
+while it was swapping files in is undone then too: the data folder goes back
+to what it held before, and the message says so. Run the restore again.
 
 On a new machine, set up sections 1 and 2 first (without creating the
 owner), then restore with `--force`: the empty install's database is

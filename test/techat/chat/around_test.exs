@@ -53,4 +53,75 @@ defmodule Techat.Chat.AroundTest do
     assert Chat.list_messages_around(Scope.for_member(member_fixture()), private, message.id) ==
              {:error, :not_found}
   end
+
+  describe "everything a message shows comes with it" do
+    setup %{sam: sam, scope: scope} do
+      room = room_fixture(sam, %{name: "Shown"})
+      {agent, _} = agent_fixture(sam, %{name: "Claude", rooms: [room]})
+      {:ok, question} = Techat.Questions.ask(Scope.for_member(agent), room, %{"body" => "Ship?"})
+
+      {:ok, with_file} =
+        Chat.create_message(scope, room, %{"body" => "a file"}, [temp_file("x", "notes.txt")])
+
+      file = fn parent ->
+        {:ok, reply} =
+          Chat.create_message(
+            Scope.for_member(agent),
+            room,
+            %{"body" => "a reply", "parent_id" => parent.id},
+            [temp_file("x", "reply.txt")]
+          )
+
+        reply
+      end
+
+      replies = for _ <- 1..3, do: file.(with_file)
+      %{room: room, question: question, with_file: with_file, replies: replies}
+    end
+
+    defp assert_shown(message) do
+      for assoc <- [:author, :uploads, :question, :work_requests, :mentions],
+          do: assert(Ecto.assoc_loaded?(Map.fetch!(message, assoc)), "#{assoc}")
+
+      assert Ecto.assoc_loaded?(message.author.owner)
+    end
+
+    test "around a message and after one", %{
+      scope: scope,
+      room: room,
+      question: question,
+      with_file: with_file
+    } do
+      {:ok, around, _, _} = Chat.list_messages_around(scope, room, question.message_id)
+      {:ok, after_first, _} = Chat.list_messages_after(scope, room, question.message_id - 1)
+
+      for messages <- [around, after_first] do
+        Enum.each(messages, &assert_shown/1)
+        asked = Enum.find(messages, &(&1.id == question.message_id))
+        assert asked.question.id == question.id
+        assert asked.author.owner.id == scope.member.id
+
+        assert [%{original_name: "notes.txt"}] =
+                 Enum.find(messages, &(&1.id == with_file.id)).uploads
+      end
+    end
+
+    test "around a reply and after one", %{
+      scope: scope,
+      with_file: parent,
+      replies: [first, second, third]
+    } do
+      {:ok, around, _, _} = Chat.list_replies_around(scope, parent, second.id)
+      {:ok, later, _} = Chat.list_replies_after(scope, parent, first.id)
+
+      assert Enum.map(around, & &1.id) == [first.id, second.id, third.id]
+      assert Enum.map(later, & &1.id) == [second.id, third.id]
+
+      for reply <- around ++ later do
+        assert_shown(reply)
+        assert [%{original_name: "reply.txt"}] = reply.uploads
+        assert reply.author.owner.id == scope.member.id
+      end
+    end
+  end
 end

@@ -27,8 +27,11 @@
     <key>SuccessfulExit</key>
     <false/>
   </dict>
+  <!-- launchd restarts it after any failure and cannot leave out a config
+       mistake or a refused token, so one that ends at once is started again
+       only every five minutes. One that had run longer restarts at once. -->
   <key>ThrottleInterval</key>
-  <integer>10</integer>
+  <integer>300</integer>
   <key>ExitTimeOut</key>
   <integer>60</integer>
   <key>StandardErrorPath</key>

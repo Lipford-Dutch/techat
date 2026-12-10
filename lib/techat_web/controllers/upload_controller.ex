@@ -8,7 +8,8 @@ defmodule TechatWeb.UploadController do
   An uploaded file must never run as a page of the chat, so every response
   says `nosniff` and carries a sandboxing content security policy. Only the
   four image types are served inline, with exactly their content types;
-  anything else goes out as `application/octet-stream` and a download.
+  anything else goes out as `application/octet-stream` and a download. No
+  browser or proxy keeps a copy: who may read a file can change.
   """
   use TechatWeb, :controller
 
@@ -29,7 +30,7 @@ defmodule TechatWeb.UploadController do
 
       conn
       |> put_resp_header("x-content-type-options", "nosniff")
-      |> put_resp_header("cache-control", "private")
+      |> put_resp_header("cache-control", "private, no-store")
       |> put_resp_header("content-security-policy", "sandbox; default-src 'none'")
       |> put_resp_header(
         "content-disposition",

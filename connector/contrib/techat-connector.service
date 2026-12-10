@@ -14,6 +14,10 @@ Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # EnvironmentFile=%h/.config/techat-connector/env
 Restart=on-failure
 RestartSec=10
+# A mistake in the config (2) or a refused token (3) stays until you put it
+# right, so it is not started again: fix it, then
+# `systemctl --user restart techat-connector`.
+RestartPreventExitStatus=2 3
 # SIGTERM goes to the connector alone; it stops each session's process group
 # and reports what it can before systemd kills anything left.
 KillMode=mixed

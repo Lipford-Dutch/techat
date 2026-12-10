@@ -41,6 +41,19 @@ defmodule TechatWeb.BehindProxyTest do
     assert cookie =~ "; SameSite=Lax"
   end
 
+  test "a trusted IPv4 proxy is trusted when it arrives IPv4-mapped, as on a `::` socket" do
+    RemoteIp.configure("10.47.53.0/24,127.0.0.1")
+
+    conn =
+      page({0, 0, 0, 0, 0, 0xFFFF, 0x0A2F, 0x3502}, [
+        {"x-forwarded-proto", "https"},
+        {"x-forwarded-for", "203.0.113.9"}
+      ])
+
+    assert conn.remote_ip == {203, 0, 113, 9}
+    assert session_cookie(conn) =~ "; secure"
+  end
+
   test "from an untrusted peer the forwarded headers are ignored" do
     RemoteIp.configure("10.0.0.1")
 

@@ -51,4 +51,21 @@ defmodule TechatWeb.SearchHighlightTest do
   test "a short message is shown whole" do
     assert html("short needle", ["needle"]) == "short <mark>needle</mark>"
   end
+
+  test "marks the words of any script that were searched for, and not their neighbours" do
+    for {text, query, expected} <- [
+          {"Un CAFÉ naïve", "café", "Un <mark>CAFÉ</mark> naïve"},
+          {"cafe\u0301 noir", "café", "<mark>cafe\u0301</mark> noir"},
+          {"über uns", "uber", "<mark>über</mark> uns"},
+          {"Мой мои чай", "мой", "<mark>Мой</mark> мои чай"},
+          {"за\u0301мок", "замок", "<mark>за\u0301мок</mark>"},
+          {"ο λόγος", "ΛΌΓΟΣ", "ο <mark>λόγος</mark>"},
+          {"내일 회의 있어요", "회의", "내일 <mark>회의</mark> 있어요"},
+          {"会議 が", "会議", "<mark>会議</mark> が"},
+          {"हिन्दी में", "हिन्दी", "<mark>हिन्दी</mark> में"}
+        ] do
+      {:ok, %{words: words}} = Techat.Search.Query.parse(query)
+      assert html(text, words) == expected
+    end
+  end
 end

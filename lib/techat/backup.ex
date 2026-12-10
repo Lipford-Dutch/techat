@@ -13,10 +13,12 @@ defmodule Techat.Backup do
   (`Techat.Backup.Staging`), removed when they end and, if they were killed,
   by the next backup, restore or server start. A restore checks and
   migrates everything there first and only then swaps it in by renames, so
-  a restore that fails at any step leaves the data folder as it was.
+  a restore that fails at any step leaves the data folder as it was. One
+  killed during those renames is undone by the next server start, backup or
+  restore (`Techat.Backup.Swap`), before anything is removed.
   """
 
-  alias Techat.Backup.{Archive, Database, Manifest, Staging}
+  alias Techat.Backup.{Archive, Database, Manifest, Staging, Swap}
 
   @db "techat.db"
   # Kept as they are when an archive does not hold them.
@@ -30,14 +32,21 @@ defmodule Techat.Backup do
   removed in between is listed as missing in the manifest, and a file with
   no row in the copy is left out.
 
-  Returns `{:ok, %{manifest: manifest, swept: names}}` or `{:error, reason}`;
-  `swept` names stale staging folders it removed first.
+  Returns `{:ok, %{manifest: manifest, swept: names, undone: messages}}` or
+  `{:error, reason}`; `swept` names stale staging folders it removed first,
+  `undone` says what it did about a restore that was killed part way.
   """
   def create(dir, target, opts \\ []) do
     target = if target == :stdout, do: :stdout, else: Path.expand(target)
     db = Path.join(dir, @db)
-    swept = Staging.sweep(dir)
 
+    with {:ok, undone} <- undo_interrupted(dir),
+         {:ok, result} <- create_after_sweep(dir, db, target, Staging.sweep(dir), opts) do
+      {:ok, Map.put(result, :undone, undone)}
+    end
+  end
+
+  defp create_after_sweep(dir, db, target, swept, opts) do
     cond do
       target != :stdout and File.exists?(target) ->
         {:error, "#{target} already exists; give a new file name"}
@@ -186,12 +195,13 @@ defmodule Techat.Backup do
   """
   def restore(source, dir, opts \\ []) do
     File.mkdir_p!(dir)
-    swept = Staging.sweep(dir)
 
     with :ok <- not_serving(dir),
+         {:ok, undone} <- Swap.undo_interrupted(dir),
+         swept = Staging.sweep(dir),
          {:ok, staging} <- Staging.open(dir, :restore) do
       try do
-        with {:ok, archive} <- fetch(source, staging),
+        with {:ok, archive} <- fetch(source, staging, opts),
              {:ok, names, bytes} <- Archive.entries(archive),
              :ok <- empty_or_forced(dir, opts[:force]),
              :ok <- fits(bytes, dir, opts),
@@ -202,12 +212,13 @@ defmodule Techat.Backup do
              {:ok, manifest} <- verify(new, names),
              {:ok, ran, indexed} <- migrate(Path.join(new, @db)),
              :ok <- not_serving(dir),
-             {:ok, kept} <- swap(dir, staging, new, names) do
+             {:ok, kept} <- swap(dir, staging, new, names, opts) do
           {:ok,
            %{
              manifest: manifest,
              kept: kept,
              swept: swept,
+             undone: undone,
              migrations_run: ran,
              messages_indexed: indexed
            }}
@@ -224,17 +235,33 @@ defmodule Techat.Backup do
       else: :ok
   end
 
-  defp fetch(:stdin, staging) do
-    file = Staging.private_file(staging, "backup.tar.gz")
+  # A running server has already undone one, or is the reason to leave it.
+  defp undo_interrupted(dir) do
+    if Techat.ServingLock.held?(dir), do: {:ok, []}, else: Swap.undo_interrupted(dir)
+  end
 
-    case File.copy("/dev/stdin", file) do
-      {:ok, bytes} when bytes > 0 -> {:ok, file}
-      {:ok, 0} -> {:error, "nothing arrived on standard input"}
-      {:error, reason} -> {:error, "standard input could not be read (#{reason})"}
+  # At most one byte past the ceiling is read: an archive larger than what
+  # a restore may unpack must not fill the disk on its way in.
+  defp fetch(:stdin, staging, opts) do
+    file = Staging.private_file(staging, "backup.tar.gz")
+    ceiling = opts[:max_bytes] || max_restore_bytes()
+
+    case File.copy(opts[:stdin] || "/dev/stdin", file, ceiling + 1) do
+      {:ok, bytes} when bytes > ceiling ->
+        {:error, "standard input holds more than the #{gb(ceiling)} TECHAT_MAX_RESTORE_GB allows"}
+
+      {:ok, bytes} when bytes > 0 ->
+        {:ok, file}
+
+      {:ok, 0} ->
+        {:error, "nothing arrived on standard input"}
+
+      {:error, reason} ->
+        {:error, "standard input could not be read (#{reason})"}
     end
   end
 
-  defp fetch(path, _staging) do
+  defp fetch(path, _staging, _opts) do
     path = Path.expand(path)
     if File.regular?(path), do: {:ok, path}, else: {:error, "#{path} is not a file"}
   end
@@ -342,18 +369,12 @@ defmodule Techat.Backup do
       {:error, "its database could not be brought up to date (#{Exception.message(error)})"}
   end
 
-  # Moves what the archive replaces out of the data folder (into the
-  # staging folder, then on to `before-restore-<time>/`) and the restored
-  # files in, all by renames. If any rename fails, the ones already made
-  # are undone, so the data folder is as it was.
-  defp swap(dir, staging, new, names) do
+  # Moves what the archive replaces out of the data folder, into
+  # `before-restore-<time>/`, and the restored files in.
+  defp swap(dir, staging, new, names, opts) do
     replaced =
       [@db, @db <> "-wal", @db <> "-shm", "uploads"] ++ Enum.filter(@optional, &(&1 in names))
 
-    old = Path.join(staging.path, "old")
-    File.mkdir!(old)
-    # Empty yet; it becomes before-restore-<time>/, private like the rest.
-    File.chmod!(old, 0o700)
     File.mkdir_p!(Path.join(new, "uploads"))
     File.chmod!(Path.join(new, "uploads"), 0o700)
 
@@ -363,48 +384,7 @@ defmodule Techat.Backup do
       [@db, "uploads" | @optional]
       |> Enum.filter(&File.exists?(Path.join(new, &1)))
 
-    out =
-      for name <- replaced,
-          File.exists?(Path.join(dir, name)),
-          do: {Path.join(dir, name), Path.join(old, name)}
-
-    in_ = for name <- incoming, do: {Path.join(new, name), Path.join(dir, name)}
-
-    with {:ok, moved_out} <- renames(out, []),
-         {:ok, _moved_in} <- renames(in_, []) |> undo_on_error(moved_out) do
-      {:ok, keep(dir, old, out != [])}
-    end
-  end
-
-  defp renames([], done), do: {:ok, done}
-
-  defp renames([{from, to} | rest], done) do
-    case File.rename(from, to) do
-      :ok ->
-        renames(rest, [{from, to} | done])
-
-      {:error, reason} ->
-        undo(done)
-        {:error, "#{from} could not be moved (#{reason}); the data folder is unchanged"}
-    end
-  end
-
-  defp undo_on_error({:ok, _} = ok, _moved_out), do: ok
-
-  defp undo_on_error(error, moved_out) do
-    undo(moved_out)
-    error
-  end
-
-  defp undo(done), do: Enum.each(done, fn {from, to} -> File.rename(to, from) end)
-
-  defp keep(_dir, _old, false), do: nil
-
-  defp keep(dir, old, true) do
-    stamp = DateTime.utc_now() |> Calendar.strftime("%Y%m%dT%H%M%SZ")
-    hex = Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)
-    kept = Path.join(dir, "before-restore-#{stamp}-#{hex}")
-    File.rename!(old, kept)
-    kept
+    out = Enum.filter(replaced, &File.exists?(Path.join(dir, &1)))
+    Swap.run(dir, Path.basename(staging.path), new, out, incoming, opts)
   end
 end

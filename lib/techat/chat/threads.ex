@@ -73,7 +73,7 @@ defmodule Techat.Chat.Threads do
          {:ok, id} <- Techat.Accounts.parse_id(id),
          true <-
            Repo.exists?(from(m in Message, where: m.id == ^id and m.parent_id == ^parent.id)) do
-      replies = from(m in Message, where: m.parent_id == ^parent.id, preload: :author)
+      replies = from(m in Message, where: m.parent_id == ^parent.id, preload: ^Message.shown())
 
       older =
         Repo.all(
@@ -105,7 +105,7 @@ defmodule Techat.Chat.Threads do
           where: m.parent_id == ^parent.id and m.id > ^after_id,
           order_by: [asc: m.id],
           limit: ^(@page_size + 1),
-          preload: :author
+          preload: ^Message.shown()
         )
         |> Repo.all()
 

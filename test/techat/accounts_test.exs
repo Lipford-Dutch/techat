@@ -124,6 +124,70 @@ defmodule Techat.AccountsTest do
       assert {:ok, _} = Accounts.sign_in("SAM@example.com", valid_member_password(), "10.0.0.2")
     end
 
+    test "wrong guesses made at once cannot pass the limit" do
+      guess = fn i ->
+        Task.async(fn -> Accounts.sign_in("sam@example.com", "wrong #{i}", "10.0.1.1") end)
+      end
+
+      slowly(fn ->
+        results = 1..60 |> Enum.map(guess) |> Task.await_many(60_000)
+
+        assert Enum.frequencies(results) == %{
+                 {:error, :invalid} => 10,
+                 {:error, :rate_limited} => 50
+               }
+      end)
+
+      # What was refused was not counted, and the right password waits too.
+      key = SignInLimiter.address_key("10.0.1.1")
+      assert Techat.Limiter.count(SignInLimiter, key, SignInLimiter.window_seconds()) == 10
+
+      assert {:error, :rate_limited} =
+               Accounts.sign_in("sam@example.com", valid_member_password(), "10.0.1.1")
+    end
+
+    test "guesses at many emails at once cannot pass the address's limit" do
+      slowly(fn ->
+        results =
+          1..80
+          |> Enum.map(fn i ->
+            Task.async(fn -> Accounts.sign_in("x#{i}@example.com", "nope", "10.0.1.2") end)
+          end)
+          |> Task.await_many(60_000)
+
+        assert Enum.frequencies(results) == %{
+                 {:error, :invalid} => 50,
+                 {:error, :rate_limited} => 30
+               }
+      end)
+
+      # An address at its limit adds no row for each email it tries.
+      assert SignInLimiter.size() == 51
+    end
+
+    test "right passwords at once use up nothing of the address's limit" do
+      for _ <- 1..15 do
+        1..8
+        |> Enum.map(fn _ ->
+          Task.async(fn ->
+            Accounts.sign_in("sam@example.com", valid_member_password(), "10.0.1.3")
+          end)
+        end)
+        |> Task.await_many(60_000)
+        |> Enum.each(&assert {:ok, _} = &1)
+      end
+
+      assert SignInLimiter.size() == 0
+    end
+
+    # Password checks that take long enough to overlap, as in production.
+    defp slowly(fun) do
+      Application.put_env(:pbkdf2_elixir, :rounds, 5_000)
+      fun.()
+    after
+      Application.put_env(:pbkdf2_elixir, :rounds, 1)
+    end
+
     test "only failures count, and a success clears that email's count from that address" do
       for _ <- 1..9, do: Accounts.sign_in("sam@example.com", "nope", "10.0.0.3")
       assert {:ok, _} = Accounts.sign_in("sam@example.com", valid_member_password(), "10.0.0.3")
@@ -322,6 +386,25 @@ defmodule Techat.AccountsTest do
                })
 
       assert "That is not your current password." in errors_on(changeset).current_password
+    end
+
+    test "a current password over 200 bytes is refused before it is hashed", %{
+      member: member,
+      scope: scope
+    } do
+      long = String.duplicate("é", 101)
+      hash = Pbkdf2.hash_pwd_salt(long)
+      member = Repo.update!(Ecto.Changeset.change(member, hashed_password: hash))
+
+      for current <- [long, String.duplicate("a", 1_000_000)] do
+        assert {:error, changeset} =
+                 Accounts.update_password(%{scope | member: member}, nil, %{
+                   "current_password" => current,
+                   "password" => "another long password"
+                 })
+
+        assert "That is not your current password." in errors_on(changeset).current_password
+      end
     end
 
     test "changing the password ends the other sessions, not this one", %{

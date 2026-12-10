@@ -14,6 +14,10 @@ defmodule TechatWeb.RemoteIp do
   as HTTPS (`conn.scheme`), so its cookies are `Secure`. From anyone else
   the header is ignored. Nothing here redirects, so a tunnel that speaks
   plain HTTP to the app can never cause a redirect loop.
+
+  The app listens on `::`, so an IPv4 peer arrives as an IPv4-mapped IPv6
+  address (`::ffff:10.0.0.1`). Such an address, wherever it comes from, is
+  that IPv4 address.
   """
   @behaviour Plug
 
@@ -25,6 +29,7 @@ defmodule TechatWeb.RemoteIp do
   @impl true
   def call(conn, _opts) do
     trusted = trusted()
+    conn = %{conn | remote_ip: unmap(conn.remote_ip)}
     forwarded = Plug.Conn.get_req_header(conn, "x-forwarded-for")
     conn = forwarded_proto(conn, trusted?(conn.remote_ip, trusted))
     %{conn | remote_ip: client_ip(conn.remote_ip, forwarded, trusted)}
@@ -50,6 +55,8 @@ defmodule TechatWeb.RemoteIp do
 
   @doc "The client address, given the peer, the X-Forwarded-For headers and the trusted ranges."
   def client_ip(peer, forwarded, trusted) do
+    peer = unmap(peer)
+
     with true <- trusted?(peer, trusted),
          {:ok, hops} <- parse_hops(forwarded),
          [client | _] <- hops |> Enum.reverse() |> Enum.reject(&trusted?(&1, trusted)) do
@@ -65,7 +72,7 @@ defmodule TechatWeb.RemoteIp do
     |> Enum.map(&String.trim/1)
     |> Enum.reduce_while({:ok, []}, fn hop, {:ok, acc} ->
       case String.valid?(hop) && :inet.parse_strict_address(String.to_charlist(hop)) do
-        {:ok, ip} -> {:cont, {:ok, [ip | acc]}}
+        {:ok, ip} -> {:cont, {:ok, [unmap(ip) | acc]}}
         _ -> {:halt, :error}
       end
     end)
@@ -118,8 +125,20 @@ defmodule TechatWeb.RemoteIp do
         _ -> bad(entry)
       end
 
-    {tuple_size(ip), to_int(ip) >>> (size - bits), size - bits}
+    range(ip, bits, size)
   end
+
+  # A range of IPv4-mapped addresses (`::ffff:10.0.0.0/104`) is the IPv4 one.
+  defp range({0, 0, 0, 0, 0, 0xFFFF, _, _} = ip, bits, 128) when bits >= 96,
+    do: range(unmap(ip), bits - 96, 32)
+
+  defp range(ip, bits, size),
+    do: {tuple_size(ip), to_int(ip) >>> (size - bits), size - bits}
+
+  defp unmap({0, 0, 0, 0, 0, 0xFFFF, high, low}),
+    do: {high >>> 8, high &&& 0xFF, low >>> 8, low &&& 0xFF}
+
+  defp unmap(ip), do: ip
 
   defp bad(entry) do
     raise ArgumentError,

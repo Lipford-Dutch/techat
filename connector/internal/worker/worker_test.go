@@ -482,3 +482,31 @@ func TestFailedCommandReportsItsStatus(t *testing.T) {
 		t.Errorf("got exit status %d, want 127", *it.ExitStatus)
 	}
 }
+
+// TestStartLogsConfigWarnings: what `check` warns about is in the log of a
+// connector that was started without it.
+func TestStartLogsConfigWarnings(t *testing.T) {
+	const warning = `{text} is not after "--"`
+	for _, c := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"unwise", []string{"{text}"}, true},
+		{"after --", []string{"--", "{text}"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			f := newFake(t, testToken)
+			command := append([]string{h.recorder("")}, c.args...)
+			cfg := h.config(h.serverTOML("techat", f, testToken, h.agentTOML("Claude", command, "")))
+			h.start(cfg, fastOptions())
+			if !f.WaitFor(5*time.Second, func() bool { return f.Takes.Load() > 0 }) {
+				t.Fatal("the connector did not start")
+			}
+			if got := strings.Contains(h.log.String(), "warning: "+cfg.Path) && strings.Contains(h.log.String(), warning); got != c.want {
+				t.Errorf("warned %v, want %v:\n%s", got, c.want, h.log)
+			}
+		})
+	}
+}

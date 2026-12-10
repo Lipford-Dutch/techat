@@ -254,18 +254,19 @@ defmodule Techat.Release do
     target = if file == "-", do: :stdout, else: file
 
     case Techat.Backup.create(Techat.Data.dir!(), target) do
-      {:ok, %{manifest: manifest, swept: swept}} ->
+      {:ok, %{manifest: manifest, swept: swept, undone: undone}} ->
         where = if file == "-", do: "standard output", else: Path.expand(file)
         missing = length(Map.get(manifest, "missing", []))
 
         text =
-          [
-            Techat.Backup.Staging.swept_message(swept),
-            "Backed up #{counts(manifest)} to #{where}.",
-            missing > 0 &&
-              "#{missing} #{if missing == 1, do: "file was", else: "files were"} removed " <>
-                "while the backup ran and #{if missing == 1, do: "is", else: "are"} listed as missing."
-          ]
+          (undone ++
+             [
+               Techat.Backup.Staging.swept_message(swept),
+               "Backed up #{counts(manifest)} to #{where}.",
+               missing > 0 &&
+                 "#{missing} #{if missing == 1, do: "file was", else: "files were"} removed " <>
+                   "while the backup ran and #{if missing == 1, do: "is", else: "are"} listed as missing."
+             ])
           |> lines()
 
         if file == "-", do: {:note, text}, else: {:ok, text}
@@ -284,19 +285,20 @@ defmodule Techat.Release do
         missing = length(Map.get(manifest, "missing", []))
 
         text =
-          [
-            Techat.Backup.Staging.swept_message(summary.swept),
-            "Restored #{counts(manifest)} from a backup made by techat #{manifest["version"]} " <>
-              "at #{manifest["created_at"]}.",
-            missing > 0 &&
-              "#{missing} uploaded #{if missing == 1, do: "file was", else: "files were"} " <>
-                "already gone when the backup was made.",
-            summary.migrations_run > 0 &&
-              "Ran #{summary.migrations_run} database migrations to bring it up to date.",
-            summary.messages_indexed > 0 &&
-              "Rebuilt the search index (#{summary.messages_indexed} messages).",
-            kept && "What it replaced is in #{kept}."
-          ]
+          (summary.undone ++
+             [
+               Techat.Backup.Staging.swept_message(summary.swept),
+               "Restored #{counts(manifest)} from a backup made by techat #{manifest["version"]} " <>
+                 "at #{manifest["created_at"]}.",
+               missing > 0 &&
+                 "#{missing} uploaded #{if missing == 1, do: "file was", else: "files were"} " <>
+                   "already gone when the backup was made.",
+               summary.migrations_run > 0 &&
+                 "Ran #{summary.migrations_run} database migrations to bring it up to date.",
+               summary.messages_indexed > 0 &&
+                 "Rebuilt the search index (#{summary.messages_indexed} messages).",
+               kept && "What it replaced is in #{kept}."
+             ])
           |> lines()
 
         {:ok, text}

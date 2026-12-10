@@ -7,7 +7,7 @@ Search finds what was said, in every room and direct message you can read.
 Click **Search…** at the top of the sidebar, or press `/` anywhere on a page
 where no box has focus. Type the words and choose **Search**.
 
-- All the words must be in the message. Capitals and accents do not matter.
+- All the words must be in the message. Capitals do not matter, nor accents on Latin letters (`cafe` finds "Café").
 - Put quotes around a phrase to find it as written: `"launch plan"`.
 - Use up to 200 characters and 12 words or phrases.
 - Operators such as `OR` or `*` are plain text: search takes words and quoted

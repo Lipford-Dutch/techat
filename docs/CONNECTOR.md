@@ -121,8 +121,13 @@ another machine, set `GOOS` (`linux` or `darwin`) and `GOARCH` (`amd64` or
    or SIGHUP (a closed terminal): it stops any running sessions and reports
    them before exiting.
 
+   It logs the same warnings as `check` when it starts. It reads the config
+   only then: restart it after a change.
+
 Exit status, for every command: 0 ok, 1 a failure (a server unreachable, a
-token refused), 2 a usage or config mistake.
+token refused by `check`), 2 a usage or config mistake. `run` also ends with
+3 when every server has refused its token. After 2 or 3, starting it again
+does nothing until you fix the config or the token.
 
 ## The config
 
@@ -297,7 +302,7 @@ doubling, at most a minute, with jitter), and a server that keeps handing
 out a request it will not start is asked with the same growing waits. It
 honours `Retry-After`. If a server refuses the token (401) it stops work for
 that server, with a log line naming the token's source, and keeps serving
-the others.
+the others; when no server is left it ends with exit status 3.
 
 ### What is stopped
 
@@ -335,6 +340,10 @@ journalctl --user -u techat-connector -f      # the log
 
 To keep it running while you are logged out: `loginctl enable-linger`.
 
+systemd starts it again 10 seconds after a failure, but not after a config
+mistake or a refused token (exit status 2 or 3), which a restart cannot fix.
+Put it right, then `systemctl --user restart techat-connector`.
+
 **macOS (launchd).** Copy the plist, replace `YOU` with your user name in it,
 adjust `PATH`, and load it:
 
@@ -342,6 +351,14 @@ adjust `PATH`, and load it:
 cp connector/contrib/techat.connector.plist ~/Library/LaunchAgents/
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/techat.connector.plist
 tail -f ~/Library/Logs/techat-connector.log   # the log
+```
+
+launchd starts it again after any failure, and cannot leave out a config
+mistake or a refused token, so the plist allows one start every five minutes.
+After putting it right, or to restart it at any time:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/techat.connector
 ```
 
 Only one connector runs per state folder; a second one exits with a message.
@@ -398,6 +415,6 @@ the launchd log file, or the terminal running it).
 | did not finish within 12 hours | The session ran too long. Look at its output log. |
 
 Log lines that explain themselves: "the server refused the connector token
-from ... (401)" (make a new token and put it there), "cannot reach the
+from ... (401)" (make a new token, put it there and restart the connector), "cannot reach the
 server" (it retries on its own), "another connector is already running with
 the state folder" (stop the other one).

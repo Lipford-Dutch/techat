@@ -89,8 +89,19 @@ defmodule Techat.Application do
   end
 
   # What the last run left behind: files half uploaded, and the working
-  # folder of a backup or restore that was killed.
+  # folder of a backup or restore that was killed. A restore killed while it
+  # moved files is undone first; when it cannot be, techat does not start,
+  # since the folder may hold no database and a new one would be made.
   defp on_lock do
+    case Techat.Backup.Swap.undo_interrupted(Techat.Data.dir!()) do
+      {:ok, messages} ->
+        Enum.each(messages, &Logger.warning/1)
+
+      {:error, reason} ->
+        raise "A restore was interrupted and could not be undone: #{reason}. Nothing was deleted; " <>
+                "put that right, then start techat again."
+    end
+
     Techat.Uploads.Storage.reset_pending!()
 
     if message =

@@ -95,6 +95,9 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, log *logx.Logger
 	for _, p := range cfg.CheckLocal() {
 		log.Event("", "", "warning: %s", p)
 	}
+	for _, p := range cfg.Warnings() {
+		log.Event("", "", "warning: %s", p)
+	}
 
 	var wg sync.WaitGroup
 	refused := make([]bool, len(cfg.Servers))

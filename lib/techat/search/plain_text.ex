@@ -26,7 +26,8 @@ defmodule Techat.Search.PlainText do
   The plain text of a Markdown body, with runs of spaces made into one. A
   mention is the `@name` that was typed. The private-use characters the chat
   uses to mark mentions while it renders are taken out, as rendering does, so
-  they are never indexed.
+  they are never indexed. The text is in Unicode's composed form (NFC), as a
+  search's words are.
   """
   def from_markdown(markdown) when is_binary(markdown) do
     markdown
@@ -36,6 +37,7 @@ defmodule Techat.Search.PlainText do
     |> IO.iodata_to_binary()
     |> String.replace(~r/\s+/u, " ")
     |> String.trim()
+    |> String.normalize(:nfc)
   end
 
   # Every node is a struct. `literal` is its own text and `nodes` its children.

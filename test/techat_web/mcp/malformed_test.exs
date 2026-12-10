@@ -44,6 +44,25 @@ defmodule TechatWeb.Mcp.MalformedTest do
     assert mcp_raw(token, note).status == 202
   end
 
+  test "a _meta that is not an object is invalid params, in every era", %{token: token} do
+    for meta <- ["bad", [], [1], ["a"], 7, 1.5, true, false],
+        method <- ["tools/list", "tools/call", "initialize", "server/discover", "nope"] do
+      body = %{"jsonrpc" => "2.0", "id" => 9, "method" => method, "params" => %{"_meta" => meta}}
+      body = Jason.encode!(body)
+
+      for {version, status} <- [{nil, 200}, {"2025-11-25", 200}, {"2026-07-28", 400}] do
+        headers = if version, do: [{"mcp-protocol-version", version}], else: []
+        conn = mcp_raw(token, body, headers)
+        assert %{"id" => 9} = rpc!(conn, status)
+        assert rpc_error!(conn, status, -32602) =~ "_meta must be an object"
+      end
+    end
+
+    # None at all is fine.
+    body = ~s({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": null}})
+    assert %{"result" => _} = rpc!(mcp_raw(token, body), 200)
+  end
+
   test "an unknown method or tool", %{token: token} do
     assert rpc_error!(legacy(token, 1, "resources/list"), 200, -32601) =~ "resources/list"
 

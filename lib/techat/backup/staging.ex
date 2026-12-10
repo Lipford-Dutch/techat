@@ -8,7 +8,7 @@ defmodule Techat.Backup.Staging do
   Each holds a `Techat.FileLock` on its `.lock` file while it is in use.
   One whose lock nobody holds was left by a run that was killed or crashed,
   and `sweep/1` removes it: only folders with these exact names, never
-  anything else.
+  anything else, and never one holding data a restore replaced.
   """
 
   @name ~r/\A\.(backup|restore)-[0-9a-f]{16}\z/
@@ -53,18 +53,36 @@ defmodule Techat.Backup.Staging do
   holds. Returns the names it removed.
   """
   def sweep(dir) do
+    for path <- stale(dir), not holds_replaced_data?(path) do
+      File.rm_rf!(path)
+      Path.basename(path)
+    end
+  end
+
+  @doc "The staging folders in `dir` that no running backup or restore holds."
+  def stale(dir) do
     case File.ls(dir) do
       {:ok, names} ->
         for name <- Enum.sort(names),
             name =~ @name,
             path = Path.join(dir, name),
-            stale?(path) do
-          File.rm_rf!(path)
-          name
-        end
+            stale?(path),
+            do: path
 
       {:error, _} ->
         []
+    end
+  end
+
+  @doc """
+  True for a folder left by version 1.0.0 killed while it restored, which
+  holds in `old/` the data it was replacing. `Techat.Backup.Swap` moves
+  that to safety.
+  """
+  def holds_replaced_data?(path) do
+    case File.ls(Path.join(path, "old")) do
+      {:ok, names} -> names != []
+      {:error, _} -> false
     end
   end
 

@@ -28,8 +28,9 @@ import topbar from "../vendor/topbar"
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 // Sent each time a LiveView joins: the browser's time zone, so times show in
 // the viewer's zone; the newest message the page already holds, so a room
-// that reconnects is sent what it missed and nothing twice; and whether the
-// window has focus, so a room opened in the background is not marked read.
+// that reconnects is sent what it missed and nothing twice; whether that is
+// the room's newest (not a page of older ones); and whether the window has
+// focus, so a room opened in the background is not marked read.
 // The Phoenix socket also calls this, with no element, for its own connect
 // parameters: then only the CSRF token, which the session needs.
 const connectParams = el => {
@@ -39,6 +40,7 @@ const connectParams = el => {
     _csrf_token: csrfToken,
     time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     last_message_id: ids.length > 0 ? Math.max(...ids) : null,
+    following: !el.querySelector("#room-not-latest"),
     focused: document.hasFocus() && !document.hidden,
     // The read marker the room page was first shown, so its "New" line
     // stays put after a reconnect.
