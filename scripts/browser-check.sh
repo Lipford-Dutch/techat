@@ -5,7 +5,7 @@
 # LiveView tests run no JavaScript; this runs all of it. Separate from
 # scripts/accept.sh, which needs no browser.
 #
-# Needs uv (uvx) and Python 3. Uses the browser named by CHROMIUM, else
+# Needs uv (uvx, which fetches Playwright and axe-core) and Python 3. Uses the browser named by CHROMIUM, else
 # /usr/bin/chromium when it exists (not in CI), else Playwright's own
 # download (`uvx --with playwright==VERSION python -m playwright install
 # chromium`).
@@ -28,6 +28,8 @@ fi
 
 # The one place Playwright's version is pinned (the Browser workflow reads it).
 PLAYWRIGHT_VERSION=1.65.2
+# axe-core (accessibility), from a Python package that carries the script.
+AXE_VERSION=0.1.10
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/techat-browser.XXXXXX")"
 shots="${BROWSER_CHECK_SCREENSHOTS:-$scratch/screenshots}"
@@ -84,7 +86,8 @@ port="$(free_port)"
 start_app "$data" "$port" "$scratch/server.log"
 wait_for_http "http://127.0.0.1:$port/healthz" 120 "$scratch/server.log"
 
-if uvx --with "playwright==$PLAYWRIGHT_VERSION" python scripts/browser_check.py \
+if uvx --with "playwright==$PLAYWRIGHT_VERSION" --with "axe-playwright-python==$AXE_VERSION" \
+  python scripts/browser_check.py \
   --base "http://localhost:$port" --scratch "$scratch" --shots "$shots" "$@"; then
   status=0
 else

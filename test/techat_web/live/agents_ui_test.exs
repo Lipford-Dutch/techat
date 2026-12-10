@@ -7,6 +7,7 @@ defmodule TechatWeb.AgentsUITest do
   """
   use TechatWeb.ConnCase
 
+  import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
 
   alias Techat.{Chat, Questions}
@@ -329,6 +330,26 @@ defmodule TechatWeb.AgentsUITest do
       view |> element("#agent-#{agent.id} button", "Revoke") |> render_click()
       assert Agents.authenticate(token) == :error
       assert has_element?(view, "#agent-#{agent.id}", "Revoked")
+    end
+
+    test "say when an agent was last active, in the viewer's zone",
+         %{sam_conn: conn, sam: sam, agent: agent, general: g} do
+      {idle, _} = agent_fixture(sam, %{name: "Idle", rooms: [g]})
+
+      Techat.Repo.update_all(
+        from(t in Techat.Accounts.MemberToken, where: t.member_id == ^agent.id),
+        set: [used_at: ~U[2026-01-15 23:30:00Z]]
+      )
+
+      conn = put_connect_params(conn, %{"time_zone" => "Asia/Tokyo"})
+
+      {:ok, view, _} = live(conn, ~p"/agents")
+      assert has_element?(view, "#agent-#{agent.id} time", "2026-01-16 08:30")
+      assert has_element?(view, "#agent-#{idle.id}", "Not active yet")
+
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      assert has_element?(view, "#room-members time", "2026-01-16 08:30")
+      assert has_element?(view, "#room-members", "Not active yet")
     end
 
     test "the agents page is not stored", %{sam_conn: conn} do

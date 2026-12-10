@@ -173,6 +173,20 @@
   outline-offset: 2px;
 }
 
+/* Sizes for fingers (docs/DESIGN.md section 6, "Touch"). Every small button
+   is at least 24px; on a touch screen buttons and sidebar rows are 44px, and
+   fields have 16px text, below which iOS zooms the page in on focus. */
+.btn-xs { min-height: 24px; }
+.btn-xs.btn-square { min-width: 24px; }
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .btn.btn-square { min-width: 44px; }
+  .sidebar-link, #room-list a, #direct-list a { min-height: 44px; }
+}
+@media (pointer: coarse), (width < 48rem) {
+  input, textarea, select { font-size: 16px; }
+}
+
 /* Add variants based on LiveView classes */
 @custom-variant phx-click-loading (.phx-click-loading&, .phx-click-loading &);
 @custom-variant phx-submit-loading (.phx-submit-loading&, .phx-submit-loading &);

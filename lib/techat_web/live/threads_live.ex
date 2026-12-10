@@ -7,6 +7,7 @@ defmodule TechatWeb.ThreadsLive do
   use TechatWeb, :live_view
 
   alias Techat.Chat
+  alias Techat.Chat.Room
   alias TechatWeb.Times
 
   import TechatWeb.ThreadComponents, only: [replies: 1, thread_path: 2]
@@ -41,6 +42,7 @@ defmodule TechatWeb.ThreadsLive do
       threads_unread={@sidebar_threads_unread}
       sidebar={@sidebar}
       presence={@presence}
+      update_ready={@update_ready?}
       current_page={:threads}
     >
       <:header>
@@ -57,8 +59,11 @@ defmodule TechatWeb.ThreadsLive do
         >
           <div class="min-w-0 flex-1 space-y-1">
             <p class="flex flex-wrap items-center gap-x-2 text-meta font-medium text-ink-muted">
-              <span class="min-w-0 max-w-full truncate" title={parent.room.name}>
-                {parent.room.name}
+              <span
+                class="min-w-0 max-w-full truncate"
+                title={Room.label(parent.room, @current_scope.member.id)}
+              >
+                {Room.label(parent.room, @current_scope.member.id)}
               </span>
               <span aria-hidden="true">·</span>
               <.member_name member={parent.author} />
@@ -67,7 +72,10 @@ defmodule TechatWeb.ThreadsLive do
             </p>
             <.link
               navigate={thread_path(parent.room, parent)}
-              class={["block truncate text-body hover:underline", unread? && "font-semibold"]}
+              class={[
+                "block truncate text-body hover:underline pointer-coarse:py-1",
+                unread? && "font-semibold"
+              ]}
             >
               <%= cond do %>
                 <% parent.deleted_at -> %>

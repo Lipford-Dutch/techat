@@ -53,7 +53,7 @@ defmodule TechatWeb.ThreadComponents do
       :if={@message.parent_id}
       id={"thread-mark-#{@message.id}"}
       patch={thread_path(@room, @message)}
-      class="text-meta font-medium text-ink-muted underline-offset-2 hover:underline"
+      class="inline-block text-meta font-medium text-ink-muted underline-offset-2 hover:underline pointer-coarse:py-1"
     >
       replied to a thread
     </.link>
@@ -100,6 +100,11 @@ defmodule TechatWeb.ThreadComponents do
   attr :thread, :map, required: true, doc: "from TechatWeb.ThreadPanel"
   attr :replies, :any, required: true, doc: "the replies stream"
   attr :room, :map, required: true
+
+  attr :label, :string,
+    required: true,
+    doc: "the room's name, or a direct message's other members"
+
   attr :zone, :string, required: true
   attr :viewer_id, :integer, required: true
   attr :can_post, :boolean, required: true
@@ -119,7 +124,7 @@ defmodule TechatWeb.ThreadComponents do
       id="thread-panel"
       aria-labelledby={"thread-title-#{@thread.parent.id}"}
       phx-hook=".ThreadEscape"
-      class="fixed inset-2 z-20 flex flex-col overflow-hidden rounded-lg border border-line bg-base-100 shadow-lg lg:static lg:z-auto lg:w-[420px] lg:shrink-0 lg:rounded-none lg:border-0 lg:border-l lg:border-line lg:shadow-none"
+      class="fixed inset-x-2 top-16 bottom-2 z-20 flex flex-col overflow-hidden rounded-lg border border-line bg-base-100 shadow-lg lg:static lg:z-auto lg:w-[420px] lg:shrink-0 lg:rounded-none lg:border-0 lg:border-l lg:border-line lg:shadow-none"
     >
       <header class="flex min-h-14 items-center gap-2 border-b border-line px-4">
         <h2
@@ -128,7 +133,7 @@ defmodule TechatWeb.ThreadComponents do
           phx-mounted={JS.focus()}
           class="min-w-0 flex-1 truncate text-title font-semibold"
         >
-          Thread in {@room.name}
+          {if @room.kind == "direct", do: "Thread with", else: "Thread in"} {@label}
         </h2>
         <button
           :if={@thread.following?}
@@ -203,38 +208,39 @@ defmodule TechatWeb.ThreadComponents do
             Load older replies
           </button>
         </p>
-        <ol
-          id="thread-replies"
-          phx-update="stream"
+        <div
+          id="thread-log"
           phx-hook="LiveLog"
           role="log"
           aria-live="off"
           aria-relevant="additions"
           aria-label="Replies"
         >
-          <.message_group :for={{dom_id, entry} <- @replies} id={dom_id} entry={entry} zone={@zone}>
-            <.message
-              message={entry.message}
-              viewer_id={@viewer_id}
-              can_post={@can_post}
-              editing={entry.editing?}
-              edit_form={entry.edit_form}
-              scope="thread"
-            >
-              <:action :let={message}>
-                <TechatWeb.WorkComponents.start_action :if={@startable != []} message={message} />
-              </:action>
-              <:footer :let={message}>
-                <TechatWeb.UploadComponents.attachments message={message} prefix="thread" />
-                <TechatWeb.WorkComponents.work_status
-                  message={message}
-                  viewer_id={@viewer_id}
-                  dom="thread-"
-                />
-              </:footer>
-            </.message>
-          </.message_group>
-        </ol>
+          <ol id="thread-replies" phx-update="stream">
+            <.message_group :for={{dom_id, entry} <- @replies} id={dom_id} entry={entry} zone={@zone}>
+              <.message
+                message={entry.message}
+                viewer_id={@viewer_id}
+                can_post={@can_post}
+                editing={entry.editing?}
+                edit_form={entry.edit_form}
+                scope="thread"
+              >
+                <:action :let={message}>
+                  <TechatWeb.WorkComponents.start_action :if={@startable != []} message={message} />
+                </:action>
+                <:footer :let={message}>
+                  <TechatWeb.UploadComponents.attachments message={message} prefix="thread" />
+                  <TechatWeb.WorkComponents.work_status
+                    message={message}
+                    viewer_id={@viewer_id}
+                    dom="thread-"
+                  />
+                </:footer>
+              </.message>
+            </.message_group>
+          </ol>
+        </div>
         <p
           :if={!@thread.latest?}
           id="thread-not-latest"
@@ -267,6 +273,7 @@ defmodule TechatWeb.ThreadComponents do
         members={@members}
         search={@search}
         upload={@upload}
+        draft={"#{@viewer_id}:thread:#{@thread.parent.id}"}
       />
       <TechatWeb.UploadComponents.attach_form
         :if={@can_post and @upload}
@@ -286,7 +293,8 @@ defmodule TechatWeb.ThreadComponents do
     </aside>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".ThreadEscape">
       // Escape closes the panel wherever focus is, unless something sits
-      // above it: an open dialog or menu, or the sidebar drawer on a phone.
+      // above it: an open dialog or popover (which keeps the key to itself,
+      // app.js), or the sidebar drawer on a phone.
       // An edit box's own Escape (cancel the edit) stops before it gets here.
       // Closing never touches what is typed in a composer.
       export default {
@@ -294,13 +302,9 @@ defmodule TechatWeb.ThreadComponents do
           this.onKey = e => {
             if (e.key !== "Escape" || e.defaultPrevented) return
             if (document.querySelector("dialog[open]")) return
-            // A menu counts only while it shows: the account menu sits in a
-            // <details>, hidden while that is closed, with no hidden attribute.
-            const menus = Array.from(document.querySelectorAll("[role=menu]"))
-            if (menus.some(m => !m.closest("[hidden], details:not([open])"))) return
             const drawer = document.getElementById("sidebar-backdrop")
             if (drawer && !drawer.classList.contains("hidden")) return
-            this.pushEvent("close_thread", {})
+            this.pushEvent("close_thread", {}).catch(() => {}) // the connection is down
           }
           window.addEventListener("keydown", this.onKey)
         },
@@ -348,6 +352,7 @@ defmodule TechatWeb.ThreadComponents do
   attr :search, :boolean, default: false
   attr :upload, :any, default: nil
   attr :startable, :list, default: []
+  attr :draft, :string, required: true
 
   defp thread_composer(assigns) do
     ~H"""
@@ -391,7 +396,8 @@ defmodule TechatWeb.ThreadComponents do
           data-start-button="thread-composer-start"
           aria-autocomplete="list"
           aria-haspopup="listbox"
-          aria-expanded="false"
+          data-draft={@draft}
+          enterkeyhint="enter"
           aria-describedby="thread-composer-error"
           class="max-h-60 min-h-[2.25rem] flex-1 resize-none bg-transparent px-1 py-1.5 text-body outline-none focus-visible:outline-none"
         >{Phoenix.HTML.Form.normalize_value("textarea", @form[:body].value)}</textarea>
@@ -407,7 +413,12 @@ defmodule TechatWeb.ThreadComponents do
         >
           <.icon name="hero-play" class="size-4" /> Ask to start
         </button>
-        <button type="submit" class="btn btn-primary btn-sm btn-square" aria-label="Send">
+        <button
+          type="submit"
+          class="btn btn-primary btn-sm btn-square"
+          aria-label="Send"
+          data-send
+        >
           <.icon name="hero-paper-airplane" class="size-4" />
         </button>
       </div>

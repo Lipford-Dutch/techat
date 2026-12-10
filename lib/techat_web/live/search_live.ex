@@ -120,6 +120,7 @@ defmodule TechatWeb.SearchLive do
       threads_unread={@sidebar_threads_unread}
       sidebar={@sidebar}
       presence={@presence}
+      update_ready={@update_ready?}
       current_page={:search}
     >
       <:header>
@@ -221,7 +222,7 @@ defmodule TechatWeb.SearchLive do
                 </p>
                 <.link
                   navigate={result_path(result)}
-                  class="mt-1 inline-flex text-code font-semibold text-primary hover:underline"
+                  class="mt-1 inline-flex text-code font-semibold text-primary hover:underline pointer-coarse:py-1"
                 >
                   {if result.message.parent_id, do: "Open in thread", else: "Open in room"}<span class="sr-only">, {result.room_label}</span>
                 </.link>

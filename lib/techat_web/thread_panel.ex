@@ -72,7 +72,7 @@ defmodule TechatWeb.ThreadPanel do
   defp open(socket, parent, at) do
     scope = socket.assigns.current_scope
     {replies, more?, focus, latest?} = replies_for(scope, parent, at)
-    if connected?(socket), do: Chat.mark_thread_read(scope, parent)
+    read(socket, parent)
 
     socket
     |> assign(
@@ -92,6 +92,12 @@ defmodule TechatWeb.ThreadPanel do
       reset: true,
       dom_id: &"thread-reply-#{&1.id}"
     )
+  end
+
+  # An open thread is read while its window has focus.
+  defp read(socket, parent) do
+    if connected?(socket) and socket.assigns.focused?,
+      do: Chat.mark_thread_read(socket.assigns.current_scope, parent)
   end
 
   defp replies_for(scope, parent, at) do
@@ -123,6 +129,17 @@ defmodule TechatWeb.ThreadPanel do
   defp handle_event("thread_" <> action, params, %{assigns: %{thread: %{}}} = socket),
     do: {:halt, thread_event(action, params, socket)}
 
+  # The window got the focus back (the room page hears it too): what arrived
+  # in the open thread meanwhile is read now.
+  defp handle_event(
+         "window_focus",
+         %{"focused" => true},
+         %{assigns: %{thread: %{parent: parent}}} = socket
+       ) do
+    if connected?(socket), do: Chat.mark_thread_read(socket.assigns.current_scope, parent)
+    {:cont, socket}
+  end
+
   # With no thread open, or for an unknown name, a thread event changes nothing.
   defp handle_event("close_thread", _params, socket), do: {:halt, socket}
   defp handle_event("thread_" <> _, _params, socket), do: {:halt, socket}
@@ -148,8 +165,10 @@ defmodule TechatWeb.ThreadPanel do
     case MessageFiles.send(socket, :reply_files, post) do
       {:ok, _reply} when not thread.latest? ->
         # This page stops short of the newest reply, so the new one is not on
-        # it: open the thread at its latest.
-        push_patch(socket, to: ~p"/rooms/#{room.slug}/threads/#{thread.parent.id}")
+        # it: open the thread at its latest, the composer's draft gone.
+        socket
+        |> push_event("composer:sent", %{id: "thread-composer-body"})
+        |> push_patch(to: ~p"/rooms/#{room.slug}/threads/#{thread.parent.id}")
 
       {:ok, _reply} ->
         # The reply itself arrives through the room's topic.
@@ -311,7 +330,7 @@ defmodule TechatWeb.ThreadPanel do
 
   defp reply_created(reply, socket) do
     if open?(socket, reply.parent_id) do
-      Chat.mark_thread_read(socket.assigns.current_scope, socket.assigns.thread.parent)
+      read(socket, socket.assigns.thread.parent)
 
       {:halt,
        socket

@@ -7,7 +7,8 @@ defmodule TechatWeb.RoomsSidebar do
   list, read state, followed threads) and on each of their rooms' activity
   topics. A new message arrives as a small signal and the count is adjusted
   here, with no database read; only an edit, a removal or a read it cannot
-  account for fetches the counts again (one query). It also puts the unread
+  account for, or a reply in a direct message's thread, fetches the counts
+  again (two queries). It also puts the unread
   total in the page title. Every signed-in page passes `@sidebar_rooms`,
   `@sidebar_threads_unread` and `@sidebar` to `Layouts.app`. A page that
   also needs `:threads_changed` (`/threads`) assigns `threads_listener:
@@ -37,12 +38,20 @@ defmodule TechatWeb.RoomsSidebar do
 
   @doc """
   Forgets a room's unread count on this page, for a page that has just
-  marked it read itself.
+  marked it read itself. Unread replies in a direct message's threads stay
+  (`threads` in `Techat.Chat.unread_counts/2`): the room does not show them.
   """
   def clear_room(socket, room_id) do
-    socket
-    |> put_counts(Map.delete(socket.assigns.sidebar.counts, room_id))
-    |> retitle()
+    counts =
+      case socket.assigns.sidebar.counts do
+        %{^room_id => %{threads: threads}} = counts ->
+          %{counts | room_id => Map.put(threads, :threads, threads)}
+
+        counts ->
+          Map.delete(counts, room_id)
+      end
+
+    socket |> put_counts(counts) |> retitle()
   end
 
   ## Loading
@@ -73,9 +82,17 @@ defmodule TechatWeb.RoomsSidebar do
 
   defp load_counts(socket) do
     socket
-    |> put_counts(Chat.unread_counts(socket.assigns.current_scope))
+    |> put_counts(Chat.unread_counts(socket.assigns.current_scope, reading: reading(socket)))
     |> retitle()
   end
+
+  # The room on screen and how far the page has read it: the page writes its
+  # marker every few seconds, so the database may still say less.
+  defp reading(%{assigns: %{reading_room_id: id, read_upto: upto}})
+       when is_integer(id) and is_integer(upto),
+       do: {id, upto}
+
+  defp reading(_socket), do: nil
 
   defp load_questions(socket) do
     count = Techat.Questions.count_waiting_on_me(socket.assigns.current_scope)
@@ -153,24 +170,34 @@ defmodule TechatWeb.RoomsSidebar do
         Chat.unread_thread_count(socket.assigns.current_scope)
       )
 
+    # Reading a direct message's thread clears its part of the room's count.
+    threads? = Enum.any?(socket.assigns.sidebar.counts, fn {_id, c} -> c[:threads] end)
+    socket = if threads?, do: load_counts(socket), else: socket
+
     if socket.assigns[:threads_listener], do: {:cont, socket}, else: {:halt, socket}
   end
 
   defp handle_info({:room_activity, :created, signal}, socket) do
     me = socket.assigns.current_scope.member.id
     mentioned? = me in signal.mention_ids
+    in_room? = Map.get(signal, :in_room, true)
 
     cond do
       signal.author_id == me ->
         {:halt, socket}
 
+      # A reply only in a direct message's thread counts until that thread
+      # is read, which the database knows best.
+      not in_room? and direct?(socket, signal.room_id) ->
+        {:halt, load_counts(socket)}
+
       # A reply only in its thread raises nothing here, unless it mentions
       # this member (see docs/PLAN.md, decision 56).
-      not Map.get(signal, :in_room, true) and not mentioned? ->
+      not in_room? and not mentioned? ->
         {:halt, socket}
 
       # The room on screen marks it read itself.
-      socket.assigns[:reading_room_id] == signal.room_id and Map.get(signal, :in_room, true) ->
+      socket.assigns[:reading_room_id] == signal.room_id and in_room? ->
         {:halt, socket}
 
       true ->
@@ -181,7 +208,7 @@ defmodule TechatWeb.RoomsSidebar do
             socket.assigns.sidebar.counts,
             signal.room_id,
             %{messages: 1, mentions: mention},
-            &%{messages: &1.messages + 1, mentions: &1.mentions + mention}
+            &%{&1 | messages: &1.messages + 1, mentions: &1.mentions + mention}
           )
 
         {:halt,
@@ -214,4 +241,6 @@ defmodule TechatWeb.RoomsSidebar do
   end
 
   defp handle_info(_message, socket), do: {:cont, socket}
+
+  defp direct?(socket, room_id), do: Enum.any?(socket.assigns.sidebar.direct, &(&1.id == room_id))
 end

@@ -1439,12 +1439,38 @@ Decided in M12 (2026-11-30):
     and a room the longest allowed one-word names and loads every page at
     320 and 390 wide.
 146. **Screen readers.** The message lists of a room and a thread are
-    `role="log"` with `aria-relevant="additions"`; they are rendered quiet
+    each in a `role="log"` (around the list, so it stays a list) with `aria-relevant="additions"`; they are rendered quiet
     (`aria-live="off"`) and speak a second after they settle, and loading
     older messages, a reconnect or the first render quiets them again, so
     history is never read out as new. The sidebar's "Rooms" and "Direct
     messages" are labels of its sections, not headings, so each page's h1
     is its first heading.
+147. **Drafts live in the browser.** Text not sent yet is kept in
+    `localStorage`, by member and by room or thread, and cleared when the
+    server says it was sent or on signing out. Not on the server: a
+    draft is nobody else's business, and it must survive a lost connection.
+148. **Unread in direct messages.** Nobody thinks to follow a thread
+    between two people, so everyone in a direct message follows its
+    threads, and a reply only in a thread counts on the conversation until
+    that thread is read (stopping following is silence). Elsewhere such a
+    reply counts under Threads, as before.
+149. **What was not seen is not read.** A room opened at an older message
+    is marked read once its end is on screen, and a thread or room only in
+    a window with focus. The "New" line belongs to one message, settled
+    when the room is opened; a page that reconnects sends it back.
+150. **A WebSocket first.** Phoenix remembers a fall back to long polling
+    for the tab's life, so one restart could leave a page polling for days.
+    Each load forgets it, a page whose WebSocket worked retries only that
+    for 30 seconds, and a polling page tries a WebSocket beside it
+    (5 seconds on, doubling to 5 minutes) and moves over once one answers.
+    A hidden page reconnects too, and one shown again after sleep asks for
+    a sign of life rather than wait for a heartbeat.
+151. **An update never reloads a page by itself.** `static_changed?` shows
+    a bar with Reload and Later (`TechatWeb.UpdateHook`).
+152. **axe-core in the browser check.** It reads every page, light and
+    dark, wide and narrow, and what opens over them. It comes from the
+    Python package `axe-playwright-python`, fetched by `uvx` like
+    Playwright: no Node, and nothing in the app.
 <!-- decisions-next -->
 
 Proposed in planning, open to challenge:

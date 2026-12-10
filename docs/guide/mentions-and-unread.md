@@ -47,7 +47,14 @@ What counts:
 - A reply that is only in a thread counts in the room only if it mentions you;
   otherwise it counts under [Threads](threads.md). A reply also sent to the
   room counts as any message.
+- In a direct message, a reply that is only in a thread does count, until you
+  open the thread.
+- A room you open at an older message, from search or a link, stays unread
+  until you reach its end.
 - Archived rooms are left out.
+
+On a phone or a narrow window, the menu button shows the total, or a dot when
+only a question or a thread is waiting for you.
 
 The browser tab's title starts with your total, such as `(3) general · techat`.
 

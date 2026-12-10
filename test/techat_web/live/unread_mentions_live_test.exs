@@ -189,24 +189,109 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
 
       {:ok, view, _} = live(rae_conn, ~p"/rooms/general")
       assert has_element?(view, "#message-#{first_new.id} #new-line")
-      assert has_element?(view, "#message-scroller[data-last-read='#{read.id}']")
+      assert has_element?(view, "#message-scroller[data-new-line='#{first_new.id}']")
+
+      # It stays while its message is drawn again: a reply, an edit, older history.
+      {:ok, _} =
+        Chat.create_message(scope(rae), general, %{"body" => "r", "parent_id" => first_new.id})
+
+      assert has_element?(view, "#message-#{first_new.id} #thread-link-#{first_new.id}")
+      assert has_element?(view, "#message-#{first_new.id} #new-line")
       stop_view(view)
       assert Chat.last_read_id(scope(rae), general) == first_new.id
 
-      # The page comes back saying the marker it was shown.
-      conn = put_connect_params(rae_conn, %{"last_read_id" => to_string(read.id)})
+      # The page comes back saying where its line was.
+      conn = put_connect_params(rae_conn, %{"new_line_id" => to_string(first_new.id)})
       {:ok, view, _} = live(conn, ~p"/rooms/general")
       assert has_element?(view, "#message-#{first_new.id} #new-line")
 
-      # A marker from another room, or junk, is ignored for the member's own.
+      # A message of another room, or junk, is ignored for the member's own marker.
       other = room_fixture(sam, name: "Elsewhere")
       elsewhere = message_fixture(sam, other, "x")
 
       for bad <- [to_string(elsewhere.id), "abc", "-1", %{"a" => 1}] do
-        conn = put_connect_params(rae_conn, %{"last_read_id" => bad})
+        conn = put_connect_params(rae_conn, %{"new_line_id" => bad})
         {:ok, view, _} = live(conn, ~p"/rooms/general")
         refute has_element?(view, "#new-line")
       end
+    end
+
+    test "a page that opened with no New line has none after a reconnect, whatever came since",
+         %{rae_conn: rae_conn, sam: sam, general: general} do
+      {:ok, view, _} = live(rae_conn, ~p"/rooms/general")
+      assert has_element?(view, "#message-scroller[data-new-line='0']")
+      stop_view(view)
+      missed = message_fixture(sam, general, "sent while it was down")
+
+      conn = put_connect_params(rae_conn, %{"new_line_id" => "0"})
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      assert has_element?(view, "#message-#{missed.id}")
+      refute has_element?(view, "#new-line")
+    end
+
+    test "loading older messages brings the New line with its message",
+         %{rae_conn: rae_conn, sam: sam, general: general} do
+      first = message_fixture(sam, general, "first unread")
+      many_messages(sam, general, 60)
+      {:ok, view, _} = live(rae_conn, ~p"/rooms/general")
+      refute has_element?(view, "#new-line")
+      view |> element("button[phx-click=load_older]") |> render_click()
+      assert has_element?(view, "#message-#{first.id} #new-line")
+    end
+
+    test "opened at an older message, the room is read only once its end is reached",
+         %{rae_conn: rae_conn, rae: rae, sam: sam, general: general} do
+      target = message_fixture(sam, general, "found by search")
+      many_messages(sam, general, 60)
+      {:ok, view, _} = live(rae_conn, ~p"/rooms/general?at=#{target.id}")
+      refute has_element?(view, "#room-not-latest")
+      assert has_element?(view, "#message-scroller[data-caught-up=false]")
+      render_hook(view, "window_focus", %{"focused" => false})
+      render_hook(view, "window_focus", %{"focused" => true})
+      assert has_element?(view, "#unread-#{general.id}", "61")
+
+      # A message that arrives meanwhile counts too, and a page that
+      # reconnects has still not reached the end.
+      newest = message_fixture(sam, general, "one more")
+      assert has_element?(view, "#unread-#{general.id}", "62")
+      stop_view(view)
+      assert Chat.last_read_id(scope(rae), general) != newest.id
+
+      conn = put_connect_params(rae_conn, %{"caught_up" => "false"})
+      {:ok, view, _} = live(conn, ~p"/rooms/general?at=#{target.id}")
+      assert has_element?(view, "#unread-#{general.id}", "62")
+
+      render_hook(view, "caught_up", %{})
+      refute has_element?(view, "#unread-#{general.id}")
+      assert has_element?(view, "#message-scroller[data-caught-up=true]")
+      stop_view(view)
+      assert Chat.last_read_id(scope(rae), general) == newest.id
+    end
+
+    test "stopping short of the newest message, saying the end is reached reads nothing",
+         %{rae_conn: rae_conn, rae: rae, sam: sam, general: general} do
+      target = message_fixture(sam, general, "long ago")
+      before = Chat.last_read_id(scope(rae), general)
+      many_messages(sam, general, 600)
+      {:ok, view, _} = live(rae_conn, ~p"/rooms/general?at=#{target.id}")
+      assert has_element?(view, "#room-not-latest")
+      render_hook(view, "caught_up", %{})
+      stop_view(view)
+      assert Chat.last_read_id(scope(rae), general) == before
+    end
+
+    test "the menu button on a phone says what is unread behind it",
+         %{rae_conn: rae_conn, sam: sam, general: general} do
+      {:ok, view, _} = live(rae_conn, ~p"/profile")
+      refute has_element?(view, "#menu-unread")
+      refute has_element?(view, "#menu-dot")
+      message_fixture(sam, general, "hello")
+
+      assert has_element?(
+               view,
+               "#sidebar-open[aria-label='Open the menu, 1 unread'] #menu-unread",
+               "1"
+             )
     end
 
     test "a message that mentions you is tinted, one that you write mentioning yourself is not",
@@ -380,7 +465,8 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
       {:ok, room_view, _} = live(rae_conn, ~p"/rooms/general?at=#{message.id}")
       assert has_element?(room_view, "#message-scroller[data-focus='#{message.id}']")
       assert has_element?(room_view, "#message-#{message.id} .message-group--mention")
-      # Read now, so the mention no longer counts.
+      # Read once the end is on screen, so the mention no longer counts.
+      render_hook(room_view, "caught_up", %{})
       refute has_element?(room_view, "#mentions-count")
       _ = {rae, sam}
     end
@@ -569,6 +655,65 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
       {:ok, sam_view, _} = live(sam_conn, ~p"/rooms/#{room.slug}")
       send_message(sam_view, "psst")
       assert has_element?(rae_view, "#direct-link-#{room.id}", "1")
+    end
+
+    test "a reply in its thread counts until the thread is read, whatever else is read",
+         %{rae_conn: rae_conn, sam: sam, rae: rae} do
+      {:ok, room} = Chat.start_direct(scope(sam), [rae.id])
+      # Sam's own thread: Rae neither wrote in it nor was mentioned.
+      parent = message_fixture(sam, room, "a thought")
+      {:ok, elsewhere, _} = live(rae_conn, ~p"/profile")
+      {:ok, view, _} = live(rae_conn, ~p"/rooms/#{room.slug}")
+      refute has_element?(view, "#direct-link-#{room.id}", "1")
+
+      say = fn body ->
+        {:ok, _} =
+          Chat.create_message(scope(sam), room, %{"body" => body, "parent_id" => parent.id})
+      end
+
+      # With the room open and the thread closed it counts, on this page and
+      # others, and reading the room on does not hide it.
+      say.("and another thing")
+      for v <- [view, elsewhere], do: assert(has_element?(v, "#direct-link-#{room.id}", "1"))
+      message_fixture(sam, room, "in the room")
+      send(view.pid, :flush_read)
+      assert has_element?(view, "#direct-link-#{room.id}", "1")
+      assert %{messages: 1, mentions: 0} = Chat.unread_counts(scope(rae))[room.id]
+      render_hook(view, "window_focus", %{"focused" => false})
+      render_hook(view, "window_focus", %{"focused" => true})
+      assert has_element?(view, "#direct-link-#{room.id}", "1")
+
+      # Opening the thread reads it everywhere.
+      view |> element("#thread-link-#{parent.id}") |> render_click()
+      assert has_element?(view, "#thread-panel h2", "Thread with Sam Taylor")
+      for v <- [view, elsewhere], do: refute(has_element?(v, "#direct-link-#{room.id}", "1"))
+      assert Chat.unread_counts(scope(rae)) == %{}
+
+      # With it open a reply is read as it arrives, but not in a window
+      # without focus: then on focus.
+      say.("while you look")
+      refute has_element?(view, "#direct-link-#{room.id}", "1")
+      render_hook(view, "window_focus", %{"focused" => false})
+      say.("while you are away")
+      assert has_element?(view, "#direct-link-#{room.id}", "1")
+      render_hook(view, "window_focus", %{"focused" => true})
+      refute has_element?(view, "#direct-link-#{room.id}", "1")
+
+      # Stopping following is silence.
+      :ok = Chat.unfollow_thread(scope(rae), parent.id)
+      view |> element("#thread-close") |> render_click()
+      say.("not for you")
+      refute has_element?(view, "#direct-link-#{room.id}", "1")
+      assert Chat.unread_counts(scope(rae)) == %{}
+
+      # A mention follows again, with what came since the last read; each
+      # reply counts once.
+      say.("@Rae Lee sorry")
+      assert %{messages: 2, mentions: 1} = Chat.unread_counts(scope(rae))[room.id]
+
+      {:ok, threads, _} = live(rae_conn, ~p"/threads")
+      assert has_element?(threads, "#thread-#{parent.id}", "Sam Taylor")
+      assert has_element?(threads, "#thread-#{parent.id} span[title='Sam Taylor']")
     end
 
     test "a new direct message appears in the other member's sidebar",

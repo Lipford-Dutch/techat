@@ -7,10 +7,12 @@ defmodule TechatWeb.MembersLive do
   use TechatWeb, :live_view
 
   alias Techat.Accounts.{Admin, Invites}
+  alias TechatWeb.Times
 
   @impl true
   def mount(_params, _session, socket) do
-    {:ok, assign(socket, page_title: "Members", new_link: nil)}
+    zone = if connected?(socket), do: Times.zone((get_connect_params(socket) || %{})["time_zone"])
+    {:ok, assign(socket, page_title: "Members", new_link: nil, zone: zone || "Etc/UTC")}
   end
 
   @impl true
@@ -42,6 +44,7 @@ defmodule TechatWeb.MembersLive do
       threads_unread={@sidebar_threads_unread}
       sidebar={@sidebar}
       presence={@presence}
+      update_ready={@update_ready?}
     >
       <:header>
         <h1 class="text-title font-semibold">Members</h1>
@@ -123,7 +126,15 @@ defmodule TechatWeb.MembersLive do
             class="flex items-center justify-between gap-3 py-3"
           >
             <span class="text-body">
-              Made {format_time(invite.inserted_at)}, works until {format_time(invite.expires_at)}
+              Made <time
+                datetime={Times.iso(invite.inserted_at)}
+                title={Times.full(invite.inserted_at, @zone)}
+              >{Times.short(invite.inserted_at, @zone)}</time>,
+              works until
+              <time
+                datetime={Times.iso(invite.expires_at)}
+                title={Times.full(invite.expires_at, @zone)}
+              >{Times.short(invite.expires_at, @zone)}</time>
             </span>
             <.button
               phx-click="revoke"
@@ -246,11 +257,4 @@ defmodule TechatWeb.MembersLive do
     do: "That member is deactivated. Reactivate them first."
 
   defp error_message(_), do: "That member no longer exists. Reload the page."
-
-  # docs/DESIGN.md: today as 09:41, anything older as 2026-11-28 16:53.
-  defp format_time(%DateTime{} = time) do
-    if DateTime.to_date(time) == Date.utc_today(),
-      do: Calendar.strftime(time, "%H:%M"),
-      else: Calendar.strftime(time, "%Y-%m-%d %H:%M")
-  end
 end

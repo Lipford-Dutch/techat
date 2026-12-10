@@ -40,6 +40,7 @@ defmodule TechatWeb.BrowseRoomsLive do
       threads_unread={@sidebar_threads_unread}
       sidebar={@sidebar}
       presence={@presence}
+      update_ready={@update_ready?}
     >
       <:header>
         <h1 class="text-title font-semibold">Browse rooms</h1>
@@ -53,7 +54,7 @@ defmodule TechatWeb.BrowseRoomsLive do
           <li :for={room <- @rooms} id={"open-room-#{room.id}"} class="flex items-center gap-3 py-3">
             <.link
               navigate={~p"/rooms/#{room.slug}"}
-              class="min-w-0 flex-1 truncate text-body link link-hover"
+              class="min-w-0 flex-1 truncate text-body link link-hover pointer-coarse:py-2"
             >
               # {room.name}
             </.link>
@@ -86,7 +87,10 @@ defmodule TechatWeb.BrowseRoomsLive do
         </p>
         <ul id="archived-rooms" class="divide-y divide-line">
           <li :for={room <- @archived} id={"archived-room-#{room.id}"} class="py-3">
-            <.link navigate={~p"/rooms/#{room.slug}"} class="text-body link link-hover">
+            <.link
+              navigate={~p"/rooms/#{room.slug}"}
+              class="inline-block max-w-full truncate text-body link link-hover pointer-coarse:py-2"
+            >
               {room.name}
             </.link>
           </li>

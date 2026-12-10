@@ -35,6 +35,10 @@ defmodule TechatWeb.Layouts do
     default: %{},
     doc: "who is here, by member id (`TechatWeb.PresenceHook` assigns it)"
 
+  attr :update_ready, :boolean,
+    default: false,
+    doc: "a newer techat is running than this page (`TechatWeb.UpdateHook` assigns it)"
+
   attr :current_room_id, :integer, default: nil, doc: "the room on screen, marked in the sidebar"
 
   attr :current_page, :atom,
@@ -48,6 +52,16 @@ defmodule TechatWeb.Layouts do
   slot :aside, doc: "a panel beside the main area of a `fill` page (the thread panel)"
 
   def app(assigns) do
+    unread = Map.get(assigns.sidebar, :total, 0)
+    questions = Map.get(assigns.sidebar, :questions, 0)
+
+    assigns =
+      assign(assigns,
+        unread: unread,
+        menu_label: menu_label(unread, questions, assigns.threads_unread),
+        waiting?: questions > 0 or assigns.threads_unread > 0
+      )
+
     ~H"""
     <.skip_link />
     <div class={["flex", if(@fill, do: "h-dvh", else: "min-h-screen")]}>
@@ -228,18 +242,15 @@ defmodule TechatWeb.Layouts do
               </span>
               <.icon name="hero-chevron-up-down-micro" class="size-4 shrink-0 text-ink-muted" />
             </summary>
-            <div
-              role="menu"
-              class="absolute right-0 bottom-full left-0 z-30 mb-2 rounded-lg border border-line bg-base-100 p-2 shadow-lg"
-            >
+            <div class="absolute right-0 bottom-full left-0 z-30 mb-2 rounded-lg border border-line bg-base-100 p-2 shadow-lg">
               <ul class="space-y-0.5">
                 <li>
-                  <.link navigate={~p"/profile"} class="sidebar-link" role="menuitem">
+                  <.link navigate={~p"/profile"} class="sidebar-link">
                     <.icon name="hero-user-circle" class="size-4 shrink-0" /> Profile
                   </.link>
                 </li>
                 <li>
-                  <.link navigate={~p"/agents"} class="sidebar-link" role="menuitem">
+                  <.link navigate={~p"/agents"} class="sidebar-link">
                     <.icon name="hero-cpu-chip" class="size-4 shrink-0" /> Agents
                   </.link>
                 </li>
@@ -247,7 +258,6 @@ defmodule TechatWeb.Layouts do
                   <.link
                     id="notifications-link"
                     navigate={~p"/settings/notifications"}
-                    role="menuitem"
                     class={[
                       "sidebar-link",
                       @current_page == :notifications && "bg-base-300 font-semibold text-base-content"
@@ -258,7 +268,7 @@ defmodule TechatWeb.Layouts do
                   </.link>
                 </li>
                 <li :if={@current_scope.member.role == "owner"}>
-                  <.link navigate={~p"/members"} class="sidebar-link" role="menuitem">
+                  <.link navigate={~p"/members"} class="sidebar-link">
                     <.icon name="hero-users" class="size-4 shrink-0" /> Members
                   </.link>
                 </li>
@@ -269,7 +279,12 @@ defmodule TechatWeb.Layouts do
                 <.theme_toggle />
               </div>
               <div class="my-2 border-t border-line" />
-              <.link href={~p"/sign-out"} method="delete" class="sidebar-link" role="menuitem">
+              <.link
+                id="sign-out"
+                href={~p"/sign-out"}
+                method="delete"
+                class="sidebar-link"
+              >
                 <.icon name="hero-arrow-right-start-on-rectangle" class="size-4 shrink-0" /> Sign out
               </.link>
             </div>
@@ -282,18 +297,56 @@ defmodule TechatWeb.Layouts do
           <button
             id="sidebar-open"
             type="button"
-            class="btn btn-ghost btn-sm btn-square"
+            class="btn btn-ghost btn-sm btn-square relative"
             phx-click={open_sidebar()}
             aria-controls="sidebar"
             aria-expanded="false"
-            aria-label="Open the menu"
+            aria-label={@menu_label}
           >
             <.icon name="hero-bars-3" class="size-5" />
+            <span
+              :if={@unread > 0}
+              id="menu-unread"
+              class="absolute -top-1 -right-2 inline-grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] leading-none font-semibold tabular-nums text-primary-content"
+              aria-hidden="true"
+            >
+              {if @unread > 99, do: "99+", else: @unread}
+            </span>
+            <span
+              :if={@unread == 0 and @waiting?}
+              id="menu-dot"
+              class="absolute top-0 right-0 size-2.5 rounded-full border-2 border-base-200 bg-primary"
+              aria-hidden="true"
+            ></span>
           </button>
           <span class="inline-flex items-center gap-2 text-title font-semibold">
             <.logo_mark class="size-6" /> techat
           </span>
         </header>
+        <div
+          :if={@update_ready}
+          id="update-ready"
+          role="status"
+          class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-base-200 px-4 py-2 text-body sm:px-6 [[data-update-later]_&]:hidden"
+        >
+          <p class="min-w-0 flex-1">techat was updated. Reload when it suits you.</p>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            phx-click={JS.dispatch("techat:reload")}
+          >
+            Reload
+          </button>
+          <%!-- Kept on the page's root, which outlives a move to another
+                page, so "Later" lasts until the next full load. --%>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            phx-click={JS.set_attribute({"data-update-later", "true"}, to: "html")}
+          >
+            Later
+          </button>
+        </div>
         <div :if={@fill} class="flex min-h-0 flex-1">
           <main id="main" tabindex="-1" class="flex min-w-0 flex-1 flex-col bg-base-100">
             {render_slot(@inner_block)}
@@ -350,18 +403,20 @@ defmodule TechatWeb.Layouts do
           this.last = Date.now()
           this.onActivity = () => {
             this.last = Date.now()
-            if (this.away) { this.away = false; this.pushEvent("presence", {away: false}) }
+            if (this.away) { this.away = false; this.say(false) }
           }
           this.events = ["keydown", "pointerdown", "pointermove", "wheel", "focus", "touchstart"]
           this.events.forEach(e => window.addEventListener(e, this.onActivity, {passive: true}))
           this.timer = setInterval(() => {
             if (!this.away && Date.now() - this.last >= AWAY_AFTER_MS) {
               this.away = true
-              this.pushEvent("presence", {away: true})
+              this.say(true)
             }
           }, 30 * 1000)
         },
-        reconnected() { if (this.away) this.pushEvent("presence", {away: true}) },
+        reconnected() { if (this.away) this.say(true) },
+        // With the connection down nothing is said: joining again says it.
+        say(away) { this.pushEvent("presence", {away}).catch(() => {}) },
         destroyed() {
           clearInterval(this.timer)
           this.events.forEach(e => window.removeEventListener(e, this.onActivity))
@@ -429,7 +484,23 @@ defmodule TechatWeb.Layouts do
          "opacity-0"},
       time: 150
     )
+    # app.js puts focus back on the menu button, when the menu was open.
+    |> JS.dispatch("techat:menu-closed", to: "#sidebar-open")
     |> JS.set_attribute({"aria-expanded", "false"}, to: "#sidebar-open")
+  end
+
+  # What the menu button says: what is unread behind it, in words.
+  defp menu_label(unread, questions, threads) do
+    parts =
+      for {n, text} <- [
+            {unread, "#{unread} unread"},
+            {questions, "#{questions} waiting on you"},
+            {threads, "threads with unread replies: #{threads}"}
+          ],
+          n > 0,
+          do: text
+
+    Enum.join(["Open the menu" | parts], ", ")
   end
 
   @doc """
