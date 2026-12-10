@@ -31,7 +31,7 @@ defmodule TechatWeb.UploadControllerTest do
 
   defp assert_safe_headers(conn) do
     assert header(conn, "x-content-type-options") == "nosniff"
-    assert header(conn, "cache-control") == "private"
+    assert header(conn, "cache-control") == "private, no-store"
     assert header(conn, "content-security-policy") == "sandbox; default-src 'none'"
   end
 

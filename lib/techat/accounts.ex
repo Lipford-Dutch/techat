@@ -46,7 +46,8 @@ defmodule Techat.Accounts do
 
   @doc """
   Checks an email and password from `address`. Only failures count: ten per
-  email from one address and fifty per address in 15 minutes; a success
+  email from one address and fifty per address in 15 minutes, counted before
+  the password is checked so many at once get no further; a success
   clears that email's count from that address. A wrong email, a wrong
   password and a deactivated account give the same answer, `:invalid`, and
   take the same time.
@@ -58,24 +59,20 @@ defmodule Techat.Accounts do
     if valid_lookup?(email) do
       pair_key = SignInLimiter.pair_key(email, address)
 
-      with :ok <- SignInLimiter.check([pair_key, address_key]) do
+      with :ok <- SignInLimiter.attempt([pair_key, address_key]) do
         member = Repo.get_by(Member, email: String.trim(email), kind: "person")
         password = if byte_size(password) <= 200, do: password
 
         if Member.valid_password?(member, password) and Member.active?(member) do
-          SignInLimiter.clear(pair_key)
+          SignInLimiter.succeeded(pair_key, address_key)
           {:ok, member}
         else
-          SignInLimiter.fail([pair_key, address_key])
           {:error, :invalid}
         end
       end
     else
       # Too long or not text: no account can have it. Only the address counts.
-      with :ok <- SignInLimiter.check([address_key]) do
-        SignInLimiter.fail([address_key])
-        {:error, :invalid}
-      end
+      with :ok <- SignInLimiter.attempt([address_key]), do: {:error, :invalid}
     end
   end
 

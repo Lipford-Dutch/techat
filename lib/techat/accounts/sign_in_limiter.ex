@@ -1,7 +1,10 @@
 defmodule Techat.Accounts.SignInLimiter do
   @moduledoc """
   Counts failed sign-ins in fixed windows, in an ETS table, so guessing
-  passwords is slow. Two kinds of key:
+  passwords is slow. An attempt is counted before its password is checked
+  (`attempt/1`), and taken back if it was right (`succeeded/2`): checking
+  takes a while, and attempts made at once would otherwise all get in before
+  the first one counted. Two kinds of key:
 
     * `{:pair, email_hash, address}`: one email from one address, limit 10.
       A success clears it.
@@ -57,32 +60,42 @@ defmodule Techat.Accounts.SignInLimiter do
   end
 
   @doc """
-  `:ok` when every key is under its limit, else `{:error, :rate_limited}`.
-  Counts nothing. A key with no row is under its limit, unless there is no
-  room to count it should it fail (see the moduledoc).
+  Counts an attempt at sign-in against each key, the address first, and
+  answers `:ok`, or `{:error, :rate_limited}` counting nothing when any key
+  is at its limit or there is no room to count it (see the moduledoc). Each
+  count is one atomic step, so attempts at once cannot pass a limit.
   """
-  def check(keys) when is_list(keys) do
+  def attempt(keys) when is_list(keys) do
     cap = cap(keys)
-
-    limited? =
-      Enum.any?(keys, fn key ->
-        (not Limiter.row?(@table, key, window_seconds()) and not room?(cap)) or
-          Limiter.count(@table, key, window_seconds()) >= limit(key)
-      end)
-
-    if limited?, do: {:error, :rate_limited}, else: :ok
+    # The address first: one at its limit must not add a row for each email.
+    take(Enum.sort_by(keys, &match?({:pair, _, _}, &1)), cap, [])
   end
 
-  @doc "Adds one failure to each key, unless there is no room for a new key."
-  def fail(keys) when is_list(keys) do
-    cap = cap(keys)
+  defp take([], _cap, _taken), do: :ok
 
-    for key <- keys do
-      if not Limiter.row?(@table, key, window_seconds()), do: room?(cap)
-      Limiter.hit(@table, key, window_seconds(), cap)
+  defp take([key | rest], cap, taken) do
+    if not Limiter.row?(@table, key, window_seconds()), do: room?(cap)
+
+    case Limiter.take(@table, key, window_seconds(), cap, limit(key)) do
+      :ok ->
+        take(rest, cap, [key | taken])
+
+      _limited_or_full ->
+        Enum.each(taken, &give_back/1)
+        {:error, :rate_limited}
     end
+  end
 
-    :ok
+  defp give_back(key), do: Limiter.unhit(@table, key, window_seconds())
+
+  @doc """
+  The attempt counted against these keys was a right password: the email's
+  failures from that address are forgotten, and the address gets its one
+  attempt back.
+  """
+  def succeeded(pair_key, address_key) do
+    Limiter.clear(@table, pair_key)
+    give_back(address_key)
   end
 
   # A sign-in whose email has never failed from this address may use the
@@ -101,9 +114,6 @@ defmodule Techat.Accounts.SignInLimiter do
     Limiter.size(@table) < cap or
       (Limiter.evict_old(@table, window_seconds()) > 0 and Limiter.size(@table) < cap)
   end
-
-  @doc "Forgets a key's failures, after a successful sign-in."
-  def clear(key), do: Limiter.clear(@table, key)
 
   @doc "Forgets every count. For tests."
   def reset, do: Limiter.reset(@table)

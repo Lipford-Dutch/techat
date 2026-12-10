@@ -110,6 +110,15 @@ defmodule TechatWeb.Mcp.Protocol do
 
   ## Requests
 
+  # `_meta` is an object when it is there at all.
+  defp request(_scope, id, _method, %{"_meta" => meta}, headers)
+       when not is_map(meta) and not is_nil(meta) do
+    era = if era(%{}, headers) == :legacy, do: :legacy, else: :modern
+
+    {status(era, @invalid_params),
+     error(id, @invalid_params, "Invalid params: _meta must be an object.")}
+  end
+
   defp request(scope, id, "initialize", params, _headers) do
     asked = params["protocolVersion"]
     version = if asked in @legacy, do: asked, else: hd(@legacy)

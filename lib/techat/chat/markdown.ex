@@ -67,8 +67,12 @@ defmodule Techat.Chat.Markdown do
   # A mention counts only in plain text.
   defp restore_outside_text(node, refs) when refs == %{}, do: node
 
+  # A code block's info string ("```elixir") ends up in an attribute.
+  defp restore_outside_text(%MDEx.CodeBlock{literal: literal, info: info} = node, refs),
+    do: %{node | literal: Mentions.restore(literal, refs), info: Mentions.restore(info, refs)}
+
   defp restore_outside_text(%type{literal: literal} = node, refs)
-       when type in [MDEx.Code, MDEx.CodeBlock, MDEx.HtmlInline, MDEx.HtmlBlock],
+       when type in [MDEx.Code, MDEx.HtmlInline, MDEx.HtmlBlock],
        do: %{node | literal: Mentions.restore(literal, refs)}
 
   defp restore_outside_text(%MDEx.Link{url: url, title: title} = node, refs),

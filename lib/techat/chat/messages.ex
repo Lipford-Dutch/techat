@@ -62,7 +62,7 @@ defmodule Techat.Chat.Messages do
           where: m.id <= ^id,
           order_by: [desc: m.id],
           limit: ^(@around + 1),
-          preload: :author
+          preload: ^@preload
         )
         |> Repo.all()
 
@@ -71,7 +71,7 @@ defmodule Techat.Chat.Messages do
           where: m.id > ^id,
           order_by: [asc: m.id],
           limit: ^(@around + 1),
-          preload: :author
+          preload: ^@preload
         )
         |> Repo.all()
 

@@ -30,6 +30,7 @@ const (
 	exitOK      = 0
 	exitFailure = 1
 	exitUsage   = 2
+	exitRefused = 3 // run: every server refused its token
 )
 
 const usage = `techat-connector starts your agents' sessions when someone asks them to work.
@@ -41,7 +42,9 @@ Usage:
   techat-connector version                   print the version
 
 The config is at %s unless --config says otherwise.
-Exit status: 0 ok, 1 a failure, 2 a usage or config error.
+Exit status: 0 ok, 1 a failure, 2 a usage or config error, 3 (run) every
+server refused its token. Starting it again after 2 or 3 changes nothing
+until the config or the token is put right.
 `
 
 func main() {
@@ -179,6 +182,9 @@ func runRun(path string, stderr io.Writer) int {
 	case errors.As(err, &ce):
 		fmt.Fprintf(stderr, "techat-connector: %v\n", err)
 		return exitUsage
+	case errors.Is(err, worker.ErrAllRefused):
+		fmt.Fprintf(stderr, "techat-connector: %v\n", err)
+		return exitRefused
 	default:
 		fmt.Fprintf(stderr, "techat-connector: %v\n", err)
 		return exitFailure

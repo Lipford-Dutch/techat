@@ -115,8 +115,13 @@ Rules:
   a message and to the index happen in the same transaction, from the
   functions in `Techat.Chat.Messages`; there are no triggers. The tokenizer is
   `unicode61 remove_diacritics 2`, which for a person searching means:
-  - capital letters and accents do not matter: `cafe` finds "Café", `CAFÉ`
-    finds "cafe";
+  - capital letters do not matter, nor accents on Latin letters: `cafe`
+    finds "Café", `CAFÉ` finds "cafe". In other scripts a marked letter is
+    a letter of its own (й is not и, ά is not α, が is not か);
+  - the query's words go to FTS5 as typed, so it cuts and folds them as it
+    did the messages; both are first put in Unicode's composed form (NFC).
+    A message saved before 1.0.1 in the decomposed form (some macOS
+    software writes Korean so) is found after `mix techat.search.rebuild`;
   - a word is a run of letters and digits, and anything else splits words:
     "don't" is `don` and `t`, "x-y" is `x` and `y`, and an address like
     `a.example.org` is four words. Typing the same thing finds it, since the
@@ -639,7 +644,7 @@ Decided in M5 (2026-11-30):
     thread reply's alike; a
     photo to any active member. Everyone else, signed out included, gets the
     same 404 as for an id that does not exist. Every response carries
-    `X-Content-Type-Options: nosniff`, `Cache-Control: private` and
+    `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store` and
     `Content-Security-Policy: sandbox; default-src 'none'`; only the four
     image types go inline, everything else as `application/octet-stream`
     with `Content-Disposition: attachment`, an ASCII fallback name and the
@@ -1276,7 +1281,12 @@ Decided in M12 (2026-11-30):
     gets 0600 and every folder 0700, whatever the archive said. It migrates
     the database (and rebuilds an empty search index) in the staging
     folder, then swaps by renames, undoing the renames already made if one
-    fails, so a failure at any step leaves the data folder as it was. A
+    fails, so a failure at any step leaves the data folder as it was.
+    The swap (`Techat.Backup.Swap`) first writes a journal of its renames
+    into `before-restore-<time>/`, where what is replaced goes, and removes
+    it last: a restore killed in between is undone from the journal by the
+    next server start (which refuses to start if it cannot be), backup or
+    restore. Nothing replaced is ever in a folder the sweep removes. A
     folder holding a database or uploads is replaced only with `--force`;
     what is replaced moves to `before-restore-<time>/`. `push_keys.json`
     and `secret_key_base` are replaced only when the archive holds them.
@@ -1409,7 +1419,9 @@ Decided in M12 (2026-11-30):
     usual; their failures are still counted there. Only when the allowance
     is full too is such a sign-in refused, so a failure is never left
     uncounted. Before this, a full table refused every new pair, the
-    owner's included.
+    owner's included. An attempt is counted in one atomic step before the
+    password is checked, and taken back when it was right: counted after,
+    many attempts at once all passed the check before the first failed.
 144. **One origin rule for the live socket and `/mcp`** (`TechatWeb.Origins`):
     scheme, host and port must match the public address or an origin in
     `TECHAT_ALLOWED_ORIGINS`; when the public host is this machine

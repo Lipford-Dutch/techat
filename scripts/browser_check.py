@@ -421,6 +421,22 @@ scope = Scope.for_member(Repo.get_by!(Member, email: "ada@example.com"))
 for i <- 1..120, do: {:ok, _} = Chat.create_message(scope, room, %{"body" => "History message #{i}"})
 """
 
+# Message 100 of 700: too far back (more than 500) to load up to the newest.
+SEED_FAR_BACK = """
+Techat.Release.start()
+alias Techat.{Chat, Repo}
+alias Techat.Accounts.{Member, Scope}
+scope = Scope.for_member(Repo.get_by!(Member, email: "ada@example.com"))
+{:ok, room} = Chat.create_room(scope, %{"name" => "Far back", "kind" => "open"})
+now = DateTime.utc_now()
+rows = for i <- 1..700 do
+  text = "Far back #{i}"
+  %{room_id: room.id, author_id: scope.member.id, body: text, body_html: "<p>#{text}</p>", inserted_at: now, updated_at: now}
+end
+Repo.insert_all(Chat.Message, rows)
+IO.puts(Repo.get_by!(Chat.Message, room_id: room.id, body: "Far back 100").id)
+"""
+
 SCROLLER = "#message-scroller"
 
 
@@ -474,6 +490,22 @@ def history_no_yank(run):
     after = top_of(page, anchor)
     ensure(abs(after - before) < 2, f"a new message moved the view {after - before:.0f}px")
     expect(message_by_text(page, "a message while you read")).not_to_be_in_viewport()
+
+
+@check("history: a link to a message far back opens there, and a reconnect does not move it")
+def history_far_back(run):
+    target_id = mix_run(SEED_FAR_BACK).strip().splitlines()[-1]
+    # A full page load: the browser joins holding the page as first rendered.
+    page = run.owner.goto(f"/rooms/far-back?at={target_id}")
+    target = page.locator(f"#message-{target_id}")
+    for _ in range(2):
+        expect(target).to_contain_text("Far back 100")
+        expect(target).to_be_in_viewport()
+        expect(page.locator("#room-not-latest")).to_be_attached()
+        page.evaluate("liveSocket.disconnect()")
+        expect(page.locator("[data-phx-main].phx-connected")).to_have_count(0)
+        page.evaluate("liveSocket.connect()")
+        connected(page)
 
 
 @check("times: a message shows in the browser's time zone (Asia/Kolkata)")

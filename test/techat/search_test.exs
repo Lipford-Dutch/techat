@@ -36,6 +36,52 @@ defmodule Techat.SearchTest do
       assert ids(scope(rae), "menu zebra") == []
     end
 
+    test "words in any script are found, whole or in a phrase", %{sam: sam, rae: rae, room: room} do
+      for {body, queries} <- [
+            {"Un café naïve über alles",
+             ["café", "CAFE", "cafe\u0301", "naïve", "naive", "über", "uber", ~s("naïve über")]},
+            {"Việt Nam ngày mưa", ["Việt", "viet", "mưa"]},
+            {"мой чай и ёлка", ["мой", "МОЙ", "чай", "ёлка", "мои\u0306", ~s("мой чай")]},
+            {"Μάλιστα, ο λόγος", ["μάλιστα", "ΜΆΛΙΣΤΑ", "λόγος", "ΛΌΓΟΣ"]},
+            {"내일 회의 있어요", ["회의", "내일 회의", ~s("회의 있어요"), String.normalize("회의", :nfd)]},
+            {"明日 会議 があります", ["会議", "があります", String.normalize("があります", :nfd)]},
+            {"東京タワー", ["東京タワー"]},
+            {"हिन्दी में लिखो", ["हिन्दी", "लिखो"]},
+            {"שלום לכולם", ["שלום"]}
+          ] do
+        message = message_fixture(sam, room, body)
+
+        for query <- queries do
+          Search.SearchLimiter.reset()
+          assert {query, ids(scope(rae), query)} == {query, [message.id]}
+        end
+      end
+    end
+
+    test "text saved in the decomposed form is found by the composed word", %{
+      sam: sam,
+      rae: rae,
+      room: room
+    } do
+      message = message_fixture(sam, room, String.normalize("내일 회의, чай", :nfd))
+      assert ids(scope(rae), "회의") == [message.id]
+      assert ids(scope(rae), "чай") == [message.id]
+    end
+
+    test "letters that differ by more than a Latin accent are different letters", %{
+      sam: sam,
+      rae: rae,
+      room: room
+    } do
+      message_fixture(sam, room, "мой か")
+      assert ids(scope(rae), "мои") == []
+      assert ids(scope(rae), "が") == []
+    end
+
+    test "marks with no letter are nothing to search for", %{rae: rae} do
+      assert Search.search(scope(rae), "\u0301 \u0308") == {:error, :blank}
+    end
+
     test "a quoted phrase matches only the words side by side", %{sam: sam, rae: rae, room: room} do
       together = message_fixture(sam, room, "the red door opens")
       _apart = message_fixture(sam, room, "the door is red")

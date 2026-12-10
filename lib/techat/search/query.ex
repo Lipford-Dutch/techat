@@ -6,6 +6,13 @@ defmodule Techat.Search.Query do
   `:`, `(` and a lone quote mean nothing to FTS5 and cannot raise an error
   or search wider. All the words must be in the message (FTS5 reads quoted
   phrases side by side as AND).
+
+  The words go to FTS5 as typed: its `unicode61` tokenizer folds the query
+  exactly as it folded the index, which is not what `fold/1` could do for
+  every script (it keeps the marks of й, ά and が, and splits words at the
+  vowel signs of Hindi). Both sides are in Unicode's composed form (NFC), so
+  a word typed as a letter and a combining mark, or a Korean one typed as
+  its parts, is the same word (`Techat.Search.PlainText`).
   """
 
   @max_chars 200
@@ -39,7 +46,7 @@ defmodule Techat.Search.Query do
   defp terms(text) do
     terms =
       @term
-      |> Regex.scan(text, capture: :all_but_first)
+      |> Regex.scan(String.normalize(text, :nfc), capture: :all_but_first)
       |> Enum.map(fn captures -> captures |> Enum.join() |> words() end)
       |> Enum.reject(&(&1 == []))
 
@@ -54,19 +61,31 @@ defmodule Techat.Search.Query do
         {:ok,
          %{
            match: Enum.map_join(terms, " ", &~s("#{Enum.join(&1, " ")}")),
-           words: terms |> List.flatten() |> Enum.uniq()
+           words: terms |> List.flatten() |> Enum.map(&fold/1) |> Enum.uniq()
          }}
     end
   end
 
-  # The folded words of one term: letters, digits and their marks only.
-  defp words(term), do: @word |> Regex.scan(term) |> List.flatten() |> Enum.map(&fold/1)
+  # The words of one term: letters, digits and their marks only. Marks alone
+  # are not a word.
+  defp words(term) do
+    @word |> Regex.scan(term) |> List.flatten() |> Enum.filter(&(&1 =~ ~r/[\p{L}\p{N}]/u))
+  end
 
   @doc """
-  A word as the index sees it: lower case, with accents taken off. Used to
-  find the matched words again when showing a result.
+  A word as the index sees it, used to find the matched words again when
+  showing a result: lower case, with the accents of Latin letters taken off.
+  In other scripts only marks that stand apart from their letter are taken
+  off (the stress in "за́мок"); й, ά and が are letters of their own.
   """
   def fold(word) do
-    word |> String.downcase() |> String.normalize(:nfd) |> String.replace(~r/\p{Mn}/u, "")
+    word
+    |> String.downcase()
+    |> String.normalize(:nfd)
+    |> String.replace(~r/(\p{Latin})\p{Mn}+/u, "\\1")
+    |> String.normalize(:nfc)
+    # The combining marks unicode61 drops.
+    |> String.replace(~r/[\x{0300}-\x{0331}]/u, "")
+    |> String.replace("ς", "σ")
   end
 end

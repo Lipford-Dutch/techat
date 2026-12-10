@@ -141,6 +141,25 @@ defmodule Techat.Chat.UnreadMentionsDirectTest do
       refute message.body_html =~ ~r/[\x{E000}\x{E001}]/u
     end
 
+    test "a mention in a code block's info string breaks no tag and notifies nobody",
+         %{sam: sam, general: general} do
+      bob = member_fixture(%{"name" => "Bob"})
+
+      for fence <- ["```", "~~~"], info <- ["@Bob", "elixir @Bob", "@Bob @Bob"] do
+        message = message_fixture(sam, general, "#{fence}#{info}\ncode\n#{fence}")
+
+        assert Repo.all(Mention) == []
+        refute message.body_html =~ "mention\""
+        refute message.body_html =~ ~r/[\x{E000}\x{E001}]/u
+        assert message.body_html =~ ~r{\A<pre><code[^<>]*>code\n</code></pre>\s*\z}
+      end
+
+      # Only there: outside the block it still mentions.
+      message_fixture(sam, general, "```@Bob\ncode\n```\n\nhi @Bob")
+      assert [%{member_id: id}] = Repo.all(Mention)
+      assert id == bob.id
+    end
+
     test "any member of a big room can be mentioned by exact name", %{sam: sam, general: general} do
       now = DateTime.utc_now(:second)
 

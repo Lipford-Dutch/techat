@@ -68,6 +68,26 @@ defmodule Techat.Limiter do
   end
 
   @doc """
+  Adds one to the key's current window only if its count is under `limit`,
+  in one step, so of any number of callers at once no more than `limit` get
+  `:ok`. `:limited` counts nothing; `:full` is as in `hit/5`.
+  """
+  def take(table, key, window, max_rows, limit) do
+    row = {key, bucket(window)}
+
+    if :ets.member(table, row) or not full?(table, max_rows) do
+      # Two operations in one atomic update: read the count, then add one
+      # but never past the limit.
+      case :ets.update_counter(table, row, [{2, 0}, {2, 1, limit, limit}], {row, 0}) do
+        [before, _] when before < limit -> :ok
+        _ -> :limited
+      end
+    else
+      :full
+    end
+  end
+
+  @doc """
   Deletes every row of a window before the current one and returns how many
   it deleted. Only for a table read with a span of 1, which never reads
   them (`Techat.Accounts.SignInLimiter`).
@@ -82,8 +102,10 @@ defmodule Techat.Limiter do
 
   @doc "Takes back `amount` of a `hit/5` in the current window, never below zero."
   def unhit(table, key, window, amount \\ 1) do
-    bucket = bucket(window)
-    :ets.update_counter(table, {key, bucket}, {2, -amount, 0, 0}, {{key, bucket}, 0})
+    row = {key, bucket(window)}
+    :ets.update_counter(table, row, {2, -amount, 0, 0}, {row, 0})
+    # A row back at nothing goes, unless someone counted on it meanwhile.
+    :ets.delete_object(table, {row, 0})
     :ok
   end
 

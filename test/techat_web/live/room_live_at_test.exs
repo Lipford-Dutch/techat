@@ -150,4 +150,101 @@ defmodule TechatWeb.RoomLiveAtTest do
     {:ok, view, _} = live(conn, ~p"/rooms/#{room.slug}?#{[at: first.id]}")
     assert has_element?(view, "#message-#{first.id}", "This message was removed.")
   end
+
+  describe "a browser connecting" do
+    # A browser sends the newest message its page holds each time it
+    # connects, the first time too: the page as first rendered.
+    defp connect(conn, room, at, held, following) do
+      conn
+      |> put_connect_params(%{"last_message_id" => held, "following" => following})
+      |> live(~p"/rooms/#{room.slug}?#{[at: at]}")
+    end
+
+    test "for the first time, opened far back, stays at the message", %{
+      conn: conn,
+      room: room,
+      ids: ids
+    } do
+      target = Enum.at(ids, 99)
+      {:ok, view, html} = connect(conn, room, target, Enum.at(ids, 124), false)
+
+      assert shown_ids(view) == Enum.slice(ids, 75..124)
+      assert html =~ ~s(data-focus="#{target}")
+      assert has_element?(view, "#room-not-latest")
+    end
+
+    test "for the first time, opened further back than a page, stays at the message", %{
+      conn: conn,
+      room: room,
+      ids: ids
+    } do
+      target = Enum.at(ids, 400)
+      {:ok, view, html} = connect(conn, room, target, List.last(ids), true)
+
+      assert target in shown_ids(view)
+      assert html =~ ~s(data-focus="#{target}")
+      assert List.last(shown_ids(view)) == List.last(ids)
+      refute has_element?(view, "#room-not-latest")
+    end
+
+    test "again, after more messages than a catch-up holds, stays at the message", %{
+      conn: conn,
+      room: room,
+      ids: ids,
+      sam: sam
+    } do
+      many_messages(sam, room, 600)
+      # Opened near the newest then; now it is far back.
+      target = Enum.at(ids, 690)
+      {:ok, view, _} = connect(conn, room, target, Enum.at(ids, 695), true)
+      assert target in shown_ids(view)
+    end
+
+    test "again, having read on past the message, gets the older messages it held", %{
+      conn: conn,
+      room: room,
+      ids: ids
+    } do
+      {:ok, view, _} = connect(conn, room, Enum.at(ids, 20), Enum.at(ids, 150), false)
+
+      assert List.last(shown_ids(view)) == Enum.at(ids, 150)
+      assert has_element?(view, "#room-not-latest")
+      view |> element("#room-not-latest button", "Load newer messages") |> render_click()
+      assert Enum.at(ids, 151) in shown_ids(view)
+    end
+
+    test "again, at the latest, catches up to the newest", %{conn: conn, room: room, ids: ids} do
+      {:ok, view, _} = connect(conn, room, Enum.at(ids, 20), Enum.at(ids, 650), true)
+      assert List.last(shown_ids(view)) == List.last(ids)
+      refute has_element?(view, "#room-not-latest")
+    end
+
+    test "with nonsense for what it holds opens at the message", %{
+      conn: conn,
+      room: room,
+      ids: ids
+    } do
+      target = Enum.at(ids, 99)
+
+      for held <- ["x", "-1", "", nil, "99999999999999999999"] do
+        {:ok, view, _} = connect(conn, room, target, held, "x")
+        assert target in shown_ids(view)
+      end
+    end
+  end
+
+  test "a file on an older message shows when the room opens there", %{
+    conn: conn,
+    sam: sam
+  } do
+    room = room_fixture(sam, %{name: "Files"})
+    scope = Techat.Accounts.Scope.for_member(sam)
+
+    {:ok, message} =
+      Chat.create_message(scope, room, %{"body" => "see this"}, [temp_file("x", "notes.txt")])
+
+    many_messages(sam, room, 600)
+    {:ok, view, _} = live(conn, ~p"/rooms/#{room.slug}?#{[at: message.id]}")
+    assert has_element?(view, "#message-#{message.id}", "notes.txt")
+  end
 end

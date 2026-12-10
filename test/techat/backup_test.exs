@@ -214,6 +214,231 @@ defmodule Techat.BackupTest do
     Staging.close(live)
   end
 
+  describe "a restore killed while it moves files" do
+    # What the data folder holds, apart from what a restore adds to it.
+    defp data(dir) do
+      settle(dir)
+
+      dir
+      |> listing()
+      |> Enum.reject(fn {path, _, _, _} -> path =~ ~r/\A(\.restore|before-restore)-/ end)
+      |> Enum.sort()
+    end
+
+    # A database's last connection checkpoints it and removes its
+    # write-ahead files as it closes, a moment after the repo has stopped.
+    defp settle(dir, tries \\ 100) do
+      if Path.wildcard(Path.join(dir, "techat.db-*")) != [] and tries > 0 do
+        :erlang.garbage_collect()
+        Process.sleep(20)
+        settle(dir, tries - 1)
+      end
+    end
+
+    # Runs a restore in its own process and kills it after its nth rename;
+    # nothing of it runs after that, as with a killed program. Returns
+    # :killed, or :finished when there were fewer than n.
+    defp kill_restore(archive, dir, n) do
+      {pid, ref} =
+        spawn_monitor(fn ->
+          count = :counters.new(1, [])
+
+          hook = fn _to ->
+            :counters.add(count, 1, 1)
+
+            if :counters.get(count, 1) == n, do: Process.exit(self(), :kill)
+          end
+
+          Backup.restore(archive, dir, force: true, after_rename: hook)
+        end)
+
+      receive do
+        {:DOWN, ^ref, :process, ^pid, :killed} -> :killed
+        {:DOWN, ^ref, :process, ^pid, :normal} -> :finished
+      end
+    end
+
+    # A killed process's lock goes once its handle is collected; a killed
+    # program's goes at once.
+    defp wait_for_stale(dir, tries \\ 100) do
+      :erlang.garbage_collect()
+
+      if Staging.stale(dir) == [] and tries > 0 do
+        Process.sleep(20)
+        wait_for_stale(dir, tries - 1)
+      end
+    end
+
+    test "is undone by the next start, whichever rename it got to", ctx do
+      {owner, room, name} = seed(ctx)
+      archive = Path.join(ctx.root, "backup.tar.gz")
+      {:ok, _} = Backup.create(ctx.dir, archive)
+      # Changed since, so the old data and the restored can be told apart.
+      Database.with_repo(ctx.db, fn _ -> post(owner, room, "after") end)
+      File.write!(Path.join([ctx.dir, "uploads", name]), "changed bytes")
+      before = data(ctx.dir)
+
+      kills =
+        Enum.take_while(1..20, fn n ->
+          killed? = kill_restore(archive, ctx.dir, n) == :killed
+
+          if killed? do
+            wait_for_stale(ctx.dir)
+            # The sweep alone never removes what was replaced.
+            assert [_] = Staging.sweep(ctx.dir)
+
+            assert {:ok, [message]} = Techat.Backup.Swap.undo_interrupted(ctx.dir)
+            assert message =~ "put back as it was"
+            assert data(ctx.dir) == before, "killed after rename #{n}"
+            assert Techat.Backup.Swap.undo_interrupted(ctx.dir) == {:ok, []}
+          end
+
+          killed?
+        end)
+
+      # Out: the database, the uploads and two keys; in: the same four.
+      assert length(kills) == 8
+    end
+
+    test "into an empty folder is undone to an empty folder", ctx do
+      seed(ctx)
+      archive = Path.join(ctx.root, "backup.tar.gz")
+      {:ok, _} = Backup.create(ctx.dir, archive)
+      empty = Path.join(ctx.root, "empty")
+
+      assert kill_restore(archive, empty, 2) == :killed
+      assert File.exists?(Path.join(empty, "techat.db"))
+      wait_for_stale(empty)
+      assert {:ok, [_]} = Techat.Backup.Swap.undo_interrupted(empty)
+      assert data(empty) == []
+    end
+
+    test "is undone by the next backup and the next restore, which say so", ctx do
+      {owner, room, _name} = seed(ctx)
+      archive = Path.join(ctx.root, "backup.tar.gz")
+      {:ok, _} = Backup.create(ctx.dir, archive)
+      Database.with_repo(ctx.db, fn _ -> post(owner, room, "after") end)
+
+      # The database is moved out and none is in its place.
+      assert kill_restore(archive, ctx.dir, 1) == :killed
+      wait_for_stale(ctx.dir)
+      refute File.exists?(ctx.db)
+      second = Path.join(ctx.root, "second.tar.gz")
+      assert {:ok, %{undone: [_], swept: [_]}} = Backup.create(ctx.dir, second)
+      assert "after" in bodies(ctx.db)
+
+      assert kill_restore(archive, ctx.dir, 5) == :killed
+      wait_for_stale(ctx.dir)
+      assert {:ok, %{undone: [_], kept: kept}} = Backup.restore(archive, ctx.dir, force: true)
+      refute "after" in bodies(ctx.db)
+      assert "after" in bodies(Path.join(kept, "techat.db"))
+    end
+
+    test "is left alone while it is still running", ctx do
+      seed(ctx)
+      archive = Path.join(ctx.root, "backup.tar.gz")
+      {:ok, _} = Backup.create(ctx.dir, archive)
+
+      hook = fn _to ->
+        assert Techat.Backup.Swap.undo_interrupted(ctx.dir) == {:ok, []}
+        assert Staging.sweep(ctx.dir) == []
+      end
+
+      assert {:ok, _} = Backup.restore(archive, ctx.dir, force: true, after_rename: hook)
+    end
+
+    test "a database made meanwhile is set aside, not deleted", ctx do
+      seed(ctx)
+      archive = Path.join(ctx.root, "backup.tar.gz")
+      {:ok, _} = Backup.create(ctx.dir, archive)
+      before = data(ctx.dir)
+      assert kill_restore(archive, ctx.dir, 4) == :killed
+      wait_for_stale(ctx.dir)
+      # As a command that opens the database would leave.
+      File.write!(ctx.db, "a new one")
+      File.write!(ctx.db <> "-wal", "its log")
+
+      assert {:ok, [message]} = Techat.Backup.Swap.undo_interrupted(ctx.dir)
+      assert data(ctx.dir) == before
+      [aside] = Regex.run(~r{/\S+/unfinished-restore}, message)
+      assert File.read!(Path.join(aside, "techat.db")) == "a new one"
+      assert File.read!(Path.join(aside, "techat.db-wal")) == "its log"
+    end
+
+    test "with a journal that cannot be read, or names a path, touches nothing", ctx do
+      seed(ctx)
+      settle(ctx.dir)
+      kept = Path.join(ctx.dir, "before-restore-20261210T000000Z-00000000")
+      File.mkdir_p!(kept)
+
+      for journal <- ["half a jour", ~s({"staging": ".restore-x", "out": ["../evil"], "in": []})] do
+        File.write!(Path.join(kept, ".swap.json"), journal)
+        before = listing(ctx.dir)
+        assert {:error, reason} = Techat.Backup.Swap.undo_interrupted(ctx.dir)
+        assert reason =~ "cannot be read; what a restore replaced is in #{kept}"
+        assert listing(ctx.dir) == before
+      end
+    end
+
+    test "by techat 1.0.0: what it replaced is never swept away", ctx do
+      seed(ctx)
+      stale = Path.join(ctx.dir, ".restore-0123456789abcdef")
+      File.mkdir_p!(Path.join(stale, "old"))
+      File.write!(Path.join(stale, ".lock"), "")
+      File.write!(Path.join([stale, "old", "techat.db"]), "the only copy")
+
+      assert Staging.sweep(ctx.dir) == []
+      assert File.exists?(Path.join([stale, "old", "techat.db"]))
+
+      second = Path.join(ctx.root, "b.tar.gz")
+      assert {:ok, %{undone: [message], swept: [_]}} = Backup.create(ctx.dir, second)
+      [kept] = Path.wildcard(Path.join(ctx.dir, "before-restore-*"))
+      assert message =~ kept
+      assert File.read!(Path.join(kept, "techat.db")) == "the only copy"
+      refute File.exists?(stale)
+    end
+  end
+
+  test "a rename that fails leaves the data folder as it was", ctx do
+    File.write!(ctx.db, "live")
+    File.mkdir_p!(Path.join(ctx.dir, "uploads"))
+    new = Path.join(ctx.root, "new")
+    File.mkdir_p!(new)
+    File.write!(Path.join(new, "techat.db"), "restored")
+    before = listing(ctx.dir)
+
+    # "uploads" is not there to move in.
+    assert {:error, reason} =
+             Techat.Backup.Swap.run(ctx.dir, ".restore-x", new, ["techat.db", "uploads"], [
+               "techat.db",
+               "uploads"
+             ])
+
+    assert reason =~ "the data folder is unchanged"
+    assert listing(ctx.dir) == before
+    assert File.read!(Path.join(new, "techat.db")) == "restored"
+  end
+
+  test "from standard input, reading stops at the ceiling", ctx do
+    seed(ctx)
+    archive = Path.join(ctx.root, "backup.tar.gz")
+    {:ok, _} = Backup.create(ctx.dir, archive)
+    target = Path.join(ctx.root, "target")
+
+    # A stream with no end: read whole, it would fill the disk.
+    assert {:error, reason} =
+             Backup.restore(:stdin, target, stdin: "/dev/zero", max_bytes: 5_000_000)
+
+    assert reason == "standard input holds more than the 5 MB TECHAT_MAX_RESTORE_GB allows"
+    assert File.ls!(target) -- ["serving.lock"] == []
+
+    assert {:error, "nothing arrived on standard input"} =
+             Backup.restore(:stdin, target, stdin: "/dev/null")
+
+    assert {:ok, _} = Backup.restore(:stdin, target, stdin: archive)
+    assert bodies(Path.join(target, "techat.db")) == ["before 1", "before 2", "before 3"]
+  end
+
   test "refuses while a server is using the data folder, and again once it stops", ctx do
     seed(ctx)
     archive = Path.join(ctx.root, "backup.tar.gz")

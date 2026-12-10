@@ -164,6 +164,41 @@ func TestRunRefusesATokenFileOthersCanRead(t *testing.T) {
 	}
 }
 
+// TestRunEndsWithAStatusThatSaysWhetherToRestart: a config mistake and a
+// refused token each have their own exit status, and the service files keep
+// systemd and launchd from starting the connector again and again over them.
+func TestRunEndsWithAStatusThatSaysWhetherToRestart(t *testing.T) {
+	f := fakeapi.New(testToken)
+	defer f.Close()
+
+	s := newSetup(t, f.URL, "tcc_RevokedToken", "/bin/sh")
+	code, _, errs := run("run", "--config", s.config)
+	if code != 3 || !strings.Contains(errs, "every server refused its connector token") {
+		t.Errorf("refused token: exit %d %q, want 3", code, errs)
+	}
+
+	for name, spoil := range map[string]func(s setup){
+		"no config":   func(s setup) { os.Remove(s.config) },
+		"unknown key": func(s setup) { appendTo(t, s.config, "colour = \"red\"\n") },
+		"no token":    func(s setup) { os.Remove(s.tokenFile) },
+	} {
+		s := newSetup(t, f.URL, testToken, "/bin/sh")
+		spoil(s)
+		if code, _, errs := run("run", "--config", s.config); code != 2 {
+			t.Errorf("%s: exit %d %q, want 2", name, code, errs)
+		}
+	}
+
+	for file, want := range map[string]string{
+		"contrib/techat-connector.service": "\nRestartPreventExitStatus=2 3\n",
+		"contrib/techat.connector.plist":   "<key>ThrottleInterval</key>\n  <integer>300</integer>",
+	} {
+		if b, err := os.ReadFile(file); err != nil || !strings.Contains(string(b), want) {
+			t.Errorf("%s does not hold %q (%v)", file, want, err)
+		}
+	}
+}
+
 func TestCheck(t *testing.T) {
 	f := fakeapi.New(testToken)
 	defer f.Close()
