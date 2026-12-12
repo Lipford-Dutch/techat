@@ -65,7 +65,14 @@ defmodule TechatWeb.MessageComponents do
       <div :if={@footer != []}>{render_slot(@footer, @message)}</div>
       <div
         :if={not @deleted? and not @editing and ((@own? and @can_post) or @action != [])}
-        class="absolute -top-3 right-3 z-10 flex gap-1 rounded-md border border-line bg-base-100 p-0.5 opacity-0 shadow-sm transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100 [@media(hover:none)]:group-focus-within/message:opacity-100"
+        class={
+          [
+            "message-actions absolute -top-3 right-3 z-10 flex gap-1 rounded-md border border-line bg-base-100 p-0.5 opacity-0 shadow-sm transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100",
+            # Without hover a tap shows them; until then a tap goes through
+            # them. Full-size for a finger, they sit clear of the text.
+            "[@media(hover:none)]:pointer-events-none [@media(hover:none)]:group-focus-within/message:pointer-events-auto [@media(hover:none)]:group-focus-within/message:opacity-100 pointer-coarse:-top-9"
+          ]
+        }
       >
         {render_slot(@action, @message)}
         <button
@@ -230,7 +237,7 @@ defmodule TechatWeb.MessageComponents do
         >
           Cancel
         </button>
-        <span class="self-center text-meta font-medium text-ink-muted">
+        <span class="self-center text-meta [@media(hover:none)]:hidden font-medium text-ink-muted">
           Enter saves, Escape cancels.
         </span>
       </div>

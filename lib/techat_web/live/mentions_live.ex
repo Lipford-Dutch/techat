@@ -44,6 +44,7 @@ defmodule TechatWeb.MentionsLive do
       threads_unread={@sidebar_threads_unread}
       sidebar={@sidebar}
       presence={@presence}
+      update_ready={@update_ready?}
       current_page={:mentions}
     >
       <:header>
@@ -84,7 +85,7 @@ defmodule TechatWeb.MentionsLive do
           </div>
           <.link
             navigate={open_path(message)}
-            class="block max-w-full truncate text-meta font-medium text-primary underline"
+            class="block max-w-full truncate text-meta font-medium text-primary underline pointer-coarse:py-1"
             title={"Open in #{room_label(message.room, @current_scope)}"}
           >
             Open in {room_label(message.room, @current_scope)}

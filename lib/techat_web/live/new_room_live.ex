@@ -24,6 +24,7 @@ defmodule TechatWeb.NewRoomLive do
       threads_unread={@sidebar_threads_unread}
       sidebar={@sidebar}
       presence={@presence}
+      update_ready={@update_ready?}
     >
       <:header>
         <h1 class="text-title font-semibold">New room</h1>

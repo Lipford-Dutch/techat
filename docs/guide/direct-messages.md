@@ -26,7 +26,7 @@ Everything else is as in a room: [Markdown](rooms-and-messages.md#markdown),
 editing and removing, [threads](threads.md), [files](files-and-photos.md),
 [mentions](mentions-and-unread.md) and [search](search.md). Direct messages
 are listed in the sidebar under **Direct messages**, each with the first other
-person's picture and an unread count.
+person's picture and an unread count, which includes replies in its threads.
 
 ## Who is here
 

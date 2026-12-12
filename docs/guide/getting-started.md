@@ -63,13 +63,17 @@ The sidebar on the left is the same everywhere. From the top:
   system) and **Sign out**.
 
 On a phone or a narrow window the sidebar is a menu: the menu button opens
-it and Escape or the close button shuts it.
+it and Escape or the close button shuts it. The button shows how much is
+unread.
+
+After an update, a bar at the top says "techat was updated. Reload when it
+suits you." Choose **Reload** when you are ready; nothing reloads by itself.
 
 ## Post a first message
 
 Opening techat takes you to the room you had open last. The first time, that
 is `general`: every install has it, and everyone who arrives is put in it. Type in the box at the bottom and press **Enter**
-to send; **Shift+Enter** starts a new line. [Rooms and
+to send (on a phone, tap **Send**); **Shift+Enter** starts a new line. [Rooms and
 messages](rooms-and-messages.md) has the rest.
 
 ## Your profile

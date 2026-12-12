@@ -90,15 +90,16 @@ defmodule Techat.Accounts.Agents do
 
   defp all_with_use(query) do
     agents = Repo.all(query)
-    used = last_used(Enum.map(agents, & &1.id))
+    used = last_active(Enum.map(agents, & &1.id))
     Enum.map(agents, &Map.put(&1, :last_used_at, used[&1.id]))
   end
 
-  defp last_used([]), do: %{}
+  @doc "When each of these agents last used its token, by id; one that never has is left out."
+  def last_active([]), do: %{}
 
-  defp last_used(ids) do
+  def last_active(ids) do
     from(t in MemberToken,
-      where: t.member_id in ^ids and t.context == "agent",
+      where: t.member_id in ^ids and t.context == "agent" and not is_nil(t.used_at),
       select: {t.member_id, t.used_at}
     )
     |> Repo.all()

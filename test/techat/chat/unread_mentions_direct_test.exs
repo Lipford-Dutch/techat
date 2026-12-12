@@ -416,7 +416,7 @@ defmodule Techat.Chat.UnreadMentionsDirectTest do
       assert Chat.room_label(scope(third), room) == {:error, :not_found}
       assert Chat.list_room_members(scope(third), room) == []
       assert Chat.search_room_members(scope(third), room, "R") == []
-      assert Chat.read_marker(scope(third), room, 0) == {:error, :not_found}
+      assert Chat.new_line(scope(third), room, 0) == {:error, :not_found}
       assert Chat.unread_counts(scope(third)) == %{}
       assert {:ok, [], false} = Chat.list_mentions(scope(third))
       assert {:error, :not_found} = Chat.subscribe_typing(scope(third), room)

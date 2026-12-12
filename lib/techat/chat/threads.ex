@@ -118,7 +118,8 @@ defmodule Techat.Chat.Threads do
   # opened, after its checks: the reply, the parent's count and latest
   # reply, and the follows. The replier has read the thread up to their
   # reply; the parent's author follows from the first reply unless they
-  # stopped.
+  # stopped. In a direct message so does everyone else in it, so a reply
+  # there is never silent.
   def insert_reply(scope, %Message{} = parent, changeset, attrs) do
     me = scope.member.id
 
@@ -131,6 +132,7 @@ defmodule Techat.Chat.Threads do
         recount(parent.id)
         upsert_follow(me, parent.id, reply.id)
         insert_follow(parent.author_id, parent.id, 0)
+        if parent.room.kind == "direct", do: follow_all(parent, reply)
         Techat.Questions.answer_if_asked(parent, reply)
         {:ok, reply}
 
@@ -249,7 +251,7 @@ defmodule Techat.Chat.Threads do
     parents =
       rows
       |> Enum.map(& &1.parent)
-      |> Repo.preload([:room, :uploads, author: :owner, last_replier: :owner])
+      |> Repo.preload([:uploads, room: :members, author: :owner, last_replier: :owner])
 
     # SQLite answers EXISTS with 1 or 0.
     threads =
@@ -341,6 +343,15 @@ defmodule Techat.Chat.Threads do
       on_conflict: :nothing,
       conflict_target: [:member_id, :parent_id]
     )
+  end
+
+  # Everyone in the parent's room follows its thread, unread from this reply
+  # on; whoever follows it already, or stopped, stays as they are.
+  defp follow_all(parent, reply) do
+    ids =
+      Repo.all(from(m in Membership, where: m.room_id == ^parent.room_id, select: m.member_id))
+
+    Enum.each(ids, &insert_follow(&1, parent.id, reply.id - 1))
   end
 
   defp follow_row(member_id, parent_id, last_read, now) do

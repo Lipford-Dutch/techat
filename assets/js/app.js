@@ -42,9 +42,10 @@ const connectParams = el => {
     last_message_id: ids.length > 0 ? Math.max(...ids) : null,
     following: !el.querySelector("#room-not-latest"),
     focused: document.hasFocus() && !document.hidden,
-    // The read marker the room page was first shown, so its "New" line
-    // stays put after a reconnect.
-    last_read_id: el.querySelector("#message-scroller")?.dataset.lastRead ?? null,
+    // The message the room's "New" line was first shown above, so it stays
+    // put after a reconnect, and whether the room has been seen to its end.
+    new_line_id: el.querySelector("#message-scroller")?.dataset.newLine ?? null,
+    caught_up: el.querySelector("#message-scroller")?.dataset.caughtUp ?? null,
   }
 }
 // The message lists of a room and a thread are logs (role="log") that a
@@ -122,8 +123,20 @@ const Popover = {
   },
 }
 
+// Where a WebSocket cannot get through, Phoenix falls back to long polling
+// and remembers that for as long as the tab lives, so one restart of the
+// server could leave a tab polling for days. Here every load tries a
+// WebSocket first, and `stayOnWebSocket` below brings a polling page back.
+const forgetLongPoll = () => {
+  try { sessionStorage.removeItem("phx:fallback:LongPoll") } catch (_error) {}
+}
+forgetLongPoll()
+
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
+  // A hidden tab (or a desktop app's hidden window) reconnects too, so its
+  // unread count and title stay true.
+  reconnectWhenHidden: true,
   params: connectParams,
   hooks: {...colocatedHooks, LiveLog, Popover},
 })
@@ -196,6 +209,102 @@ phxSocket.onError(async () => {
   }
   hint.removeAttribute("hidden")
 })
+
+// A dropped connection is most often a blip: for this long, a page whose
+// WebSocket worked retries only that. Past it (a network that now blocks
+// WebSockets) long polling is tried as well.
+const RETRY_WEBSOCKET_MS = 30_000
+let downSince = null
+phxSocket.onOpen(() => { downSince = null })
+phxSocket.onClose(() => { downSince ??= Date.now() })
+phxSocket.onError(() => { downSince ??= Date.now() })
+// Phoenix reads this each time it connects.
+Object.defineProperty(phxSocket, "longPollFallbackMs", {
+  get: () => phxSocket.primaryPassedHealthCheck && Date.now() - (downSince ?? Date.now()) < RETRY_WEBSOCKET_MS
+    ? null : 2500,
+})
+
+// Drops the connection and makes a new one at once, over a WebSocket.
+const reconnectNow = () => {
+  forgetLongPoll()
+  phxSocket.replaceTransport(window.WebSocket)
+  phxSocket.connect()
+}
+
+// On long polling, tries a WebSocket beside it now and then, less often the
+// longer it fails, and moves over once one answers: never while files are
+// being sent, which a new connection would lose.
+const PROBE_FIRST_MS = 5_000
+const PROBE_MAX_MS = 5 * 60_000
+let probeEvery = PROBE_FIRST_MS
+let probeTimer = null
+const onLongPoll = () => phxSocket.transport === phxSocket.getLongPollTransport()
+const probe = () => new Promise(resolve => {
+  let ws
+  try { ws = new WebSocket(phxSocket.endPointURL()) } catch (_error) { return resolve(false) }
+  const done = answered => { clearTimeout(timer); ws.onclose = null; ws.close(); resolve(answered) }
+  const timer = setTimeout(() => done(false), 5_000)
+  // Phoenix's heartbeat: a proxy may open a WebSocket and pass nothing on.
+  ws.onopen = () => ws.send(JSON.stringify([null, "0", "phoenix", "heartbeat", {}]))
+  ws.onmessage = () => done(true)
+  ws.onclose = () => done(false)
+})
+const scheduleProbe = (after = probeEvery) => {
+  clearTimeout(probeTimer)
+  probeTimer = setTimeout(stayOnWebSocket, after)
+}
+const stayOnWebSocket = async () => {
+  if (!window.WebSocket || !onLongPoll()) return
+  if (!document.querySelector("[data-upload-entry]") && await probe() && onLongPoll()) {
+    probeEvery = PROBE_FIRST_MS
+    return reconnectNow()
+  }
+  probeEvery = Math.min(probeEvery * 2, PROBE_MAX_MS)
+  scheduleProbe()
+}
+phxSocket.onOpen(() => { if (onLongPoll()) scheduleProbe() })
+
+// After sleep or a change of network a connection can look open and be dead
+// until its next heartbeat fails, up to a minute later. When the page is
+// shown again, the network returns, or the clock shows this machine slept,
+// ask the server for a sign of life and reconnect if none comes. What was
+// missed is sent on reconnecting.
+const WAKE_ANSWER_MS = 4_000
+const CLOCK_MS = 10_000
+let hiddenAt = null
+let waking = false
+const wake = () => {
+  if (onLongPoll()) {
+    probeEvery = PROBE_FIRST_MS
+    return scheduleProbe(0)
+  }
+  if (waking || phxSocket.connectionState() === "connecting") return
+  // A page that never connected, or left on purpose, is not brought back.
+  if (phxSocket.closeWasClean) return
+  const dead = setTimeout(() => {
+    waking = false
+    if (!phxSocket.closeWasClean && phxSocket.connectionState() !== "connecting") reconnectNow()
+  }, WAKE_ANSWER_MS)
+  waking = true
+  const asked = phxSocket.ping(() => { clearTimeout(dead); waking = false })
+  if (!asked) {
+    clearTimeout(dead)
+    waking = false
+    reconnectNow()
+  }
+}
+window.addEventListener("online", wake)
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) hiddenAt = Date.now()
+  else if (hiddenAt && Date.now() - hiddenAt > RETRY_WEBSOCKET_MS) wake()
+})
+// Some desktop WebViews tell the page nothing when the machine wakes.
+let clock = Date.now()
+setInterval(() => {
+  const slept = Date.now() - clock > 3 * CLOCK_MS
+  clock = Date.now()
+  if (slept && !document.hidden) wake()
+}, CLOCK_MS)
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()
@@ -275,6 +384,69 @@ window.addEventListener("techat:copy", e => {
     document.execCommand("copy")
   }
 })
+
+// The "techat was updated" bar's Reload.
+window.addEventListener("techat:reload", () => window.location.reload())
+
+// Signing out on purpose leaves no unsent drafts on a shared computer.
+document.addEventListener("click", e => {
+  if (!(e.target instanceof Element) || !e.target.closest("#sign-out")) return
+  try {
+    Object.keys(localStorage).filter(k => k.startsWith("techat:draft:")).forEach(k => localStorage.removeItem(k))
+  } catch (_error) {}
+}, true)
+
+// What covers the page below 1024px keeps Tab inside it: the sidebar drawer,
+// else the thread panel. A dialog or an open menu keeps its own.
+const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]"
+const covering = () => {
+  if (document.querySelector("dialog[open]")) return null
+  const backdrop = document.getElementById("sidebar-backdrop")
+  if (backdrop?.checkVisibility()) return document.getElementById("sidebar")
+  const panel = document.getElementById("thread-panel")
+  return panel && getComputedStyle(panel).position === "fixed" ? panel : null
+}
+window.addEventListener("keydown", e => {
+  if (e.key !== "Tab" || e.defaultPrevented) return
+  const box = covering()
+  if (!box) return
+  const stops = Array.from(box.querySelectorAll(FOCUSABLE))
+    .filter(el => el.tabIndex >= 0 && !el.disabled && el.checkVisibility())
+  if (stops.length === 0) return
+  const at = document.activeElement
+  const edge = e.shiftKey ? stops[0] : stops.at(-1)
+  // The panel's title takes focus on opening but is no stop: Shift+Tab from it goes round too.
+  const before = e.shiftKey && at && !stops.includes(at) &&
+    at.compareDocumentPosition(stops[0]) & Node.DOCUMENT_POSITION_FOLLOWING
+  if (box.contains(at) && at !== edge && !before) return
+  e.preventDefault()
+  const to = e.shiftKey ? stops.at(-1) : stops[0]
+  to.focus()
+})
+
+// Closing the sidebar drawer puts focus back on the menu button. Escape
+// sends this too while the drawer is closed: then focus stays.
+window.addEventListener("techat:menu-closed", e => {
+  if (e.target.getAttribute("aria-expanded") === "true") e.target.focus()
+})
+
+// A window made wide enough for the sidebar to stand beside the page closes
+// the drawer, so that it is not found open when the window narrows again.
+window.matchMedia("(width >= 64rem)").addEventListener("change", e => {
+  const sidebar = document.getElementById("sidebar")
+  const open = document.getElementById("sidebar-open")?.getAttribute("aria-expanded") === "true"
+  if (e.matches && sidebar && open) liveSocket.execJS(sidebar, sidebar.getAttribute("phx-window-keydown"))
+})
+
+// A file dropped outside a drop target does nothing: the browser's own
+// answer is to leave techat and open the file.
+for (const evt of ["dragover", "drop"]) {
+  window.addEventListener(evt, e => {
+    if (!hasFiles(e) || dropTarget(e) || e.target.closest?.("input[type=file]")) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = "none"
+  })
+}
 
 // Highlights a LiveView drop target while files are dragged over it.
 const dragDepth = new WeakMap()

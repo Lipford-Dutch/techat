@@ -88,7 +88,7 @@ defmodule Techat.Chat.AgentAccessTest do
       assert {:error, :not_found} = Chat.subscribe_typing(a, room)
       assert {:error, :not_found} = Chat.typing(a, room)
       assert {:error, :not_found} = Chat.room_label(a, room)
-      assert {:error, :not_found} = Chat.read_marker(a, room, message.id)
+      assert {:error, :not_found} = Chat.new_line(a, room, message.id)
       assert {:error, :not_found} = Chat.create_message(a, room, %{"body" => "Hi"})
 
       assert {:error, :not_found} =
