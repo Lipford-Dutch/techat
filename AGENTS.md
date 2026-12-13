@@ -53,7 +53,9 @@ a merge, was settled on 2026-12-05: `main` requires the Ubuntu `accept` check). 
 fixed #45 to #55: the browser check running again after the redesign (53
 checks), Escape on the thread panel, message actions by touch, the header
 popovers and the confirm dialog, the drawer's focus, a read-only data folder
-and a docs table. `v1.0.0` was released on 2026-12-05. What remains is outside
+and a docs table. `v1.0.0` was released on 2026-12-05. #60 (2026-12-10):
+drafts, unread counts that hold, phones and touch, reconnecting, axe-core in
+the browser check (63 checks). What remains is outside
 the repo: the first test with two people
 (`docs/DEPLOY.md` section 6). Issues #1 to #13 are M0 to M12.
 

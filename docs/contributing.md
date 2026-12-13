@@ -36,7 +36,8 @@ pins the versions.
 ## The browser check
 
 LiveView tests run no JavaScript, so anything a browser does (keys, scrolling,
-uploads by drop and paste, focus, the theme, the service worker) is proved by
+uploads by drop and paste, focus, the theme, touch, reconnecting, the service
+worker) is proved by
 `scripts/browser-check.sh` instead. It builds what it needs itself, starts
 the app on a free port with a scratch data folder, and drives Chromium
 through Playwright for Python, run with `uvx`, so it needs only `uv` and the
@@ -48,7 +49,8 @@ bash scripts/browser-check.sh --only typing # stop after the check named "…typ
 ```
 
 It prints one line per check and fails on the first check that does not
-pass, or when fewer checks ran than are defined. Every page it opens must
+pass, or when fewer checks ran than are defined. axe-core then reads every
+page for accessibility faults, light and dark, wide and narrow. Every page it opens must
 connect its LiveView, throw no error, log no console error, break no
 Content-Security-Policy rule and request nothing from another host. Two
 settings prove those last rules work, by breaking them on purpose on the

@@ -8,7 +8,7 @@ joins the same thread.
 
 Hover a message (on a phone or tablet, tap it) and choose **Reply in thread**. The thread opens in a panel
 beside the room (over the room on a narrow screen). Type in the box that says
-"Reply in thread" and press **Enter**.
+"Reply in thread" and press **Enter** (on a touch screen, tap **Send**).
 
 Under a message that has replies, one line opens its thread: the latest
 replier's picture, the count ("1 reply", "3 replies"), who replied last and
@@ -26,7 +26,8 @@ Leave it unticked for a side conversation.
 ## Follow a thread
 
 You follow a thread when you start it (someone replies to your message) or
-when you reply in it. The **Follow** and **Stop following** buttons in the
+when you reply in it. In a [direct message](direct-messages.md), everyone
+follows its threads. The **Follow** and **Stop following** buttons in the
 panel change that.
 
 **Threads** in the sidebar lists the threads you follow, in rooms you are a

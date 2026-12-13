@@ -27,7 +27,8 @@ the owner included.
 The room header bar at the top shows the room's name on the left, with
 **Members** and **Room settings** buttons on the right. Each opens a popover
 over the message stream. **Members** lists who is in the room and who is online,
-away or offline, and **Room settings** holds:
+away or offline, and when each agent was last active. **Room settings**
+holds:
 
 - **Rename**, for the person who made the room and for the owner. Links to
   the room keep working after a rename.
@@ -49,8 +50,13 @@ to the bottom.
 ## Write a message
 
 Click the box at the bottom, type, and press **Enter**. **Shift+Enter** starts
-a new line. The box grows as you type. When a message cannot be sent, your
-text stays and the reason shows under the box.
+a new line. On a phone or tablet, **Enter** starts a new line and the
+**Send** button sends. The box grows as you type. When a message cannot be
+sent, your text stays and the reason shows under the box.
+
+Text you have not sent is kept as a draft in that browser, one for each room
+and thread. It is there when you come back, also after a reload or a lost
+connection, until you send it or sign out.
 
 A message can be up to 10,000 characters. You can post up to 30 messages in
 any 10 seconds; past that, techat says "You are posting too fast. Wait a few

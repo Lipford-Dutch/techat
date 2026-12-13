@@ -41,6 +41,7 @@ defmodule TechatWeb.QuestionsLive do
       threads_unread={@sidebar_threads_unread}
       sidebar={@sidebar}
       presence={@presence}
+      update_ready={@update_ready?}
       current_page={:questions}
     >
       <:header>

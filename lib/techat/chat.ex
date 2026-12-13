@@ -68,10 +68,11 @@ defmodule Techat.Chat do
 
   ## Unread state
 
-  defdelegate unread_counts(scope), to: Unread, as: :counts
+  defdelegate unread_counts(scope, opts \\ []), to: Unread, as: :counts
   defdelegate last_read_id(scope, room), to: Unread
   defdelegate mark_read(scope, room, message_id), to: Unread
-  defdelegate read_marker(scope, room, marker), to: Unread
+  defdelegate first_unread_id(scope, room, last_read), to: Unread
+  defdelegate new_line(scope, room, sent), to: Unread
   defdelegate subscribe_activity(scope, room_ids), to: Unread, as: :subscribe
   defdelegate unsubscribe_activity(room_ids), to: Unread, as: :unsubscribe
 

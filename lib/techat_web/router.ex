@@ -61,6 +61,7 @@ defmodule TechatWeb.Router do
       on_mount: [
         {TechatWeb.MemberAuth, :require_authenticated},
         TechatWeb.RoomsSidebar,
+        TechatWeb.UpdateHook,
         TechatWeb.PresenceHook
       ] do
       live "/", HomeLive
@@ -85,6 +86,7 @@ defmodule TechatWeb.Router do
         {TechatWeb.MemberAuth, :require_authenticated},
         {TechatWeb.MemberAuth, :require_owner},
         TechatWeb.RoomsSidebar,
+        TechatWeb.UpdateHook,
         TechatWeb.PresenceHook
       ] do
       live "/members", MembersLive

@@ -147,7 +147,8 @@ code blocks and tables use the full available width.
   slightly above the message's top right (`-top-3 right-3`, `shadow-sm`) on
   `surface-100` with a `line` border, shown with a `150ms` opacity fade on
   hover and on keyboard focus (on a device without hover, such as a phone, on
-  a tap of the message) so it never overlaps the first line of text;
+  a tap of the message; there it sits 36px up, clear of the text) so it
+  never overlaps the first line of text;
   remove asks first and is in `danger`. Built in
   `message_components.ex`.
 - **Composer (M2):** at the bottom of the room on `surface-100`, a
@@ -157,7 +158,13 @@ code blocks and tables use the full available width.
   (a paper plane) labelled "Send" for screen readers, with the attach
   button (M5) on the box's other side. Dragging files over a drop target
   (`phx-drop-target`) highlights it with a dashed `brand` outline and light
-  wash (`.phx-drop-target-active`). Enter sends, Shift+Enter makes a new line; the box grows to a
+  wash (`.phx-drop-target-active`); a file dropped anywhere else does nothing.
+  Enter sends, Shift+Enter makes a new line; on a touch screen, which has no
+  Shift+Enter, Enter makes a new line and the send button sends, keeping the
+  keyboard open. Enter that picks an input method's candidate never sends.
+  Text not sent yet is kept in this browser as a draft, one for each room
+  and thread: it is there again after another room, a reload or a lost
+  connection, and goes when it is sent or on signing out. The box grows to a
   limit. When a send fails, the text stays and the reason shows under the
   box in `meta` `danger`. Where posting is not possible the composer is
   replaced by one line saying why ("This room is archived, so it is
@@ -178,7 +185,12 @@ code blocks and tables use the full available width.
   on a `brand` fill, `radius-full`, at least 20 by 20px, "99+" past 99,
   starting with "@" when some of them mention you, with the full sentence
   for screen readers ("3 unread, 1 mentioning you"). Your own messages
-  never count. The browser tab title starts with the unread total:
+  never count. In a direct message a reply that is only in a thread counts
+  on the conversation until its thread is read. A room opened at an older
+  message (`?at=`) stays unread until its end is on screen. Below 1024px the
+  menu button carries the total in a small badge (`menu-unread`), or with
+  nothing unread a `brand` dot when a question or a thread is waiting; its
+  label says which ("Open the menu, 3 unread"). The browser tab title starts with the unread total:
   "(3) general · techat". Built in `sidebar_components.ex`.
 - **New line (M3):** opening a room puts a `meta` "New" in `brand` with a
   `brand` rule above the first message by someone else you had not read,
@@ -194,7 +206,8 @@ code blocks and tables use the full available width.
   (`surface-100`, `line` border, `radius-lg`), filtered as you type (asked
   of the server in a room of more than 50); the arrow keys move, Enter or
   Tab picks, Escape closes, and the box carries `aria-autocomplete="list"`,
-  `aria-expanded` and the active option for screen readers. Past 50
+  `aria-controls` and the active option for screen readers while it is open
+  (never `aria-expanded`, which a text box may not have). Past 50
   mentions in one message the rest stay text and the sender is told.
 - **Mentions page (M3):** "Mentions" sits first in the sidebar with the
   count of unread mentions as an unread badge. The page lists messages that
@@ -253,7 +266,8 @@ code blocks and tables use the full available width.
   The icon and the text, never the color alone, say it is an agent, and no
   name may hold a middle dot or a look-alike (PLAN decision 89), so no
   person's name reads like a badge. The room's member list and `@` completion
-  also say "agent" in `meta` `ink-muted` after the badge. One component,
+  also say "agent" in `meta` `ink-muted` after the badge, the member list
+  with "Last active <time>" (or "Not active yet") after it. One component,
   `<.agent_badge>`, used through `<.member_name>` wherever a member's name is
   printed: a message group, the room's member list, the thread line's latest
   replier, the threads, mentions and search pages, and the agents pages. `@`
@@ -295,7 +309,8 @@ code blocks and tables use the full available width.
   Profile. `/agents`: "Add an agent" (a name), then the token once in the
   one-time pattern below ("This is the only time the token is shown."),
   then "Your agents", each with its avatar, name and badge, "Revoked" or
-  when its token was last used, and "Settings". The install's owner also
+  "Last active <time>" in the viewer's zone (when its token was last used;
+  "Not active yet" before that), and "Settings". The install's owner also
   sees "Everyone else's agents", each with Revoke (`btn-error
   btn-outline`, asking first). `/agents/<id>`: the agent's `profile`
   avatar, name and badge; then, for its owner, Name, Photo (as on the
@@ -439,8 +454,10 @@ code blocks and tables use the full available width.
 - **Thread panel (M4):** `.thread` in the component reference. On
   `surface-100`, beside the room from 1024px (420px wide, a `line` border on
   its left), over the room below that (inset 8px, `radius-lg`, a `line`
-  border). A header at least 56px tall with `space-4` sides and a `line`
-  border below: "Thread in <room>" in `title`, a "Follow" or "Stop
+  border; its top 64px down, so the menu button stays in reach, and Tab stays
+  inside it). A header at least 56px tall with `space-4` sides and a `line`
+  border below: "Thread in <room>" ("Thread with <names>" in a direct message)
+  in `title`, a "Follow" or "Stop
   following" ghost button and an icon-only close button ("Close the
   thread"). Then the parent as a message group, the reply count
   (`.thread__count`: `meta`, a `line` rule after it, `space-1` above and
@@ -545,8 +562,12 @@ code blocks and tables use the full available width.
   `window.confirm()`; Escape, backdrop click or Cancel returns focus to the
   triggering control. Below 1024px the sidebar is a drawer with `150ms` slide
   and backdrop fade transitions (disabled under reduced motion): a menu button
-  opens it over the page, and the close button, the backdrop or Escape closes
-  it. A "Skip to content" link comes first; landmarks are `nav` (labelled
+  opens it over the page, Tab stays inside it, and the close button, the backdrop
+  or Escape closes it and puts focus back on the menu button; widening the
+  window closes it too. When a newer techat is running than the page, a bar
+  on `surface-200` above the main area says "techat was updated. Reload when
+  it suits you." with "Reload" (`btn-primary btn-sm`) and "Later"; nothing
+  reloads by itself. A "Skip to content" link comes first; landmarks are `nav` (labelled
   "Main") and `main`.
 - **Signed-out pages (M1):** `Layouts.signed_out` for setup, sign in,
   joining by invite and password reset: no sidebar, full-height `surface-200`
@@ -559,6 +580,14 @@ code blocks and tables use the full available width.
   read-only `code` field with a Copy button, on `surface-200`, with the
   line "This is the only time the link is shown." An agent's token (M6)
   uses the same pattern: "This is the only time the token is shown."
+- **Touch:** every button and link outside running text is at least 24px
+  tall and wide, also with a mouse (`btn-xs` included). On a touch screen
+  (`pointer: coarse`) buttons and the sidebar's rows are 44px. There, and
+  below 768px, every field's text is 16px, since iOS zooms the page in on
+  anything smaller. `app.css` sets these once.
+- **Popovers and menus:** a `<details>` with links and buttons in it (the
+  account menu, Members, Room settings). They are not ARIA menus, which
+  promise arrow keys, so they carry no `menu` or `menuitem` role.
 - **Focus:** 2px `brand` ring on every focusable control, never removed.
   `app.css` sets it once for `:focus-visible`; do not override `outline`.
 - **Icon-only buttons** (the theme toggle, the composer's attach) carry

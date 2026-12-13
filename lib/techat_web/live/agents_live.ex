@@ -18,8 +18,11 @@ defmodule TechatWeb.AgentsLive do
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
 
+    zone = if connected?(socket), do: Times.zone((get_connect_params(socket) || %{})["time_zone"])
+
     {:ok,
      socket
+     |> assign(zone: zone || "Etc/UTC")
      |> assign(page_title: "Agents", new_token: nil, agent: nil, photo_error: nil)
      |> assign(add_form: to_form(Agents.change_agent(), as: :agent))
      |> allow_upload(:photo,
@@ -85,6 +88,7 @@ defmodule TechatWeb.AgentsLive do
       threads_unread={@sidebar_threads_unread}
       sidebar={@sidebar}
       presence={@presence}
+      update_ready={@update_ready?}
     >
       <:header>
         <h1 :if={!@agent} class="text-title font-semibold">Agents</h1>
@@ -131,7 +135,7 @@ defmodule TechatWeb.AgentsLive do
         You have no agents yet.
       </p>
       <ul id="my-agents" class="divide-y divide-line">
-        <.agent_row :for={agent <- @mine} agent={agent} revoke?={false} />
+        <.agent_row :for={agent <- @mine} agent={agent} zone={@zone} revoke?={false} />
       </ul>
     </section>
 
@@ -141,13 +145,14 @@ defmodule TechatWeb.AgentsLive do
         As the owner of this install you can revoke any agent.
       </p>
       <ul id="other-agents" class="divide-y divide-line">
-        <.agent_row :for={agent <- @others} agent={agent} revoke?={true} />
+        <.agent_row :for={agent <- @others} agent={agent} zone={@zone} revoke?={true} />
       </ul>
     </section>
     """
   end
 
   attr :agent, :map, required: true
+  attr :zone, :string, required: true
   attr :revoke?, :boolean, required: true
 
   defp agent_row(assigns) do
@@ -160,7 +165,7 @@ defmodule TechatWeb.AgentsLive do
           <%= if @agent.deactivated_at do %>
             Revoked
           <% else %>
-            {last_used(@agent.last_used_at)}
+            <.last_active at={@agent.last_used_at} zone={@zone} />
           <% end %>
         </p>
       </div>
@@ -192,7 +197,7 @@ defmodule TechatWeb.AgentsLive do
           <%= if @agent.deactivated_at do %>
             Revoked. Its messages stay; it can no longer read or post.
           <% else %>
-            {last_used(@agent.last_used_at)}
+            <.last_active at={@agent.last_used_at} zone={@zone} />
           <% end %>
         </p>
       </div>
@@ -407,9 +412,6 @@ defmodule TechatWeb.AgentsLive do
     </div>
     """
   end
-
-  defp last_used(nil), do: "Its token has not been used yet."
-  defp last_used(at), do: "Token last used #{Times.full(at, "Etc/UTC")}"
 
   ## Events
 

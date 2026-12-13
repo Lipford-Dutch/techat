@@ -161,6 +161,25 @@ defmodule TechatWeb.MemberComponents do
   end
 
   @doc """
+  When an agent was last active (last used its token), in the viewer's time
+  zone: "Last active 09:41". The token's use is noted once a minute.
+  """
+  attr :at, :any, required: true, doc: "a DateTime, or nil when it never was"
+  attr :zone, :string, required: true
+
+  def last_active(assigns) do
+    ~H"""
+    <span :if={is_nil(@at)}>Not active yet</span>
+    <span :if={@at}>
+      Last active
+      <time datetime={TechatWeb.Times.iso(@at)} title={TechatWeb.Times.full(@at, @zone)}>
+        {TechatWeb.Times.short(@at, @zone)}
+      </time>
+    </span>
+    """
+  end
+
+  @doc """
   The initials for a name: the first letter of each of its first two words,
   upper-cased. Works for any script; a single word gives one letter.
   """

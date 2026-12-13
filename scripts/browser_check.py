@@ -12,6 +12,7 @@ import argparse
 import http.server
 import json
 import os
+import pathlib
 import re
 import struct
 import subprocess
@@ -26,8 +27,11 @@ import zlib
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import axe_playwright_python
 from playwright.sync_api import expect, sync_playwright
 
+# axe-core itself, as that package carries it: one script and no Node.
+AXE = pathlib.Path(axe_playwright_python.__file__).with_name("axe.min.js")
 TIMEOUT_MS = 10_000
 PASSWORD = "browser check password"
 expect.set_options(timeout=TIMEOUT_MS)
@@ -198,7 +202,7 @@ def account_menu(page, item):
     if menu.get_attribute("open") is None:
         page.locator("#signed-in-member").click()
     expect(menu).to_have_attribute("open", "")
-    page.locator("#account-menu [role=menu]").get_by_role("menuitem", name=item).click()
+    page.locator("#account-menu > div").get_by_role("link", name=item).click()
 
 
 def theme_button(page, name):
@@ -574,7 +578,7 @@ def mentions(run):
     box.press_sequentially("@")
     options = page.locator("#mention-box-list [role=option]")
     expect(options).to_have_count(2)
-    expect(box).to_have_attribute("aria-expanded", "true")
+    expect(box).to_have_attribute("aria-controls", "mention-box-list")
     for _ in range(2):
         if page.locator("#mention-box-list [aria-selected=true]").inner_text().startswith("Kai"):
             break
@@ -678,6 +682,9 @@ COMPOSING_ENTER = """box => {
   box.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", code: "Enter", keyCode: 229,
     isComposing: true, bubbles: true, cancelable: true}))
   box.dispatchEvent(new CompositionEvent("compositionend", {bubbles: true, data: ""}))
+  // Safari ends the composition first, so only the key code tells.
+  box.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", code: "Enter", keyCode: 229,
+    bubbles: true, cancelable: true}))
 }"""
 
 
@@ -1163,6 +1170,313 @@ def phone(run):
         page.set_viewport_size({"width": 1280, "height": 800})
 
 
+# --- drafts, unread, phones, the connection and axe -------------------------
+
+
+def sign_in(run, page, person):
+    page.goto("/sign-in")
+    connected(page)
+    page.get_by_label("Email").fill(person.email)
+    page.get_by_label("Password").fill(PASSWORD)
+    page.get_by_role("button", name="Sign in").click()
+    page.wait_for_url(re.compile(r"/rooms/[^/]+$"))
+    connected(page)
+
+
+def sidebar_link(page, href):
+    return page.locator(f'#sidebar a[href="{href}"]')
+
+
+DRAFTS = "() => Object.keys(localStorage).filter(k => k.startsWith('techat:draft:')).length"
+
+
+@check("drafts: unsent text survives another room, a reload and a reconnect; sending or signing out clears it")
+def drafts(run):
+    page = run.lee.goto(ROOM)
+    box = page.locator("#composer-body")
+    box.fill("half a thought")
+    sidebar_link(page, "/rooms/general").click()
+    page.wait_for_url(re.compile("/rooms/general$"))
+    expect(box).to_have_value("")
+    box.fill("another thought")
+    sidebar_link(page, ROOM).click()
+    page.wait_for_url(re.compile(ROOM + "$"))
+    expect(box).to_have_value("half a thought")
+    page = run.lee.goto(ROOM)
+    expect(box).to_have_value("half a thought")
+    page.evaluate("liveSocket.disconnect()")
+    expect(page.locator("[data-phx-main].phx-connected")).to_have_count(0)
+    box.fill("half a thought, and more")
+    page.evaluate("liveSocket.connect()")
+    connected(page)
+    expect(box).to_have_value("half a thought, and more")
+    box.press("Enter")
+    expect(message_by_text(page, "half a thought, and more")).to_have_count(1)
+    expect(box).to_have_value("")
+    page = run.lee.goto(ROOM)
+    expect(box).to_have_value("")
+    # A thread has its own.
+    _, thread = run.state["thread"]
+    reply = page.locator("#thread-composer-body")
+    run.lee.goto(thread)
+    expect(reply).to_have_value("")
+    reply.fill("a thought for the thread")
+    expect(box).to_have_value("")
+    page.locator("#thread-close").click()
+    expect(reply).to_have_count(0)
+    run.lee.goto(thread)
+    expect(reply).to_have_value("a thought for the thread")
+    ensure(page.evaluate(DRAFTS) == 2, "the thread and #general do not each have a draft")
+    page.locator("#thread-close").click()
+    account_menu(page, "Sign out")
+    page.wait_for_url(re.compile(r"/sign-in$"))
+    ensure(page.evaluate(DRAFTS) == 0, "signing out left drafts behind")
+    sign_in(run, page, run.lee)
+
+
+@check("composer: a file dropped outside a drop target does not take the page away")
+def stray_drop(run):
+    page = run.lee.goto("/profile")
+    for target in ("#sidebar", "#main"):
+        data = file_in_page(page, "stray.txt", "text/plain", b"stray")
+        for event in ("dragover", "drop"):
+            allowed = page.evaluate(
+                """([el, type, dataTransfer]) => document.querySelector(el).dispatchEvent(
+                     new DragEvent(type, {bubbles: true, cancelable: true, dataTransfer}))""",
+                [target, event, data],
+            )
+            ensure(not allowed, f"{event} of a file on {target} is left to the browser, which opens the file")
+
+
+@check("unread: opening a room at an older message leaves it unread until its end is on screen")
+def unread_at(run):
+    page, other = run.owner.page, run.lee.page
+    join(run.lee, "/rooms/history")
+    first = other.locator("#messages > li").nth(5).get_attribute("data-message-id")
+    run.owner.goto("/rooms/general")
+    post(other, "a late word")
+    badge = sidebar_link(page, "/rooms/history").locator("[id^=unread-]")
+    expect(badge).to_contain_text("1")
+    run.owner.goto(f"/rooms/history?at={first}")
+    expect(page.locator(f"#message-{first}")).to_be_in_viewport()
+    ensure(not at_bottom(page), "the room opened at its end")
+    blur(page)
+    focus(page)
+    post(other, "and one more")
+    expect(badge).to_contain_text("2")
+    deadline = time.monotonic() + 10
+    while badge.count() and time.monotonic() < deadline:
+        page.locator(SCROLLER).evaluate("el => { el.scrollTop = el.scrollHeight }")
+        page.wait_for_timeout(100)
+    expect(badge).to_have_count(0)
+    expect(page.locator("#new-line")).to_have_count(1)
+    new_line = page.locator("#messages > li", has=page.locator("#new-line"))
+    expect(new_line).to_contain_text("a late word")
+    # The line stays where it was after a reconnect.
+    page.evaluate("liveSocket.disconnect()")
+    expect(page.locator("[data-phx-main].phx-connected")).to_have_count(0)
+    page.evaluate("liveSocket.connect()")
+    connected(page)
+    expect(new_line).to_contain_text("a late word")
+
+
+def tab_stays_inside(page, selector, presses=40):
+    for key in ("Tab", "Shift+Tab"):
+        for i in range(presses):
+            page.keyboard.press(key)
+            inside = page.evaluate("s => !!document.activeElement?.closest(s)", selector)
+            ensure(inside, f"{key} number {i + 1} left {selector}")
+
+
+@check("unread: a reply in a direct message's thread counts until read, on the menu button of a narrow window too")
+def direct_thread(run):
+    page, other = run.owner.page, run.lee.page
+    other.set_viewport_size({"width": 768, "height": 1024})
+    try:
+        run.lee.goto("/profile")
+        expect(other.locator("#menu-unread")).to_have_count(0)
+        run.owner.goto("/rooms/general")
+        page.locator("#direct-list li", has_text="Lee Park").get_by_role("link").click()
+        parent = message_by_text(page, "a direct hello")
+        parent.hover()
+        parent.get_by_role("link", name="Reply in thread").click()
+        expect(page.locator("#thread-panel h2")).to_have_text("Thread with Lee Park")
+        post(page, "a quiet reply", composer="#thread-composer-body")
+        expect(other.locator("#menu-unread")).to_have_text("1")
+        expect(other.locator("#sidebar-open")).to_have_attribute("aria-label", re.compile("^Open the menu, 1 unread"))
+        other.locator("#sidebar-open").click()
+        link = other.locator("#direct-list li", has_text="Ada Owner")
+        expect(link).to_contain_text("1")
+        link.get_by_role("link").click()
+        line = message_by_text(other, "a direct hello").locator("[id^=thread-link-]")
+        expect(line).to_contain_text("1 reply")
+        expect(other.locator("#menu-unread")).to_have_text("1")
+        line.click()
+        expect(other.locator("#thread-panel h2")).to_have_text("Thread with Ada Owner")
+        expect(other.locator("#menu-unread")).to_have_count(0)
+    finally:
+        other.set_viewport_size({"width": 1280, "height": 800})
+
+
+@check("tablet (768px): the menu opens and closes, over a thread too; Tab stays in what covers the page")
+def tablet(run):
+    page = run.lee.page
+    _, thread = run.state["thread"]
+    page.set_viewport_size({"width": 768, "height": 1024})
+    try:
+        run.lee.goto(thread)
+        opener, sidebar = page.locator("#sidebar-open"), page.locator("#sidebar")
+        expect(page.locator("#thread-panel")).to_be_visible()
+        ensure(focus_inside(page, "#thread-panel"), "focus did not move into the thread panel")
+        page.locator("#thread-panel h2").focus()
+        tab_stays_inside(page, "#thread-panel", presses=12)
+        # The menu button stays in reach above the panel.
+        opener.click()
+        expect(sidebar).to_be_visible()
+        expect(opener).to_have_attribute("aria-expanded", "true")
+        ensure(focus_inside(page, "#sidebar"), "focus did not move into the drawer")
+        tab_stays_inside(page, "#sidebar")
+        page.keyboard.press("Escape")
+        expect(sidebar).to_be_hidden()
+        expect(opener).to_have_attribute("aria-expanded", "false")
+        expect(opener).to_be_focused()
+        expect(page.locator("#thread-panel")).to_be_visible()
+        # Made wide while open and narrow again, it is closed.
+        opener.click()
+        expect(sidebar).to_be_visible()
+        page.set_viewport_size({"width": 1280, "height": 800})
+        expect(page.locator("#sidebar-backdrop")).to_be_hidden()
+        expect(opener).to_have_attribute("aria-expanded", "false")
+        page.set_viewport_size({"width": 768, "height": 1024})
+        expect(sidebar).to_be_hidden()
+        # Escape with it closed closes the thread, and takes no focus.
+        page.locator("#thread-composer-body").focus()
+        page.keyboard.press("Escape")
+        expect(page.locator("#thread-panel")).to_have_count(0)
+        expect(opener).not_to_be_focused()
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+
+
+# What a finger may miss: every button and link shown that is under the size,
+# but links in running text.
+SMALL_TARGETS = """([selector, size]) => Array.from(document.querySelectorAll(selector))
+  .filter(el => el.checkVisibility() && el.getBoundingClientRect().width > 1 && !el.closest('.message-body, p'))
+  .filter(el => { const r = el.getBoundingClientRect(); return r.width < size - 0.5 || r.height < size - 0.5 })
+  .map(el => { const r = el.getBoundingClientRect()
+    return `${el.id || el.getAttribute('aria-label') || el.textContent.trim().slice(0, 40)} ${r.width}x${r.height}` })"""
+
+SMALL_INPUTS = """() => Array.from(document.querySelectorAll('input, textarea, select'))
+  .filter(el => el.checkVisibility() && !['checkbox', 'radio', 'file'].includes(el.type)
+    && parseFloat(getComputedStyle(el).fontSize) < 16)
+  .map(el => `${el.id || el.name} ${getComputedStyle(el).fontSize}`)"""
+
+
+@check("touch (390px): Enter makes a new line and Send sends; targets are big enough; no field makes the page zoom")
+def touch_comfort(run):
+    context = run.browser.new_context(
+        base_url=run.base, viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
+    )
+    run.watch_context(context)
+    try:
+        page = context.new_page()
+        run.watch(page, "touch")
+        page.goto("/sign-in")
+        connected(page)
+        small = page.evaluate(SMALL_INPUTS)
+        ensure(not small, f"fields under 16px on /sign-in: {small}")
+        sign_in(run, page, run.lee)
+        page.goto(ROOM)
+        connected(page)
+        box = page.locator("#composer-body")
+        box.tap()
+        box.press_sequentially("two")
+        box.press("Enter")
+        box.press_sequentially("lines")
+        expect(box).to_have_value("two\nlines")
+        page.get_by_role("button", name="Send").tap()
+        expect(box).to_have_value("")
+        expect(message_by_text(page, "lines").last).to_contain_text("two")
+        expect(box).to_be_focused()
+        # A tap shows a message's actions: the first tap only shows them.
+        message = message_by_text(page, "a thread parent")
+        message.locator(".message-body").tap()
+        shown(message.get_by_role("link", name="Reply in thread"))
+        bar = f"#{message.get_attribute('id')} .message-actions"
+        ensure(page.locator(bar).count() == 1, "the message has no action bar")
+        small = page.evaluate(SMALL_TARGETS, [f"{bar} :is(a, button)", 44])
+        ensure(not small, f"message actions under 44px: {small}")
+        _, thread = run.state["thread"]
+        faults = []
+        for path in (ROOM, thread, "/search?q=first", "/agents", "/profile", "/settings/notifications", "/threads",
+                     "/mentions", "/questions", "/work", "/rooms", "/direct/new"):
+            page.goto(path)
+            connected(page)
+            faults += [f"{path}: field {f}" for f in page.evaluate(SMALL_INPUTS)]
+            for selector, size in (("a, button, summary", 24),
+                                   ("header button, #composer button, #thread-panel button", 44)):
+                faults += [f"{path}: under {size}px, {f}" for f in page.evaluate(SMALL_TARGETS, [selector, size])]
+        page.locator("#sidebar-open").tap()
+        expect(page.locator("#sidebar")).to_be_visible()
+        faults += [f"the drawer: under 24px, {f}" for f in page.evaluate(SMALL_TARGETS, ["a, button, summary", 24])]
+        ensure(not faults, "; ".join(faults))
+        no_sideways_overflow(page, "the drawer")
+    finally:
+        context.close()
+
+
+# A browser on a network that answers no WebSocket while the tab's
+# "check:block" is set: one is made and never opens, so Phoenix falls back.
+DEAF_WEBSOCKET = """
+window.WebSocket = new Proxy(window.WebSocket, {construct: (real, args) =>
+  sessionStorage.getItem("check:block") ? {readyState: 0, close() {}, send() {}} : new real(...args)})
+"""
+ON_LONG_POLL = "() => { const s = liveSocket.getSocket(); return s.transport === s.getLongPollTransport() }"
+ON_WEBSOCKET = "() => { const s = liveSocket.getSocket(); return s.isConnected() && s.conn instanceof WebSocket }"
+
+
+@check("connection: a page on long polling goes back to a WebSocket; a hidden page reconnects")
+def connection(run):
+    context = run.browser.new_context(base_url=run.base)
+    run.watch_context(context)
+    context.add_init_script(DEAF_WEBSOCKET)
+    try:
+        page = context.new_page()
+        run.watch(page, "connection")
+        sign_in(run, page, run.owner)
+        page.wait_for_function(ON_WEBSOCKET)
+        page.evaluate("() => sessionStorage.setItem('check:block', '1')")
+        page.reload()
+        connected(page)
+        ensure(page.evaluate(ON_LONG_POLL), "with no WebSocket the page did not fall back to long polling")
+        page.evaluate(
+            """() => { sessionStorage.removeItem('check:block')
+                       window.dispatchEvent(new Event('online')) }"""
+        )
+        page.wait_for_function(ON_WEBSOCKET)
+        connected(page)
+        # What falling back leaves in the tab does not decide the next load.
+        page.evaluate("() => sessionStorage.setItem('phx:fallback:LongPoll', 'true')")
+        page.reload()
+        connected(page)
+        ensure(page.evaluate(ON_WEBSOCKET), "the next load is still on long polling")
+        # Dropped while hidden, it comes back without being looked at.
+        page.evaluate(
+            """() => {
+              Object.defineProperty(document, 'hidden', {get: () => true, configurable: true})
+              Object.defineProperty(document, 'visibilityState', {get: () => 'hidden', configurable: true})
+              document.dispatchEvent(new Event('visibilitychange'))
+              window.dropped = liveSocket.getSocket().conn
+              window.dropped.close(4000) }"""
+        )
+        page.wait_for_function(
+            "() => { const s = liveSocket.getSocket(); return s.conn !== window.dropped && s.isConnected() }"
+        )
+        connected(page)
+    finally:
+        context.close()
+
+
 # Every control a keyboard should reach, each tagged with its place in the list.
 TABBABLE = """() => Array.from(document.querySelectorAll(
   'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), textarea, select, summary, [tabindex]'))
@@ -1484,6 +1798,82 @@ def accessibility_tree(run):
     page.get_by_role("button", name="Load older messages").click()
     expect(log).to_have_attribute("aria-live", "off")
     expect(log).to_have_attribute("aria-live", "polite")
+
+
+def axe(page, where):
+    """Fails on anything axe-core finds. It is handed to the page by the
+    browser's debugger, which the Content-Security-Policy does not stop."""
+    if not page.evaluate("() => !!window.axe"):
+        page.evaluate(AXE.read_text())
+    # What is still fading in would be read at half its contrast.
+    page.evaluate(
+        """() => Promise.race([new Promise(done => setTimeout(done, 1000)),
+             Promise.all(document.getAnimations().map(a => a.finished.catch(() => null)))])"""
+    )
+    found = page.evaluate("() => axe.run(document, {resultTypes: ['violations']}).then(r => r.violations)")
+    ensure(not found, f"axe-core on {where}: " + "; ".join(
+        f"{v['id']} ({v['help']}): " + ", ".join(f"{n['target']} {n['html'][:120]}" for n in v["nodes"][:3])
+        for v in found))
+
+
+@check("axe-core: no accessibility fault on any page, light and dark, wide and narrow")
+def axe_pages(run):
+    page = run.owner.page
+    _, thread = run.state["thread"]
+    paths = [ROOM, thread, "/rooms", "/rooms/new", "/rooms/history", run.state["long_room"], "/direct/new", "/agents",
+             "/members", "/mentions", "/threads", "/questions", "/work", "/search?q=first", "/profile",
+             "/settings/notifications"]
+    try:
+        for scheme, width in (("light", 1280), ("dark", 1280), ("light", 390), ("dark", 390)):
+            page.emulate_media(color_scheme=scheme)
+            page.set_viewport_size({"width": width, "height": 800})
+            for path in paths:
+                run.owner.goto(path)
+                axe(page, f"{path}, {scheme}, {width}px")
+    finally:
+        page.emulate_media(color_scheme="light")
+        page.set_viewport_size({"width": 1280, "height": 800})
+
+
+@check("axe-core: no accessibility fault in what opens: menus, lists, the drawer, a dialog; nor signed out")
+def axe_opened(run):
+    page = run.owner.goto(ROOM)
+    page.locator("#signed-in-member").click()
+    axe(page, "the account menu")
+    page.keyboard.press("Escape")
+    for summary in page.locator("#main header details > summary").all():
+        summary.click()
+        axe(page, f"the {summary.inner_text()!r} popover")
+        page.keyboard.press("Escape")
+    page.locator("#composer-body").press_sequentially("@")
+    expect(page.locator("#mention-box-list [role=option]").first).to_be_visible()
+    axe(page, "the @ list")
+    page.locator("#composer-body").fill("")
+    mine = message_by_text(page, "a thread parent")
+    mine.hover()
+    axe(page, "a message's actions")
+    mine.get_by_role("button", name="Remove").click()
+    expect(page.locator("#confirm-dialog")).to_be_visible()
+    axe(page, "the confirm dialog")
+    page.locator("#confirm-dialog-cancel").click()
+    try:
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.locator("#sidebar-open").click()
+        expect(page.locator("#sidebar")).to_be_visible()
+        axe(page, "the drawer")
+        page.keyboard.press("Escape")
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+    context = run.browser.new_context(base_url=run.base)
+    run.watch_context(context)
+    try:
+        page = context.new_page()
+        run.watch(page, "signed out")
+        page.goto("/sign-in")
+        connected(page)
+        axe(page, "/sign-in")
+    finally:
+        context.close()
 
 
 @check("origin: a page opened at an address the install does not expect says where; a loopback spelling goes live")

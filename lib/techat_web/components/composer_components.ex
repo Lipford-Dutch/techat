@@ -1,8 +1,11 @@
 defmodule TechatWeb.ComposerComponents do
   @moduledoc """
   The composer at the bottom of a room, on `surface-100` with a `line-strong`
-  border. Enter sends, Shift+Enter makes a new line. When a send fails the
-  text stays and the reason shows under it. Typing `@` opens a list of the
+  border. Enter sends, Shift+Enter makes a new line; on a touch screen, which
+  has no Shift+Enter, Enter makes a new line and the Send button sends. When
+  a send fails the text stays and the reason shows under it. Text not sent
+  yet is kept in the browser as the room's or thread's draft (`draft`).
+  Typing `@` opens a list of the
   room's members to mention, used with the arrow keys, Enter or Tab, and
   Escape. While someone types, the room hears "typing" at most every two
   seconds. Plug-in points: `<:beside>` puts something beside the box (the
@@ -31,6 +34,10 @@ defmodule TechatWeb.ComposerComponents do
     default: [],
     doc:
       "ids of the agents the viewer may ask to start; \"Ask to start\" shows when the text mentions exactly one of the room's agents and it is one of these"
+
+  attr :draft, :string,
+    required: true,
+    doc: "the key unsent text is kept under in the browser: the member and the room"
 
   slot :beside, doc: "controls beside the box"
   slot :above, doc: "something over the box"
@@ -63,7 +70,8 @@ defmodule TechatWeb.ComposerComponents do
           data-start-button="composer-start"
           aria-autocomplete="list"
           aria-haspopup="listbox"
-          aria-expanded="false"
+          data-draft={@draft}
+          enterkeyhint="enter"
           aria-describedby="composer-help composer-error"
           class="max-h-60 min-h-[2.25rem] flex-1 resize-none bg-transparent px-1 py-1.5 text-body outline-none focus-visible:outline-none"
         >{Phoenix.HTML.Form.normalize_value("textarea", @form[:body].value)}</textarea>
@@ -79,7 +87,12 @@ defmodule TechatWeb.ComposerComponents do
         >
           <.icon name="hero-play" class="size-4" /> Ask to start
         </button>
-        <button type="submit" class="btn btn-primary btn-sm btn-square" aria-label="Send">
+        <button
+          type="submit"
+          class="btn btn-primary btn-sm btn-square"
+          aria-label="Send"
+          data-send
+        >
           <.icon name="hero-paper-airplane" class="size-4" />
         </button>
       </div>
@@ -87,16 +100,22 @@ defmodule TechatWeb.ComposerComponents do
         {@error}
       </p>
       <p id="composer-help" class="sr-only">
-        Enter sends. Shift and Enter makes a new line. Type @ to mention a member.
+        Enter sends and Shift and Enter makes a new line; on a touch screen, Enter makes a new
+        line and the Send button sends. Type @ to mention a member.
       </p>
     </.form>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".Composer">
-      // Enter sends, Shift+Enter makes a new line, Escape cancels an edit.
+      // Enter sends, Shift+Enter makes a new line, Escape cancels an edit. On
+      // a touch screen Enter makes a new line; Control or Command with Enter
+      // sends anywhere. Text not sent yet is kept as a draft (data-draft) in
+      // localStorage, so it survives another room, a reload and a reconnect;
+      // signing out clears the drafts (app.js).
       // The box grows with its text, and empties only once the server has
       // saved the message, so a failed send keeps what was typed. In the
       // composer, "@" opens a list of members (arrows, Enter or Tab, Escape),
       // and typing tells the room at most once every two seconds.
       const TYPING_EVERY_MS = 2000
+      const touchScreen = matchMedia("(hover: none) and (pointer: coarse)")
       const AT_QUERY = /(?:^|[^\p{L}\p{N}_])@([^@\n]{0,40})$/u
       export default {
         mounted() {
@@ -107,15 +126,21 @@ defmodule TechatWeb.ComposerComponents do
           this.readMembers()
           this.matches = []
           this.lastTyping = 0
+          this.loadDraft()
           this.el.addEventListener("input", () => {
-            this.resize()
+            this.changed()
             this.typing()
             this.complete()
-            this.updateStart()
           })
+          // Tapping Send keeps the focus, so a phone's keyboard stays open.
+          this.el.form?.querySelector("[data-send]")
+            ?.addEventListener("mousedown", e => { if (touchScreen.matches) e.preventDefault() })
           this.el.addEventListener("blur", () => setTimeout(() => this.close(), 150))
           this.el.addEventListener("keydown", e => {
-            if (this.matches.length > 0 && !e.isComposing) {
+            // A key an input method is using (picking a candidate) is its
+            // own; Safari says so only with keyCode 229.
+            if (e.isComposing || e.keyCode === 229) return
+            if (this.matches.length > 0) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault()
                 const step = e.key === "ArrowDown" ? 1 : -1
@@ -134,14 +159,15 @@ defmodule TechatWeb.ComposerComponents do
                 return
               }
             }
-            if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+            const sends = e.ctrlKey || e.metaKey || !(e.shiftKey || touchScreen.matches)
+            if (e.key === "Enter" && sends) {
               e.preventDefault()
               const files = this.el.form.querySelector("[data-upload-entry]")
               if (this.el.value.trim() !== "" || files) this.el.form.requestSubmit()
             } else if (e.key === "Escape" && this.el.dataset.cancelEvent) {
               // Cancels the edit only, not the thread panel around it.
               e.stopPropagation()
-              this.pushEvent(this.el.dataset.cancelEvent, {id: this.el.dataset.cancelId})
+              this.pushEvent(this.el.dataset.cancelEvent, {id: this.el.dataset.cancelId}).catch(() => {})
             }
           })
           // `id` names the composer that sent: the room's or the thread's.
@@ -150,13 +176,45 @@ defmodule TechatWeb.ComposerComponents do
             this.el.value = ""
             this.lastTyping = 0
             this.close()
-            this.resize()
-            this.updateStart()
+            this.changed()
           })
           this.resize()
           this.updateStart()
         },
-        updated() { this.readMembers(); this.updateStart() },
+        updated() {
+          this.readMembers()
+          if (this.draftKey !== this.key()) {
+            // Another thread in the same panel: its own draft.
+            this.el.value = ""
+            this.close()
+            this.loadDraft()
+          } else if (this.draftKey && this.el.value !== this.text) {
+            // The server never has newer text than this box (a failed send
+            // sends back what was typed), so what is typed stays.
+            this.el.value = this.text
+          }
+          this.resize()
+          this.updateStart()
+        },
+        // The text is now what the box holds: kept as the draft.
+        changed() {
+          this.text = this.el.value
+          this.resize()
+          this.updateStart()
+          if (!this.draftKey) return
+          try {
+            if (this.text.trim() === "") localStorage.removeItem(this.draftKey)
+            else localStorage.setItem(this.draftKey, this.text)
+          } catch (_) {} // storage full or turned off: no draft is kept
+        },
+        key() { return this.el.dataset.draft ? `techat:draft:${this.el.dataset.draft}` : null },
+        loadDraft() {
+          this.draftKey = this.key()
+          if (this.draftKey && this.el.value === "") {
+            try { this.el.value = localStorage.getItem(this.draftKey) || "" } catch (_) {}
+          }
+          this.text = this.el.value
+        },
         // "Ask to start" shows when the text mentions exactly one of the
         // room's agents and the viewer may ask that one. In a big room the
         // list is not in the page, so it shows whenever the viewer may ask
@@ -197,7 +255,8 @@ defmodule TechatWeb.ComposerComponents do
           const now = Date.now()
           if (now - this.lastTyping >= TYPING_EVERY_MS) {
             this.lastTyping = now
-            this.pushEvent("typing", {})
+            // No matter when the connection is down.
+            this.pushEvent("typing", {}).catch(() => {})
           }
         },
         // The "@name" being typed just before the caret, if any.
@@ -264,7 +323,6 @@ defmodule TechatWeb.ComposerComponents do
           }))
           list.hidden = false
           this.el.setAttribute("aria-controls", this.listId())
-          this.el.setAttribute("aria-expanded", "true")
           this.el.setAttribute("aria-activedescendant", `${this.listId()}-${this.matches[this.active].id}`)
         },
         choose(i) {
@@ -277,16 +335,14 @@ defmodule TechatWeb.ComposerComponents do
           this.el.value = this.el.value.slice(0, start) + insert + this.el.value.slice(caret)
           this.el.selectionStart = this.el.selectionEnd = start + insert.length
           this.close()
-          this.resize()
-          // Setting the value fires no input event, so say here whether
-          // the text now mentions an agent the viewer may ask.
-          this.updateStart()
+          // Setting the value fires no input event: say so here.
+          this.changed()
         },
         close() {
           this.matches = []
           const list = document.getElementById(this.listId())
           if (list) list.hidden = true
-          this.el.setAttribute("aria-expanded", "false")
+          this.el.removeAttribute("aria-controls")
           this.el.removeAttribute("aria-activedescendant")
         }
       }

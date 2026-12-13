@@ -14,6 +14,35 @@ defmodule TechatWeb.LayoutsTest do
     refute html =~ "#"
   end
 
+  describe "after an update" do
+    setup %{conn: conn} do
+      config = Application.fetch_env!(:techat, TechatWeb.Endpoint)
+      latest = %{"assets/js/app.js" => "assets/js/app-2.js"}
+
+      TechatWeb.Endpoint.config_change(
+        [{TechatWeb.Endpoint, [cache_static_manifest_latest: latest] ++ config}],
+        []
+      )
+
+      on_exit(fn -> TechatWeb.Endpoint.config_change([{TechatWeb.Endpoint, config}], []) end)
+      Techat.AccountsFixtures.owner_fixture()
+      %{conn: sign_in_member(conn, Techat.AccountsFixtures.member_fixture())}
+    end
+
+    test "a page still running the old scripts offers a reload and keeps the composer", %{
+      conn: conn
+    } do
+      old = put_connect_params(conn, %{"_track_static" => ["http://x/assets/js/app-1.js"]})
+      {:ok, view, _} = live(old, ~p"/rooms/general")
+      assert has_element?(view, "#update-ready", "techat was updated")
+      assert has_element?(view, "#composer-body")
+
+      current = put_connect_params(conn, %{"_track_static" => ["http://x/assets/js/app-2.js"]})
+      {:ok, view, _} = live(current, ~p"/rooms/general")
+      refute has_element?(view, "#update-ready")
+    end
+  end
+
   test "the full logo has a file for each theme and names techat" do
     html = render_component(&Layouts.logo/1, %{})
 
