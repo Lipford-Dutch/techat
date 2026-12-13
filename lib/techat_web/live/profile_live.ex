@@ -484,8 +484,6 @@ defmodule TechatWeb.ProfileLive do
         {:noreply,
          socket
          |> assign(connectors: Work.list_connectors(scope), new_connector_token: nil)
-         |> assign(pat_form: to_form(PersonalTokens.change_token(), as: :pat))
-         |> assign(pats: PersonalTokens.list_tokens(scope), new_pat: nil)
          |> put_flash(:info, "The connector is revoked. Its token no longer works.")}
 
       {:error, _} ->

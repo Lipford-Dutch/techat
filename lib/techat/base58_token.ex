@@ -20,7 +20,7 @@ defmodule Techat.Base58Token do
   def hash_token(prefix, length, token) when is_binary(token) do
     with ^prefix <> rest <- token,
          true <- byte_size(rest) == length,
-         true <- rest |> String.to_charlist() |> Enum.all?(&MapSet.member?(@alphabet_set, &1)) do
+         true <- rest |> :binary.bin_to_list() |> Enum.all?(&MapSet.member?(@alphabet_set, &1)) do
       {:ok, digest(token)}
     else
       _ -> :error

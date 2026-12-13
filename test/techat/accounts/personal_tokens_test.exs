@@ -129,6 +129,13 @@ defmodule Techat.Accounts.PersonalTokensTest do
       {:ok, _} = Admin.deactivate_member(Scope.for_member(owner), sam.id)
       assert PersonalTokens.authenticate(token2) == :error
     end
+
+    test "refuses bytes that are not valid UTF-8 without raising" do
+      assert PersonalTokens.authenticate("tcp_" <> :binary.copy(<<255>>, 43)) == :error
+
+      assert Techat.Base58Token.hash_token("tcc_", 43, "tcc_" <> :binary.copy(<<255>>, 43)) ==
+               :error
+    end
   end
 
   describe "revoke_token/2" do
