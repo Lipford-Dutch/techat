@@ -209,6 +209,12 @@ defmodule TechatWeb.Mcp.Tools do
   @doc "Whether calling `name` counts as a write against the agent's limits."
   def write?(name), do: name in @writes
 
+  @doc """
+  The scope a personal access token needs to call `name`: `write` for a
+  tool that posts or asks, else `read`.
+  """
+  def token_scope(name), do: if(write?(name), do: "write", else: "read")
+
   @doc "Whether a tool is called `name`."
   def exists?(name), do: Enum.any?(@tools, &(&1["name"] == name))
 

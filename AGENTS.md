@@ -55,7 +55,9 @@ checks), Escape on the thread panel, message actions by touch, the header
 popovers and the confirm dialog, the drawer's focus, a read-only data folder
 and a docs table. `v1.0.0` was released on 2026-12-05. #60 (2026-12-10):
 drafts, unread counts that hold, phones and touch, reconnecting, axe-core in
-the browser check (63 checks). What remains is outside
+the browser check (63 checks). v1.1.0 (#61) slice 1: personal access tokens
+(`tcp_`, scopes `read`, `write`, `start_agents`) on the profile, accepted
+by `/api` and `/mcp`, and `POST /api/messages/:id/work`. What remains is outside
 the repo: the first test with two people
 (`docs/DEPLOY.md` section 6). Issues #1 to #13 are M0 to M12.
 

@@ -1,14 +1,16 @@
 defmodule TechatWeb.ProfileLive do
   @moduledoc """
-  A member's own profile: their photo, their name, their password and their
-  connectors (programs on their own machines that start their agents; each
-  token is shown once).
+  A member's own profile: their photo, their name, their password, their
+  connectors (programs on their own machines that start their agents) and
+  their personal access tokens (for their own scripts and tools, through
+  the HTTP API and MCP). Each token is shown once.
   """
   use TechatWeb, :live_view
 
   alias TechatWeb.{FormParams, Times}
 
   alias Techat.{Accounts, Uploads, Work}
+  alias Techat.Accounts.{PersonalToken, PersonalTokens}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -22,6 +24,8 @@ defmodule TechatWeb.ProfileLive do
      |> assign(password_form: to_form(%{}, as: "password"), photo_error: nil)
      |> assign(connector_form: to_form(Work.change_connector(), as: :connector))
      |> assign(connectors: Work.list_connectors(scope), new_connector_token: nil)
+     |> assign(pat_form: to_form(PersonalTokens.change_token(), as: :pat))
+     |> assign(pats: PersonalTokens.list_tokens(scope), new_pat: nil)
      |> allow_upload(:photo,
        accept: :any,
        max_entries: 1,
@@ -234,6 +238,105 @@ defmodule TechatWeb.ProfileLive do
           </li>
         </ul>
       </section>
+
+      <section aria-labelledby="pats-heading" class="space-y-3 border-t border-line pt-6">
+        <h2 id="pats-heading" class="text-title font-semibold">Personal access tokens</h2>
+        <p class="text-meta font-medium text-ink-muted">
+          A personal access token lets a script or tool of your own read and post as you,
+          through the HTTP API or MCP. It sees only what you can see. Make one for each tool.
+        </p>
+        <.form for={@pat_form} id="pat-form" phx-change="validate_pat" phx-submit="add_pat">
+          <.input field={@pat_form[:name]} type="text" label="Token name" required />
+          <fieldset class="mb-2 space-y-1">
+            <legend class="label mb-1">What it may do</legend>
+            <label
+              :for={{value, label, hint} <- pat_scope_choices()}
+              class="flex items-start gap-3 py-1"
+            >
+              <input
+                type="checkbox"
+                name="pat[scopes][]"
+                value={value}
+                id={"pat-scope-#{value}"}
+                checked={value in pat_scopes(@pat_form)}
+                class="checkbox checkbox-sm mt-0.5"
+              />
+              <span>
+                <span class="block text-body">{label}</span>
+                <span class="block text-meta font-medium text-ink-muted">{hint}</span>
+              </span>
+            </label>
+            <p
+              :for={msg <- Enum.map(@pat_form[:scopes].errors, &translate_error/1)}
+              :if={@pat_form.source.action}
+              class="text-meta font-medium text-error"
+              role="alert"
+            >
+              {msg}
+            </p>
+          </fieldset>
+          <.button variant="primary" phx-disable-with="Making…">Make a token</.button>
+        </.form>
+        <div
+          :if={@new_pat}
+          id="new-pat-box"
+          class="one-time grid max-w-[520px] gap-2 rounded-md bg-base-200 p-4"
+        >
+          <label for="new-pat-token" class="text-meta font-medium">The token</label>
+          <div class="one-time__row flex gap-2">
+            <input
+              id="new-pat-token"
+              type="text"
+              readonly
+              value={@new_pat}
+              class="input w-full text-code font-mono"
+            />
+            <button
+              type="button"
+              class="btn"
+              phx-click={
+                JS.dispatch("techat:copy", to: "#new-pat-token")
+                |> JS.show(to: "#pat-copied")
+              }
+            >
+              Copy
+            </button>
+          </div>
+          <p id="pat-copied" class="hidden text-meta font-medium text-success" aria-live="polite">
+            Copied.
+          </p>
+          <p class="text-meta font-medium text-ink-muted">
+            This is the only time the token is shown. Send it as Authorization: Bearer.
+          </p>
+        </div>
+        <p :if={@pats == []} id="no-pats" class="text-body text-ink-muted">
+          You have no personal access tokens yet.
+        </p>
+        <ul id="pats" class="divide-y divide-line">
+          <li :for={t <- @pats} id={"pat-#{t.id}"} class="flex flex-wrap items-center gap-3 py-2">
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-body font-semibold">{t.name}</p>
+              <p class="text-meta font-medium text-ink-muted">
+                {scope_words(t.scopes)} ·
+                <%= if t.last_used_at do %>
+                  Last used {Times.full(t.last_used_at, @zone)}
+                <% else %>
+                  Not used yet.
+                <% end %>
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-error btn-outline"
+              phx-click="revoke_pat"
+              phx-value-id={t.id}
+              data-confirm={"Revoke #{t.name}? It stops working at once."}
+            >
+              Revoke<span class="sr-only">{t.name}</span>
+            </button>
+          </li>
+        </ul>
+      </section>
     </Layouts.app>
     """
   end
@@ -388,8 +491,97 @@ defmodule TechatWeb.ProfileLive do
     end
   end
 
+  ## Personal access tokens
+
+  def handle_event("validate_pat", params, socket) do
+    changeset = PersonalTokens.change_token(pat_params(params))
+    {:noreply, assign(socket, pat_form: to_form(changeset, as: :pat, action: :validate))}
+  end
+
+  def handle_event("add_pat", params, socket) do
+    scope = socket.assigns.current_scope
+
+    case PersonalTokens.add_token(scope, pat_params(params)) do
+      {:ok, record, token} ->
+        {:noreply,
+         socket
+         |> assign(new_pat: token, pats: PersonalTokens.list_tokens(scope))
+         |> assign(pat_form: to_form(PersonalTokens.change_token(), as: :pat))
+         |> put_flash(:info, "#{record.name} was made. Copy it below.")}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, assign(socket, pat_form: to_form(changeset, as: :pat))}
+
+      {:error, :too_many} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "You have #{PersonalTokens.max_per_person()} personal access tokens. Revoke one first."
+         )}
+
+      {:error, :too_fast} ->
+        {:noreply,
+         put_flash(socket, :error, "You are making tokens too fast. Wait a minute and try again.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "The token was not made. Reload and try again.")}
+    end
+  end
+
+  def handle_event("revoke_pat", %{"id" => id}, socket) do
+    scope = socket.assigns.current_scope
+
+    case PersonalTokens.revoke_token(scope, id) do
+      :ok ->
+        {:noreply,
+         socket
+         |> assign(pats: PersonalTokens.list_tokens(scope), new_pat: nil)
+         |> put_flash(:info, "The token is revoked. It no longer works.")}
+
+      {:error, _} ->
+        {:noreply, socket}
+    end
+  end
+
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  # The form's fields, with scopes always a list of strings: none checked
+  # sends no key at all, and a hand-made event may send anything.
+  defp pat_params(params) do
+    fields = FormParams.fields(params, "pat")
+
+    scopes =
+      case params do
+        %{"pat" => %{"scopes" => list}} when is_list(list) -> Enum.filter(list, &is_binary/1)
+        _ -> []
+      end
+
+    Map.put(fields, "scopes", scopes)
+  end
+
+  defp pat_scopes(form) do
+    case form[:scopes].value do
+      list when is_list(list) -> list
+      _ -> []
+    end
+  end
+
+  defp pat_scope_choices do
+    [
+      {"read", "Read", "Rooms, messages, threads, search and mentions."},
+      {"write", "Write", "Post messages and thread replies."},
+      {"start_agents", "Start agents",
+       "Ask an agent to start work on a message, as Ask to start does. Off unless you need it."}
+    ]
+    |> Enum.filter(fn {value, _, _} -> value in PersonalToken.scopes() end)
+  end
+
+  defp scope_words(scopes) do
+    words = %{"read" => "Read", "write" => "Write", "start_agents" => "Start agents"}
+    Enum.map_join(scopes, ", ", &Map.get(words, &1, &1))
+  end
 
   defp photo_refusal(:photo_too_large),
     do: "Photo is over #{Uploads.max_photo_mb()} MB. Try a smaller image."

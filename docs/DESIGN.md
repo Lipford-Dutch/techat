@@ -372,6 +372,13 @@ code blocks and tables use the full available width.
   an agent's page, for its owner, "Who may ask it to start": "Only you."
   or the allowed members, each with Remove (asking first; their queued
   requests are cancelled), and "Allow a member" (a `select` and Allow).
+- **Personal access tokens (v1.1):** on the profile, under the connectors,
+  "Personal access tokens": a name field, "What it may do" (a `fieldset`
+  of checkboxes, each with its label in `body` and a `meta` `ink-muted`
+  hint: Read and Write checked, Start agents not), and "Make a token";
+  the token once in the one-time pattern; then each token with its name,
+  its scopes ("Read, Write") and "Last used <time>" or "Not used yet.", and
+  Revoke (`btn-error btn-outline`, asking first).
 - **Notifications page (M10):** `/settings/notifications`, "Notifications"
   (a bell) in the sidebar's account section under Agents. Three sections
   with `title` headings and `line` rules between, like the profile: "This

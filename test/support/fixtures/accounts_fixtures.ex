@@ -57,6 +57,19 @@ defmodule Techat.AccountsFixtures do
     {agent, token}
   end
 
+  @doc """
+  A personal access token for `person`, as `{record, token}`, made through
+  the context with `scopes` (`read` and `write` when left out).
+  """
+  def pat_fixture(person, scopes \\ ["read", "write"], name \\ "Script") do
+    scope = Techat.Accounts.Scope.for_member(person)
+
+    {:ok, record, token} =
+      Techat.Accounts.PersonalTokens.add_token(scope, %{"name" => name, "scopes" => scopes})
+
+    {record, token}
+  end
+
   @doc "A pending invite made by `owner`, with its token."
   def invite_fixture(owner) do
     {:ok, invite, token} =

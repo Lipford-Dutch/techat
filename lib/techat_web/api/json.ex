@@ -1,6 +1,6 @@
 defmodule TechatWeb.Api.JSON do
   @moduledoc """
-  How rooms, messages and questions look in the API. A message carries its
+  How rooms, messages, questions and work requests look in the API. A message carries its
   body as Markdown text (what was typed, `@Name` for a mention) and the ids
   it mentions beside it, never the rendered HTML. Times are ISO 8601 in UTC.
   """
@@ -100,6 +100,19 @@ defmodule TechatWeb.Api.JSON do
   end
 
   defp author(%Member{} = member), do: %{id: member.id, name: member.name, kind: member.kind}
+
+  @doc "A work request just asked for: its id, status, agent, message and thread."
+  def work_request(request) do
+    %{
+      id: request.id,
+      status: request.status,
+      agent: %{id: request.agent.id, name: request.agent.name},
+      message_id: request.message_id,
+      thread_id: request.thread_id,
+      title: request.title,
+      created_at: iso(request.inserted_at)
+    }
+  end
 
   defp owner_name(%Member{owner: %Member{name: name}}), do: name
   defp owner_name(_), do: nil

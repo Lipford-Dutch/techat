@@ -16,6 +16,7 @@ defmodule TechatWeb.Mcp.Protocol do
 
   require Logger
 
+  alias Techat.Accounts.Scope
   alias TechatWeb.Mcp.Tools
 
   @modern "2026-07-28"
@@ -244,6 +245,19 @@ defmodule TechatWeb.Mcp.Protocol do
       not (is_binary(name) and Tools.exists?(name)) ->
         {status(era, @invalid_params),
          error(id, @invalid_params, "Unknown tool: #{tool_name(name)}")}
+
+      not Scope.allows?(scope, Tools.token_scope(name)) ->
+        ok(id, era, %{
+          "content" => [
+            %{
+              "type" => "text",
+              "text" =>
+                "This token does not have the #{Tools.token_scope(name)} scope. " <>
+                  "Make one that does on your profile."
+            }
+          ],
+          "isError" => true
+        })
 
       true ->
         case call_tool(scope, name, args) do
