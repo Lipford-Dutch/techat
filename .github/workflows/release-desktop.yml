@@ -1,0 +1,405 @@
+name: Build & Release Desktop Apps
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to attach desktop builds to (e.g. v1.0.0; leave blank for dry-run artifacts only)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  OTP_VERSION: "29.1.3"
+  ELIXIR_VERSION: "1.20.5"
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Erlang/OTP & Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Mix & Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/src-tauri/target
+          key: techat-desktop-macos-${{ hashFiles('mix.lock', 'desktop/src-tauri/Cargo.toml') }}
+          restore-keys: |
+            techat-desktop-macos-
+
+      - name: Install tauri-cli (prebuilt)
+        run: npm install -g @tauri-apps/cli@2
+
+      - name: Build & stage self-contained Elixir OTP release
+        env:
+          MIX_ENV: prod
+        run: |
+          set -euo pipefail
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get --only prod
+          mix deps.compile
+          mix assets.setup
+          mix compile
+          mix assets.deploy
+          mix release --overwrite
+
+          RES_DIR="desktop/src-tauri/resources/release"
+          rm -rf "$RES_DIR"
+          mkdir -p "$RES_DIR"
+          cp -R _build/prod/rel/techat/. "$RES_DIR/"
+
+      - name: Build Techat.app (Tauri v2)
+        working-directory: desktop
+        run: |
+          chmod -R u+w src-tauri/resources src-tauri/target 2>/dev/null || true
+          rm -rf src-tauri/target/release/bundle
+          tauri build --bundles app
+
+      - name: Sign, Apple-notarize, staple DMG & upload
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          APPLE_SIGN_IDENTITY="${APPLE_SIGN_IDENTITY:-Developer ID Application: Keith Bloemendaal (7J7BA9AK78)}"
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "$TAG" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          LABEL="${TAG:-dryrun}"
+
+          APP_PATH="desktop/src-tauri/target/release/bundle/macos/Techat.app"
+          mkdir -p dist "$RUNNER_TEMP/dmg_root"
+
+          if [ -n "$APPLE_CERT_P12" ]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+            KEYCHAIN_PASS="$(openssl rand -hex 24)"
+            CERT_PATH="$RUNNER_TEMP/developer_id.p12"
+
+            printf '%s' "$APPLE_CERT_P12" | base64 --decode > "$CERT_PATH"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+
+            cat > "$RUNNER_TEMP/entitlements.plist" << 'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.security.cs.allow-jit</key>
+            <true/>
+            <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+            <true/>
+            <key>com.apple.security.cs.disable-library-validation</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+
+            # Strip .dSYM debug bundles & ensure write permissions before signing
+            find "$APP_PATH/Contents/Resources" -name "*.dSYM" -exec rm -rf {} +
+            chmod -R u+w "$APP_PATH/Contents/Resources"
+
+            # Sign all bundled BEAM/OTP Mach-O binaries and native NIF libraries first
+            find "$APP_PATH/Contents/Resources" -type f \( -name "*.dylib" -o -name "*.bundle" -o -name "*.so" -o -perm +111 \) | while IFS= read -r f; do
+              if file "$f" | grep -q "Mach-O"; then
+                codesign --force --options runtime --timestamp \
+                  --entitlements "$RUNNER_TEMP/entitlements.plist" \
+                  --sign "$APPLE_SIGN_IDENTITY" "$f"
+              fi
+            done
+
+            codesign --force --options runtime --timestamp \
+              --entitlements "$RUNNER_TEMP/entitlements.plist" \
+              --sign "$APPLE_SIGN_IDENTITY" "$APP_PATH"
+            codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+
+            cp -R "$APP_PATH" "$RUNNER_TEMP/dmg_root/Techat.app"
+            ln -s /Applications "$RUNNER_TEMP/dmg_root/Applications"
+            OUT_DMG="dist/Techat-${LABEL}-macOS-arm64-signed.dmg"
+            hdiutil create -volname "Techat" -srcfolder "$RUNNER_TEMP/dmg_root" -ov -format UDZO "$OUT_DMG"
+            codesign --force --timestamp --sign "$APPLE_SIGN_IDENTITY" "$OUT_DMG"
+            codesign --verify --verbose=2 "$OUT_DMG"
+
+            if [ -n "$APPLE_NOTARY_PASSWORD" ] && [ -n "$APPLE_ID" ] && [ -n "$APPLE_TEAM_ID" ]; then
+              xcrun notarytool submit "$OUT_DMG" \
+                --apple-id "$APPLE_ID" \
+                --team-id "$APPLE_TEAM_ID" \
+                --password "$APPLE_NOTARY_PASSWORD" \
+                --wait
+              xcrun stapler staple "$OUT_DMG"
+              spctl -a -vv -t open --context context:primary-signature "$OUT_DMG"
+            fi
+
+            rm -f "$CERT_PATH"
+            security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+          else
+            cp -R "$APP_PATH" "$RUNNER_TEMP/dmg_root/Techat.app"
+            ln -s /Applications "$RUNNER_TEMP/dmg_root/Applications"
+            hdiutil create -volname "Techat" -srcfolder "$RUNNER_TEMP/dmg_root" -ov -format UDZO "dist/Techat-${LABEL}-macOS-arm64.dmg"
+          fi
+
+          if [ -n "$TAG" ]; then
+            if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
+            else
+              gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "Techat $TAG" --generate-notes
+            fi
+          fi
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: techat-macos
+          path: dist/*
+
+  build-windows:
+    runs-on: windows-latest
+    env:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Erlang/OTP & Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Mix & Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/src-tauri/target
+          key: techat-desktop-windows-${{ hashFiles('mix.lock', 'desktop/src-tauri/Cargo.toml') }}
+          restore-keys: |
+            techat-desktop-windows-
+
+      - name: Install tauri-cli (prebuilt)
+        shell: pwsh
+        run: npm install -g @tauri-apps/cli@2
+
+      - name: Build & stage self-contained Elixir OTP release
+        shell: pwsh
+        env:
+          MIX_ENV: prod
+        run: |
+          $ErrorActionPreference = "Stop"
+          mix local.hex --force
+          if ($LASTEXITCODE -ne 0) { throw "mix local.hex failed" }
+          mix local.rebar --force
+          if ($LASTEXITCODE -ne 0) { throw "mix local.rebar failed" }
+          mix deps.get --only prod
+          if ($LASTEXITCODE -ne 0) { throw "mix deps.get failed" }
+          mix deps.compile
+          if ($LASTEXITCODE -ne 0) { throw "mix deps.compile failed" }
+          mix assets.setup
+          if ($LASTEXITCODE -ne 0) { throw "mix assets.setup failed" }
+          mix compile
+          if ($LASTEXITCODE -ne 0) { throw "mix compile failed" }
+          mix assets.deploy
+          if ($LASTEXITCODE -ne 0) { throw "mix assets.deploy failed" }
+          mix release --overwrite
+          if ($LASTEXITCODE -ne 0) { throw "mix release failed" }
+
+          $resDir = Join-Path (Get-Location) "desktop\src-tauri\resources\release"
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $resDir
+          New-Item -ItemType Directory -Force -Path $resDir | Out-Null
+          Copy-Item -Path "_build\prod\rel\techat\*" -Destination $resDir -Recurse -Force
+
+      - name: Build Techat Windows NSIS installer (Tauri v2)
+        working-directory: desktop
+        shell: pwsh
+        run: tauri build --bundles nsis
+
+      - name: Check Azure Artifact Signing secrets & authenticate
+        id: check-azure
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.release_tag }}"
+          if (-not $tag -and $env:GITHUB_REF -like "refs/tags/v*") { $tag = $env:GITHUB_REF_NAME }
+          $label = if ($tag) { $tag } else { "dryrun" }
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          $installer = Get-ChildItem "desktop\src-tauri\target\release\bundle\nsis\*.exe" | Select-Object -First 1
+          Copy-Item $installer.FullName "dist\Techat-$label-Windows-x64-setup.exe" -Force
+
+          if ($env:AZURE_CLIENT_ID -and $env:AZURE_CLIENT_SECRET -and $env:AZURE_TENANT_ID) {
+            az login --service-principal -u $env:AZURE_CLIENT_ID -p $env:AZURE_CLIENT_SECRET --tenant $env:AZURE_TENANT_ID --allow-no-subscriptions | Out-Null
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            Write-Host "Skipping Windows signing (Azure secrets not set)."
+          }
+
+      - name: Sign Windows installer with Azure Artifact Signing
+        if: steps.check-azure.outputs.enabled == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: "${{ secrets.AZURE_SIGNING_ENDPOINT || 'https://eus.codesigning.azure.net/' }}"
+          trusted-signing-account-name: "${{ secrets.AZURE_SIGNING_ACCOUNT || 'kodade-signing' }}"
+          certificate-profile-name: "${{ secrets.AZURE_SIGNING_PROFILE || 'kodade-public-trust' }}"
+          files-folder: "${{ github.workspace }}\\dist"
+          files-folder-filter: "*.exe"
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Verify signature & upload to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ("${{ steps.check-azure.outputs.enabled }}" -eq "true") {
+            $exe = Get-ChildItem "dist\*.exe" | Select-Object -First 1
+            $sig = Get-AuthenticodeSignature $exe.FullName
+            Write-Host "Signature Status: $($sig.Status) — Signer: $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne "Valid") {
+              throw "Authenticode signature verification failed: $($sig.Status)"
+            }
+          }
+          $tag = "${{ inputs.release_tag }}"
+          if (-not $tag -and $env:GITHUB_REF -like "refs/tags/v*") { $tag = $env:GITHUB_REF_NAME }
+          if ($tag) {
+            if (gh release view $tag -R $env:GITHUB_REPOSITORY 2>$null) {
+              gh release upload $tag dist\* -R $env:GITHUB_REPOSITORY --clobber
+            } else {
+              gh release create $tag dist\* -R $env:GITHUB_REPOSITORY --title "Techat $tag" --generate-notes
+            }
+          }
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: techat-windows
+          path: dist/*
+
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libsctp-dev
+
+      - name: Setup Erlang/OTP & Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Mix & Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/src-tauri/target
+          key: techat-desktop-linux-${{ hashFiles('mix.lock', 'desktop/src-tauri/Cargo.toml') }}
+          restore-keys: |
+            techat-desktop-linux-
+
+      - name: Install tauri-cli (prebuilt)
+        run: npm install -g @tauri-apps/cli@2
+
+      - name: Build & stage self-contained Elixir OTP release
+        env:
+          MIX_ENV: prod
+        run: |
+          set -euo pipefail
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get --only prod
+          mix deps.compile
+          mix assets.setup
+          mix compile
+          mix assets.deploy
+          mix release --overwrite
+
+          RES_DIR="desktop/src-tauri/resources/release"
+          rm -rf "$RES_DIR"
+          mkdir -p "$RES_DIR"
+          cp -R _build/prod/rel/techat/. "$RES_DIR/"
+
+      - name: Build Techat Linux AppImage & deb (Tauri v2)
+        working-directory: desktop
+        env:
+          NO_STRIP: "true"
+        run: |
+          chmod -R u+w src-tauri/resources src-tauri/target 2>/dev/null || true
+          rm -rf src-tauri/target/release/bundle
+          tauri build --bundles deb,appimage
+
+      - name: Package & upload Linux builds
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "$TAG" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          LABEL="${TAG:-dryrun}"
+          mkdir -p dist
+          cp desktop/src-tauri/target/release/bundle/appimage/*.AppImage "dist/Techat-${LABEL}-Linux-x86_64.AppImage"
+          cp desktop/src-tauri/target/release/bundle/deb/*.deb "dist/Techat-${LABEL}-Linux-amd64.deb"
+
+          if [ -n "$TAG" ]; then
+            if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
+            else
+              gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "Techat $TAG" --generate-notes
+            fi
+          fi
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: techat-linux
+          path: dist/*

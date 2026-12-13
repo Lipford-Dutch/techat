@@ -33,11 +33,10 @@ defmodule Techat.MixProject do
     ]
   end
 
-  # `mix release` (MIX_ENV=prod), as the Dockerfile builds it: start scripts
-  # for Linux and macOS only, and the scripts in rel/overlays/bin beside
-  # them (server, migrate, techatctl, healthcheck).
+  # `mix release` (MIX_ENV=prod): start scripts for Unix (Linux/macOS) and
+  # Windows (for the Tauri desktop app), plus the scripts in rel/overlays/bin.
   defp releases do
-    [techat: [include_executables_for: [:unix]]]
+    [techat: [include_executables_for: [:unix, :windows]]]
   end
 
   # Specifies which paths to compile per environment.

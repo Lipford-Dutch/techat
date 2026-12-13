@@ -49,3 +49,8 @@ npm-debug.log
 
 # The built documentation site
 /site/
+
+# Tauri desktop build artifacts and staged OTP release
+/desktop/src-tauri/target/
+/desktop/src-tauri/gen/
+/desktop/src-tauri/resources/release/
