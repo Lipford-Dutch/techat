@@ -26,13 +26,16 @@ defmodule TechatWeb.Router do
     plug :fetch_current_scope_for_member
   end
 
-  # The HTTP API for agents: JSON only (`TechatWeb.Api.Parsers` already
-  # set the format and read the body), a bearer token, and the token's rate
-  # limits. Never a session or a cookie.
+  # The HTTP API for agents and personal access tokens: JSON only
+  # (`TechatWeb.Api.Parsers` already set the format and read the body), a
+  # bearer token, the member's rate limits (a request refused for its
+  # scope still counts), and the scope a personal access token needs.
+  # Never a session or a cookie.
   pipeline :api do
     plug :no_store
     plug :authenticate_agent
     plug :rate_limit
+    plug :require_token_scope
   end
 
   # The connector routes (docs/CONNECTOR-API.md): a person's connector
@@ -138,6 +141,7 @@ defmodule TechatWeb.Router do
     post "/questions/:id/withdraw", QuestionController, :withdraw
     get "/search", SearchController, :index
     get "/mentions", MentionController, :index
+    post "/messages/:id/work", WorkController, :create
   end
 
   scope "/api/connector", TechatWeb.Api do

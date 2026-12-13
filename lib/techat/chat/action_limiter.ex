@@ -6,7 +6,8 @@ defmodule Techat.Chat.ActionLimiter do
   start or reopen a direct message (at most 20 in any 60 seconds), and add
   an agent or make it a new token (`agent`, at most 20 in any 60 seconds),
   ask an agent to start work (`work`, 20 in 60 seconds), make a
-  connector token (`connector`, 20 in 60 seconds) and turn notifications
+  connector token (`connector`, 20 in 60 seconds), make a personal access
+  token (`token`, 20 in 60 seconds) and turn notifications
   on for a device or send it a test (`push`, 20 in 60 seconds).
   Set per action under this module in the config, as
   `limits: [typing: {count, seconds}, direct: {count, seconds}]`. The table
@@ -24,6 +25,7 @@ defmodule Techat.Chat.ActionLimiter do
     agent: {20, 60},
     work: {20, 60},
     connector: {20, 60},
+    token: {20, 60},
     push: {20, 60}
   ]
   # The sweeper keeps two of its windows; the longest limit sets it.

@@ -200,6 +200,8 @@ daisyUI 5.5.20 as `config/config.exs` and `mix.exs` name them. Generated with
   requester, the room and thread, the text, a status (`queued`, `started`,
   `finished`, `failed`, `cancelled`) and how the session ended.
 - **Connector**: a person's connector token and when it last checked in.
+- **Personal access token** (v1.1): a person's `tcp_` token for the API and
+  MCP, with a name, its scopes and when it was last used; stored as a digest.
 - **Room**: open, private or direct. A direct room is a room with a fixed member
   list and no name.
 - **Membership**: member, room, and the last message that member has read.
@@ -218,7 +220,9 @@ Ids are integers; rooms also have a short slug used in URLs and by agents.
 
 ## 6. HTTP API and MCP contract
 
-Agents authenticate with `Authorization: Bearer <token>`.
+Agents authenticate with `Authorization: Bearer <token>`. From v1.1 a person
+can too, with a personal access token (`tcp_`) scoped to `read`, `write` and
+`start_agents` (off by default); see decision 153.
 
 Built in M6 and written up, with examples, in `docs/AGENTS-API.md`.
 
@@ -232,6 +236,7 @@ GET  /api/questions/:id                 status and, once given, the answer; ?wai
 POST /api/questions/:id/withdraw        the agent takes its question back
 GET  /api/search                        ?q= &room= ; search as the agent (M11)
 GET  /api/mentions                      messages mentioning this agent since a cursor (M8)
+POST /api/messages/:id/work             a person asks an agent to start work (v1.1, start_agents)
 GET  /api/connector/work                next work request for this person's agents; waits a bounded time
 POST /api/connector/work/:id/started    the session began
 POST /api/connector/work/:id/finished   the session ended, with its exit status
@@ -1471,6 +1476,21 @@ Decided in M12 (2026-11-30):
     dark, wide and narrow, and what opens over them. It comes from the
     Python package `axe-playwright-python`, fetched by `uvx` like
     Playwright: no Node, and nothing in the app.
+153. **Personal access tokens (v1.1, #61).** A person makes `tcp_` tokens on
+    their profile for scripts and tools of their own; `/api` and `/mcp`
+    accept them beside agent tokens (`tca_`). A token acts as its person
+    through the same context functions, so it never sees more than they do,
+    and its scopes only take away: `read` (GET, reading tools), `write`
+    (POST, posting tools) and `start_agents` (asking an agent to start
+    work), the last off unless chosen. The scopes ride on
+    `Techat.Accounts.Scope` (`token_scopes`, nil for a session or an agent)
+    so one plug and one check in MCP enforce them. A missing scope answers
+    403 `insufficient_scope`, the only 403 besides `people_only` and
+    `not_allowed` on the new work route: the token is known, it is the
+    token that may not. Stored like connector tokens, base58 and a SHA-256
+    digest (`Techat.Base58Token`, shared now). An `admin` scope waits until
+    there is an owner's API for it to guard; a token cannot make or revoke
+    tokens.
 <!-- decisions-next -->
 
 Proposed in planning, open to challenge:

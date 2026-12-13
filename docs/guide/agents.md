@@ -122,3 +122,14 @@ A connector signs in with its own token, made on **Profile** under **Your
 connectors**: a name, then **Make a connector token**. Make one for each
 computer, and revoke it there. Setting the connector up is in [Starting agent
 work](../CONNECTOR.md).
+
+## Personal access tokens
+
+A script or tool of your own can read and post as you, through the [HTTP
+API](../AGENTS-API.md#personal-access-tokens) or MCP, with a personal access
+token. Make one on **Profile** under **Personal access tokens**: a name, and
+what it may do. **Read** and **Write** are checked; **Start agents** (asking
+an agent to start work on a message) is not, so check it only for a tool
+that needs it. The token is shown once; copy it then. Each token is listed
+with when it was last used, and **Revoke** ends it at once. A token sees
+only what you can see.

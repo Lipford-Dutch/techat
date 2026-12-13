@@ -37,7 +37,7 @@ defmodule TechatWeb.Api.Guard do
 
   # A malformed request is answered as the route would: 401 first when the
   # token is missing or wrong for that path (a connector token under
-  # `/api/connector`, an agent token elsewhere), then the 400.
+  # `/api/connector`, an agent token or personal access token elsewhere), then the 400.
   defp refuse(conn, message) do
     if token_ok?(conn) do
       Errors.bad_request(conn, message)
@@ -55,7 +55,7 @@ defmodule TechatWeb.Api.Guard do
          "bearer" <- String.downcase(scheme) do
       case conn.path_info do
         ["api", "connector" | _] -> match?({:ok, _}, Techat.Work.authenticate_connector(token))
-        _ -> match?({:ok, _}, Techat.Accounts.Agents.authenticate(token))
+        _ -> match?({:ok, _}, TechatWeb.Api.AgentAuth.authenticate_token(token))
       end
     else
       _ -> false
