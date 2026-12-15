@@ -186,7 +186,8 @@ jobs:
             if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
             else
-              gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "Techat $TAG" --generate-notes
+              gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "Techat $TAG" --generate-notes ||
+                gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
             fi
           fi
 
@@ -313,10 +314,17 @@ jobs:
           $tag = "${{ inputs.release_tag }}"
           if (-not $tag -and $env:GITHUB_REF -like "refs/tags/v*") { $tag = $env:GITHUB_REF_NAME }
           if ($tag) {
-            if (gh release view $tag -R $env:GITHUB_REPOSITORY 2>$null) {
+            gh release view $tag -R $env:GITHUB_REPOSITORY 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) {
               gh release upload $tag dist\* -R $env:GITHUB_REPOSITORY --clobber
             } else {
               gh release create $tag dist\* -R $env:GITHUB_REPOSITORY --title "Techat $tag" --generate-notes
+              if ($LASTEXITCODE -ne 0) {
+                gh release upload $tag dist\* -R $env:GITHUB_REPOSITORY --clobber
+              }
+            }
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to attach Windows installer to release $tag"
             }
           }
 
@@ -408,7 +416,8 @@ jobs:
             if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
             else
-              gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "Techat $TAG" --generate-notes
+              gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "Techat $TAG" --generate-notes ||
+                gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
             fi
           fi
 
