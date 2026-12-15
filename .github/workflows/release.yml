@@ -82,7 +82,8 @@ jobs:
           flags=()
           case "$TAG" in *-*) flags+=(--prerelease) ;; esac
           gh release view "$TAG" >/dev/null 2>&1 ||
-            gh release create "$TAG" --verify-tag "${flags[@]}" --title "$TAG" --notes "techat $TAG. See docs/DEPLOY.md to install or update."
+            gh release create "$TAG" --verify-tag "${flags[@]}" --title "$TAG" --notes "techat $TAG. See docs/DEPLOY.md to install or update." ||
+            gh release view "$TAG" >/dev/null 2>&1
           gh release upload "$TAG" dist/* --clobber
 
   image:
