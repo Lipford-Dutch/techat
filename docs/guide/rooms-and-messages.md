@@ -95,6 +95,20 @@ tablet, and a small bar shows at its top right:
 You can edit and remove only your own messages. Nobody else can, the owner
 included.
 
+## React
+
+Hover a message, focus it with the keyboard, or tap it on a phone, and
+choose **Add a reaction** (the smiling face) in the bar at its top right.
+There are six, each with a word: **Done**, **Agree**, **Looking**,
+**Thanks**, **Celebrate** and **Question**. There are no others and no
+custom emoji.
+
+Reactions show under the message as small pills with a count. Hover one to
+see who reacted. Click a pill to add yours or, when it is highlighted, take
+it off. Everyone with the room open sees the change at once. You can react
+where you can post: in rooms you have joined and your direct messages, not
+in an archived room. Removing a message removes its reactions.
+
 ## Unread
 
 Rooms with messages you have not read are bold in the sidebar with a count.

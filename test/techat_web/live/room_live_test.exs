@@ -467,8 +467,9 @@ defmodule TechatWeb.RoomLiveTest do
       # Both renders (plain HTML, then connected) together; since M3 this
       # includes the sidebar's unread counts and the room's member list, and
       # since M8 the agents the member may ask to start and the messages'
-      # work requests (one query for the page, not one per message).
-      assert queries < 70, "opening the room ran #{queries} queries"
+      # work requests (one query for the page, not one per message), and
+      # since #64 their reactions (again one query for the page).
+      assert queries < 75, "opening the room ran #{queries} queries"
       assert has_element?(view, "#messages li", "Message number 500")
       refute has_element?(view, "#messages li", "Message number 450")
       refute has_element?(view, "#room-start")

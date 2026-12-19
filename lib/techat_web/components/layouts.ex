@@ -6,7 +6,8 @@ defmodule TechatWeb.Layouts do
   embed_templates "layouts/*"
 
   @doc """
-  The layout for signed-in pages: a sidebar on `surface-200` (mentions,
+  The layout for signed-in pages: a sidebar on `surface-200` (search, the
+  quick switcher's "Jump to…" (`TechatWeb.QuickSwitcherComponents`), mentions,
   rooms, direct messages, the signed-in member, profile, members for the
   owner, the theme toggle, sign out) beside the main area on `surface-100`.
   On a phone the sidebar is a drawer behind a menu button.
@@ -114,6 +115,7 @@ defmodule TechatWeb.Layouts do
         </.link>
 
         <div class="min-h-0 flex-1 space-y-4 overflow-y-auto">
+          <TechatWeb.QuickSwitcherComponents.trigger />
           <ul class="space-y-0.5">
             <li>
               <.mentions_link count={@sidebar.mentions} current={@current_page == :mentions} />
@@ -391,6 +393,13 @@ defmodule TechatWeb.Layouts do
         <button type="submit" tabindex="-1">Close</button>
       </form>
     </dialog>
+    <TechatWeb.QuickSwitcherComponents.quick_switcher
+      rooms={@rooms}
+      direct={Map.get(@sidebar, :direct, [])}
+      counts={Map.get(@sidebar, :counts, %{})}
+      viewer_id={@current_scope.member.id}
+      current_room_id={@current_room_id}
+    />
     <div id="activity" phx-hook=".Activity" hidden></div>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".Activity">
       // Says "away" after five minutes with no activity in this window, and

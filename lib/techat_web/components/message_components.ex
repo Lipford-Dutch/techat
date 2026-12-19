@@ -4,7 +4,7 @@ defmodule TechatWeb.MessageComponents do
   edit form, and the actions shown on hover or focus. Plug-in points:
 
     * `<:action :let={message}>` adds a button to the actions (threads,
-      reactions later).
+      reactions).
     * `<:footer :let={message}>` adds something under the message (a reply
       count, an upload).
 

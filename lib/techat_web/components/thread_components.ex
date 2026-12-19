@@ -178,10 +178,22 @@ defmodule TechatWeb.ThreadComponents do
           >
             <.message message={@thread.parent} viewer_id={@viewer_id} scope="thread">
               <:action :let={message}>
+                <TechatWeb.ReactionComponents.react_action
+                  :if={@can_post}
+                  message={message}
+                  viewer_id={@viewer_id}
+                  scope="thread"
+                />
                 <TechatWeb.WorkComponents.start_action :if={@startable != []} message={message} />
               </:action>
               <:footer :let={message}>
                 <TechatWeb.UploadComponents.attachments message={message} prefix="thread" />
+                <TechatWeb.ReactionComponents.reactions
+                  message={message}
+                  viewer_id={@viewer_id}
+                  can_react={@can_post}
+                  scope="thread"
+                />
                 <TechatWeb.WorkComponents.work_status
                   message={message}
                   viewer_id={@viewer_id}
@@ -227,10 +239,22 @@ defmodule TechatWeb.ThreadComponents do
                 scope="thread"
               >
                 <:action :let={message}>
+                  <TechatWeb.ReactionComponents.react_action
+                    :if={@can_post}
+                    message={message}
+                    viewer_id={@viewer_id}
+                    scope="thread"
+                  />
                   <TechatWeb.WorkComponents.start_action :if={@startable != []} message={message} />
                 </:action>
                 <:footer :let={message}>
                   <TechatWeb.UploadComponents.attachments message={message} prefix="thread" />
+                  <TechatWeb.ReactionComponents.reactions
+                    message={message}
+                    viewer_id={@viewer_id}
+                    can_react={@can_post}
+                    scope="thread"
+                  />
                   <TechatWeb.WorkComponents.work_status
                     message={message}
                     viewer_id={@viewer_id}

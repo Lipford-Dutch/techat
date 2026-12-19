@@ -61,7 +61,7 @@ which Campfire's feature list does not mention. If neither reason mattered, the 
 | 13 | Installed web app and push notifications for mentions, direct messages, questions waiting on you and work that finished or failed | v1 | M10 | Web Push with the install's own keys |
 | 14 | Search across messages you can see | v1 | M11 | SQLite FTS5 |
 | 15 | Docker image, compose file, Cloudflare Tunnel guide, backup and restore | v1 | M12 | `docs/DEPLOY.md`, written for the first real host (Docker on one always-on computer behind a tunnel) with a placeholder address |
-| 16 | Emoji reactions | Later | | |
+| 16 | Reactions from a fixed palette of six (Done, Agree, Looking, Thanks, Celebrate, Question); no custom emoji | v1.1 | #64 | Decision 154. Not yet on the API or MCP |
 | 16a | Strip EXIF and other metadata (which can hold a location) from uploaded photos and images | Later | | v1 serves every file exactly as uploaded |
 | 17 | Email notifications when someone has been away | Later | | Needs the owner's SMTP |
 | 18 | Incoming webhooks in the shape other tools already send | Later | | The HTTP API covers scripts in v1 |
@@ -1497,6 +1497,22 @@ Decided in M12 (2026-11-30):
     digest (`Techat.Base58Token`, shared now). An `admin` scope waits until
     there is an owner's API for it to guard; a token cannot make or revoke
     tokens.
+154. **Six reactions, and a quick switcher (v1.1, #64).** Reactions are a
+    fixed palette of six stored by short key (`check`, `thumbs_up`, `eyes`,
+    `heart`, `celebrate`, `question`) in `message_reactions`, one row per
+    member, message and key under a unique index, gone with the message or
+    the member. Drawn as Heroicons with a word, never emoji glyphs, so they
+    read the same in light and dark and on every platform, and the stream
+    stays calm. `Techat.Chat.toggle_reaction/3` is the one way in: it checks
+    `check_post` (the room's members, not archived), refuses a removed
+    message and an unknown key, counts against `ActionLimiter` (`react`, 30
+    in 10 seconds), and sends `{:reactions_changed, message}` on the room's
+    topic, not `:message_updated`, so an edit in progress keeps its form.
+    Removing a message deletes its reactions. The API and MCP do not carry
+    them yet. The quick switcher (Cmd+K or Ctrl+K) lists exactly the
+    sidebar's rooms and direct messages, already checked and already on the
+    page, and filters them in the browser: no new query, no new route, and
+    nothing the sidebar would not show.
 <!-- decisions-next -->
 
 Proposed in planning, open to challenge:
