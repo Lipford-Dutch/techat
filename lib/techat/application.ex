@@ -13,6 +13,7 @@ defmodule Techat.Application do
     Techat.Uploads.Sweeper,
     Techat.Work.Sweeper,
     Techat.Checkpointer,
+    Techat.Link.Worker,
     TechatWeb.Endpoint
   ]
 
@@ -38,6 +39,7 @@ defmodule Techat.Application do
           # Who is here; needs PubSub, so it starts after it.
           TechatWeb.Presence,
           Techat.Accounts.SignInLimiter,
+          {Techat.Limiter, name: Techat.Link.PairLimiter, window: fn -> 60 end},
           Techat.Chat.PostLimiter,
           Techat.Chat.ActionLimiter,
           Techat.Accounts.AgentLimiter,
@@ -55,6 +57,7 @@ defmodule Techat.Application do
           Techat.Push.Outbox,
           Techat.Push.Dispatch,
           Techat.Checkpointer,
+          Techat.Link.Worker,
           # Start to serve requests, typically the last entry
           TechatWeb.Endpoint
         ]

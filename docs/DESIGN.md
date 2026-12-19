@@ -721,3 +721,10 @@ logo and app icon are chosen (see §6, "Logo and app icon").
 - Built in M8: the work request status line, "Ask to start" in the
   composer and on a message, the Work page, "Your connectors" on the
   profile and the allow-list on an agent's page (§6).
+
+## Connected apps
+
+Keep room controls hidden until pairing. Use a compact line under the room
+header for project links and expandable activity. Render peer text as text.
+An inactive connection leaves plain URLs. Sending an item always requires a
+person to enter the title and submit the form.

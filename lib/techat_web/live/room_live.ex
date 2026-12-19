@@ -39,6 +39,8 @@ defmodule TechatWeb.RoomLive do
         zone = if connected?(socket), do: Times.zone(connect["time_zone"])
 
         if connected?(socket) do
+          Phoenix.PubSub.subscribe(Techat.PubSub, "links")
+          send(self(), :refresh_links)
           :ok = Chat.subscribe_room(scope, room)
           :ok = Chat.subscribe_typing(scope, room)
           Chat.mark_viewed(scope, room)
@@ -48,7 +50,7 @@ defmodule TechatWeb.RoomLive do
          socket
          |> assign(zone: zone || "Etc/UTC", composer_error: nil, editing_ids: MapSet.new())
          |> assign(composer: to_form(Chat.change_message(), as: :message))
-         |> assign(chooser: nil)
+         |> assign(chooser: nil, cairn: nil, links: Techat.Link.Rooms.state(room))
          |> MessageFiles.allow(:files)
          |> assign(focused?: connect["focused"] != false, typing: %{}, typing_sent_at: nil)
          |> assign(marked_id: nil, read_upto: nil, flush_timer: nil)
@@ -147,7 +149,9 @@ defmodule TechatWeb.RoomLive do
   # not the newest one.
   defp load_history(socket, at) do
     zone = socket.assigns.zone
-    {messages, more?, focus_id, following?} = history(socket, at)
+
+    {messages, more?, focus_id, following?} =
+      if at == :latest, do: newest_history(socket, nil), else: history(socket, at)
 
     socket
     |> assign(oldest: List.first(messages), newest: List.last(messages), more?: more?)
@@ -320,6 +324,93 @@ defmodule TechatWeb.RoomLive do
         rename_form={@rename_form}
       />
 
+      <div
+        :if={@links.active != [] or @links.projects != [] or @links.activity != []}
+        id="room-links"
+        class="max-h-60 overflow-y-auto border-b border-line px-4 py-1 text-meta text-ink-muted"
+      >
+        <div :for={p <- @links.projects}>
+          <% c = Enum.find(@links.active, &(&1.id == p.connection_id)) %>
+          <a href={p.url} class="text-primary break-all" rel="noreferrer">
+            {if c && p.preview, do: p.preview["title"], else: p.url}
+          </a>
+          <span :if={c && p.preview}>
+            {p.preview["status"]}
+            <span :if={p.preview["progress"]}>{p.preview["progress"]["done"]} of {p.preview[
+              "progress"
+            ]["total"]} done</span>
+            · as of {p.preview["as_of"]}
+          </span>
+          <button
+            :if={c && @can_post?}
+            class="btn btn-xs btn-ghost"
+            phx-click="unlink_project"
+            phx-value-key={c.key}
+            phx-value-project={p.project_id}
+          >Unlink</button>
+        </div>
+        <details :if={@links.active != [] and @can_post?}>
+          <summary class="cursor-pointer">Link a Cairn project</summary>
+          <form id="link-project" phx-submit="link_project" class="space-y-2 py-2">
+            <p>
+              Everyone who can read this room can see the project preview. The project team can see this room’s name.
+            </p>
+            <select name="key" aria-label="Connected app" class="select select-sm">
+              <option :for={c <- @links.active} value={c.key}>{c.peer["origin"]}</option>
+            </select>
+            <input
+              name="project"
+              class="input input-sm"
+              placeholder="Project ID"
+              aria-label="Project ID"
+              required
+            />
+            <button class="btn btn-sm">Link project</button>
+          </form>
+        </details>
+        <details :if={@links.activity != []}>
+          <summary class="cursor-pointer">{hd(@links.activity)["body"]}</summary>
+          <p :for={a <- @links.activity}>
+            <a href={a["url"]} rel="noreferrer" class="text-primary">{a["body"]}</a>
+            · {a["occurred_at"]}
+          </p>
+        </details>
+        <button
+          :if={@thread && @can_post? && @links.items != []}
+          class="btn btn-xs"
+          phx-click="cairn_form"
+          phx-value-type="thread"
+          phx-value-id={@thread.parent.id}
+        >Send thread to Cairn…</button>
+        <form
+          :if={@cairn && @links.items != [] && @can_post?}
+          id="send-cairn"
+          phx-submit="send_cairn"
+          class="space-y-2 py-2"
+        >
+          <select name="project" class="select select-sm" aria-label="Project">
+            <option :for={p <- @links.items} value={p.id}>{p.url}</option>
+          </select>
+          <select name="kind" class="select select-sm" aria-label="Item kind"><option value="card">
+            Card
+          </option><option value="todo">To-do</option></select>
+          <input
+            name="title"
+            required
+            class="input input-sm"
+            aria-label="Title"
+            placeholder="Item title"
+          />
+          <input
+            name="target"
+            class="input input-sm"
+            aria-label="Target ID"
+            placeholder="Column or list ID (optional)"
+          />
+          <button class="btn btn-sm">Send to Cairn</button>
+          <button type="button" class="btn btn-sm btn-ghost" phx-click="close_cairn">Cancel</button>
+        </form>
+      </div>
       <div class="relative flex min-h-0 flex-1 flex-col">
         <div
           id="message-scroller"
@@ -392,6 +483,13 @@ defmodule TechatWeb.RoomLive do
                     >
                       {if message.pinned_at, do: "Unpin", else: "Pin"}
                     </button>
+                    <button
+                      :if={@can_post? and @links.items != []}
+                      class="btn btn-ghost btn-xs"
+                      phx-click="cairn_form"
+                      phx-value-id={message.id}
+                      phx-value-type="message"
+                    >Send to Cairn…</button>
                     <.reply_action room={@room} message={message} />
                     <.start_action :if={@startable_agents != []} message={message} />
                   </:action>
@@ -848,6 +946,39 @@ defmodule TechatWeb.RoomLive do
   ## Messages
 
   @impl true
+  def handle_event(action, %{"key" => key, "project" => id}, socket)
+      when action in ["link_project", "unlink_project"] and is_binary(key) do
+    event = if action == "link_project", do: "link.created", else: "link.deleted"
+
+    case Techat.Link.Rooms.edit(socket.assigns.current_scope, socket.assigns.room, key, id, event) do
+      :ok ->
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Could not update the link. Check the project ID.")}
+    end
+  end
+
+  def handle_event("cairn_form", %{"type" => type, "id" => id}, socket),
+    do: {:noreply, assign(socket, cairn: %{"type" => type, "message" => id})}
+
+  def handle_event("close_cairn", _, socket), do: {:noreply, assign(socket, cairn: nil)}
+
+  def handle_event("send_cairn", params, %{assigns: %{cairn: form}} = socket) when is_map(form) do
+    case Techat.Link.Rooms.send_item(
+           socket.assigns.current_scope,
+           socket.assigns.room,
+           Map.merge(params, form)
+         ) do
+      :ok ->
+        {:noreply, socket |> assign(cairn: nil) |> put_flash(:info, "Sent to Cairn.")}
+
+      _ ->
+        {:noreply,
+         put_flash(socket, :error, "Could not send. Check the title and project, then try again.")}
+    end
+  end
+
   def handle_event("notification_level", %{"level" => level}, socket) do
     case Chat.set_notification_level(socket.assigns.current_scope, socket.assigns.room, level) do
       {:ok, _} -> {:noreply, put_flash(socket, :info, "Room notifications updated.")}
@@ -1229,6 +1360,23 @@ defmodule TechatWeb.RoomLive do
   ## Live updates
 
   @impl true
+  def handle_info(:links_changed, socket) do
+    links = Techat.Link.Rooms.state(socket.assigns.room)
+    send(self(), :refresh_links)
+    replace_links(socket, links)
+  end
+
+  def handle_info(:refresh_links, socket) do
+    room = socket.assigns.room
+
+    if socket.assigns.links.projects != [] and socket.assigns.links.active != [] do
+      {:noreply,
+       start_async(socket, :project_previews, fn -> Techat.Link.Rooms.refresh(room) end)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info(:flush_read, socket), do: {:noreply, flush_read(socket)}
 
   def handle_info({:message_created, message}, socket) do
@@ -1422,4 +1570,15 @@ defmodule TechatWeb.RoomLive do
 
   defp plain_refusal(_),
     do: "That is not there any more. Reload the page to see the room as it is now."
+
+  @impl true
+  def handle_async(:project_previews, _, socket) do
+    replace_links(socket, Techat.Link.Rooms.state(socket.assigns.room))
+  end
+
+  defp replace_links(socket, links) do
+    reset = Enum.empty?(socket.assigns.links.items) != Enum.empty?(links.items)
+    socket = assign(socket, links: links)
+    {:noreply, if(reset, do: load_history(socket, :latest), else: socket)}
+  end
 end

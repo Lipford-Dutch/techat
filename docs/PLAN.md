@@ -73,6 +73,9 @@ which Campfire's feature list does not mention. If neither reason mattered, the 
 
 ## 4. Architecture
 
+Link uses Mint for bounded, pinned-IP HTTP responses including chunked bodies,
+and JSV to enforce the vendored draft 2020-12 schemas without a network resolver.
+
 **Elixir with Phoenix and LiveView on SQLite.** Phoenix is used the way it generates: LiveView for every page,
 `phx.gen.auth` for sign-in, Phoenix PubSub to fan messages out, Phoenix Presence
 for who is online, Ecto for data. Tailwind and esbuild come as the standalone

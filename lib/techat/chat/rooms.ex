@@ -19,9 +19,9 @@ defmodule Techat.Chat.Rooms do
 
   @doc "The room with this slug, when the member may read it; else `{:error, :not_found}`."
   def get_room(scope, slug) when is_binary(slug) and byte_size(slug) <= 64 do
-    with %Room{} = room <- Repo.get_by(Room, slug: slug) || {:error, :not_found},
-         :ok <- Access.check_read(scope, room) do
-      {:ok, room}
+    case Repo.get_by(Access.readable_rooms(scope), slug: slug) do
+      nil -> {:error, :not_found}
+      room -> {:ok, room}
     end
   end
 

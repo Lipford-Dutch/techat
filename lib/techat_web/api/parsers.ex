@@ -37,6 +37,8 @@ defmodule TechatWeb.Api.Parsers do
   end
 
   @impl true
+  def call(%Plug.Conn{path_info: ["api", "link" | _]} = conn, _opts), do: conn
+
   def call(%Plug.Conn{path_info: ["api" | _]} = conn, opts) do
     # TechatWeb.Api.Guard has set the format and checked the path and query.
     if too_long?(conn), do: too_large(conn), else: Plug.Parsers.call(conn, opts.api)
