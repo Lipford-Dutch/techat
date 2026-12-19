@@ -43,14 +43,17 @@ defmodule Techat.Work do
   defdelegate list_connectors(scope), to: Connectors
   defdelegate add_connector(scope, attrs), to: Connectors
   defdelegate revoke_connector(scope, id), to: Connectors
-  defdelegate authenticate_connector(token), to: Connectors, as: :authenticate
+  defdelegate authenticate_connector(token, machine \\ nil), to: Connectors, as: :authenticate
 
   ## The connector's routes
 
-  defdelegate take(connector, wait), to: Queue
+  defdelegate take(connector, wait, agent_ids \\ nil), to: Queue
   defdelegate report_started(connector, id, claim), to: Queue, as: :started
   defdelegate report_finished(connector, id, claim, exit_status), to: Queue, as: :finished
   defdelegate report_declined(connector, id, claim, code), to: Queue, as: :declined
+  defdelegate report_progress(connector, id, claim, kind, message), to: Queue, as: :progress
+  defdelegate progress_kinds, to: Queue
+  defdelegate progress_max, to: Queue
   defdelegate get_for_connector(connector, id), to: Queue, as: :get
   defdelegate decline_codes, to: Queue
   defdelegate max_wait_seconds, to: Queue

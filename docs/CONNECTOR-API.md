@@ -15,6 +15,9 @@ apps.
 | `source` | a message: `{"kind": "message", "id", "thread", "title", "url"}` | a card or to-do |
 | `text` | the message as typed, a blank line, the link to its thread | the item's title, description and link |
 | `POST .../declined` | served (below) | not served: `404`, which a connector reads as "not supported" |
+| `GET /work?agent_ids=` | served: only those agents' work (below) | not served: the parameter is ignored |
+| `X-Connector-Features` | on every authenticated answer | not sent |
+| `POST .../progress` answer | `201` with the line as kept | `201` with the log entry |
 | Access reasons | about rooms and messages (below) | about projects and items |
 | Waiting | listens for new work; no limit on waiting connectors | polls once a second; a few waiting places per process |
 
@@ -75,7 +78,22 @@ is `Bearer` in any case; no other scheme is accepted.
   bad or missing token and `404` for a good one. The connector's `check`
   uses this to test a token without taking work.
 - Each use marks the connector as checked in (written at most every 15
-  seconds). While none of a person's connectors has checked in within the
+  seconds).
+- **`X-Connector-Machine: <name>`** (v1.1) names the machine the connector
+  runs on; Cairn's `X-Cairn-Machine` is read too, and
+  `X-Connector-Machine` wins when both are sent. The name is trimmed and
+  cut to 64 characters; one that is empty, not UTF-8 or holds control
+  characters is ignored, never refused. It is recorded on the connector
+  (shown on the profile under **Your connectors**: "Last checked in …
+  from omarchy") whenever it changes, and on each request the connector
+  takes (`machine`, below; the status line reads "started on omarchy").
+  Without the header nothing changes, so a v1.0 connector is served as
+  before.
+- **`X-Connector-Features: agent_ids, progress, machine`** (v1.1) is on
+  every answer to a valid token, naming what this server adds to the
+  v1.0 contract. A connector filters its takes by agent only while the
+  server names `agent_ids`; a server that sends no such header (Cairn,
+  techat 1.0) is treated as v1.0. While none of a person's connectors has checked in within the
   last 2 minutes, a queued request for their agent reads "queued, waiting
   for Sam's connector".
 - At most 120 requests a minute per connector token, across all five
@@ -145,6 +163,8 @@ Every route answers with this one shape (or `204`, or an error):
   "ended_at": null,
   "exit_status": null,
   "reason": null,
+  "machine": "omarchy",
+  "progress": null,
   "claim": "4fT9qWm2Zr8KbXc1Hs7Lp3AdQe5RtY6u"
 }
 ```
@@ -163,6 +183,8 @@ Every route answers with this one shape (or `204`, or an error):
 | `started_at`, `ended_at` | When it was reported started, and when it reached a final state; `null` until then |
 | `exit_status` | The whole number reported with `finished`; `null` until then, and for a request that failed or was cancelled without one |
 | `reason` | Why it failed or was cancelled, in words (see "Reasons"); otherwise `null` |
+| `machine` | The machine whose connector took it, as that connector named itself in `X-Connector-Machine`; `null` when it named none, or before it is taken. A hand-out that expires back to the queue clears it |
+| `progress` | The latest progress line reported while it runs, `{"kind", "message", "at"}`, or `null` (v1.1) |
 | `claim` | **Only in the answer to the take that handed it out.** A fresh random value for this hand-out, sent back with `started`, `finished` and `declined`. Stored only as its SHA-256 digest |
 
 `title` and `text` are what the message said when the agent was asked;
@@ -191,10 +213,10 @@ connector says why a session ended; the thread shows the words.
 `:id` is digits only, with no format suffix: `/work/1.0` or `/work/1.json`
 is `404`, never request 1. So is an id too large for 64 bits.
 
-### `GET /api/connector/work?wait=<seconds>`
+### `GET /api/connector/work?wait=<seconds>&agent_ids=<ids>`
 
 The next request for this person's agents, oldest first, handed to this
-caller alone.
+caller alone. With `agent_ids` (v1.1), only requests for those agents.
 
 - `200` with the request, now `handed_out`, and its `claim`.
 - `204` with no body when none came within `wait` seconds.
@@ -202,8 +224,19 @@ caller alone.
   size, is taken as 25. The wait listens for work queued for this person
   and answers as soon as some is; it holds no database connection while it
   waits.
+- `agent_ids` is optional: agent ids separated by commas, such as
+  `agent_ids=7,12`, at most 100. Only requests for those agents are
+  handed out, and a waiting take answers only when work for one of them
+  is queued. A connector names the agents that have a free place, so a
+  busy agent's queued work never holds back an idle agent's (no
+  head-of-line blocking). Ids of agents that are not this person's, or
+  repeated, are allowed and match nothing more. Without `agent_ids`, work
+  for any of the person's agents, as in v1.0.
 - `422` for a `wait` that is not a whole number from 0
-  (`"wait must be a whole number."`, `"wait must be 0 or more."`).
+  (`"wait must be a whole number."`, `"wait must be 0 or more."`), and
+  for an `agent_ids` that is empty or not ids separated by commas
+  (`"agent_ids must be agent ids separated by commas."`) or names more
+  than 100 (`"agent_ids may name at most 100 agents."`).
 
 Handing a request out is one conditional database update, so two
 connectors asking at once never get the same one.
@@ -256,6 +289,32 @@ code is one of a fixed list, never free text:
 A server without the route (Cairn) answers `404`; a connector reads that
 as "not supported" and leaves the request to the server's time limit.
 
+### `POST /api/connector/work/:id/progress`
+
+v1.1. A progress line for a running request, which doubles as its
+heartbeat. Body: `{"claim": "<the claim>", "message": "Running tests",
+"kind": "info"}`.
+
+- `kind` is optional: `info` (the default), `tool` or `error`.
+- `message` is kept as one line: runs of white space and control
+  characters become one space, and it is cut to 200 characters.
+- `201` with the line as kept: `{"work_id": 41, "kind": "info",
+  "message": "Running tests", "at": "2026-11-30T21:09:00Z"}`. It replaces
+  the request's previous line (`progress`, above), records when
+  (`progress.at`), and shows in the request's status line ("started on
+  omarchy: Running tests"). The time limits are unchanged: a request
+  started and not finished within 12 hours still fails.
+- `409` with `work`, as for `finished`, when the request is not `started`
+  (for one cancelled while it ran, `work.status` is `cancelled`) or the
+  claim is not the current one. Stop sending progress for it.
+- `422` when `claim` is missing or not text, `message` is missing, not
+  text or has no words, or `kind` is not one of the three.
+
+A server without the route (techat 1.0) answers `404` and names no
+`progress` in `X-Connector-Features`; a connector reads that as "not
+supported" and sends no more. Each progress line counts toward the
+connector's requests a minute, so once a minute is plenty.
+
 ### `GET /api/connector/work/:id`
 
 The request as it stands, so a connector running a session can see a
@@ -282,7 +341,10 @@ answer is `404` whatever the body holds.
 
 ## A connector's loop
 
-1. `GET /api/connector/work?wait=25`. On `204`, wait for `Retry-After` if
+1. `GET /api/connector/work?wait=25` with `X-Connector-Machine`. When the
+   server names `agent_ids` in `X-Connector-Features` and some agents are
+   busy, add `&agent_ids=` with the free ones (and wait less, so an agent
+   that frees up is asked for soon). On `204`, wait for `Retry-After` if
    it is there, and ask again.
 2. On `200`, keep the `claim`, and look up `scope` and `agent` in the
    local config. With no mapping, report `declined` with `no_mapping` (or
@@ -290,7 +352,7 @@ answer is `404` whatever the body holds.
 3. `POST .../started` with the claim. On `409`, drop it.
 4. Run the session with `text` as its prompt, in the mapped folder, with
    the configured command. While it runs, `GET .../:id` now and then; on
-   `cancelled`, stop the session.
+   `cancelled`, stop the session. Now and then, `POST .../progress`.
 5. `POST .../finished` with the claim and the exit status.
 
 ## A worked session
@@ -344,10 +406,10 @@ $ curl -s -X POST -H "Authorization: Bearer $CONNECTOR" -H 'Content-Type: applic
 - Not started within 2 minutes of being taken: back to the queue once,
   then failed. Started and not finished within 12 hours: failed. A sweep
   every 15 seconds applies these, so a limit may pass by up to that much.
-- A take cannot ask for one agent's work. The connector takes work only
-  when every agent it serves on that server has a free place, so one busy
-  agent holds back requests for that person's other agents until it is
-  free. This stays as it is in v1; a take filtered by agent is a possible
-  later change to the contract.
+- A take filtered by `agent_ids` asks only for those agents' work, so a
+  connector serving several agents takes work for a free one while
+  another is busy. A connector that does not filter (v1.0, or one whose
+  agents are matched by name) takes work only when every agent it serves
+  has a free place.
 - A request is about one message. The same agent can have one open
   request per message at a time.

@@ -21,7 +21,10 @@ import (
 // Options tunes timings; tests shorten them. Zero values take the defaults.
 type Options struct {
 	Version         string
+	Machine         string        // sent as X-Connector-Machine (the host name)
 	Wait            int           // seconds a take may wait on the server (25)
+	PartialWait     int           // seconds a take may wait while some agents are busy (5)
+	ProgressEvery   time.Duration // how often a running session reports progress (60s)
 	PollEvery       time.Duration // how often a running request is read back (5s)
 	BackoffBase     time.Duration // first retry delay when a server is unreachable (1s)
 	BackoffMax      time.Duration // longest retry delay (60s)
@@ -40,10 +43,17 @@ func (o *Options) defaults() {
 	if o.Wait == 0 {
 		o.Wait = 25
 	}
+	if o.PartialWait == 0 {
+		o.PartialWait = 5
+	}
 	if o.Version == "" {
 		o.Version = "dev"
 	}
+	if o.Machine = api.MachineName(o.Machine); o.Machine == "" {
+		o.Machine = api.Hostname()
+	}
 	set(&o.PollEvery, 5*time.Second)
+	set(&o.ProgressEvery, 60*time.Second)
 	set(&o.BackoffBase, time.Second)
 	set(&o.BackoffMax, 60*time.Second)
 	set(&o.MinTakeInterval, time.Second)
@@ -77,7 +87,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, log *logx.Logger
 		if s.TokenEnv() != "" {
 			tokenEnvs = append(tokenEnvs, s.TokenEnv())
 		}
-		clients[i] = api.New(s.URL, tok, opts.Version)
+		clients[i] = api.New(s.URL, tok, opts.Version).WithMachine(opts.Machine)
 	}
 
 	store, err := state.Open(cfg.StateDir)
@@ -91,7 +101,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, log *logx.Logger
 	}
 	pruneOutput(sessions, 14*24*time.Hour)
 
-	log.Event("", "", "techat-connector %s serving %d server(s); config %s; state %s", opts.Version, len(cfg.Servers), cfg.Path, cfg.StateDir)
+	log.Event("", "", "techat-connector %s serving %d server(s) as machine %s; config %s; state %s", opts.Version, len(cfg.Servers), logx.Quote(opts.Machine), cfg.Path, cfg.StateDir)
 	for _, p := range cfg.CheckLocal() {
 		log.Event("", "", "warning: %s", p)
 	}

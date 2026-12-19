@@ -6,6 +6,8 @@ defmodule Techat.Work.Request do
   (perhaps handed to a connector, with a claim), `started`, and one of the
   final states `finished`, `failed` or `cancelled`, with the exit status
   and a reason in words. The claim is stored only as its SHA-256 digest.
+  While it runs it carries the machine whose connector took it and the
+  latest progress line that connector reported.
   """
   use Ecto.Schema
 
@@ -23,6 +25,10 @@ defmodule Techat.Work.Request do
     field :ended_at, :utc_datetime
     field :exit_status, :integer
     field :reason, :string
+    field :machine, :string
+    field :progress, :string
+    field :progress_kind, :string
+    field :progress_at, :utc_datetime
     # Set when shown: none of the agent owner's connectors checked in lately.
     field :connector_quiet?, :boolean, virtual: true, default: false
     belongs_to :agent, Techat.Accounts.Member

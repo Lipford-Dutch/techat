@@ -152,6 +152,7 @@ defmodule TechatWeb.Router do
     post "/work/:id/started", ConnectorController, :started
     post "/work/:id/finished", ConnectorController, :finished
     post "/work/:id/declined", ConnectorController, :declined
+    post "/work/:id/progress", ConnectorController, :progress
   end
 
   scope "/mcp", TechatWeb.Mcp do

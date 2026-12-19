@@ -1,8 +1,9 @@
 defmodule Techat.Work.Queue do
   @moduledoc """
   The connector's side of work requests (`docs/CONNECTOR-API.md`): take the
-  next request for the person's agents, report it started, finished or
-  declined, and read it to see a cancel. Every function takes the
+  next request for the person's agents (or only some of them), report it
+  started, finished or declined, report progress while it runs, and read
+  it to see a cancel. Every function takes the
   connector, whose person is the one acting: a request for anyone else's
   agent is `{:error, :not_found}`. The rules are checked again on each
   call, so a request that must stop is cancelled before it is answered.
@@ -18,6 +19,8 @@ defmodule Techat.Work.Queue do
   alias Techat.Work.{Connector, ConnectorToken, Events, Request, Requests, Rules}
 
   @max_wait_seconds 25
+  @progress_kinds ~w(info tool error)
+  @progress_max 200
   @decline_reasons %{
     "no_mapping" => "This room has no folder in your connector config, so nothing was started.",
     "agent_not_configured" =>
@@ -28,6 +31,12 @@ defmodule Techat.Work.Queue do
 
   @doc "The longest wait a take accepts, in seconds."
   def max_wait_seconds, do: @max_wait_seconds
+
+  @doc "The kinds a progress line may have; the first is the default."
+  def progress_kinds, do: @progress_kinds
+
+  @doc "The longest progress line kept, in characters; longer ones are cut."
+  def progress_max, do: @progress_max
 
   @doc "The codes `declined` takes."
   def decline_codes, do: @decline_reasons |> Map.keys() |> Enum.sort()
@@ -44,24 +53,28 @@ defmodule Techat.Work.Queue do
   @doc """
   The next queued request for the person's agents, oldest first, handed to
   this caller alone: `{:ok, request, claim}`, or `:none` when none came
-  within `wait` seconds (at most #{@max_wait_seconds}). `{:error,
+  within `wait` seconds (at most #{@max_wait_seconds}). With `agent_ids`, a
+  list of agent ids, only requests for those agents are handed out, so a
+  connector whose other agents are busy still takes work for its free
+  ones; `nil` takes work for any of the person's agents. `{:error,
   :revoked}` when the connector was revoked or its person deactivated
   while it waited: nothing is handed out then, and a waiting take ends as
   soon as that happens.
   """
-  def take(%Connector{member_id: owner_id} = connector, wait)
-      when is_integer(wait) and wait >= 0 do
+  def take(%Connector{member_id: owner_id} = connector, wait, agent_ids \\ nil)
+      when is_integer(wait) and wait >= 0 and (is_nil(agent_ids) or is_list(agent_ids)) do
     wait = min(wait, @max_wait_seconds)
+    filter = agent_ids
 
     if wait == 0 do
-      next(connector)
+      next(connector, filter)
     else
       deadline = System.monotonic_time(:millisecond) + wait * 1000
       Events.subscribe_queue(owner_id)
 
       try do
         # Look after subscribing: work queued in between is not missed.
-        take_until(connector, deadline)
+        take_until(connector, filter, deadline)
       after
         Events.unsubscribe_queue(owner_id)
         flush_queued()
@@ -69,15 +82,15 @@ defmodule Techat.Work.Queue do
     end
   end
 
-  defp take_until(connector, deadline) do
-    case next(connector) do
+  defp take_until(connector, filter, deadline) do
+    case next(connector, filter) do
       :none ->
         left = deadline - System.monotonic_time(:millisecond)
 
         if left > 0 do
           receive do
-            :work_queued -> take_until(connector, deadline)
-            :connectors_changed -> take_until(connector, deadline)
+            :work_queued -> take_until(connector, filter, deadline)
+            :connectors_changed -> take_until(connector, filter, deadline)
           after
             left -> :none
           end
@@ -102,7 +115,7 @@ defmodule Techat.Work.Queue do
   # The oldest request not handed out that may still go on; one that must
   # stop is cancelled on the way. Losing a race to another connector moves
   # on to the next.
-  defp next(%Connector{member_id: owner_id} = connector) do
+  defp next(%Connector{member_id: owner_id} = connector, filter) do
     if connector_valid?(connector) do
       candidates =
         from(r in Request,
@@ -113,10 +126,11 @@ defmodule Techat.Work.Queue do
           order_by: [asc: r.id],
           limit: 10
         )
+        |> only_agents(filter)
         |> Repo.all()
 
       case Enum.find_value(candidates, &hand_out(connector, &1)) do
-        nil when length(candidates) == 10 -> next(connector)
+        nil when length(candidates) == 10 -> next(connector, filter)
         nil -> :none
         found -> found
       end
@@ -124,6 +138,9 @@ defmodule Techat.Work.Queue do
       {:error, :revoked}
     end
   end
+
+  defp only_agents(query, nil), do: query
+  defp only_agents(query, ids), do: where(query, [r], r.agent_id in ^ids)
 
   # One conditional update hands the request out, and only while, in the
   # same statement, the connector still exists, its person is active and
@@ -149,7 +166,15 @@ defmodule Techat.Work.Queue do
                   )
                 )
             ),
-            set: [handed_out_at: now, claim_hash: digest, updated_at: now],
+            set: [
+              handed_out_at: now,
+              claim_hash: digest,
+              machine: connector.machine,
+              progress: nil,
+              progress_kind: nil,
+              progress_at: nil,
+              updated_at: now
+            ],
             inc: [hand_outs: 1]
           )
 
@@ -236,6 +261,42 @@ defmodule Techat.Work.Queue do
       when is_binary(claim) and is_map_key(@decline_reasons, code) do
     with {:ok, request} <- get(connector, id) do
       end_with(request, claim, "queued", "failed", Map.fetch!(@decline_reasons, code))
+    end
+  end
+
+  @doc """
+  A progress line from the connector running the request: `kind` (one of
+  `progress_kinds/0`) and `message`, already tidied to one line of at
+  most #{@progress_max} characters. It is kept as the request's latest
+  progress, with when, and shown in its status line. `{:conflict,
+  message, request}` when it is not started or the claim is not the
+  current one.
+  """
+  def progress(%Connector{} = connector, id, claim, kind, message)
+      when is_binary(claim) and kind in @progress_kinds and is_binary(message) do
+    with {:ok, request} <- get(connector, id) do
+      now = DateTime.utc_now(:second)
+
+      update =
+        from(r in Request,
+          where: r.id == ^request.id and r.status == "started",
+          where: r.claim_hash == ^ConnectorToken.digest(claim)
+        )
+
+      set = [progress: message, progress_kind: kind, progress_at: now, updated_at: now]
+
+      set =
+        if connector.machine, do: Keyword.put(set, :machine, connector.machine), else: set
+
+      case Repo.update_all(update, set: set) do
+        {1, _} ->
+          request = load(request.id)
+          Events.announce(request)
+          {:ok, request}
+
+        {0, _} ->
+          conflict(request, claim, "started")
+      end
     end
   end
 

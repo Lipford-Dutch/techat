@@ -94,7 +94,7 @@ Under the message, one line shows the request, with exactly one of five words:
 | Word | Meaning |
 |---|---|
 | **queued** | Waiting for the owner's connector to pick it up. If none of the owner's connectors has checked in for 2 minutes, it reads "queued, waiting for Sam's connector" |
-| **started** | The connector has started the agent |
+| **started** | The connector has started the agent. It names the machine it runs on and its latest progress when the connector reports them, such as "started on omarchy: running for 12 minutes" |
 | **finished** | The session ended well |
 | **failed** | It could not start or ended badly; the reason follows a colon |
 | **cancelled** | Someone stopped it; the reason follows a colon |

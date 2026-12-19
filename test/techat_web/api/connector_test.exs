@@ -336,7 +336,7 @@ defmodule TechatWeb.Api.ConnectorTest do
 
       # Parked in `receive`, not in a query: the insert below needs the
       # write lock and gets it.
-      assert {:current_function, {Techat.Work.Queue, :take_until, 2}} =
+      assert {:current_function, {Techat.Work.Queue, :take_until, 3}} =
                Process.info(waiter.pid, :current_function)
 
       {:ok, request} = Work.ask_to_start(Scope.for_member(sam), message.id, agent.id)

@@ -656,7 +656,10 @@ print(" ".join(t["name"] for t in json.load(open(sys.argv[1]))["result"]["tools"
 # reported started, read, reported finished with exit status 0 and reads
 # finished; a second take answers 204; request 0 answers 401 without a token
 # and 404 with one; an agent token on the connector route answers 401; the
-# connector token is not in the server's log.
+# connector token is not in the server's log. v1.1: the take names its
+# machine (X-Connector-Machine), which the request carries; a progress line
+# while it runs answers 201 and reads back; a take filtered by agent
+# (agent_ids) answers 204 once nothing is queued, and 422 when malformed.
 work_id="$(seed_field work_id)"
 ctoken="$(seed_field connector_token)"
 case "$work_id" in
@@ -672,8 +675,10 @@ m8_agent_token="$(seed_field other_agent_token)"
 # $scratch/api.json and the status is printed.
 connector() { curl -sS -o "$scratch/api.json" -w '%{http_code}' -H "Authorization: Bearer $ctoken" "$@"; }
 
-[ "$(connector "$base/api/connector/work?wait=0")" = "200" ] || fail "taking the request did not answer 200"
+[ "$(connector -H 'X-Connector-Machine: accept-box' "$base/api/connector/work?wait=0")" = "200" ] || fail "taking the request did not answer 200"
 [ "$(json_field id)" = "$work_id" ] || fail "the take did not hand out the queued request"
+[ "$(json_field machine)" = "accept-box" ] || fail "the request does not name the machine that took it"
+work_agent="$(json_field agent.id)"
 [ "$(json_field status)" = "queued" ] || fail "a taken request was not queued"
 [ "$(json_field handed_out)" = "True" ] || fail "a taken request was not handed out"
 [ "$(json_field scope.slug)" = "work-room" ] || fail "the request's scope is not its room"
@@ -687,7 +692,11 @@ finished_body="{\"claim\": \"$claim\", \"exit_status\": 0}"
 [ "$(connector -H 'Content-Type: application/json' -d "$started_body" "$base/api/connector/work/$work_id/started")" = "200" ] ||
   fail "reporting started did not answer 200: $(cat "$scratch/api.json")"
 [ "$(json_field status)" = "started" ] || fail "the request was not started"
+progress_body="{\"claim\": \"$claim\", \"message\": \"Running the tests\", \"kind\": \"tool\"}"
+[ "$(connector -H 'Content-Type: application/json' -d "$progress_body" "$base/api/connector/work/$work_id/progress")" = "201" ] ||
+  fail "reporting progress did not answer 201: $(cat "$scratch/api.json")"
 [ "$(connector "$base/api/connector/work/$work_id")" = "200" ] || fail "reading the request did not answer 200"
+[ "$(json_field progress.message)" = "Running the tests" ] || fail "the request does not read its progress"
 [ "$(json_field status)" = "started" ] || fail "the request did not read started"
 grep -q '"claim"' "$scratch/api.json" && fail "reading the request sent its claim"
 [ "$(connector -H 'Content-Type: application/json' -d "$finished_body" "$base/api/connector/work/$work_id/finished")" = "200" ] ||
@@ -696,6 +705,8 @@ grep -q '"claim"' "$scratch/api.json" && fail "reading the request sent its clai
   fail "the request did not read finished"
 [ "$(json_field exit_status)" = "0" ] || fail "the request's exit status is not 0"
 [ "$(connector "$base/api/connector/work?wait=0")" = "204" ] || fail "a second take did not answer 204"
+[ "$(connector "$base/api/connector/work?wait=0&agent_ids=$work_agent")" = "204" ] || fail "a take filtered by agent did not answer 204"
+[ "$(connector "$base/api/connector/work?wait=0&agent_ids=x")" = "422" ] || fail "a malformed agent_ids did not answer 422"
 [ "$(curl -sS -o "$scratch/api.json" -w '%{http_code}' "$base/api/connector/work/0")" = "401" ] ||
   fail "request 0 without a token did not answer 401"
 [ "$(connector "$base/api/connector/work/0")" = "404" ] || fail "request 0 with the token did not answer 404"
