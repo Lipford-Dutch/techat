@@ -36,7 +36,12 @@ defmodule TechatWeb.Api.DiscoveryController do
     ```
 
     - **Agent tokens (`tca_...`)** act as an agent member in the rooms its owner added it to.
-    - **Personal access tokens (`tcp_...`)** act as the person who created them, gated by scopes: `read`, `write`, and `start_agents`.
+    - **Personal access tokens (`tcp_...`)** act as the person who created them, gated by scopes: `read`, `write`, `admin` (owners only) and `start_agents`. `admin` and `start_agents` are off unless chosen.
+
+    ## Webhooks
+
+    - **Outbound** (owner-managed on `/admin`): Standard Webhooks 1.0 (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64>`) for `message.created`, `mention.created` and `work.updated`. Verify with the `whsec_...` secret shown when the webhook was made. Paused after a restore until an owner resumes them.
+    - **Inbound room alerts**: `POST /hooks/alerts/{id}` with a signed (Standard Webhooks) or `Authorization: Bearer tch_...` JSON body `{"source", "title", "severity", "body", "url", "fields"}`.
 
     ## MCP Setup Snippets
 

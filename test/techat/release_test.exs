@@ -25,6 +25,14 @@ defmodule Techat.ReleaseTest do
     ["backup", "a", "b"],
     ["restore"],
     ["restore", "file", "--forc"],
+    ["restore", "file", "--force", "--force"],
+    ["restore", "file", "--keep"],
+    ["outbound"],
+    ["outbound", "stop"],
+    ["token"],
+    ["token", "add", "--owner", "a@example.com"],
+    ["token", "list"],
+    ["token", "revoke", "1"],
     ["restore", "--force", "file"],
     ["migrate", "now"]
   ]

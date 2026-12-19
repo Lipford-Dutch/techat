@@ -208,6 +208,7 @@ defmodule Techat.Chat.Messages do
       Events.message(:message_created, message)
       Events.activity(room.id, :created, message)
       Techat.Push.message_created(room, message)
+      Techat.Webhooks.message_created(room, message)
 
       if message.parent_id do
         Threads.parent_changed(message.parent_id)

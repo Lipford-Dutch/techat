@@ -32,7 +32,15 @@ defmodule Techat.Release do
     search rebuild                      rebuild the search index
     push-keys [--rotate]                print the push public key, or make a new pair
     backup FILE                         back up the data folder to FILE (- for standard output)
-    restore FILE [--force]              restore a backup (- for standard input); stop techat first
+    restore FILE [--force] [--keep-connections]
+                                        restore a backup (- for standard input); stop techat first.
+                                        Outbound webhooks are paused afterwards unless --keep-connections
+    outbound status | pause | resume    outbound webhook deliveries, and the instance id
+    token add --owner EMAIL --name NAME [--scopes read,write,admin,start_agents]
+                                        a personal access token; prints only the token
+    token list --owner EMAIL            id, name, scopes and last use of a person's tokens
+    token rotate TOKEN_ID --owner EMAIL a new value for a token; prints only the token
+    token revoke TOKEN_ID --owner EMAIL revoke a personal access token
     migrate                             run database migrations
     version                             the version of techat this is
   """
@@ -115,8 +123,81 @@ defmodule Techat.Release do
   defp command(["push-keys"]), do: push_keys(false)
   defp command(["push-keys", "--rotate"]), do: push_keys(true)
   defp command(["backup", file]) when file != "", do: backup(file)
-  defp command(["restore", file]) when file != "", do: restore(file, false)
-  defp command(["restore", file, "--force"]) when file != "", do: restore(file, true)
+
+  defp command(["restore", file | flags]) when file != "" do
+    if flags -- ["--force", "--keep-connections"] == [] and flags == Enum.uniq(flags),
+      do: restore(file, "--force" in flags, "--keep-connections" in flags),
+      else: usage()
+  end
+
+  defp command(["outbound", "status"]), do: outbound(:status)
+  defp command(["outbound", "pause"]), do: outbound(:pause)
+  defp command(["outbound", "resume"]), do: outbound(:resume)
+
+  defp command(["token", "add" | args]) do
+    parsed = OptionParser.parse(args, strict: [owner: :string, name: :string, scopes: :string])
+
+    case parsed do
+      {opts, [], []} ->
+        if is_nil(opts[:owner]) or is_nil(opts[:name]), do: throw(:usage)
+
+        scopes =
+          case opts[:scopes] do
+            nil -> Techat.Accounts.PersonalToken.default_scopes()
+            list -> String.split(list, ",", trim: true) |> Enum.map(&String.trim/1)
+          end
+
+        pat_command(opts[:owner], fn scope ->
+          case Techat.Accounts.PersonalTokens.add_token(scope, %{
+                 "name" => opts[:name],
+                 "scopes" => scopes
+               }) do
+            {:ok, _record, token} -> {:ok, token}
+            error -> error
+          end
+        end)
+
+      _ ->
+        usage()
+    end
+  catch
+    :usage -> usage()
+  end
+
+  defp command(["token", "list" | args]) do
+    with {:ok, opts} <- options(args, [:owner]) do
+      pat_command(opts.owner, fn scope ->
+        {:ok,
+         scope
+         |> Techat.Accounts.PersonalTokens.list_tokens()
+         |> Enum.map_join("\n", fn t ->
+           used = if t.last_used_at, do: DateTime.to_iso8601(t.last_used_at), else: "never"
+           Enum.join([t.id, t.name, Enum.join(t.scopes, ","), used], "\t")
+         end)}
+      end)
+    end
+  end
+
+  defp command(["token", "rotate", id | args]) do
+    with {:ok, opts} <- options(args, [:owner]) do
+      pat_command(opts.owner, fn scope ->
+        case Techat.Accounts.PersonalTokens.rotate_token(scope, id) do
+          {:ok, _record, token} -> {:ok, token}
+          error -> error
+        end
+      end)
+    end
+  end
+
+  defp command(["token", "revoke", id | args]) do
+    with {:ok, opts} <- options(args, [:owner]) do
+      pat_command(opts.owner, fn scope ->
+        with :ok <- Techat.Accounts.PersonalTokens.revoke_token(scope, id),
+             do: {:ok, "Token revoked."}
+      end)
+    end
+  end
+
   defp command(["migrate"]), do: migrate()
   defp command(["version"]), do: {:ok, version()}
   defp command(["help"]), do: {:ok, String.trim_trailing(@usage)}
@@ -234,6 +315,45 @@ defmodule Techat.Release do
     end
   end
 
+  defp pat_command(email, action) do
+    start()
+    person = active_person(email)
+
+    case person && action.(Scope.for_member(person)) do
+      nil -> {:error, "No active person signs in with #{email}."}
+      {:ok, text} -> {:ok, text}
+      {:error, :too_fast} -> {:error, "Too many tokens. Try again in a minute."}
+      {:error, :too_many} -> {:error, "That person has too many tokens. Revoke one first."}
+      {:error, %Ecto.Changeset{} = cs} -> {:error, "The token was not made: #{errors(cs)}"}
+      _ -> {:error, "Check the owner email and token id."}
+    end
+  end
+
+  @doc """
+  Outbound webhook deliveries: `:status` prints the instance id and whether
+  they are paused; `:pause` and `:resume` change that.
+  """
+  def outbound(action) do
+    start()
+
+    case action do
+      :pause -> Techat.Instance.pause_outbound("manual")
+      :resume -> Techat.Instance.resume_outbound()
+      :status -> :ok
+    end
+
+    status = Techat.Instance.outbound_status()
+
+    state =
+      cond do
+        not status.paused -> "Outbound webhooks are on."
+        status.reason == "restore" -> "Outbound webhooks are paused since a restore."
+        true -> "Outbound webhooks are paused."
+      end
+
+    {:ok, "Instance #{Techat.Instance.instance_id()}\n#{state}"}
+  end
+
   @doc "One tab-separated line per agent: id, name, owner's email, `active` or `revoked`."
   def list_agents do
     start()
@@ -322,11 +442,16 @@ defmodule Techat.Release do
     end
   end
 
-  @doc "Restores the backup `file`, or standard input for `-`, into the data folder."
-  def restore(file, force) do
+  @doc """
+  Restores the backup `file`, or standard input for `-`, into the data
+  folder. Outbound webhooks are paused in the restored copy unless
+  `keep_connections`.
+  """
+  def restore(file, force, keep_connections \\ false) do
     source = if file == "-", do: :stdin, else: file
+    opts = [force: force, keep_connections: keep_connections]
 
-    case Techat.Backup.restore(source, Techat.Data.dir!(), force: force) do
+    case Techat.Backup.restore(source, Techat.Data.dir!(), opts) do
       {:ok, %{manifest: manifest, kept: kept} = summary} ->
         missing = length(Map.get(manifest, "missing", []))
 
@@ -343,7 +468,10 @@ defmodule Techat.Release do
                  "Ran #{summary.migrations_run} database migrations to bring it up to date.",
                summary.messages_indexed > 0 &&
                  "Rebuilt the search index (#{summary.messages_indexed} messages).",
-               kept && "What it replaced is in #{kept}."
+               kept && "What it replaced is in #{kept}.",
+               summary[:outbound_paused] &&
+                 "Outbound webhooks are paused, so this copy sends nothing to other apps. " <>
+                   "An owner resumes them on /admin or with: techatctl outbound resume"
              ])
           |> lines()
 

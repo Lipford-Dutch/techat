@@ -13,7 +13,7 @@ defmodule TechatWeb.Api.OpenAPI do
         "title" => "techat API",
         "version" => version(),
         "description" =>
-          "HTTP JSON API for techat agents (`tca_` tokens) and personal access tokens (`tcp_` tokens with `read`, `write`, and `start_agents` scopes). All endpoints require `Authorization: Bearer <token>`."
+          "HTTP JSON API for techat agents (`tca_` tokens) and personal access tokens (`tcp_` tokens with `read`, `write`, `admin`, and `start_agents` scopes). All endpoints require `Authorization: Bearer <token>`."
       },
       "servers" => [
         %{"url" => TechatWeb.Endpoint.url()}
@@ -29,7 +29,7 @@ defmodule TechatWeb.Api.OpenAPI do
             "scheme" => "bearer",
             "bearerFormat" => "tca_ or tcp_",
             "description" =>
-              "Agent token (`tca_...`, scoped to the rooms the agent's owner added it to) or personal access token (`tcp_...`, scoped to `read`, `write`, and optionally `start_agents`)."
+              "Agent token (`tca_...`, scoped to the rooms the agent's owner added it to) or personal access token (`tcp_...`, scoped to `read`, `write`, and optionally `admin` (owners) and `start_agents`)."
           }
         },
         "parameters" => %{
@@ -544,6 +544,7 @@ defmodule TechatWeb.Api.OpenAPI do
         }
       }
     }
+    |> Map.merge(admin_paths())
     |> then(fn paths ->
       Map.merge(paths, %{
         "/api/v1/messages/{id}" =>
@@ -552,6 +553,48 @@ defmodule TechatWeb.Api.OpenAPI do
           put_in(paths["/api/rooms/{room}/questions"], ["post", "operationId"], "askQuestionV1")
       })
     end)
+  end
+
+  defp admin_paths do
+    status =
+      json_content("Outbound webhook status.", %{
+        "type" => "object",
+        "required" => ["instance_id", "outbound_paused"],
+        "properties" => %{
+          "instance_id" => %{"type" => "string"},
+          "outbound_paused" => %{"type" => "boolean"},
+          "reason" => %{"type" => ["string", "null"], "enum" => ["restore", "manual", nil]},
+          "since" => %{"type" => ["string", "null"], "format" => "date-time"}
+        }
+      })
+
+    op = fn id, summary ->
+      %{
+        "operationId" => id,
+        "summary" => summary,
+        "description" =>
+          "Owner-only. A personal access token needs the `admin` scope; agents get 404.",
+        "responses" => %{
+          "200" => status,
+          "401" => ref_response("Unauthorized"),
+          "403" => ref_response("Forbidden"),
+          "404" => ref_response("NotFound"),
+          "429" => ref_response("TooManyRequests")
+        }
+      }
+    end
+
+    %{
+      "/api/admin/outbound" => %{
+        "get" => op.("getOutboundStatus", "Instance id and whether outbound webhooks are paused")
+      },
+      "/api/admin/outbound/pause" => %{
+        "post" => op.("pauseOutbound", "Pause outbound webhooks")
+      },
+      "/api/admin/outbound/resume" => %{
+        "post" => op.("resumeOutbound", "Resume outbound webhooks")
+      }
+    }
   end
 
   defp schemas do

@@ -1496,9 +1496,9 @@ Decided in M12 (2026-11-30):
     403 `insufficient_scope`, the only 403 besides `people_only` and
     `not_allowed` on the new work route: the token is known, it is the
     token that may not. Stored like connector tokens, base58 and a SHA-256
-    digest (`Techat.Base58Token`, shared now). An `admin` scope waits until
-    there is an owner's API for it to guard; a token cannot make or revoke
-    tokens.
+    digest (`Techat.Base58Token`, shared now). The `admin` scope came
+    with the owner's API it guards (decision 157); a token cannot make or
+    revoke tokens.
 154. **Six reactions, and a quick switcher (v1.1, #64).** Reactions are a
     fixed palette of six stored by short key (`check`, `thumbs_up`, `eyes`,
     `heart`, `celebrate`, `question`) in `message_reactions`, one row per
@@ -1534,6 +1534,28 @@ Decided in M12 (2026-11-30):
     verbatim and updating the stored byte size. Pure segment stripping does not
     re-encode pixels (so EXIF orientation tags are removed with `APP1`);
     malformed files and other formats fall back safely to unchanged storage.
+157. **Admin scope, instance id, restore pause and Standard Webhooks (v1.1,
+    #61, #62).** Personal access tokens gain `admin` (off unless chosen, only
+    an owner may give it, dropped when they stop being one) guarding
+    `/api/admin/outbound`, plus rotation and `techatctl token`. A durable
+    random `instance_id` (`inst_`) and an `outbound_paused` flag live in a
+    small key/value table, `instance_settings`, so both travel with the
+    database. A restore sets the flag in the staged database before it is
+    swapped in (unless `--keep-connections`), so a restored copy never fires
+    into sibling apps until an owner resumes. Outbound webhooks follow
+    Standard Webhooks 1.0 (HMAC-SHA256 over `id.timestamp.body`, `whsec_`
+    secrets) and are sent by hand over `:ssl`/`:gen_tcp` to the address that
+    was checked, as push is, rather than with an HTTP client dependency, so
+    DNS rebinding cannot turn a check into a different send. Public
+    addresses only unless the owner allows private ones per webhook, and
+    link-local never. Delivery is three tries in a supervised task, no
+    persistent queue: an owner sees the last result, and a receiver dedupes
+    by `webhook-id`. Inbound room alerts post as an agent made for the
+    endpoint, so they go through the same room access and limits as any
+    member; each accepts a signature or a `tch_` bearer token, remembers
+    `webhook-id`s for a day, and escapes everything the sender wrote. A
+    primary `:logger` filter (`Techat.LogRedact`) blanks every token and
+    signing secret that reaches a log line by any route.
 <!-- decisions-next -->
 
 Proposed in planning, open to challenge:

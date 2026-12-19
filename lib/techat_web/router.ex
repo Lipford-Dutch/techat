@@ -38,6 +38,21 @@ defmodule TechatWeb.Router do
     plug :require_token_scope
   end
 
+  # The owner's API calls: the same bearer token and limits, then an
+  # active owner with the `admin` scope (`TechatWeb.Api.AdminController`).
+  pipeline :api_admin do
+    plug :no_store
+    plug :authenticate_agent
+    plug :rate_limit
+    plug TechatWeb.Api.AdminController.RequireAdmin
+  end
+
+  # Inbound room alerts from sibling apps: no session or cookie; each
+  # request is signed with its hook's secret or carries its hook's token.
+  pipeline :hooks do
+    plug :no_store
+  end
+
   # The connector routes (docs/CONNECTOR-API.md): a person's connector
   # token, never an agent's, and its own rate limit.
   pipeline :connector do
@@ -93,6 +108,7 @@ defmodule TechatWeb.Router do
         TechatWeb.PresenceHook
       ] do
       live "/members", MembersLive
+      live "/admin", AdminLive
     end
   end
 
@@ -150,6 +166,20 @@ defmodule TechatWeb.Router do
     get "/search", SearchController, :index
     get "/mentions", MentionController, :index
     post "/messages/:id/work", WorkController, :create
+  end
+
+  scope "/api/admin", TechatWeb.Api do
+    pipe_through :api_admin
+
+    get "/outbound", AdminController, :outbound
+    post "/outbound/pause", AdminController, :pause
+    post "/outbound/resume", AdminController, :resume
+  end
+
+  scope "/hooks", TechatWeb do
+    pipe_through :hooks
+
+    post "/alerts/:id", RoomAlertController, :create
   end
 
   scope "/api/connector", TechatWeb.Api do

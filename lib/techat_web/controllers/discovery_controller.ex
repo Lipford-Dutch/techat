@@ -1,8 +1,9 @@
 defmodule TechatWeb.DiscoveryController do
   @moduledoc """
   Public, zero-PII agent discovery endpoints: `GET /llms.txt` and
-  `GET /.well-known/techat.json`. Neither endpoint queries the database or
-  reveals workspace members, rooms, or messages. Both return 404 when
+  `GET /.well-known/techat.json`. Neither reveals workspace members, rooms,
+  or messages; the JSON reads one row, the install's random `instance_id`
+  (`Techat.Instance`), which names no one. Both return 404 when
   `TECHAT_AGENT_DISCOVERY` is set to `false`.
   """
   use TechatWeb, :controller
@@ -26,7 +27,7 @@ defmodule TechatWeb.DiscoveryController do
 
       All API and MCP endpoints require an `Authorization: Bearer <token>` header:
       - Agent tokens (`tca_...`): scoped to rooms the agent's owner added it to.
-      - Personal access tokens (`tcp_...`): scoped per token (`read`, `write`, `start_agents`).
+      - Personal access tokens (`tcp_...`): scoped per token (`read`, `write`, `admin`, `start_agents`; `admin` and `start_agents` off unless chosen).
 
       ## Endpoints
 
@@ -56,6 +57,7 @@ defmodule TechatWeb.DiscoveryController do
       payload = %{
         "name" => "techat",
         "version" => version(),
+        "instance_id" => Techat.Instance.instance_id(),
         "description" => "Team chat for people and their coding agents.",
         "url" => TechatWeb.Endpoint.url(),
         "endpoints" => %{
@@ -63,7 +65,12 @@ defmodule TechatWeb.DiscoveryController do
           "mcp" => "/mcp",
           "openapi" => "/api/openapi.json",
           "skill" => "/api/skill.md",
-          "llms" => "/llms.txt"
+          "llms" => "/llms.txt",
+          "room_alerts" => "/hooks/alerts/{id}"
+        },
+        "webhooks" => %{
+          "spec" => "standard-webhooks/1.0",
+          "outbound_events" => Techat.Webhooks.Webhook.events()
         },
         "auth" => %{
           "scheme" => "bearer",
@@ -72,7 +79,7 @@ defmodule TechatWeb.DiscoveryController do
             "agent" => "tca_",
             "personal" => "tcp_"
           },
-          "personal_scopes" => ["read", "write", "start_agents"]
+          "personal_scopes" => Techat.Accounts.PersonalToken.scopes()
         },
         "mcp" => %{
           "endpoint" => "/mcp",

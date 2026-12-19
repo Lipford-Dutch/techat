@@ -253,7 +253,7 @@ defmodule TechatWeb.ProfileLive do
           <fieldset class="mb-2 space-y-1">
             <legend class="label mb-1">What it may do</legend>
             <label
-              :for={{value, label, hint} <- pat_scope_choices()}
+              :for={{value, label, hint} <- pat_scope_choices(@current_scope.member.role == "owner")}
               class="flex items-start gap-3 py-1"
             >
               <input
@@ -328,6 +328,15 @@ defmodule TechatWeb.ProfileLive do
                 <% end %>
               </p>
             </div>
+            <button
+              type="button"
+              class="btn btn-sm"
+              phx-click="rotate_pat"
+              phx-value-id={t.id}
+              data-confirm={"Make a new value for #{t.name}? The old one stops working at once."}
+            >
+              Rotate<span class="sr-only">{t.name}</span>
+            </button>
             <button
               type="button"
               class="btn btn-sm btn-error btn-outline"
@@ -532,6 +541,25 @@ defmodule TechatWeb.ProfileLive do
     end
   end
 
+  def handle_event("rotate_pat", %{"id" => id}, socket) do
+    scope = socket.assigns.current_scope
+
+    case PersonalTokens.rotate_token(scope, id) do
+      {:ok, record, token} ->
+        {:noreply,
+         socket
+         |> assign(new_pat: token, pats: PersonalTokens.list_tokens(scope))
+         |> put_flash(:info, "#{record.name} has a new value. Copy it below.")}
+
+      {:error, :too_fast} ->
+        {:noreply,
+         put_flash(socket, :error, "You are making tokens too fast. Wait a minute and try again.")}
+
+      {:error, _} ->
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("revoke_pat", %{"id" => id}, socket) do
     scope = socket.assigns.current_scope
 
@@ -571,18 +599,30 @@ defmodule TechatWeb.ProfileLive do
     end
   end
 
-  defp pat_scope_choices do
+  defp pat_scope_choices(owner?) do
     [
       {"read", "Read", "Rooms, messages, threads, search and mentions."},
       {"write", "Write", "Post messages and thread replies."},
+      owner? &&
+        {"admin", "Admin",
+         "Outbound webhook status, pause and resume under /api/admin. Off unless you need it."},
       {"start_agents", "Start agents",
        "Ask an agent to start work on a message, as Ask to start does. Off unless you need it."}
     ]
-    |> Enum.filter(fn {value, _, _} -> value in PersonalToken.scopes() end)
+    |> Enum.filter(fn
+      {value, _, _} -> value in PersonalToken.scopes()
+      _ -> false
+    end)
   end
 
   defp scope_words(scopes) do
-    words = %{"read" => "Read", "write" => "Write", "start_agents" => "Start agents"}
+    words = %{
+      "read" => "Read",
+      "write" => "Write",
+      "admin" => "Admin",
+      "start_agents" => "Start agents"
+    }
+
     Enum.map_join(scopes, ", ", &Map.get(words, &1, &1))
   end
 

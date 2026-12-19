@@ -48,6 +48,7 @@ defmodule Techat.Work.Events do
       end
 
       Techat.Chat.Messages.reannounce(r.message_id)
+      Techat.Webhooks.work_changed(r)
     end
 
     :ok

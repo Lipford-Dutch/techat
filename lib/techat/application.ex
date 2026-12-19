@@ -19,6 +19,8 @@ defmodule Techat.Application do
   @impl true
   def start(_type, _args) do
     TechatWeb.RemoteIp.configure(Application.get_env(:techat, :trusted_proxies))
+    # No token or signing secret ever reaches a log line.
+    Techat.LogRedact.install()
     tool? = Application.get_env(:techat, :tool, false)
     # The install's own push keys, made on the first start (a command
     # leaves that to the server, or makes them when it needs them).
@@ -46,6 +48,8 @@ defmodule Techat.Application do
           Techat.Work.ConnectorLimiter,
           Techat.Work.Sweeper,
           Techat.Push.Throttle,
+          # Outbound webhook deliveries, each in its own task.
+          {Task.Supervisor, name: Techat.Webhooks.Tasks, max_children: 200},
           # Sends run here; the outbox keeps at most 50 at once.
           {Task.Supervisor, name: Techat.Push.Tasks, max_children: 100},
           Techat.Push.Outbox,
