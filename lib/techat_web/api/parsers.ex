@@ -53,6 +53,10 @@ defmodule TechatWeb.Api.Parsers do
   def call(%Plug.Conn{path_info: ["mcp" | _]} = conn, _opts),
     do: Phoenix.Controller.put_format(conn, "json")
 
+  # Inbound room alerts read their raw body (`TechatWeb.RoomAlertController`)
+  # to check its signature over the exact bytes.
+  def call(%Plug.Conn{path_info: ["hooks" | _]} = conn, _opts), do: conn
+
   def call(conn, opts), do: Plug.Parsers.call(conn, opts.pages)
 
   defp too_large(conn),

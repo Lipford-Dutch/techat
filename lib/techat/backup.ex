@@ -188,6 +188,8 @@ defmodule Techat.Backup do
   `force: true`. Everything is checked and the database migrated in the
   staging folder first; then what it replaces moves, not deleted, into
   `before-restore-<time>/` in the folder, and the restored files move in.
+  The restored database has outbound webhooks paused
+  (`Techat.Instance.pause_outbound/1`) unless `keep_connections: true`.
   Restored files are readable by their owner only, whatever modes the
   archive gave them.
 
@@ -211,6 +213,7 @@ defmodule Techat.Backup do
              :ok <- private_plain_files(new),
              {:ok, manifest} <- verify(new, names),
              {:ok, ran, indexed} <- migrate(Path.join(new, @db)),
+             {:ok, paused} <- pause_outbound(Path.join(new, @db), opts),
              :ok <- not_serving(dir),
              {:ok, kept} <- swap(dir, staging, new, names, opts) do
           {:ok,
@@ -220,7 +223,8 @@ defmodule Techat.Backup do
              swept: swept,
              undone: undone,
              migrations_run: ran,
-             messages_indexed: indexed
+             messages_indexed: indexed,
+             outbound_paused: paused
            }}
         end
       after
@@ -367,6 +371,24 @@ defmodule Techat.Backup do
   rescue
     error ->
       {:error, "its database could not be brought up to date (#{Exception.message(error)})"}
+  end
+
+  # A restored copy sends no outbound webhooks until an owner resumes them
+  # (`Techat.Instance`), so a staging copy never fires into sibling apps;
+  # `keep_connections: true` leaves the restored setting as it was.
+  defp pause_outbound(db, opts) do
+    if opts[:keep_connections] == true, do: {:ok, false}, else: pause_restored(db)
+  end
+
+  defp pause_restored(db) do
+    Database.with_repo(db, fn _pid ->
+      Techat.Instance.pause_outbound("restore")
+      Techat.Repo.query!("PRAGMA wal_checkpoint(TRUNCATE)")
+    end)
+
+    {:ok, true}
+  rescue
+    error -> {:error, "outbound deliveries could not be paused (#{Exception.message(error)})"}
   end
 
   # Moves what the archive replaces out of the data folder, into

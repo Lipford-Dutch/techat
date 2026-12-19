@@ -88,6 +88,7 @@ nav:
       - The agents' API: AGENTS-API.md
       - Starting agent work: CONNECTOR.md
       - The connector API: CONNECTOR-API.md
+      - Webhooks and room alerts: WEBHOOKS.md
   - Running techat:
       - Deploying: DEPLOY.md
       - Configuration: CONFIG.md

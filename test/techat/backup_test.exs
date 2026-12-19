@@ -791,6 +791,41 @@ defmodule Techat.BackupTest do
     assert reason =~ "newer version of techat"
   end
 
+  defp outbound_paused(db) do
+    Database.with_repo(db, fn _ ->
+      Repo.query!("SELECT value FROM instance_settings WHERE key = 'outbound_paused'").rows
+    end)
+  end
+
+  defp instance_id(db) do
+    Database.with_repo(db, fn _ ->
+      [[id]] = Repo.query!("SELECT value FROM instance_settings WHERE key = 'instance_id'").rows
+      id
+    end)
+  end
+
+  test "a restore pauses outbound webhooks and keeps the instance id", ctx do
+    seed(ctx)
+    id = instance_id(ctx.db)
+    assert outbound_paused(ctx.db) == []
+    archive = Path.join(ctx.root, "backup.tar.gz")
+    {:ok, _} = Backup.create(ctx.dir, archive)
+    # The backup itself is left as it was.
+    assert outbound_paused(ctx.db) == []
+
+    restored = Path.join(ctx.root, "restored")
+    assert {:ok, %{outbound_paused: true}} = Backup.restore(archive, restored)
+    assert outbound_paused(Path.join(restored, "techat.db")) == [["true"]]
+    assert instance_id(Path.join(restored, "techat.db")) == id
+
+    kept = Path.join(ctx.root, "kept")
+
+    assert {:ok, %{outbound_paused: false}} =
+             Backup.restore(archive, kept, keep_connections: true)
+
+    assert outbound_paused(Path.join(kept, "techat.db")) == []
+  end
+
   test "an empty search index is rebuilt after a restore", ctx do
     seed(ctx)
     Database.with_repo(ctx.db, fn _ -> Repo.query!("DELETE FROM messages_fts") end)

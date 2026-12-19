@@ -68,3 +68,11 @@ config :techat, Techat.Chat.ActionLimiter,
 # Notifications are sent only by the tests about them, which turn this on
 # and point it at a fake push service on loopback.
 config :techat, Techat.Push, enabled: false, allow_loopback: true
+
+# Outbound webhooks are sent in the test's own process, with no waits
+# between tries; receivers in the tests run on loopback.
+config :techat, Techat.Webhooks,
+  inline: true,
+  retry_delays_ms: [0, 0],
+  connect_ms: 1_000,
+  response_ms: 2_000

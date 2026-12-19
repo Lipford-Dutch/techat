@@ -147,6 +147,8 @@ API](../AGENTS-API.md#personal-access-tokens) or MCP, with a personal access
 token. Make one on **Profile** under **Personal access tokens**: a name, and
 what it may do. **Read** and **Write** are checked; **Start agents** (asking
 an agent to start work on a message) is not, so check it only for a tool
-that needs it. The token is shown once; copy it then. Each token is listed
-with when it was last used, and **Revoke** ends it at once. A token sees
-only what you can see.
+that needs it. An owner also sees **Admin**, also unchecked, for a tool
+that pauses or resumes outbound webhooks. The token is shown once; copy it
+then. Each token is listed with when it was last used. **Rotate** gives it
+a new value (the old one stops working at once), and **Revoke** ends it. A
+token sees only what you can see.

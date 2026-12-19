@@ -1,0 +1,177 @@
+# Webhooks and room alerts
+
+techat runs on its own. Webhooks are off until an owner adds one, and none
+needs any other service. Both kinds are set up on **Connections** (`/admin`),
+a page only owners can open.
+
+- **Outbound webhooks:** techat sends a signed request to an address you
+  choose when a message is posted, someone is mentioned or a work request
+  changes.
+- **Room alerts:** another app (onq, rapport, datum, penciled or anything
+  else) posts a short alert into one room.
+
+Both use [Standard Webhooks 1.0](https://www.standardwebhooks.com): every
+request carries `webhook-id`, `webhook-timestamp` and `webhook-signature`.
+
+## This install's id
+
+Every install has a durable random id, `inst_` and 24 characters. techat
+makes it once and keeps it in the database, so it survives restarts and is
+in backups. It names no one. It is on **Connections**, in
+`GET /.well-known/techat.json` (`instance_id`) and in every outbound
+webhook.
+
+## Outbound webhooks
+
+On **Connections**, under **Outbound webhooks**, give:
+
+- a name, and the URL to send to;
+- the room: **Every open room**, or one room you are in. Direct messages are
+  never sent;
+- the events: `message.created`, `mention.created`, `work.updated`;
+- **Allow private addresses**, only for a receiver on the same machine, the
+  LAN or a Tailscale network.
+
+The signing secret (`whsec_...`) is shown once, when you add the webhook.
+Give it to the receiving app. **New secret** makes another one. The old
+secret stops working at once.
+
+### What is sent
+
+```http
+POST /in HTTP/1.1
+content-type: application/json
+user-agent: techat-webhooks/1.1.0
+webhook-id: msg_2Lq...
+webhook-timestamp: 1766156400
+webhook-signature: v1,K5o...=
+
+{"type": "message.created",
+ "timestamp": "2026-12-19T15:00:00Z",
+ "instance_id": "inst_...",
+ "data": {
+   "message": {"id": 42, "body": "Deploy is green", "parent_id": null,
+               "author": {"id": 3, "name": "Sam", "kind": "person"},
+               "inserted_at": "2026-12-19T15:00:00Z"},
+   "room": {"id": 1, "slug": "general", "name": "general"},
+   "url": "https://chat.example.com/rooms/general#message-42"}}
+```
+
+`mention.created` carries the same `data` with `mentioned`, a list of
+`{id, name, kind}`. `work.updated` carries `work` (`id`, `status`, `title`,
+`agent`, `message_id`), `room` and `url`. The status is one of `queued`,
+`started`, `finished`, `failed` or `cancelled`.
+
+### Checking the signature
+
+The signed content is `webhook-id`, `webhook-timestamp` and the raw body,
+joined by dots. The key is the secret's part after `whsec_`, base64-decoded.
+The signature is HMAC-SHA256, base64-encoded, after `v1,`. Every Standard
+Webhooks library does this for you. By hand, in Python:
+
+```python
+import base64, hashlib, hmac
+key = base64.b64decode(secret.removeprefix("whsec_"))
+signed = f"{msg_id}.{timestamp}.{body}".encode()
+expected = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode()
+ok = any(hmac.compare_digest(s.removeprefix("v1,"), expected)
+         for s in signature_header.split() if s.startswith("v1,"))
+```
+
+Refuse a timestamp more than five minutes from now. If a `webhook-id` comes
+again, it is the same event sent again.
+
+### Delivery
+
+Each request is sent once. A network error, a `429` or a `5xx` is tried
+again after 2 seconds, then after 10: three tries in all. Any other answer
+ends it. Nothing is queued across a restart. **Connections** shows each
+webhook's last result.
+
+### Which addresses
+
+A webhook URL must be `https`, and its host must resolve only to public
+addresses. That way a webhook cannot make techat call inside its own
+network. With **Allow private addresses**, `http` works too, and so do
+private, loopback and Tailscale (`100.64.0.0/10`) addresses. Link-local
+addresses (`169.254.0.0/16`, `fe80::/10`, where cloud metadata services
+live) are always refused. So are unspecified, multicast and broadcast
+addresses. techat checks the address when the webhook is saved and again
+before every send. It connects to the address it checked, and never follows
+a redirect.
+
+## A restore pauses outbound webhooks
+
+A restored copy, such as a staging machine or a restore drill, must not
+send to the apps the original talks to. So `techatctl restore` and
+`mix techat.restore` pause outbound webhooks in the restored database.
+Until an owner resumes them, nothing is sent, and **Connections** says so:
+
+> Outbound webhooks are paused because this copy was restored from a
+> backup. Nothing is sent to other apps until you resume.
+
+To turn them back on, press **Resume** there, or run:
+
+```bash
+docker compose exec techat techatctl outbound resume
+```
+
+`techatctl outbound status` prints the instance id and whether outbound
+webhooks are paused. `techatctl outbound pause` pauses them by hand. Restoring
+onto the machine that will replace the original? Pass `--keep-connections`
+to `restore` to leave webhooks as they were in the backup. An owner's token
+with the `admin` scope can do the same over the API, with
+`GET /api/admin/outbound` and `POST /api/admin/outbound/pause` or `/resume`
+([The agents' API](AGENTS-API.md#owner-calls)).
+
+## Room alerts
+
+On **Connections**, under **Room alerts**, give an agent name (such as
+"onq alerts") and choose a room. techat makes:
+
+- an **endpoint**, `https://chat.example.com/hooks/alerts/ID`;
+- a **signing secret** (`whsec_...`);
+- a **token** (`tch_...`), for an app that cannot sign.
+
+The secret and token are shown once. The endpoint posts as a new agent
+member of that room, owned by you. It works for that room only. Removing
+the endpoint revokes its agent.
+
+Send the alert as JSON, either signed with Standard Webhooks headers or with
+`Authorization: Bearer tch_...`:
+
+```bash
+curl -sS -X POST "$TECHAT/hooks/alerts/7" \
+  -H "Authorization: Bearer $ALERT_TOKEN" \
+  -H "content-type: application/json" \
+  -d '{"source": "onq", "title": "Deploy failed", "severity": "warning",
+       "body": "Stopped at step 3.", "url": "https://onq.example/runs/42",
+       "fields": {"Service": "api"}}'
+```
+
+| Field | | |
+|---|---|---|
+| `title` | required | at most 200 characters |
+| `severity` | `info` (default), `warning`, `critical` or `resolved` | shown as Note, Warning, Critical or Resolved |
+| `body` | optional | at most 4,000 characters |
+| `source` | optional | letters, digits, `-` or `_`; names the link |
+| `url` | optional | `http` or `https` |
+| `fields` | optional | at most 10, short text values |
+
+A Standard Webhooks envelope, with the alert under `data`, works too. The
+alert above appears in the room as:
+
+> **Warning · Deploy failed**
+>
+> Stopped at step 3.
+>
+> - Service: api
+>
+> [Open in onq](https://onq.example/runs/42)
+
+Everything the sender writes is escaped, so it reads as text and never as
+markup. The answer is `201` with `{"message_id": ...}`, and `200` with
+`{"duplicate": true}` for a `webhook-id` the endpoint already took. A bad or
+missing signature or token, an unknown endpoint, or a signature more than
+five minutes old answers `401`. A malformed alert answers `422` with a
+sentence, a body over 64 KB answers `413`, and too many alerts answer `429`.

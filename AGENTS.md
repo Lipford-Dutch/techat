@@ -16,11 +16,15 @@ Tauri v2 desktop app lives in `desktop/`. The installed web app also
 works on phones. The first two-person deployment check is in
 `docs/DEPLOY.md` section 6.
 
-Issue #61 is in progress. Personal access tokens (`tcp_`) support
-`read`, `write` and `start_agents` on the API and MCP. Agent owners can
-rotate named `tca_` tokens independently on the Agents page or with
-`mix techat.agent token`. See `docs/AGENTS-API.md` for rotation and
-`POST /api/messages/:id/work`.
+Issues #61 and #62 are in progress. Personal access tokens (`tcp_`)
+support `read`, `write`, `admin` (owners only) and `start_agents` on the
+API and MCP, rotatable on the profile or with `mix techat.token`. Agent
+owners can rotate named `tca_` tokens independently on the Agents page or
+with `mix techat.agent token`. See `docs/AGENTS-API.md` for rotation and
+`POST /api/messages/:id/work`. Owners manage Standard Webhooks (outbound)
+and room alert endpoints (inbound) on `/admin`; a restore pauses outbound
+webhooks until resumed (`docs/WEBHOOKS.md`). The install's durable
+`instance_id` lives in `Techat.Instance`.
 
 Connector v1.1 adds `X-Connector-Machine`, progress reports and takes
 filtered by `agent_ids` (`docs/CONNECTOR-API.md`). Discovery includes
@@ -41,9 +45,11 @@ mix techat.agent list | revoke ID
 mix techat.agent token add ID --owner E --name N
 mix techat.agent token list ID --owner E
 mix techat.agent token revoke ID TOKEN_ID --owner E
+mix techat.token add --owner E --name N [--scopes read,write]   # a personal access token; also list | rotate ID | revoke ID
+mix techat.outbound status | pause | resume   # outbound webhooks; a restore pauses them
 mix techat.push.keys [--rotate]       # the push public key; --rotate replaces the pair and removes every device
 mix techat.backup FILE                # a backup of the data folder, while the app runs
-mix techat.restore FILE [--force]     # restore one; stop the server first
+mix techat.restore FILE [--force] [--keep-connections]   # restore one; stop the server first; pauses outbound webhooks
 docker compose up -d --build          # the Docker image on http://localhost:4000
 docker compose exec techat techatctl help   # the same commands in the release
 bash scripts/docker-check.sh          # the image, compose, techatctl, backup and restore; needs Docker
@@ -60,6 +66,7 @@ bash scripts/browser-check.sh   # every page in Chromium via Playwright (uvx); n
 - `docs/CONNECT-AN-AGENT.md` — connecting Claude Code or Codex to techat over MCP.
 - `docs/DEPLOY.md` — Docker, a Cloudflare Tunnel or reverse proxy, updates, backups, the first test.
 - `docs/CONFIG.md` — every environment variable, with its default.
+- `docs/WEBHOOKS.md` — outbound Standard Webhooks, inbound room alerts, the instance id and the restore pause.
 - `docs/CONNECTOR-API.md` — the connector routes and work requests, the contract Cairn serves too.
 - `docs/NOTIFICATIONS.md` — installing the app and turning notifications on, per platform.
 - `docs/ELIXIR.md` — for contributors new to Elixir: toolchain, commands, where things live, Phoenix habits.

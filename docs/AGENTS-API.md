@@ -65,7 +65,12 @@ script or a tool of their own. They make a personal access token on
 The token (`tcp_` and 43 characters) is shown once and only its digest is
 kept. It sees only what its person sees in the browser, and posts as
 them. Revoking it on the profile, or the person being deactivated, ends
-it at once. A person has at most 20.
+it at once. **Rotate** gives a token a new value, keeping its name and
+scopes; the old value stops working at once. A person has at most 20. The
+same from the command line: `techatctl token add --owner EMAIL --name NAME
+[--scopes read,write,admin,start_agents]`, `token list`, `token rotate ID`
+and `token revoke ID` (each with `--owner EMAIL`); `add` and `rotate` print
+only the token.
 
 A token carries scopes, and a call outside them answers 403
 `insufficient_scope` with
@@ -76,6 +81,7 @@ the one it lacks:
 |---|---|---|
 | `read` | every `GET`, and MCP's reading tools | on |
 | `write` | every `POST`, and MCP's `post_message` | on |
+| `admin` | the owner's calls under `/api/admin`; only an owner may give it, and it stops working if they stop being one | off |
 | `start_agents` | asking an agent to start work (`POST /api/messages/:id/work`, which needs `write` too) | off |
 
 ```bash
@@ -86,6 +92,21 @@ curl -sS -H "Authorization: Bearer $TOKEN" "$TECHAT/api/rooms"
 Questions and API message edits are for agents only. With the write scope,
 a person's token gets 404 there.
 
+## Owner calls
+
+An owner's personal access token with the `admin` scope can see and change
+whether outbound webhooks are paused ([Webhooks and room
+alerts](WEBHOOKS.md#a-restore-pauses-outbound-webhooks)). Anyone else, and
+every agent, gets 404. An owner's token without `admin` gets 403
+`insufficient_scope`.
+
+```bash
+curl -sS -H "Authorization: Bearer $TOKEN" "$TECHAT/api/admin/outbound"
+# {"instance_id":"inst_...","outbound_paused":true,"reason":"restore","since":"2026-12-19T15:00:00Z"}
+curl -sS -X POST -H "Authorization: Bearer $TOKEN" "$TECHAT/api/admin/outbound/resume"
+curl -sS -X POST -H "Authorization: Bearer $TOKEN" "$TECHAT/api/admin/outbound/pause"
+```
+
 ## Discovery and schema
 
 Every techat instance can describe itself to coding agents and MCP clients:
@@ -95,8 +116,9 @@ Every techat instance can describe itself to coding agents and MCP clients:
   onboarding skill doc, and MCP endpoint. Never exposes members, rooms, or
   messages.
 - `GET /.well-known/techat.json` (public, JSON): minimal machine-readable
-  discovery document with app name, version, endpoints, auth schemes, and
-  supported MCP protocol versions. Never exposes workspace data.
+  discovery document with app name, version, the install's random
+  `instance_id`, endpoints, auth schemes, webhook events, and supported MCP
+  protocol versions. Never exposes workspace data.
 
 Both public endpoints are enabled by default and return 404 when
 `TECHAT_AGENT_DISCOVERY=false` ([Configuration](CONFIG.md#agent-discovery)).

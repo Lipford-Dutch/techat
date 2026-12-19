@@ -276,6 +276,11 @@ defmodule TechatWeb.Layouts do
                     <.icon name="hero-users" class="size-4 shrink-0" /> Members
                   </.link>
                 </li>
+                <li :if={@current_scope.member.role == "owner"}>
+                  <.link id="admin-link" navigate={~p"/admin"} class="sidebar-link">
+                    <.icon name="hero-arrows-right-left" class="size-4 shrink-0" /> Connections
+                  </.link>
+                </li>
               </ul>
               <div class="my-2 border-t border-line" />
               <div class="flex items-center justify-between gap-2 px-2 py-1">

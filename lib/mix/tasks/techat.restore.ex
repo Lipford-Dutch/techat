@@ -5,23 +5,30 @@ defmodule Mix.Tasks.Techat.Restore do
 
       mix techat.restore techat-2026-12-01.tar.gz
       mix techat.restore techat-2026-12-01.tar.gz --force
+      mix techat.restore techat-2026-12-01.tar.gz --keep-connections
 
   It checks the whole archive before it changes anything and refuses one
   that fails its checksums, holds a link or a path outside the data folder,
   or comes from a newer techat. A data folder that already holds data is
   replaced only with `--force`, and what it held is moved into
   `before-restore-<time>/` in the data folder, never deleted. The restored
-  database is migrated to this version. In a release: `techatctl restore`.
+  database is migrated to this version, and its outbound webhooks are
+  paused until an owner resumes them, unless `--keep-connections`. In a
+  release: `techatctl restore`.
   """
   use Mix.Task
 
   @impl Mix.Task
-  def run([file]), do: restore(file, false)
-  def run([file, "--force"]), do: restore(file, true)
-  def run(_args), do: Mix.raise("Usage: mix techat.restore FILE [--force]")
+  def run([file | flags]) do
+    if flags -- ["--force", "--keep-connections"] != [] do
+      Mix.raise("Usage: mix techat.restore FILE [--force] [--keep-connections]")
+    end
 
-  defp restore(file, force) do
     Mix.Task.run("app.config")
-    Techat.Release.restore(file, force) |> Mix.Tasks.Techat.Agent.finish()
+
+    Techat.Release.restore(file, "--force" in flags, "--keep-connections" in flags)
+    |> Mix.Tasks.Techat.Agent.finish()
   end
+
+  def run(_args), do: Mix.raise("Usage: mix techat.restore FILE [--force] [--keep-connections]")
 end

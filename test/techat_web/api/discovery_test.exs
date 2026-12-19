@@ -37,7 +37,8 @@ defmodule TechatWeb.Api.DiscoveryTest do
       assert body["endpoints"]["llms"] == "/llms.txt"
       assert body["auth"]["scheme"] == "bearer"
       assert body["auth"]["token_prefixes"] == %{"agent" => "tca_", "personal" => "tcp_"}
-      assert body["auth"]["personal_scopes"] == ["read", "write", "start_agents"]
+      assert body["auth"]["personal_scopes"] == ["read", "write", "admin", "start_agents"]
+      assert "inst_" <> _ = body["instance_id"]
       assert body["mcp"]["transport"] == "streamable-http"
       assert "2026-07-28" in body["mcp"]["protocol_versions"]
 

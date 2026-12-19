@@ -43,7 +43,11 @@ defmodule Techat.Accounts.PersonalTokens do
   """
   def add_token(%Scope{member: %Member{id: me}} = scope, attrs) when is_map(attrs) do
     attrs = Map.put_new(attrs, "scopes", [])
-    changeset = PersonalToken.changeset(%PersonalToken{member_id: me}, attrs)
+
+    changeset =
+      %PersonalToken{member_id: me}
+      |> PersonalToken.changeset(attrs)
+      |> owner_only_admin(scope)
 
     with true <- (acting_person?(scope) and is_nil(scope.token_scopes)) || {:error, :not_found},
          true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
@@ -70,6 +74,40 @@ defmodule Techat.Accounts.PersonalTokens do
   end
 
   def add_token(_scope, _attrs), do: {:error, :not_found}
+
+  # Only an owner may give a token the `admin` scope.
+  defp owner_only_admin(changeset, scope) do
+    scopes = Ecto.Changeset.get_field(changeset, :scopes) || []
+
+    if "admin" in scopes and not Techat.Accounts.Admin.owner?(scope),
+      do: Ecto.Changeset.add_error(changeset, :scopes, "Only an owner can give a token admin."),
+      else: changeset
+  end
+
+  @doc """
+  Gives one of the acting person's tokens a new value, keeping its name and
+  scopes: `{:ok, token_record, token}`, the new value shown once. The old
+  value stops working at once. `{:error, :not_found}` for a token that is
+  not theirs, or when acting through a token.
+  """
+  def rotate_token(%Scope{member: %Member{id: me}} = scope, id) do
+    {token, digest} = PersonalToken.build()
+
+    with true <- (acting_person?(scope) and is_nil(scope.token_scopes)) || {:error, :not_found},
+         {:ok, id} <- Techat.Accounts.parse_id(id),
+         :ok <- Techat.Chat.ActionLimiter.hit(:token, me),
+         {1, _} <-
+           Repo.update_all(from(t in PersonalToken, where: t.id == ^id and t.member_id == ^me),
+             set: [token_hash: digest, last_used_at: nil]
+           ) do
+      {:ok, Repo.get!(PersonalToken, id), token}
+    else
+      {0, _} -> {:error, :not_found}
+      error -> error
+    end
+  end
+
+  def rotate_token(_scope, _id), do: {:error, :not_found}
 
   @doc "Revokes one of the acting person's tokens; it stops working at once."
   def revoke_token(%Scope{member: %Member{id: me}} = scope, id) do
@@ -102,11 +140,16 @@ defmodule Techat.Accounts.PersonalTokens do
          %Member{kind: "person"} = member <- record.member,
          true <- Access.active?(Scope.for_member(member)) do
       touch(record)
-      {:ok, %Scope{member: member, token_scopes: record.scopes}}
+      {:ok, %Scope{member: member, token_scopes: effective_scopes(record.scopes, member)}}
     else
       _ -> :error
     end
   end
+
+  # `admin` works only while its person is an owner: a token made by an
+  # owner who is no longer one loses it.
+  defp effective_scopes(scopes, %Member{role: "owner"}), do: scopes
+  defp effective_scopes(scopes, _member), do: List.delete(scopes, "admin")
 
   defp touch(%PersonalToken{id: id, last_used_at: used_at}) do
     now = DateTime.utc_now(:second)

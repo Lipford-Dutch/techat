@@ -19,8 +19,8 @@ defmodule Techat.Accounts.Scope do
   def for_member(nil), do: nil
 
   @doc """
-  True when the scope may use `token_scope` (`"read"`, `"write"` or
-  `"start_agents"`): always without a personal access token, else when the
+  True when the scope may use `token_scope` (`"read"`, `"write"`,
+  `"admin"` or `"start_agents"`): always without a personal access token, else when the
   token was given it.
   """
   def allows?(%__MODULE__{token_scopes: nil}, _token_scope), do: true

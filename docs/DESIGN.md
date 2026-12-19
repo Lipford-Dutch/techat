@@ -413,8 +413,25 @@ code blocks and tables use the full available width.
   of checkboxes, each with its label in `body` and a `meta` `ink-muted`
   hint: Read and Write checked, Start agents not), and "Make a token";
   the token once in the one-time pattern; then each token with its name,
-  its scopes ("Read, Write") and "Last used <time>" or "Not used yet.", and
-  Revoke (`btn-error btn-outline`, asking first).
+  its scopes ("Read, Write") and "Last used <time>" or "Not used yet.",
+  Rotate (`btn-sm`, asking first; the new value shows in the one-time
+  pattern) and Revoke (`btn-error btn-outline`, asking first). An owner also
+  sees Admin, unchecked, between Write and Start agents.
+- **Connections (v1.1):** `/admin`, owners only, "Connections" (arrows) in
+  the account section under Members. When outbound webhooks are paused, a
+  calm `base-200` note leads the page (a pause icon in `ink-muted`, one
+  `body` sentence saying why, and a `btn-primary` Resume); never `error` or
+  `warning` colors, since a paused copy is working as intended. Then "This
+  install" with the instance id in `code` and "Pause outbound webhooks"
+  (`btn-sm`); "Outbound webhooks" (name, URL, room `select` with "Every open
+  room", event checkboxes in `code`, "Allow private addresses" checkbox) with
+  the signing secret once in the one-time pattern, then each webhook with
+  its room, events and last result, New secret (`btn-sm`) and Remove
+  (`btn-error btn-outline`), both asking first; "Room alerts" (agent name,
+  room) with the endpoint, secret and token once, then each endpoint with
+  Remove. Alerts post as calm messages: "**Warning · Title**", the body, the
+  fields as a list, `[Open in onq](url)`; nothing a sender writes is
+  rendered as markup.
 - **Notifications page (M10):** `/settings/notifications`, "Notifications"
   (a bell) in the sidebar's account section under Agents. Three sections
   with `title` headings and `line` rules between, like the profile: "This

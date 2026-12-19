@@ -9,6 +9,9 @@ defmodule Techat.Accounts.PersonalToken do
 
     * `read`: the reading calls of `/api` and MCP's reading tools.
     * `write`: posting through `/api` and MCP's `post_message`.
+    * `admin`: the owner's calls under `/api/admin` (outbound webhook
+      status, pause and resume). Only an owner's token may have it, and it
+      is off unless chosen.
     * `start_agents`: asking an agent to start work
       (`POST /api/messages/:id/work`). Off unless chosen.
 
@@ -22,7 +25,7 @@ defmodule Techat.Accounts.PersonalToken do
 
   @prefix "tcp_"
   @length 43
-  @scopes ~w(read write start_agents)
+  @scopes ~w(read write admin start_agents)
   @default_scopes ~w(read write)
 
   schema "personal_tokens" do
@@ -38,7 +41,7 @@ defmodule Techat.Accounts.PersonalToken do
   @doc "Every scope, in the order the profile page shows them."
   def scopes, do: @scopes
 
-  @doc "The scopes a new token starts with: `read` and `write`, never `start_agents`."
+  @doc "The scopes a new token starts with: `read` and `write`, never `admin` or `start_agents`."
   def default_scopes, do: @default_scopes
 
   @doc "The prefix every personal access token starts with."
