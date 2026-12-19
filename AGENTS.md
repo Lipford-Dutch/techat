@@ -64,6 +64,7 @@ bash scripts/browser-check.sh   # every page in Chromium via Playwright (uvx); n
 - `docs/NOTIFICATIONS.md` — installing the app and turning notifications on, per platform.
 - `docs/ELIXIR.md` — for contributors new to Elixir: toolchain, commands, where things live, Phoenix habits.
 - `docs/CONNECTOR.md` — installing, configuring and running the connector, and its security model.
+- `docs/DESKTOP.md` — the Tauri desktop app: local workspace, remote server profiles, and its navigation and IPC rules.
 - `mkdocs.yml`, `docs/guide/`, `docs/README.md` — the public documentation site (MkDocs) built from `docs/`: the guide pages are written from what the app does, so check them against the code when a screen changes. Preview with `uvx --with-requirements requirements-docs.txt mkdocs serve`; `Docs` in CI runs `mkdocs build --strict`.
 
 ## Conventions & Gotchas
