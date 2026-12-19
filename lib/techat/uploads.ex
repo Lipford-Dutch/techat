@@ -18,7 +18,17 @@ defmodule Techat.Uploads do
   alias Techat.Repo
   alias Techat.Accounts.{Member, Scope}
   alias Techat.Chat.{Access, Message}
-  alias Techat.Uploads.{ByteLimiter, FileName, FileType, Photos, Storage, Upload, UploadLimiter}
+
+  alias Techat.Uploads.{
+    ByteLimiter,
+    FileName,
+    FileType,
+    Metadata,
+    Photos,
+    Storage,
+    Upload,
+    UploadLimiter
+  }
 
   @max_files 10
 
@@ -136,9 +146,9 @@ defmodule Techat.Uploads do
 
   defp store_all(files) do
     Enum.reduce_while(files, {:ok, []}, fn file, {:ok, acc} ->
-      case Storage.put(file.path) do
-        {:ok, name} ->
-          {:cont, {:ok, [Map.put(file, :stored_name, name) | acc]}}
+      case store_one(file) do
+        {:ok, stored_file} ->
+          {:cont, {:ok, [stored_file | acc]}}
 
         {:error, _} ->
           Storage.delete(Enum.map(acc, & &1.stored_name))
@@ -148,6 +158,23 @@ defmodule Techat.Uploads do
     |> case do
       {:ok, stored} -> {:ok, Enum.reverse(stored)}
       error -> error
+    end
+  end
+
+  defp store_one(file) do
+    case Metadata.strip_file(file.path, file.content_type) do
+      {:stripped, iodata} ->
+        with {:ok, name} <- Storage.put_binary(iodata) do
+          {:ok, %{file | size: IO.iodata_length(iodata)} |> Map.put(:stored_name, name)}
+        end
+
+      :unchanged ->
+        with {:ok, name} <- Storage.put(file.path) do
+          {:ok, Map.put(file, :stored_name, name)}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

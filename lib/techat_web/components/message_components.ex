@@ -29,6 +29,10 @@ defmodule TechatWeb.MessageComponents do
     default: nil,
     doc: "where a question's answer button goes (its thread); nil focuses the thread composer"
 
+  attr :permalink, :string,
+    default: nil,
+    doc: "canonical path to copy when the user clicks Copy link"
+
   slot :action, doc: "extra buttons among the message's actions; receives the message"
   slot :footer, doc: "something under the message; receives the message"
 
@@ -48,6 +52,7 @@ defmodule TechatWeb.MessageComponents do
             message={@message}
             viewer_id={@viewer_id}
             answer_path={@answer_path}
+            scope={@scope}
             dom={"#{dom_prefix(@scope)}question-#{@message.id}"}
           />
         <% @deleted? -> %>
@@ -55,16 +60,17 @@ defmodule TechatWeb.MessageComponents do
         <% @editing -> %>
           <.edit_form message={@message} form={@edit_form} scope={@scope} />
         <% true -> %>
-          <div class="message-body text-body break-words">
-            {Phoenix.HTML.raw(Techat.Chat.Mentions.html(@message))}
-          </div>
+          <.message_body message={@message} scope={@scope} />
           <span :if={@message.edited_at} class="text-meta font-medium text-ink-muted">
             edited
           </span>
       <% end %>
       <div :if={@footer != []}>{render_slot(@footer, @message)}</div>
       <div
-        :if={not @deleted? and not @editing and ((@own? and @can_post) or @action != [])}
+        :if={
+          not @deleted? and not @editing and
+            ((@own? and @can_post) or @action != [] or not is_nil(@permalink))
+        }
         class={
           [
             "message-actions absolute -top-3 right-3 z-10 flex gap-1 rounded-md border border-line bg-base-100 p-0.5 opacity-0 shadow-sm transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100",
@@ -75,6 +81,17 @@ defmodule TechatWeb.MessageComponents do
         }
       >
         {render_slot(@action, @message)}
+        <button
+          :if={@permalink}
+          type="button"
+          id={"#{dom_prefix(@scope)}copy-link-#{@message.id}"}
+          class="btn btn-ghost btn-xs btn-square"
+          data-copy-link={@permalink}
+          aria-label="Copy link"
+          title="Copy link"
+        >
+          <.icon name="hero-link" class="size-4" />
+        </button>
         <button
           :if={@own? and @can_post}
           type="button"
@@ -116,6 +133,7 @@ defmodule TechatWeb.MessageComponents do
   attr :message, :map, required: true
   attr :viewer_id, :integer, required: true
   attr :answer_path, :string, default: nil
+  attr :scope, :string, default: nil
   attr :dom, :string, required: true
 
   def question(assigns) do
@@ -155,9 +173,7 @@ defmodule TechatWeb.MessageComponents do
         {@reason}
       </p>
       <p :if={@deleted?} class="text-body italic text-ink-muted">This message was removed.</p>
-      <div :if={!@deleted?} class="message-body text-body break-words">
-        {Phoenix.HTML.raw(Techat.Chat.Mentions.html(@message))}
-      </div>
+      <.message_body :if={!@deleted?} message={@message} scope={@scope} />
       <span :if={@message.edited_at && !@deleted?} class="text-meta font-medium text-ink-muted">edited</span>
       <.choices :if={@on_viewer?} question={@q} />
       <div :if={@on_viewer?} class="flex gap-2">
@@ -217,6 +233,116 @@ defmodule TechatWeb.MessageComponents do
   defp label_icon("waiting"), do: "hero-question-mark-circle"
   defp label_icon("answered"), do: "hero-check-circle"
   defp label_icon(_), do: "hero-minus-circle"
+
+  attr :message, :map, required: true
+  attr :scope, :string, default: nil
+
+  defp message_body(assigns) do
+    assigns = assign(assigns, dom: dom_prefix(assigns.scope))
+
+    ~H"""
+    <div
+      id={"#{@dom}message-body-wrap-#{@message.id}"}
+      phx-hook=".MessageBody"
+      data-body-message-id={@message.id}
+      data-scope={@scope || "room"}
+      class="message-body-wrap"
+    >
+      <div id={"#{@dom}message-body-#{@message.id}"} class="message-body text-body break-words">
+        {Phoenix.HTML.raw(Techat.Chat.Mentions.html(@message))}
+      </div>
+      <button
+        type="button"
+        hidden
+        class="message-collapse-toggle btn btn-ghost btn-xs mt-1 px-2 text-primary"
+        aria-expanded="false"
+        aria-controls={"#{@dom}message-body-#{@message.id}"}
+      >
+        Show more
+      </button>
+    </div>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".MessageBody">
+      // Collapses tall rendered message bodies past COLLAPSE_THRESHOLD_PX with
+      // an accessible "Show more" / "Show less" toggle whose expanded state
+      // survives LiveView patches by message ID, and adds a Copy button to
+      // every <pre><code> block inside the message.
+      const COLLAPSE_THRESHOLD_PX = 460
+      const expandedBodies = new Set()
+
+      export default {
+        mounted() {
+          this.onToggle = () => {
+            const key = this.stateKey()
+            if (expandedBodies.has(key)) expandedBodies.delete(key)
+            else expandedBodies.add(key)
+            this.syncCollapse()
+          }
+          this.el.addEventListener("click", e => {
+            if (e.target.closest?.(".message-collapse-toggle")) this.onToggle()
+          })
+          this.enhanceCodeBlocks()
+          this.syncCollapse()
+          if (typeof ResizeObserver === "function") {
+            this.resizeObserver = new ResizeObserver(() => this.syncCollapse())
+            const body = this.el.querySelector(".message-body")
+            if (body) this.resizeObserver.observe(body)
+          }
+        },
+        updated() {
+          this.enhanceCodeBlocks()
+          this.syncCollapse()
+          if (this.resizeObserver) {
+            this.resizeObserver.disconnect()
+            const body = this.el.querySelector(".message-body")
+            if (body) this.resizeObserver.observe(body)
+          }
+        },
+        destroyed() {
+          this.resizeObserver?.disconnect()
+        },
+        stateKey() {
+          return `${this.el.dataset.scope || "room"}:${this.el.dataset.bodyMessageId}`
+        },
+        syncCollapse() {
+          const body = this.el.querySelector(".message-body")
+          const toggle = this.el.querySelector(".message-collapse-toggle")
+          if (!body || !toggle) return
+          const tall = body.scrollHeight > COLLAPSE_THRESHOLD_PX
+          if (!tall) {
+            this.el.removeAttribute("data-collapsed")
+            toggle.hidden = true
+            toggle.setAttribute("aria-expanded", "false")
+            toggle.textContent = "Show more"
+            return
+          }
+          const expanded = expandedBodies.has(this.stateKey())
+          this.el.setAttribute("data-collapsed", expanded ? "false" : "true")
+          toggle.hidden = false
+          toggle.setAttribute("aria-expanded", expanded ? "true" : "false")
+          toggle.textContent = expanded ? "Show less" : "Show more"
+        },
+        enhanceCodeBlocks() {
+          const body = this.el.querySelector(".message-body")
+          if (!body) return
+          body.querySelectorAll("pre").forEach(pre => {
+            if (!pre.querySelector("code")) return
+            if (pre.parentElement?.classList.contains("code-block")) return
+            const wrap = document.createElement("div")
+            wrap.className = "code-block"
+            pre.parentNode.insertBefore(wrap, pre)
+            wrap.appendChild(pre)
+            const btn = document.createElement("button")
+            btn.type = "button"
+            btn.className = "code-copy-btn btn btn-ghost btn-xs"
+            btn.setAttribute("aria-label", "Copy code")
+            btn.textContent = "Copy"
+            wrap.appendChild(btn)
+          })
+        }
+      }
+    </script>
+    """
+  end
 
   attr :message, :map, required: true
   attr :form, :any, required: true

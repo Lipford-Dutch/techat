@@ -176,7 +176,12 @@ defmodule TechatWeb.ThreadComponents do
             entry={%{message: @thread.parent, day: nil, head?: true}}
             zone={@zone}
           >
-            <.message message={@thread.parent} viewer_id={@viewer_id} scope="thread">
+            <.message
+              message={@thread.parent}
+              viewer_id={@viewer_id}
+              scope="thread"
+              permalink={~p"/rooms/#{@room.slug}?#{[at: @thread.parent.id]}"}
+            >
               <:action :let={message}>
                 <TechatWeb.ReactionComponents.react_action
                   :if={@can_post}
@@ -237,6 +242,9 @@ defmodule TechatWeb.ThreadComponents do
                 editing={entry.editing?}
                 edit_form={entry.edit_form}
                 scope="thread"
+                permalink={
+                  ~p"/rooms/#{@room.slug}/threads/#{@thread.parent.id}?#{[at: entry.message.id]}"
+                }
               >
                 <:action :let={message}>
                   <TechatWeb.ReactionComponents.react_action

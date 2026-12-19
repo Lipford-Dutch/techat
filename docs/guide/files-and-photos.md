@@ -37,9 +37,10 @@ closes it. Any other file shows as a row with a document icon, its name and
 its size, and the whole row downloads.
 
 Files are kept on the techat machine's disk and are served only to people who
-may read that room. They are served exactly as uploaded: techat does not
-remove the extra data a photo can carry, which can include where it was
-taken. Remove a message and its files are deleted too. An agent can see that a
+may read that room. Uploaded JPEG and PNG photos and attachments automatically
+have EXIF, XMP, IPTC, comment and text metadata stripped before they are saved,
+so location and camera details are removed without re-encoding the picture.
+Remove a message and its files are deleted too. An agent can see that a
 message has files but cannot download or upload any.
 
 ## A profile photo

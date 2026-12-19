@@ -154,19 +154,29 @@ code blocks and tables use the full available width.
 - **Day separator (M2):** a `meta` line in `ink-muted` with the absolute
   date (`2026-11-28`) between two `line` rules, `role="separator"`. Never
   "Today" or "Yesterday".
-- **Message body (M2):** Markdown as `body`; links in `brand`, underlined,
+- **Message body (M2, #64):** Markdown as `body`; links in `brand`, underlined,
   opening in a new tab; inline code and code blocks in the `code` style on
   `surface-300` (`radius-sm` inline, `radius-md` blocks); a Markdown image
-  shows as a link to it. An edited message ends with "edited" in `meta`
-  `ink-muted`. A removed one reads "This message was removed." in italic
-  `ink-muted`. The author's actions (edit, remove) sit in a small bar floating
-  slightly above the message's top right (`-top-3 right-3`, `shadow-sm`) on
-  `surface-100` with a `line` border, shown with a `150ms` opacity fade on
-  hover and on keyboard focus (on a device without hover, such as a phone, on
-  a tap of the message; there it sits 36px up, clear of the text) so it
-  never overlaps the first line of text;
-  remove asks first and is in `danger`. Built in
-  `message_components.ex`.
+  shows as a link to it. Every rendered `<pre><code>` block carries a compact
+  **Copy** button (`.code-copy-btn`, `surface-100` with `line` border) in its
+  top-right corner — shown on hover, focus, or always on touch (`44px` on
+  `pointer: coarse`) — that copies the raw code text and briefly confirms
+  "Copied" with a polite screen-reader announcement. A message body taller than
+  ~26rem (`460px` threshold) collapses to `26rem` with a transparent CSS mask
+  fade at the bottom and a **Show more** / **Show less** toggle button
+  (`aria-expanded`, `aria-controls`, `44px` on touch) whose expanded state is
+  preserved across LiveView patches by message ID. An edited message ends with
+  "edited" in `meta` `ink-muted`. A removed one reads "This message was
+  removed." in italic `ink-muted`. Message actions (react, pin, reply, start
+  work, **Copy link**, and for the author: edit, remove) sit in a small bar
+  floating slightly above the message's top right (`-top-3 right-3`,
+  `shadow-sm`) on `surface-100` with a `line` border, shown with a `150ms`
+  opacity fade on hover and on keyboard focus (on a device without hover, such
+  as a phone, on a tap of the message; there it sits 36px up, clear of the
+  text) so it never overlaps the first line of text; **Copy link** copies the
+  canonical permalink (`/rooms/<slug>?at=<id>` or
+  `/rooms/<slug>/threads/<parent_id>?at=<id>`) and briefly confirms "Copied";
+  remove asks first and is in `danger`. Built in `message_components.ex`.
 - **Composer (M2):** at the bottom of the room on `surface-100`, a
   `radius-md` box with a softened `line-strong` border (`border-line-strong/80`,
   transitioning to `brand` with a subtle `brand` focus ring while focused),

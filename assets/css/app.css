@@ -285,3 +285,46 @@ button.reaction--mine:hover { @apply border-primary text-primary; }
 @media (pointer: coarse) {
   .reaction { @apply h-8 px-2.5; }
 }
+
+/* Long-post collapse (docs/DESIGN.md section 6, "Message body"):
+   tall messages collapse to 26rem with a transparent mask fade so the fade
+   works on surface-100, hover wash and mention-tint alike in both themes. */
+.message-body-wrap[data-collapsed="true"] .message-body {
+  max-height: 26rem;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black calc(100% - 4rem), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 4rem), transparent 100%);
+}
+
+/* Code block copy button (docs/DESIGN.md section 6, "Message body"):
+   sits in the top-right corner of the code block wrapper so it never scrolls
+   out of view when wide code scrolls horizontally. Visible on hover/focus
+   and always visible on touch devices. */
+.code-block {
+  position: relative;
+}
+.code-block .code-copy-btn {
+  @apply absolute top-2 right-2 z-10 border border-line bg-base-100 px-2 text-meta font-medium text-ink-muted opacity-0 shadow-xs hover:border-line-strong hover:text-base-content focus-visible:opacity-100;
+}
+.code-block:hover .code-copy-btn,
+.code-block:focus-within .code-copy-btn,
+.code-block .code-copy-btn[data-copied="true"] {
+  opacity: 1;
+}
+.code-block .code-copy-btn[data-copied="true"] {
+  @apply border-primary/40 text-primary;
+}
+@media (hover: none) {
+  .code-block .code-copy-btn {
+    opacity: 1;
+  }
+}
+@media (pointer: coarse) {
+  .code-block .code-copy-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .code-block pre {
+    padding-right: 4.5rem;
+  }
+}

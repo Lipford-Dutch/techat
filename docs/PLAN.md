@@ -62,7 +62,7 @@ which Campfire's feature list does not mention. If neither reason mattered, the 
 | 14 | Search across messages you can see | v1 | M11 | SQLite FTS5 |
 | 15 | Docker image, compose file, Cloudflare Tunnel guide, backup and restore | v1 | M12 | `docs/DEPLOY.md`, written for the first real host (Docker on one always-on computer behind a tunnel) with a placeholder address |
 | 16 | Reactions from a fixed palette of six (Done, Agree, Looking, Thanks, Celebrate, Question); no custom emoji | v1.1 | #64 | Decision 154. Not yet on the API or MCP |
-| 16a | Strip EXIF and other metadata (which can hold a location) from uploaded photos and images | Later | | v1 serves every file exactly as uploaded |
+| 16a | Strip EXIF and other metadata (which can hold a location) from uploaded photos and images | v1.1 | #64 | Decision 156. Pure-Elixir JPEG and PNG metadata stripping at upload ingest |
 | 17 | Email notifications when someone has been away | Later | | Needs the owner's SMTP |
 | 18 | Incoming webhooks in the shape other tools already send | Later | | The HTTP API covers scripts in v1 |
 | 19 | Roles beyond owner and member; message retention rules | Later | | |
@@ -1520,6 +1520,20 @@ Decided in M12 (2026-11-30):
     and direct questions. Muted suppresses both. Pins belong to top-level
     messages, with a limit of five per room checked in the write transaction.
     Posting rights govern changes and removing a message clears its pin.
+156. **Long-post collapse, quick copy, and automatic EXIF stripping (v1.1, #64).**
+    Rendered message bodies taller than `460px` collapse to `26rem` in the
+    browser with a CSS `mask-image` fade and an accessible **Show more** /
+    **Show less** toggle whose expanded state survives LiveView patches by
+    message ID. Every `<pre><code>` block gets a **Copy** button in its
+    top-right corner, and every non-deleted message gets a **Copy link** action
+    copying its canonical `?at=` permalink. On upload ingest (both message
+    attachments and profile/agent photos), `Techat.Uploads.Metadata` strips
+    JPEG `APP1` (EXIF/XMP), `APP13` (IPTC/Photoshop) and `COM` segments and
+    PNG `eXIf`, `tEXt`, `zTXt`, `iTXt` and `tIME` chunks in pure Elixir with
+    zero native dependencies, preserving image/color segments and chunk CRCs
+    verbatim and updating the stored byte size. Pure segment stripping does not
+    re-encode pixels (so EXIF orientation tags are removed with `APP1`);
+    malformed files and other formats fall back safely to unchanged storage.
 <!-- decisions-next -->
 
 Proposed in planning, open to challenge:

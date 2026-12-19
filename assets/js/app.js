@@ -385,6 +385,89 @@ window.addEventListener("techat:copy", e => {
   }
 })
 
+// Copies text to the clipboard with a fallback for non-secure contexts, and
+// announces the confirmation in the polite status region for screen readers.
+const copyToClipboard = async (text, announcement) => {
+  let ok = false
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      ok = true
+    } catch (_error) {
+      // Fall through to execCommand fallback.
+    }
+  }
+  if (!ok) {
+    const ta = document.createElement("textarea")
+    ta.value = text
+    ta.setAttribute("readonly", "")
+    ta.style.position = "fixed"
+    ta.style.opacity = "0"
+    document.body.appendChild(ta)
+    ta.select()
+    try { ok = document.execCommand("copy") } catch (_error) {}
+    ta.remove()
+  }
+  if (ok && announcement) {
+    const status = document.getElementById("clipboard-status")
+    if (status) {
+      status.textContent = ""
+      requestAnimationFrame(() => { status.textContent = announcement })
+    }
+  }
+  return ok
+}
+
+const copyTimers = new WeakMap()
+
+// Handles one-click Copy on rendered code blocks and Copy link in message actions.
+document.addEventListener("click", async e => {
+  if (!(e.target instanceof Element)) return
+
+  const codeBtn = e.target.closest(".code-copy-btn")
+  if (codeBtn) {
+    const code = codeBtn.closest(".code-block")?.querySelector("pre code")
+    if (!code) return
+    await copyToClipboard(code.textContent ?? "", "Code copied")
+    clearTimeout(copyTimers.get(codeBtn))
+    codeBtn.dataset.copied = "true"
+    codeBtn.textContent = "Copied"
+    codeBtn.setAttribute("aria-label", "Copied")
+    copyTimers.set(codeBtn, setTimeout(() => {
+      if (!codeBtn.isConnected) return
+      delete codeBtn.dataset.copied
+      codeBtn.textContent = "Copy"
+      codeBtn.setAttribute("aria-label", "Copy code")
+    }, 1500))
+    return
+  }
+
+  const linkBtn = e.target.closest("[data-copy-link]")
+  if (linkBtn) {
+    const path = linkBtn.getAttribute("data-copy-link")
+    if (!path) return
+    const url = new URL(path, window.location.origin).href
+    await copyToClipboard(url, "Link copied")
+    clearTimeout(copyTimers.get(linkBtn))
+    if (!linkBtn.dataset.origHtml) linkBtn.dataset.origHtml = linkBtn.innerHTML
+    linkBtn.dataset.copied = "true"
+    linkBtn.classList.remove("btn-square")
+    linkBtn.classList.add("px-2", "text-primary")
+    linkBtn.textContent = "Copied"
+    linkBtn.setAttribute("aria-label", "Copied")
+    linkBtn.setAttribute("title", "Copied")
+    copyTimers.set(linkBtn, setTimeout(() => {
+      if (!linkBtn.isConnected) return
+      delete linkBtn.dataset.copied
+      if (linkBtn.dataset.origHtml) linkBtn.innerHTML = linkBtn.dataset.origHtml
+      linkBtn.classList.add("btn-square")
+      linkBtn.classList.remove("px-2", "text-primary")
+      linkBtn.setAttribute("aria-label", "Copy link")
+      linkBtn.setAttribute("title", "Copy link")
+    }, 1500))
+  }
+})
+
 // The "techat was updated" bar's Reload.
 window.addEventListener("techat:reload", () => window.location.reload())
 

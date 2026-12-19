@@ -370,6 +370,13 @@ defmodule TechatWeb.RoomLive do
                   editing={entry.editing?}
                   edit_form={entry.edit_form}
                   answer_path={thread_path(@room, entry.message)}
+                  permalink={
+                    if(entry.message.parent_id,
+                      do:
+                        ~p"/rooms/#{@room.slug}/threads/#{entry.message.parent_id}?#{[at: entry.message.id]}",
+                      else: ~p"/rooms/#{@room.slug}?#{[at: entry.message.id]}"
+                    )
+                  }
                 >
                   <:action :let={message}>
                     <ReactionComponents.react_action

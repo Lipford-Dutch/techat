@@ -676,4 +676,41 @@ defmodule TechatWeb.RoomLiveTest do
     peer |> element("#room-pins button") |> render_click()
     refute has_element?(view, "#room-pins")
   end
+
+  test "messages render copy-link permalinks and long-post collapse controls in rooms and threads",
+       %{sam_conn: conn, general: room, sam: sam} do
+    parent = message_fixture(sam, room, "Check this out:\n\n```elixir\nIO.puts(:hi)\n```")
+
+    {:ok, reply} =
+      Chat.create_message(Techat.Accounts.Scope.for_member(sam), room, %{
+        "body" => "Thread reply",
+        "parent_id" => parent.id
+      })
+
+    {:ok, view, _} = live(conn, ~p"/rooms/general")
+
+    assert has_element?(
+             view,
+             "#copy-link-#{parent.id}[data-copy-link='/rooms/general?at=#{parent.id}'][aria-label='Copy link']"
+           )
+
+    assert has_element?(
+             view,
+             "#message-body-wrap-#{parent.id} .message-collapse-toggle[aria-controls='message-body-#{parent.id}']"
+           )
+
+    assert has_element?(view, "#message-body-#{parent.id} pre code")
+
+    {:ok, thread_view, _} = live(conn, ~p"/rooms/general/threads/#{parent.id}")
+
+    assert has_element?(
+             thread_view,
+             "#thread-copy-link-#{parent.id}[data-copy-link='/rooms/general?at=#{parent.id}']"
+           )
+
+    assert has_element?(
+             thread_view,
+             "#thread-copy-link-#{reply.id}[data-copy-link='/rooms/general/threads/#{parent.id}?at=#{reply.id}']"
+           )
+  end
 end

@@ -325,4 +325,66 @@ defmodule Techat.UploadsTest do
       assert {:error, :not_found} = Uploads.get_photo(scope(rae), sam.photo_id)
     end
   end
+
+  describe "metadata stripping" do
+    test "strips EXIF and comment segments from uploaded JPEG attachments and updates stored size",
+         %{sam: sam, general: general} do
+      exif_payload = <<"Exif", 0, 0, "GPS 37.7749N CameraModel TestCam">>
+      com_payload = <<"Private author comment">>
+      sof0_payload = <<8, 12::16, 16::16, 1, 1, 0x11, 0>>
+      sos_payload = <<1, 1, 0, 0, 63, 0>>
+
+      jpeg_with_exif =
+        IO.iodata_to_binary([
+          <<0xFF, 0xD8>>,
+          <<0xFF, 0xE1, byte_size(exif_payload) + 2::16, exif_payload::binary>>,
+          <<0xFF, 0xFE, byte_size(com_payload) + 2::16, com_payload::binary>>,
+          <<0xFF, 0xC0, byte_size(sof0_payload) + 2::16, sof0_payload::binary>>,
+          <<0xFF, 0xDA, byte_size(sos_payload) + 2::16, sos_payload::binary, 0x12, 0x34>>,
+          <<0xFF, 0xD9>>
+        ])
+
+      file = temp_file(jpeg_with_exif, "photo.jpg")
+      {:ok, %{uploads: [upload]}} = Chat.create_message(scope(sam), general, %{}, [file])
+
+      stored = File.read!(Uploads.path(upload))
+      assert upload.content_type == "image/jpeg"
+      assert {upload.width, upload.height} == {16, 12}
+      assert upload.size == byte_size(stored)
+      assert upload.size < byte_size(jpeg_with_exif)
+      refute stored =~ "GPS"
+      refute stored =~ "TestCam"
+      refute stored =~ "Private author comment"
+      assert Techat.Uploads.FileType.detect_binary(stored) == {"image/jpeg", 16, 12}
+    end
+
+    test "strips eXIf and tEXt chunks from uploaded PNG profile photos and updates stored size",
+         %{sam: sam} do
+      png_chunk = fn type, data ->
+        crc = :erlang.crc32([type, data])
+        <<byte_size(data)::32, type::binary, data::binary, crc::32>>
+      end
+
+      png_with_meta =
+        IO.iodata_to_binary([
+          <<0x89, "PNG\r\n", 0x1A, "\n">>,
+          png_chunk.("IHDR", <<10::32, 10::32, 8, 2, 0, 0, 0>>),
+          png_chunk.("eXIf", <<"MM", 0, 42, "GPS 51.5N">>),
+          png_chunk.("tEXt", <<"Author", 0, "Secret">>),
+          png_chunk.("IDAT", <<0x78, 0x9C, 0x63, 0, 0, 0, 2, 0, 1>>),
+          png_chunk.("IEND", <<>>)
+        ])
+
+      {:ok, sam} = Uploads.set_photo(scope(sam), sam.id, temp_file(png_with_meta, "me.png"))
+      {:ok, photo} = Uploads.get_photo(scope(sam), sam.photo_id)
+
+      stored = File.read!(Uploads.path(photo))
+      assert photo.content_type == "image/png"
+      assert photo.size == byte_size(stored)
+      assert photo.size < byte_size(png_with_meta)
+      refute stored =~ "GPS"
+      refute stored =~ "Secret"
+      assert Techat.Uploads.FileType.detect_binary(stored) == {"image/png", 10, 10}
+    end
+  end
 end
