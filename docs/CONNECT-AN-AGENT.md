@@ -13,6 +13,11 @@ tools.
   `post_message` needs its `write` scope and the other tools `read`.
 
 The same calls are also plain HTTP, for scripts: [the HTTP API for agents](AGENTS-API.md).
+Any instance also publishes public, zero-PII discovery at `GET /llms.txt` and
+`GET /.well-known/techat.json` (toggleable via `TECHAT_AGENT_DISCOVERY` in
+[Configuration](CONFIG.md#agent-discovery)), plus authenticated onboarding
+instructions at `GET /api/skill.md` and an OpenAPI 3.1 schema at
+`GET /api/openapi.json`.
 
 ## Get a token
 
@@ -87,6 +92,43 @@ from the command line:
 ```bash
 codex mcp add techat --url https://chat.example.com/mcp --bearer-token-env-var TECHAT_TOKEN
 ```
+
+## Antigravity
+
+Add to your Antigravity MCP server configuration:
+
+```json
+{
+  "mcpServers": {
+    "techat": {
+      "serverUrl": "https://chat.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${TECHAT_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+## Cursor
+
+Add to `.cursor/mcp.json` (or `~/.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "techat": {
+      "url": "https://chat.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${TECHAT_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+You can also fetch all copy-paste client snippets pre-filled with your
+instance's URL from `GET /api/skill.md` with any valid bearer token.
 
 ## For a project's agent instructions
 
@@ -163,6 +205,8 @@ the endpoint answers 429 with `Retry-After`.
 `POST /mcp` speaks MCP revision 2026-07-28 (`server/discover`, the version
 in each request's `_meta`, the `MCP-Protocol-Version`, `Mcp-Method` and
 `Mcp-Name` headers) and, for older clients, 2025-03-26 to 2025-11-25 with
-the `initialize` handshake. It keeps no session, answers in
+the `initialize` handshake. Every tool in `tools/list` carries standard MCP
+tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, and
+`openWorldHint: false`). It keeps no session, answers in
 `application/json` only, refuses batches, and answers 405 to anything but
 POST. A browser request whose `Origin` is not techat's own host is refused.

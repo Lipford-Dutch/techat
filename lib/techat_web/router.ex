@@ -127,11 +127,16 @@ defmodule TechatWeb.Router do
     # The installed web app; no session, the same for everyone.
     get "/manifest.webmanifest", AppController, :manifest
     get "/sw.js", AppController, :service_worker
+    # Public, zero-PII agent discovery (toggleable via TECHAT_AGENT_DISCOVERY).
+    get "/llms.txt", DiscoveryController, :llms
+    get "/.well-known/techat.json", DiscoveryController, :well_known
   end
 
   scope "/api", TechatWeb.Api do
     pipe_through :api
 
+    get "/openapi.json", DiscoveryController, :openapi
+    get "/skill.md", DiscoveryController, :skill
     get "/rooms", RoomController, :index
     get "/rooms/:room/messages", MessageController, :index
     post "/rooms/:room/messages", MessageController, :create

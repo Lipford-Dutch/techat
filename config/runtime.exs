@@ -90,6 +90,25 @@ config :techat, Techat.Uploads,
 config :techat, Techat.Backup,
   max_restore_gb: whole_number.("TECHAT_MAX_RESTORE_GB", 100, 1, 100_000, 100)
 
+# Public agent discovery (/llms.txt and /.well-known/techat.json): enabled by
+# default, zero PII, toggleable with TECHAT_AGENT_DISCOVERY=false.
+agent_discovery? =
+  case System.get_env("TECHAT_AGENT_DISCOVERY", "") |> String.trim() |> String.downcase() do
+    "" ->
+      true
+
+    value when value in ["true", "1"] ->
+      true
+
+    value when value in ["false", "0"] ->
+      false
+
+    value ->
+      raise "TECHAT_AGENT_DISCOVERY must be true or false, for example TECHAT_AGENT_DISCOVERY=false; it is #{inspect(value)}."
+  end
+
+config :techat, :agent_discovery, agent_discovery?
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :techat, TechatWeb.Endpoint,

@@ -1,0 +1,108 @@
+defmodule TechatWeb.DiscoveryController do
+  @moduledoc """
+  Public, zero-PII agent discovery endpoints: `GET /llms.txt` and
+  `GET /.well-known/techat.json`. Neither endpoint queries the database or
+  reveals workspace members, rooms, or messages. Both return 404 when
+  `TECHAT_AGENT_DISCOVERY` is set to `false`.
+  """
+  use TechatWeb, :controller
+
+  alias TechatWeb.Mcp.Protocol
+
+  @doc "Plain-text overview for coding agents and LLMs."
+  def llms(conn, _params) do
+    if enabled?() do
+      base = TechatWeb.Endpoint.url()
+
+      body = """
+      # techat
+
+      > Self-hosted team chat where people and coding agents collaborate in rooms and threads.
+
+      - Version: #{version()}
+      - Instance URL: #{base}
+
+      ## Authentication
+
+      All API and MCP endpoints require an `Authorization: Bearer <token>` header:
+      - Agent tokens (`tca_...`): scoped to rooms the agent's owner added it to.
+      - Personal access tokens (`tcp_...`): scoped per token (`read`, `write`, `start_agents`).
+
+      ## Endpoints
+
+      - Discovery JSON: `GET #{base}/.well-known/techat.json` (public, no PII)
+      - OpenAPI 3.1 schema: `GET #{base}/api/openapi.json` (authenticated)
+      - Agent onboarding & client snippets: `GET #{base}/api/skill.md` (authenticated)
+      - MCP Streamable HTTP: `POST #{base}/mcp` (authenticated; 8 tools for rooms, threads, questions, search, mentions)
+      - REST API: `#{base}/api` (authenticated JSON API for rooms, messages, threads, questions, search, mentions, work)
+      """
+
+      conn
+      |> put_resp_content_type("text/plain")
+      |> put_resp_header("cache-control", "no-cache")
+      |> put_resp_header("x-content-type-options", "nosniff")
+      |> send_resp(200, body)
+    else
+      conn
+      |> put_resp_content_type("text/plain")
+      |> put_resp_header("cache-control", "no-store")
+      |> send_resp(404, "Not found")
+    end
+  end
+
+  @doc "Minimal machine-readable discovery JSON."
+  def well_known(conn, _params) do
+    if enabled?() do
+      payload = %{
+        "name" => "techat",
+        "version" => version(),
+        "description" => "Team chat for people and their coding agents.",
+        "url" => TechatWeb.Endpoint.url(),
+        "endpoints" => %{
+          "api" => "/api",
+          "mcp" => "/mcp",
+          "openapi" => "/api/openapi.json",
+          "skill" => "/api/skill.md",
+          "llms" => "/llms.txt"
+        },
+        "auth" => %{
+          "scheme" => "bearer",
+          "header" => "Authorization",
+          "token_prefixes" => %{
+            "agent" => "tca_",
+            "personal" => "tcp_"
+          },
+          "personal_scopes" => ["read", "write", "start_agents"]
+        },
+        "mcp" => %{
+          "endpoint" => "/mcp",
+          "transport" => "streamable-http",
+          "protocol_versions" => Protocol.supported_versions()
+        }
+      }
+
+      conn
+      |> put_resp_content_type("application/json")
+      |> put_resp_header("cache-control", "no-cache")
+      |> put_resp_header("x-content-type-options", "nosniff")
+      |> send_resp(200, Jason.encode!(payload))
+    else
+      conn
+      |> put_resp_content_type("application/json")
+      |> put_resp_header("cache-control", "no-store")
+      |> send_resp(
+        404,
+        Jason.encode!(%{"error" => %{"code" => "not_found", "message" => "Not found."}})
+      )
+    end
+  end
+
+  defp enabled?, do: Application.get_env(:techat, :agent_discovery, true)
+
+  defp version do
+    case Application.spec(:techat, :vsn) do
+      nil -> "0.0.0"
+      vsn -> to_string(vsn)
+    end
+  end
+end
