@@ -24,6 +24,12 @@ defmodule Techat.Chat do
     Unread
   }
 
+  defdelegate notification_levels(scope), to: Memberships
+  defdelegate set_notification_level(scope, room, level), to: Memberships
+  defdelegate list_pins(scope, room), to: Techat.Chat.Pins
+  def pin_message(scope, id), do: Techat.Chat.Pins.change(scope, id, true)
+  def unpin_message(scope, id), do: Techat.Chat.Pins.change(scope, id, false)
+
   ## Access
 
   defdelegate check_read(scope, room), to: Access

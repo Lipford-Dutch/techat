@@ -161,6 +161,7 @@ defmodule TechatWeb.SidebarComponents do
   The member's direct messages: the other members' names, a presence dot
   and the unread count.
   """
+  attr :levels, :map, default: %{}
   attr :direct, :list, required: true
   attr :counts, :map, required: true
   attr :presence, :map, required: true
@@ -187,6 +188,7 @@ defmodule TechatWeb.SidebarComponents do
             size="small"
           />
           <span class="min-w-0 flex-1 truncate">{Room.label(room, @viewer_id)}</span>
+          <.muted_indicator :if={@levels[room.id] == "muted"} />
           <.unread_badge
             count={get_in(@counts, [room.id, :messages]) || 0}
             mentions={get_in(@counts, [room.id, :mentions]) || 0}
@@ -194,6 +196,15 @@ defmodule TechatWeb.SidebarComponents do
         </.link>
       </li>
     </ul>
+    """
+  end
+
+  def muted_indicator(assigns) do
+    ~H"""
+    <span class="inline-flex text-ink-muted" title="Muted">
+      <.icon name="hero-bell-slash-mini" class="size-4" />
+      <span class="sr-only">Muted</span>
+    </span>
     """
   end
 end

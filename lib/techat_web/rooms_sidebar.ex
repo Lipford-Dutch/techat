@@ -64,7 +64,10 @@ defmodule TechatWeb.RoomsSidebar do
 
     socket
     |> assign(:sidebar_rooms, rooms)
-    |> assign(:sidebar, Map.put(sidebar, :direct, direct))
+    |> assign(
+      :sidebar,
+      Map.merge(sidebar, %{direct: direct, levels: Chat.notification_levels(scope)})
+    )
     |> follow(Enum.map(rooms ++ direct, & &1.id))
   end
 
@@ -183,6 +186,10 @@ defmodule TechatWeb.RoomsSidebar do
     in_room? = Map.get(signal, :in_room, true)
 
     cond do
+      socket.assigns.sidebar.levels[signal.room_id] == "muted" or
+          (socket.assigns.sidebar.levels[signal.room_id] == "mentions" and not mentioned?) ->
+        {:halt, socket}
+
       signal.author_id == me ->
         {:halt, socket}
 

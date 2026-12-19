@@ -941,4 +941,32 @@ defmodule Techat.PushTest do
       assert :error = Encryption.decrypt(body, other.private, browser.public, browser.auth)
     end
   end
+
+  test "direct alerts respect mentions and mute", %{sam: sam, lee: lee, push: push} do
+    FakePush.subscribe(push, lee)
+    {:ok, dm} = Chat.start_direct(scope(sam), [lee.id])
+    {:ok, _} = Chat.set_notification_level(scope(lee), dm, "mentions")
+    post(sam, dm, "Lunch?")
+    assert [{_, :direct_messages, :switched_off}] = done()
+    post(sam, dm, "@Lee lunch?")
+    assert [{_, :direct_messages, {:sent, [201]}}] = done()
+    {:ok, _} = Chat.set_notification_level(scope(lee), dm, "muted")
+    post(sam, dm, "@Lee dinner?")
+    assert [{_, :direct_messages, :switched_off}] = done()
+  end
+
+  test "mentions allows a direct question while muted suppresses it", %{
+    sam: sam,
+    general: room,
+    push: push
+  } do
+    FakePush.subscribe(push, sam)
+    {agent, _} = agent_fixture(sam, %{name: "Claude", rooms: [room]})
+    {:ok, _} = Chat.set_notification_level(scope(sam), room, "mentions")
+    {:ok, _} = Questions.ask(scope(agent), room, %{"body" => "Ship it?"})
+    assert [{_, :questions, {:sent, [201]}}] = done()
+    {:ok, _} = Chat.set_notification_level(scope(sam), room, "muted")
+    {:ok, _} = Questions.ask(scope(agent), room, %{"body" => "Any changes?"})
+    assert [{_, :questions, :switched_off}] = done()
+  end
 end

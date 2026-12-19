@@ -9,9 +9,14 @@ where no box has focus. Type the words and choose **Search**.
 
 - All the words must be in the message. Capitals do not matter, nor accents on Latin letters (`cafe` finds "Café").
 - Put quotes around a phrase to find it as written: `"launch plan"`.
-- Use up to 200 characters and 12 words or phrases.
-- Operators such as `OR` or `*` are plain text: search takes words and quoted
-  phrases and nothing else.
+- Use up to 200 characters and 12 terms, including filters. Operators such as
+  `OR` or `*` are plain text.
+
+Try `from:"Rae Lee" in:general has:file` to find messages with attachments
+from Rae in General. Use the full display name (`from:@Sam` works for Sam)
+and the room slug from its address. Each filter works alone, with the other
+filters or with words. For example, `in:general has:file` includes messages
+with only a file. Adding `budget` searches the message text.
 
 Two lists narrow the search: **In this room**, and **From**, which lists the
 active members and, below them, **Former members** who were deactivated but

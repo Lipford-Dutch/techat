@@ -98,3 +98,12 @@ Everything also shows in techat itself while it is open: counts in the sidebar
 and in the browser tab's title, the **New** line in a room, and the
 **Mentions**, **Threads**, **Questions** and **Work** pages. See [Mentions and
 unread](mentions-and-unread.md). techat sends no email.
+
+## Choose alerts for one room
+
+Open the bell in a room or direct message. **All** keeps your usual push
+settings and unread counts. **Mentions** counts only messages that mention
+you and lets through alerts for mentions and questions addressed to you.
+**Muted** turns off push alerts and hides the room’s unread badge. A crossed
+bell marks it in the sidebar. These choices apply across your devices.
+Changing the level leaves your reading position alone.

@@ -21,7 +21,7 @@ defmodule Techat.Search.Query do
 
   # A quoted phrase, or else a run of anything but spaces and quotes. A lone
   # quote matches neither and is skipped.
-  @term ~r/"([^"]*)"|([^\s"]+)/u
+  @term ~r/(?<!\S)(?:from:"[^"]+"|from:[^\s"]+|in:[^\s"]+|has:file)(?=\s|$)|"[^"]*"|[^\s"]+/u
   @word ~r/[\p{L}\p{N}\p{M}]+/u
 
   @doc "The most characters a search may have."
@@ -44,27 +44,31 @@ defmodule Techat.Search.Query do
   def parse(_), do: {:error, :blank}
 
   defp terms(text) do
-    terms =
-      @term
-      |> Regex.scan(String.normalize(text, :nfc), capture: :all_but_first)
-      |> Enum.map(fn captures -> captures |> Enum.join() |> words() end)
-      |> Enum.reject(&(&1 == []))
+    tokens = Regex.scan(@term, String.normalize(text, :nfc)) |> List.flatten()
+    {filters, text} = Enum.split_with(tokens, &filter?/1)
+    terms = text |> Enum.map(&words/1) |> Enum.reject(&(&1 == []))
 
     cond do
-      terms == [] ->
+      terms == [] and filters == [] ->
         {:error, :blank}
 
-      length(terms) > @max_terms ->
+      length(terms) + length(filters) > @max_terms ->
         {:error, :too_long}
 
       true ->
         {:ok,
          %{
+           filters: filters,
            match: Enum.map_join(terms, " ", &~s("#{Enum.join(&1, " ")}")),
            words: terms |> List.flatten() |> Enum.map(&fold/1) |> Enum.uniq()
          }}
     end
   end
+
+  defp filter?("has:file"), do: true
+  defp filter?("from:" <> value), do: value not in ["", ~s("")]
+  defp filter?("in:" <> value), do: value != ""
+  defp filter?(_), do: false
 
   # The words of one term: letters, digits and their marks only. Marks alone
   # are not a word.

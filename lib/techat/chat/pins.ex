@@ -1,0 +1,56 @@
+defmodule Techat.Chat.Pins do
+  @moduledoc "Up to five top-level messages, shared by everyone who can read the room."
+  import Ecto.Query
+  alias Techat.Chat.{Access, ActionLimiter, Events, Message, Messages}
+  alias Techat.Repo
+
+  @limit 5
+
+  defp pins(room_id) do
+    from m in Message,
+      where: m.room_id == ^room_id and not is_nil(m.pinned_at) and is_nil(m.deleted_at)
+  end
+
+  def list_pins(scope, room) do
+    from(m in pins(room.id),
+      join: r in subquery(Access.readable_rooms(scope)),
+      on: r.id == m.room_id,
+      order_by: [desc: m.pinned_at],
+      preload: [:uploads]
+    )
+    |> Repo.all()
+  end
+
+  def change(scope, id, pin?) do
+    with {:ok, id} <- Techat.Accounts.parse_id(id),
+         :ok <- ActionLimiter.hit(:pin, scope.member.id),
+         {:ok, message} <- Repo.transact(fn -> update_pin(scope, id, pin?) end) do
+      Events.to_room(message.room_id, {:pins_changed, message.id})
+      {:ok, message}
+    end
+  end
+
+  defp update_pin(scope, id, pin?) do
+    with {:ok, message} <- Messages.get_message(scope, id),
+         :ok <- Access.check_post(scope, message.room) do
+      cond do
+        message.deleted_at || message.parent_id ->
+          {:error, :not_found}
+
+        pin? == not is_nil(message.pinned_at) ->
+          {:ok, message}
+
+        pin? and Repo.aggregate(pins(message.room_id), :count) >= @limit ->
+          {:error, :pin_limit}
+
+        true ->
+          message
+          |> Ecto.Changeset.change(
+            pinned_at: if(pin?, do: DateTime.utc_now(:microsecond)),
+            pinned_by_id: if(pin?, do: scope.member.id)
+          )
+          |> Repo.update()
+      end
+    end
+  end
+end

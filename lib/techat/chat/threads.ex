@@ -287,6 +287,7 @@ defmodule Techat.Chat.Threads do
       join: r in Room,
       on: r.id == p.room_id,
       join: m in Membership,
+      as: :membership,
       on: m.room_id == r.id and m.member_id == ^me,
       where: f.member_id == ^me and f.following and r.id in subquery(readable)
     )
@@ -295,8 +296,12 @@ defmodule Techat.Chat.Threads do
   # Replies by others after the follower's marker, not removed.
   defp unread_replies(me) do
     from(r in Message,
+      left_join: mention in Techat.Chat.Mention,
+      on: mention.message_id == r.id and mention.member_id == ^me,
       where:
-        r.parent_id == parent_as(:parent).id and
+        (parent_as(:membership).notification_level == "all" or
+           (parent_as(:membership).notification_level == "mentions" and not is_nil(mention.id))) and
+          r.parent_id == parent_as(:parent).id and
           r.id > parent_as(:follow).last_read_reply_id and
           r.author_id != ^me and is_nil(r.deleted_at)
     )

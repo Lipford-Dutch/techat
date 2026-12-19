@@ -427,7 +427,8 @@ defmodule TechatWeb.Api.OpenAPI do
                 "minLength" => 1,
                 "maxLength" => Search.max_chars()
               },
-              "description" => "Words and \"quoted phrases\" to match."
+              "description" =>
+                "Words, \"quoted phrases\" and optional filters from:@Sam, in:general and has:file. Filters also work alone."
             },
             %{
               "name" => "room",

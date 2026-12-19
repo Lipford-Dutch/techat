@@ -53,6 +53,9 @@ defmodule Techat.Chat.Unread do
       left_join: mn in Mention,
       on: mn.message_id == m.id and mn.member_id == ^me,
       where: ms.member_id == ^me,
+      where:
+        ms.notification_level == "all" or
+          (ms.notification_level == "mentions" and not is_nil(mn.id)),
       # A reply only in its thread counts here only when it mentions you
       # (one in a direct message: `direct_thread_counts/1`).
       where:
@@ -85,6 +88,9 @@ defmodule Techat.Chat.Unread do
       left_join: mn in Mention,
       on: mn.message_id == m.id and mn.member_id == ^me,
       where: ms.member_id == ^me,
+      where:
+        ms.notification_level == "all" or
+          (ms.notification_level == "mentions" and not is_nil(mn.id)),
       group_by: r.id,
       select: {r.id, count(m.id), count(mn.id)}
     )

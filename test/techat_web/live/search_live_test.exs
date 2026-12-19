@@ -445,4 +445,12 @@ defmodule TechatWeb.SearchLiveTest do
       assert_patch(view, ~p"/search?#{[q: "again"]}")
     end
   end
+
+  test "filter-only results stay scoped", %{conn: conn, sam: sam, room: room} do
+    message_fixture(sam, room, "Visible plan")
+    message_fixture(sam, room_fixture(sam, %{kind: "private"}), "Hidden plan")
+    {:ok, _, html} = live(conn, ~p"/search?#{[q: ~s(from:"Sam Taylor")]}")
+    assert html =~ "Visible plan"
+    refute html =~ "Hidden plan"
+  end
 end

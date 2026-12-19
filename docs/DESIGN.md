@@ -186,6 +186,13 @@ code blocks and tables use the full available width.
   replaced by one line saying why ("This room is archived, so it is
   read-only." or "Join this room to post in it." with a Join button). Built
   in `composer_components.ex`.
+- **Room header:** The bell opens three choices with a check beside the
+  current level. Muted rooms show a crossed bell in place of the unread
+  badge. Mentions counts only messages that mention the reader.
+  “Pinned (N)” appears only with pins. Keep the list to five links with
+  Unpin alongside each for people who can post. On small screens the
+  Members button keeps its accessible name and shows just the icon when
+  pins are present.
 - **Room list (M2):** in the sidebar under "Rooms", each room by name in
   `body`, `#` before an open room and a lock before a private one (with the
   text "Private room:" for screen readers). Rows use compact `py-1.5` padding

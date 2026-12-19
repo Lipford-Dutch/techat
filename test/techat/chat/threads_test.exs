@@ -215,6 +215,20 @@ defmodule Techat.Chat.ThreadsTest do
       parent = message_fixture(sam, general)
       {:ok, _} = reply(rae, general, parent)
 
+      {:ok, _} = Chat.set_notification_level(scope(sam), general, "mentions")
+      assert Chat.unread_thread_count(scope(sam)) == 0
+
+      {:ok, _} =
+        Chat.create_message(scope(rae), general, %{
+          "body" => "@#{sam.name} look",
+          "parent_id" => parent.id
+        })
+
+      assert Chat.unread_thread_count(scope(sam)) == 1
+      {:ok, _} = Chat.set_notification_level(scope(sam), general, "muted")
+      assert Chat.unread_thread_count(scope(sam)) == 0
+      {:ok, _} = Chat.set_notification_level(scope(sam), general, "all")
+
       # Sam started it and follows; Rae posted and has read up to her reply.
       assert Chat.unread_thread_count(scope(sam)) == 1
       assert Chat.unread_thread_count(scope(rae)) == 0

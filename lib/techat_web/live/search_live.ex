@@ -194,6 +194,7 @@ defmodule TechatWeb.SearchLive do
           <% :idle -> %>
             <p id="search-hint" class="text-body text-ink-muted">
               Type the words to look for. Put quotes around a phrase, like "launch plan".
+              Filter with from:"Rae Lee", in:general or has:file.
             </p>
           <% {:error, reason} -> %>
             <p id="search-error" role="alert" class="text-body text-ink-muted">
@@ -218,7 +219,9 @@ defmodule TechatWeb.SearchLive do
                   in {result.room_label}<span :if={result.message.parent_id}> · replied to a thread</span>
                 </p>
                 <p class="message-body whitespace-pre-wrap break-words text-body">
-                  {SearchHighlight.excerpt(result.message.body, found.words, result.mentions)}
+                  {if result.message.body == "",
+                    do: Enum.map_join(result.message.uploads, ", ", & &1.original_name),
+                    else: SearchHighlight.excerpt(result.message.body, found.words, result.mentions)}
                 </p>
                 <.link
                   navigate={result_path(result)}
