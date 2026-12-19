@@ -402,6 +402,7 @@ defmodule TechatWeb.Layouts do
       viewer_id={@current_scope.member.id}
       current_room_id={@current_room_id}
     />
+    <div id="clipboard-status" class="sr-only" role="status" aria-live="polite"></div>
     <div id="activity" phx-hook=".Activity" hidden></div>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".Activity">
       // Says "away" after five minutes with no activity in this window, and

@@ -72,6 +72,12 @@ Messages are Markdown: `**bold**`, `*italic*`, `~~strikethrough~~`, lists,
 quotes, tables, `` `inline code` `` and fenced code blocks. Web addresses
 become links on their own.
 
+Every fenced code block has a **Copy** button in its top-right corner (shown on
+hover, focus, or always on touch devices) that copies the raw code and briefly
+confirms **Copied**. Very long messages collapse gracefully with a subtle fade
+and a **Show more** / **Show less** button so one long post does not take over
+the room.
+
 Things that are deliberately not allowed:
 
 - Raw HTML is shown as typed, not run.
@@ -81,11 +87,13 @@ Things that are deliberately not allowed:
 - Very deeply nested quotes are refused with "This message has too much
   nested formatting. Simplify it and send again."
 
-## Edit and remove
+## Copy link, edit and remove
 
-Hover a message of yours, focus it with the keyboard, or tap it on a phone or
-tablet, and a small bar shows at its top right:
+Hover a message, focus it with the keyboard, or tap it on a phone or tablet,
+and a small bar shows at its top right:
 
+- **Copy link** copies a direct link to the message (or thread reply) and
+  briefly confirms **Copied**.
 - **Edit this message** opens the text in place. **Save** keeps the change;
   **Cancel**, or **Escape**, drops it. An edited message ends with "edited".
 - **Remove this message** asks first. The message stays in its place and reads

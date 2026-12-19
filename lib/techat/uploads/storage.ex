@@ -45,13 +45,25 @@ defmodule Techat.Uploads.Storage do
   name and returns `{:ok, stored_name}`.
   """
   def put(source) do
+    put_with(&link_or_copy(source, &1))
+  end
+
+  @doc """
+  Writes `data` (binary or iodata) into the uploads folder under a new random
+  name, atomically via a temporary file, and returns `{:ok, stored_name}`.
+  """
+  def put_binary(data) when is_binary(data) or is_list(data) do
+    put_with(&File.write(&1, data))
+  end
+
+  defp put_with(writer) do
     hex = Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
     name = Path.join([binary_part(hex, 0, 2), binary_part(hex, 2, 2), hex])
     final = Path.join(root(), name)
     tmp = final <> "-" <> Base.encode16(:crypto.strong_rand_bytes(4), case: :lower) <> @tmp_suffix
 
     with :ok <- File.mkdir_p(Path.dirname(final)),
-         :ok <- link_or_copy(source, tmp),
+         :ok <- writer.(tmp),
          :ok <- File.rename(tmp, final) do
       {:ok, name}
     else

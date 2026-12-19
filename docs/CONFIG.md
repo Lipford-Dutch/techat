@@ -86,10 +86,11 @@ stops if more arrives than the backup declared.
 
 Uploaded files and members' photos are kept in `uploads/` in the data
 folder, never among the web server's public files, and served only to
-members who may read them. They are served exactly as uploaded: nothing
-strips the EXIF data of a photo, which can include where it was taken. A
-deactivated member's photo and files stay available to the members who
-could already see them.
+members who may read them. Uploaded JPEG and PNG images have EXIF, XMP, IPTC,
+comment and text metadata stripped automatically before they are stored (so
+location and camera metadata are removed without re-encoding pixels); other
+files are stored as uploaded. A deactivated member's photo and files stay
+available to the members who could already see them.
 
 ## Docker only
 

@@ -1887,6 +1887,105 @@ def axe(page, where):
         for v in found))
 
 
+@check("long posts & quick copy: collapse/expand survives patches; copy code & copy link work; 390px touch & axe")
+def long_posts_and_quick_copy(run):
+    page = run.owner.page
+    run.owner.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    run.owner.goto(ROOM)
+
+    # Post a tall message (> 460px) and a message with a fenced code block.
+    long_lines = "\n\n".join(f"Long collapse line {i} with enough text to wrap nicely." for i in range(1, 22))
+    post(page, long_lines)
+    long_msg = message_by_text(page, "Long collapse line 1 ").last
+    long_id = long_msg.get_attribute("data-message-id")
+    wrap = page.locator(f"#message-body-wrap-{long_id}")
+    toggle = wrap.locator(".message-collapse-toggle")
+
+    expect(wrap).to_have_attribute("data-collapsed", "true")
+    expect(toggle).to_be_visible()
+    expect(toggle).to_have_text("Show more")
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+
+    # Expand and verify a LiveView reaction patch does not re-collapse it.
+    toggle.click()
+    expect(wrap).to_have_attribute("data-collapsed", "false")
+    expect(toggle).to_have_text("Show less")
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+
+    long_msg.hover()
+    page.locator(f"#react-{long_id} summary").click()
+    page.locator(f"#react-{long_id}-check").click()
+    expect(page.locator(f"#reaction-{long_id}-check")).to_be_visible()
+    expect(wrap).to_have_attribute("data-collapsed", "false")
+    expect(toggle).to_have_text("Show less")
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+
+    # Collapse again.
+    toggle.click()
+    expect(wrap).to_have_attribute("data-collapsed", "true")
+    expect(toggle).to_have_text("Show more")
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+
+    # Code block copy + Copy message link.
+    code_snippet = 'IO.puts("quick copy check")'
+    post(page, f"Snippet check:\n\n```elixir\n{code_snippet}\n```")
+    code_msg = message_by_text(page, "Snippet check:").last
+    code_id = code_msg.get_attribute("data-message-id")
+    # Short message with a single-line code block must not collapse.
+    expect(page.locator(f"#message-body-wrap-{code_id} .message-collapse-toggle")).to_be_hidden()
+
+    code_block = code_msg.locator(".code-block")
+    expect(code_block).to_be_visible()
+    code_block.hover()
+    copy_code_btn = code_block.locator(".code-copy-btn")
+    expect(copy_code_btn).to_be_visible()
+    copy_code_btn.click()
+    expect(copy_code_btn).to_have_text("Copied")
+    expect(page.locator("#clipboard-status")).to_have_text("Code copied")
+    copied_code = page.evaluate("() => navigator.clipboard.readText()")
+    ensure(copied_code.strip() == code_snippet, f"copied code mismatch: {copied_code!r}")
+
+    code_msg.hover()
+    copy_link_btn = page.locator(f"#copy-link-{code_id}")
+    expect(copy_link_btn).to_be_visible()
+    copy_link_btn.click()
+    expect(copy_link_btn).to_have_text("Copied")
+    expect(page.locator("#clipboard-status")).to_have_text("Link copied")
+    copied_url = page.evaluate("() => navigator.clipboard.readText()")
+    expected_url = f"{run.base}{ROOM}?at={code_id}"
+    ensure(copied_url == expected_url, f"copied link mismatch: {copied_url!r} != {expected_url!r}")
+
+    # Opening the copied permalink navigates cleanly to that message.
+    page.goto(copied_url)
+    connected(page)
+    expect(page.locator(f"#message-{code_id}")).to_be_visible()
+
+    # 390px touch check: Show more and code Copy are >= 44px and pass axe-core.
+    touch_ctx = run.browser.new_context(
+        base_url=run.base, viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
+    )
+    run.watch_context(touch_ctx)
+    try:
+        tpage = touch_ctx.new_page()
+        run.watch(tpage, "touch-copy")
+        sign_in(run, tpage, run.lee)
+        tpage.goto(ROOM)
+        connected(tpage)
+        expect(tpage.locator(f"#message-body-wrap-{long_id} .message-collapse-toggle")).to_be_visible()
+        expect(tpage.locator(f"#message-body-wrap-{code_id} .code-copy-btn")).to_be_visible()
+        small_toggle = tpage.evaluate(
+            SMALL_TARGETS, [f"#message-body-wrap-{long_id} .message-collapse-toggle", 44]
+        )
+        ensure(not small_toggle, f"Show more under 44px on touch: {small_toggle}")
+        small_copy = tpage.evaluate(
+            SMALL_TARGETS, [f"#message-body-wrap-{code_id} .code-copy-btn", 44]
+        )
+        ensure(not small_copy, f"code Copy under 44px on touch: {small_copy}")
+        axe(tpage, "390px long post and code block")
+    finally:
+        touch_ctx.close()
+
+
 @check("axe-core: no accessibility fault on any page, light and dark, wide and narrow")
 def axe_pages(run):
     page = run.owner.page
