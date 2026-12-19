@@ -26,4 +26,14 @@ defmodule Techat.LogRedactTest do
     assert log =~ "tcp_[FILTERED]"
     refute log =~ pat
   end
+
+  test "Link credentials in structured reports and metadata" do
+    for prefix <- ["ldlink_", "ldpair_"] do
+      token = prefix <> Techat.Base58Token.random(32)
+      event = %{msg: {:report, %{reason: {:error, [token]}}}, meta: %{detail: token}}
+      clean = LogRedact.filter(event, [])
+      refute inspect(clean) =~ token
+      assert clean.meta.detail == prefix <> "[FILTERED]"
+    end
+  end
 end

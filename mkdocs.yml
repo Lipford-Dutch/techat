@@ -89,6 +89,7 @@ nav:
       - Starting agent work: CONNECTOR.md
       - The connector API: CONNECTOR-API.md
       - Webhooks and room alerts: WEBHOOKS.md
+      - Connected apps: LINK.md
   - Running techat:
       - Deploying: DEPLOY.md
       - Configuration: CONFIG.md

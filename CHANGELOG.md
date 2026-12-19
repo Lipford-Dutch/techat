@@ -6,6 +6,9 @@ What changed in each version of techat. The version is in `VERSION`.
 
 ### Added
 
+- Owners can pair installs with Link v1. Room members can link Cairn projects,
+  see quiet activity and send a card or to-do with a team-only backlink.
+  Restores pause connections by default.
 - Personal access tokens get an `admin` scope for the owner's calls under
   `/api/admin`. It is off unless chosen, only an owner may give it, and it
   stops working if they stop being an owner. `start_agents` stays off unless

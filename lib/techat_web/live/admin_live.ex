@@ -15,13 +15,14 @@ defmodule TechatWeb.AdminLive do
 
   @impl true
   def mount(_params, _session, socket) do
+    if connected?(socket), do: Phoenix.PubSub.subscribe(Techat.PubSub, "links")
     zone = if connected?(socket), do: Times.zone((get_connect_params(socket) || %{})["time_zone"])
     if connected?(socket), do: Phoenix.PubSub.subscribe(Techat.PubSub, Instance.topic())
 
     {:ok,
      socket
      |> assign(page_title: "Connections", zone: zone || "Etc/UTC")
-     |> assign(new_secret: nil, new_hook: nil)
+     |> assign(new_secret: nil, new_hook: nil, pair_code: nil)
      |> assign(webhook_form: to_form(Webhooks.change_webhook(), as: :webhook))
      |> assign(hook_form: to_form(%{"name" => "", "room_id" => ""}, as: :hook))
      |> load()}
@@ -31,6 +32,8 @@ defmodule TechatWeb.AdminLive do
     scope = socket.assigns.current_scope
 
     assign(socket,
+      connections: Techat.Link.list(),
+      delivery_errors: Techat.Link.errors(),
       instance_id: Instance.instance_id(),
       outbound: Instance.outbound_status(),
       webhooks: Webhooks.list_webhooks(scope),
@@ -40,6 +43,9 @@ defmodule TechatWeb.AdminLive do
   end
 
   @impl true
+  def handle_info(:links_changed, socket),
+    do: {:noreply, socket |> assign(pair_code: nil) |> load()}
+
   def handle_info(:outbound_changed, socket), do: {:noreply, load(socket)}
   def handle_info(_msg, socket), do: {:noreply, socket}
 
@@ -95,6 +101,60 @@ defmodule TechatWeb.AdminLive do
         </.button>
       </section>
 
+      <section id="connected-apps" class="space-y-3 border-t border-line pt-6">
+        <h2 class="text-author font-semibold">Connected apps</h2>
+        <p :if={@connections == []} class="text-meta text-ink-muted">
+          Connect another app by its address.
+        </p>
+        <div :for={c <- @connections} class="space-y-2">
+          <p>{c.peer["origin"]} · {c.status} {c.reason}</p>
+          <p class="text-meta">Granted here · {Enum.join(c.granted["granted_to_peer"], ", ")}</p>
+          <p class="text-meta">Granted there · {Enum.join(c.granted["granted_by_peer"], ", ")}</p>
+          <p :if={@delivery_errors[c.id]} class="text-meta">
+            Last failed delivery · {@delivery_errors[c.id]}
+          </p>
+          <button
+            :for={
+              action <- [
+                if(c.status == "active", do: "pause", else: "resume"),
+                "disconnect",
+                "forget"
+              ]
+            }
+            class="btn btn-sm"
+            phx-click="manage_link"
+            phx-value-key={c.key}
+            phx-value-action={action}
+            data-confirm={
+              if action in ["disconnect", "forget"],
+                do: "Remove this connection? Forget only removes it here."
+            }
+          >{String.capitalize(action)}</button>
+        </div>
+        <details :for={mode <- ["mint", "connect"]}>
+          <summary class="cursor-pointer text-meta font-medium">
+            {if mode == "mint", do: "Pair an app", else: "Connect with a code"}
+          </summary>
+          <form id={"link-"<>mode} phx-submit="pair_link" class="grid max-w-[520px] gap-2 py-2">
+            <input type="hidden" name="mode" value={mode} />
+            <label :if={mode == "connect"}>App address
+            <input type="url" name="origin" class="input" required /></label>
+            <label :if={mode == "connect"}>Pairing code
+            <input type="password" name="code" autocomplete="off" class="input" required /></label>
+            <label :for={scope <- Techat.Link.scopes()}><input
+              type="checkbox"
+              name="grants[]"
+              value={scope}
+              checked
+            /> {scope}</label>
+            <label><input type="checkbox" name="private" value="yes" /> Allow private addresses</label>
+            <button class="btn btn-sm">{if mode == "mint", do: "Make pairing code", else: "Connect"}</button>
+          </form>
+        </details>
+        <.secret_box :if={@pair_code} id="pair-code" label="Pairing code" value={@pair_code}>
+          Use once within 10 minutes with {Techat.Link.origin()}.
+        </.secret_box>
+      </section>
       <section aria-labelledby="webhooks-heading" class="space-y-3 border-t border-line pt-6">
         <h2 id="webhooks-heading" class="text-author font-semibold">Outbound webhooks</h2>
         <p class="text-meta font-medium text-ink-muted">
@@ -305,6 +365,37 @@ defmodule TechatWeb.AdminLive do
   end
 
   @impl true
+  def handle_event("pair_link", %{"mode" => mode} = params, socket) do
+    grants = Enum.filter(Techat.Link.scopes(), &(&1 in List.wrap(params["grants"])))
+    private = params["private"] == "yes"
+
+    cond do
+      not Techat.Accounts.Admin.owner?(socket.assigns.current_scope) ->
+        {:noreply, socket}
+
+      mode == "mint" ->
+        {:noreply, assign(socket, pair_code: Techat.Link.mint(private, grants))}
+
+      Techat.Link.connect(params["origin"], params["code"], private, grants) == :ok ->
+        {:noreply, load(socket)}
+
+      true ->
+        {:noreply,
+         put_flash(socket, :error, "Could not connect. Check the address and use a fresh code.")}
+    end
+  end
+
+  def handle_event("manage_link", %{"key" => key, "action" => action}, socket)
+      when is_binary(key) do
+    if Techat.Accounts.Admin.owner?(socket.assigns.current_scope) and
+         Techat.Link.manage(key, action) != :error do
+      {:noreply, load(socket)}
+    else
+      {:noreply,
+       put_flash(socket, :error, "Could not verify the connection. Check the other app.")}
+    end
+  end
+
   def handle_event("resume_outbound", _params, socket) do
     Instance.resume_outbound()
 

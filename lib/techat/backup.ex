@@ -383,6 +383,7 @@ defmodule Techat.Backup do
   defp pause_restored(db) do
     Database.with_repo(db, fn _pid ->
       Techat.Instance.pause_outbound("restore")
+      Techat.Link.pause_restored()
       Techat.Repo.query!("PRAGMA wal_checkpoint(TRUNCATE)")
     end)
 

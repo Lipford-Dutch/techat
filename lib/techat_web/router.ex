@@ -73,6 +73,16 @@ defmodule TechatWeb.Router do
   # Signed-in pages. `:require_authenticated_member` guards the first HTTP
   # request; the live_session hook guards the WebSocket and live navigation.
   scope "/", TechatWeb do
+    get "/.well-known/lipford-dutch.json", LinkController, :discovery
+    post "/api/link/v1/pair", LinkController, :pair
+    get "/api/link/v1/connection", LinkController, :connection
+    delete "/api/link/v1/connection", LinkController, :disconnect
+    post "/api/link/v1/previews", LinkController, :previews
+    get "/api/link/v1/events", LinkController, :feed
+    post "/api/link/v1/events", LinkController, :push
+  end
+
+  scope "/", TechatWeb do
     pipe_through [:browser, :require_authenticated_member]
 
     live_session :signed_in,

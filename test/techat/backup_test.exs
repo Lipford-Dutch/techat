@@ -807,6 +807,11 @@ defmodule Techat.BackupTest do
   test "a restore pauses outbound webhooks and keeps the instance id", ctx do
     seed(ctx)
     id = instance_id(ctx.db)
+
+    Database.with_repo(ctx.db, fn _ ->
+      Repo.query!("INSERT INTO link_connections (status) VALUES ('active')")
+    end)
+
     assert outbound_paused(ctx.db) == []
     archive = Path.join(ctx.root, "backup.tar.gz")
     {:ok, _} = Backup.create(ctx.dir, archive)
@@ -816,6 +821,12 @@ defmodule Techat.BackupTest do
     restored = Path.join(ctx.root, "restored")
     assert {:ok, %{outbound_paused: true}} = Backup.restore(archive, restored)
     assert outbound_paused(Path.join(restored, "techat.db")) == [["true"]]
+
+    Database.with_repo(Path.join(restored, "techat.db"), fn _ ->
+      assert [["paused", "restore", 1]] =
+               Repo.query!("SELECT status,reason,paused_at IS NOT NULL FROM link_connections").rows
+    end)
+
     assert instance_id(Path.join(restored, "techat.db")) == id
 
     kept = Path.join(ctx.root, "kept")
@@ -824,6 +835,10 @@ defmodule Techat.BackupTest do
              Backup.restore(archive, kept, keep_connections: true)
 
     assert outbound_paused(Path.join(kept, "techat.db")) == []
+
+    Database.with_repo(Path.join(kept, "techat.db"), fn _ ->
+      assert [["active"]] = Repo.query!("SELECT status FROM link_connections").rows
+    end)
   end
 
   test "an empty search index is rebuilt after a restore", ctx do
