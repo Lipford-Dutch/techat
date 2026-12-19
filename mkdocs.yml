@@ -92,6 +92,7 @@ nav:
       - Deploying: DEPLOY.md
       - Configuration: CONFIG.md
       - Notifications: NOTIFICATIONS.md
+      - The desktop app: DESKTOP.md
   - Project:
       - Plan: PLAN.md
       - Design: DESIGN.md
