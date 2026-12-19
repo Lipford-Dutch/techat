@@ -158,6 +158,8 @@ defmodule TechatWeb.MessageComponents do
       <div :if={!@deleted?} class="message-body text-body break-words">
         {Phoenix.HTML.raw(Techat.Chat.Mentions.html(@message))}
       </div>
+      <span :if={@message.edited_at && !@deleted?} class="text-meta font-medium text-ink-muted">edited</span>
+      <.choices :if={@on_viewer?} question={@q} />
       <div :if={@on_viewer?} class="flex gap-2">
         <.link
           :if={@answer_path}
@@ -177,6 +179,24 @@ defmodule TechatWeb.MessageComponents do
           <.icon name="hero-chat-bubble-left-right" class="size-3.5" /> Answer in thread
         </button>
       </div>
+    </div>
+    """
+  end
+
+  attr :question, :any, required: true
+
+  def choices(assigns) do
+    ~H"""
+    <div :if={@question.choices not in [nil, []]} class="flex flex-wrap gap-2">
+      <button
+        :for={choice <- @question.choices}
+        type="button"
+        class="btn btn-sm question-choice"
+        phx-click="choose_answer"
+        phx-value-message={@question.message_id}
+        phx-value-choice={choice}
+        phx-disable-with={choice}
+      >{choice}</button>
     </div>
     """
   end

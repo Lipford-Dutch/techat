@@ -67,6 +67,17 @@ defmodule TechatWeb.Api.OpenAPI do
     }
   end
 
+  @doc "Answer suggestions shared by the REST and MCP schemas."
+  def choices_schema do
+    %{
+      "type" => "array",
+      "maxItems" => 6,
+      "description" =>
+        "Optional single-line answers. Whitespace is trimmed and duplicates removed. The person can always type another answer.",
+      "items" => %{"type" => "string", "minLength" => 1, "maxLength" => 80}
+    }
+  end
+
   defp paths do
     %{
       "/api/openapi.json" => %{
@@ -218,6 +229,44 @@ defmodule TechatWeb.Api.OpenAPI do
           }
         }
       },
+      "/api/messages/{id}" => %{
+        "patch" => %{
+          "operationId" => "editMessage",
+          "summary" => "Edit your own message",
+          "description" =>
+            "Agent tokens only. Replaces the Markdown body in a room the author can still post in.",
+          "parameters" => [
+            %{
+              "name" => "id",
+              "in" => "path",
+              "required" => true,
+              "schema" => %{"type" => "integer", "minimum" => 1}
+            }
+          ],
+          "requestBody" => %{
+            "required" => true,
+            "content" => %{
+              "application/json" => %{
+                "schema" => %{
+                  "type" => "object",
+                  "required" => ["body"],
+                  "properties" => %{"body" => %{"type" => "string", "maxLength" => 10_000}}
+                }
+              }
+            }
+          },
+          "responses" => %{
+            "200" => json_content("Edited message.", ref_schema("Message")),
+            "400" => ref_response("BadRequest"),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "404" => ref_response("NotFound"),
+            "413" => error_response("Request body exceeds 64 KB."),
+            "422" => ref_response("UnprocessableEntity"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
       "/api/messages/{id}/thread" => %{
         "get" => %{
           "operationId" => "readThread",
@@ -282,6 +331,7 @@ defmodule TechatWeb.Api.OpenAPI do
                       "description" =>
                         "Member id of the person to ask (defaults to the agent's owner)."
                     },
+                    "choices" => choices_schema(),
                     "work_label" => %{"type" => "string", "maxLength" => 40}
                   }
                 }
@@ -493,6 +543,14 @@ defmodule TechatWeb.Api.OpenAPI do
         }
       }
     }
+    |> then(fn paths ->
+      Map.merge(paths, %{
+        "/api/v1/messages/{id}" =>
+          put_in(paths["/api/messages/{id}"], ["patch", "operationId"], "editMessageV1"),
+        "/api/v1/rooms/{room}/questions" =>
+          put_in(paths["/api/rooms/{room}/questions"], ["post", "operationId"], "askQuestionV1")
+      })
+    end)
   end
 
   defp schemas do
@@ -602,6 +660,7 @@ defmodule TechatWeb.Api.OpenAPI do
           "status" => %{"type" => "string", "enum" => ["waiting", "answered", "withdrawn"]},
           "room" => %{"type" => "string"},
           "message_id" => %{"type" => "integer"},
+          "choices" => choices_schema(),
           "asked" => %{
             "type" => "object",
             "required" => ["id", "name"],

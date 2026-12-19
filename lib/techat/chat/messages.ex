@@ -274,28 +274,46 @@ defmodule Techat.Chat.Messages do
   defp insert(scope, parent, changeset, attrs),
     do: Threads.insert_reply(scope, parent, changeset, attrs)
 
+  @doc "Agent-only edit for the API and MCP. Repeating an edit leaves its timestamp alone."
+  def edit_agent_message(%{member: %{kind: "agent"}} = scope, id, body) do
+    update_message(scope, id, %{"body" => body})
+  end
+
+  def edit_agent_message(_, _, _), do: {:error, :not_found}
+
   @doc "Edits the acting member's own message. Anyone else's answers `{:error, :not_found}`."
   def update_message(scope, id, attrs) do
     with {:ok, message} <- own_message(scope, id) do
-      changeset =
-        message
-        |> Message.body_changeset(
-          attrs,
-          &Mentions.candidates(message.room_id, scope.member.id, &1),
-          files?: message.uploads != []
-        )
-        |> Ecto.Changeset.put_change(:edited_at, DateTime.utc_now(:second))
-
-      # An edit counts against the same per-member rate as a post.
-      with true <- changeset.valid? || {:error, Map.put(changeset, :action, :update)},
-           :ok <- PostLimiter.hit(scope.member.id),
-           {:ok, message} <- Repo.transact(fn -> update_with_mentions(changeset) end) do
-        message = Repo.preload(message, [mentions: :member], force: true)
-        Events.message(:message_updated, message)
-        Events.activity(message.room_id, :changed, message)
-        if message.parent_id, do: Mentions.follow_mentioned(message, message.mention_ids)
+      if scope.member.kind == "agent" and attrs["body"] == message.body do
         {:ok, message}
+      else
+        save_edit(scope, message, attrs)
       end
+    end
+  end
+
+  defp save_edit(scope, message, attrs) do
+    changeset =
+      message
+      |> Message.body_changeset(
+        attrs,
+        &Mentions.candidates(message.room_id, scope.member.id, &1),
+        files?: message.uploads != []
+      )
+      |> Ecto.Changeset.put_change(:edited_at, DateTime.utc_now(:second))
+
+    # An edit counts against the same per-member rate as a post.
+    with true <- changeset.valid? || {:error, Map.put(changeset, :action, :update)},
+         :ok <- PostLimiter.hit(scope.member.id),
+         {:ok, message} <-
+           Repo.transact(fn ->
+             with {:ok, _} <- own_message(scope, message.id), do: update_with_mentions(changeset)
+           end) do
+      message = Repo.preload(message, [mentions: :member], force: true)
+      Events.message(:message_updated, message)
+      Events.activity(message.room_id, :changed, message)
+      if message.parent_id, do: Mentions.follow_mentioned(message, message.mention_ids)
+      {:ok, message}
     end
   end
 

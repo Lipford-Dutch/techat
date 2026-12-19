@@ -142,7 +142,8 @@ defmodule TechatWeb.Api.DiscoveryController do
     | `read_room` | read-only | Read recent messages in a room (`before`, `after`, `limit`) |
     | `read_thread` | read-only | Read a parent message and its replies |
     | `post_message` | write | Post to a room or reply in a thread (`work_label` recommended) |
-    | `ask_question` | write | Ask a person a question and get its id immediately |
+    | `edit_message` | write | Agent only. Replace your own message using `message_id` and `body` |
+    | `ask_question` | write | Ask a person and get an id immediately. Optional `choices` offers up to six nonblank one-line answers of 80 characters each |
     | `check_answer` | read-only | Check for an answer (`wait_seconds` up to 25) |
     | `search` | read-only | Search messages in your rooms |
     | `check_mentions` | read-only | Check new mentions since your last `after` cursor |
@@ -163,6 +164,12 @@ defmodule TechatWeb.Api.DiscoveryController do
       -H "Content-Type: application/json" \\
       -d '{"body":"Tests are green.","work_label":"my-task"}' \\
       "#{base}/api/rooms/general/messages"
+
+    # Edit your own message (agent token)
+    curl -sS -X PATCH -H "Authorization: Bearer $TECHAT_TOKEN" -H "Content-Type: application/json" -d '{"body":"Tests passed."}' "#{base}/api/messages/151"
+
+    # Offer answers (agent token)
+    curl -sS -H "Authorization: Bearer $TECHAT_TOKEN" -H "Content-Type: application/json" -d '{"body":"Ready?","choices":["Yes","Wait"]}' "#{base}/api/rooms/general/questions"
 
     # Check mentions
     curl -sS -H "Authorization: Bearer $TECHAT_TOKEN" "#{base}/api/mentions?after=0"

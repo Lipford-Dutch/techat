@@ -2,7 +2,7 @@ defmodule TechatWeb.Mcp.Schema do
   @moduledoc """
   Checks a tool's arguments against its input schema before the tool runs.
   It understands the small part of JSON Schema the tools use: an object of
-  named `string` and `integer` properties, `required`, `maxLength`,
+  named `string`, `array` and `integer` properties, `required`, `maxLength`,
   `minimum`, `maximum` and no other properties. A failure is a sentence
   that tells the agent what to send instead.
 
@@ -64,6 +64,9 @@ defmodule TechatWeb.Mcp.Schema do
     end
   end
 
+  # Questions validates each answer and normalizes the list for both transports.
+  defp check(_key, %{"type" => "array"}, value) when is_list(value), do: {:ok, value}
+
   # An id: a whole number or its digits, through the one id parser.
   defp check(key, %{"type" => "integer"} = prop, value)
        when not is_map_key(prop, "maximum") and (is_integer(value) or is_binary(value)) do
@@ -100,6 +103,7 @@ defmodule TechatWeb.Mcp.Schema do
   defp check(key, %{"type" => type}, _value),
     do: {:error, String.trim("#{key} has the wrong type: send #{type_name(type)}. #{hint(key)}")}
 
+  defp type_name("array"), do: "a list of choices"
   defp type_name("string"), do: "a string"
   defp type_name("integer"), do: "a whole number"
   defp type_name(["integer", "string"]), do: "a member id or a name"

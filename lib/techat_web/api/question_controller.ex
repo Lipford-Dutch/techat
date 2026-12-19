@@ -12,7 +12,7 @@ defmodule TechatWeb.Api.QuestionController do
 
   action_fallback TechatWeb.Api.FallbackController
 
-  @doc "`POST /api/rooms/:room/questions`: `body`, and optional `to` and `work_label`."
+  @doc "`POST /api/rooms/:room/questions`: `body`, and optional `choices`, `to` and `work_label`."
   def create(conn, %{"room" => slug} = params) do
     scope = conn.assigns.current_scope
 
@@ -20,7 +20,12 @@ defmodule TechatWeb.Api.QuestionController do
          {:ok, body} <- param(Params.text(params, "body", true)),
          {:ok, to} <- param(Params.id(params, "to")),
          {:ok, label} <- param(Params.text(params, "work_label")),
-         attrs = %{"body" => body, "to" => to, "work_label" => label},
+         attrs = %{
+           "body" => body,
+           "choices" => params["choices"],
+           "to" => to,
+           "work_label" => label
+         },
          {:ok, question} <-
            Idempotency.run(scope, idempotency_key(conn), "question", fn ->
              Questions.ask(scope, room, attrs)

@@ -6,7 +6,7 @@ defmodule TechatWeb.Mcp.LifecycleTest do
 
   alias Techat.Accounts.Agents
 
-  @tools ~w(list_rooms read_room read_thread post_message ask_question check_answer search check_mentions)
+  @tools ~w(list_rooms read_room read_thread post_message edit_message ask_question check_answer search check_mentions)
 
   describe "a legacy client (initialize, then requests)" do
     test "initialize, the initialized notification, ping and tools/list", %{token: token} do
@@ -59,6 +59,13 @@ defmodule TechatWeb.Mcp.LifecycleTest do
                  "openWorldHint" => false
                }
       end
+
+      assert annotations_by_name["edit_message"] == %{
+               "readOnlyHint" => false,
+               "destructiveHint" => false,
+               "idempotentHint" => true,
+               "openWorldHint" => false
+             }
 
       for name <- ~w(post_message ask_question) do
         assert annotations_by_name[name] == %{

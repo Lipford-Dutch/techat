@@ -771,6 +771,19 @@ defmodule TechatWeb.RoomLive do
   ## Messages
 
   @impl true
+  def handle_event("choose_answer", %{"message" => id, "choice" => choice}, socket) do
+    case Techat.Questions.choose(socket.assigns.current_scope, id, choice) do
+      {:ok, _} ->
+        {:noreply, socket}
+
+      {:error, :too_fast} ->
+        {:noreply, put_flash(socket, :error, "Wait a few seconds and try again.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not send that answer. Check the thread.")}
+    end
+  end
+
   def handle_event("send", params, socket) do
     %{current_scope: scope, room: room} = socket.assigns
     attrs = message_params(params)

@@ -32,6 +32,22 @@ defmodule TechatWeb.QuestionsLive do
   end
 
   @impl true
+  def handle_event("choose_answer", %{"message" => id, "choice" => choice}, socket) do
+    case Techat.Questions.choose(socket.assigns.current_scope, id, choice) do
+      {:ok, _} ->
+        {:noreply, socket}
+
+      {:error, :too_fast} ->
+        {:noreply, put_flash(socket, :error, "Wait a few seconds and try again.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not send that answer. Check the thread.")}
+    end
+  end
+
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  @impl true
   def render(assigns) do
     ~H"""
     <Layouts.app
@@ -80,6 +96,7 @@ defmodule TechatWeb.QuestionsLive do
           <div class="message-body text-body break-words">
             {Phoenix.HTML.raw(Techat.Chat.Mentions.html(q.message))}
           </div>
+          <TechatWeb.MessageComponents.choices :if={!q.message.deleted_at} question={q} />
           <div>
             <.link
               id={"answer-#{q.id}"}
@@ -98,10 +115,6 @@ defmodule TechatWeb.QuestionsLive do
     </Layouts.app>
     """
   end
-
-  # A hand-made event changes nothing: the page has no events of its own.
-  @impl true
-  def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   # A question arrived, was answered or was withdrawn.
   @impl true
