@@ -1,4 +1,4 @@
-# techat-connector config. Only you should be able to read this file (mode 0600).
+# techat-connector config. Only you should be able to read this file (mode 0600 on Unix).
 #
 # The connector takes work requests for your agents from each server below and
 # starts the agent's command, in the folder the request's room maps to. Chat
@@ -9,7 +9,8 @@
 
 # Where the connector keeps the requests it has started and each session's
 # output. Default: ~/.local/state/techat-connector on Linux,
-# ~/Library/Application Support/techat-connector on macOS.
+# ~/Library/Application Support/techat-connector on macOS,
+# %LOCALAPPDATA%\techat-connector on Windows.
 # state_dir = "~/.local/state/techat-connector"
 
 # Each session's output is saved in sessions/ in the state folder for 14 days.
@@ -38,7 +39,8 @@ token_file = "~/.config/techat-connector/techat.token"
   command = ["claude", "-p", "--permission-mode", "acceptEdits"]
   # How many sessions of this agent may run at once (1 to 16).
   max_sessions = 1
-  # Seconds between asking a stopping session to end and killing it.
+  # Windows requires a native .exe and stops its job immediately.
+  # On Unix, seconds between asking a stopping session to end and killing it.
   stop_grace_seconds = 10
 
     # A room, by the short name in its address (/rooms/website).

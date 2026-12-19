@@ -142,6 +142,10 @@ Rules:
 
 ### The connector
 
+On Windows, the connector uses `golang.org/x/sys/windows` for Job Objects,
+file locks and access checks. It provides maintained Win32 bindings without
+requiring cgo or a separate runtime.
+
 The connector runs on each person's own computer, beside their agent tools, so it
 must install as one file with no runtime. It is therefore a small Go program in
 `connector/`, not part of the Phoenix app: it talks to techat only through the
@@ -1330,7 +1334,7 @@ Decided in M12 (2026-11-30):
     tunnel or proxy container. The `cloudflared` service is there,
     commented out.
 135. **Releases** run on a `v*` tag or by hand for an existing tag, never
-    on a pull request: the connector for Linux and macOS on amd64 and
+    on a pull request: the connector for Linux, macOS and Windows on amd64 and
     arm64 (`CGO_ENABLED=0`, `-trimpath`, the tag as its version) with
     `SHA256SUMS`, attached to the GitHub release, and the image for both
     platforms on `ghcr.io/lipford-dutch/techat` tagged with the version

@@ -1,3 +1,5 @@
+//go:build !windows
+
 package worker
 
 import (
@@ -6,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -44,12 +47,13 @@ func TestDaemonisedChildIsStoppedByItsMarker(t *testing.T) {
 			h := newHarness(t)
 			f := newFake(t, testToken)
 			markerFile := filepath.Join(h.dir, "marker")
-			body := "echo \"$CONNECTOR_SESSION\" > " + strconvQuote(markerFile) + "\n" +
-				"setsid bash -c 'trap \"\" TERM HUP; sleep 60' &\n"
+			release := filepath.Join(h.dir, "release")
+			body := "setsid bash -c 'trap \"\" TERM HUP; echo \"$CONNECTOR_SESSION\" > \"$1\"; sleep 60' bash " + strconvQuote(markerFile) + " &\n"
 			if how == "cancel" {
 				body += "sleep 300\n"
 			} else {
-				body += "sleep 0.3\nexit 0\n"
+				// Keep the leader alive until the test observes the detached child.
+				body += "while [ ! -f " + strconvQuote(release) + " ]; do sleep 0.05; done\nexit 0\n"
 			}
 			h.start(h.config(h.serverTOML("techat", f, testToken, h.agentTOML("Claude", []string{h.script("daemon.sh", body)}, ""))), fastOptions())
 
@@ -66,6 +70,8 @@ func TestDaemonisedChildIsStoppedByItsMarker(t *testing.T) {
 			}
 			if how == "cancel" {
 				f.Cancel(id)
+			} else if err := os.WriteFile(release, nil, 0o600); err != nil {
+				t.Fatal(err)
 			}
 			// The daemon ignores SIGTERM, so it goes at SIGKILL after the 2s grace.
 			if !f.WaitFor(8*time.Second, func() bool { return len(session.MarkerPids(marker)) == 0 }) {
@@ -101,4 +107,12 @@ func TestUnconfirmedOrphanIsNotSignalled(t *testing.T) {
 	if !strings.Contains(h.log.String(), "could not be confirmed as this session's") {
 		t.Errorf("the log does not say a session may still be running:\n%s", h.log)
 	}
+}
+
+func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
+
+// spawner starts a child that would outlive it, records both pids and waits.
+func (h *harness) spawner() []string {
+	return []string{h.script("spawn.sh", "sleep 300 &\necho $! > "+strconvQuote(filepath.Join(h.dir, "child.pid"))+
+		"\necho $$ > "+strconvQuote(filepath.Join(h.dir, "parent.pid"))+"\nwait\n")}
 }

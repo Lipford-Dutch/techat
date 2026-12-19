@@ -1,12 +1,41 @@
+//go:build !windows
+
 package session
 
 import (
+	"os"
 	"syscall"
 	"time"
 )
 
-// MarkerVar is the environment variable holding a session's random marker.
-const MarkerVar = "CONNECTOR_SESSION"
+func (p *Proc) start() error {
+	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := p.cmd.Start(); err != nil {
+		return err
+	}
+	p.startTime, _ = StartTime(p.Pid())
+	return nil
+}
+
+// Stop ends the session and everything it started: SIGTERM, up to grace,
+// then SIGKILL (see StopAll).
+func (p *Proc) Stop(grace time.Duration) { StopAll(p.Pid(), p.marker, grace, p.done) }
+
+// Cleanup stops whatever the session left behind once it has exited.
+func (p *Proc) Cleanup(grace time.Duration) {
+	<-p.done
+	StopAll(p.Pid(), p.marker, grace, nil)
+}
+
+func exitStatus(ps *os.ProcessState) int {
+	if ps == nil {
+		return ExitCannotRun
+	}
+	if ws, ok := ps.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return ps.ExitCode()
+}
 
 // StopAll stops what is left of a session: its process group (pgid, 0 for
 // none) and, where the system allows, every process of this user carrying

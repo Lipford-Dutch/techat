@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,7 @@ command = ["sh", "-c", "true"]
 [[servers.agents.scopes]]
 kind = "room"
 slug = "website"
-folder = "/tmp"
+folder = "~/tmp"
 `
 
 func write(t *testing.T, body string, mode os.FileMode) string {
@@ -72,13 +73,13 @@ func TestMistakesNameTheLine(t *testing.T) {
 	}{
 		{"unknown key", server(goodAgent) + "foldr = \"/tmp\"\n", 14, `unknown key "servers.agents.scopes.foldr"`},
 		{"syntax", server(goodAgent) + "kind = \n", 14, "fix this line"},
-		{"relative folder", server(strings.Replace(goodAgent, `"/tmp"`, `"src/website"`, 1)), 13, "relative path"},
+		{"relative folder", server(strings.Replace(goodAgent, `"~/tmp"`, `"src/website"`, 1)), 13, "relative path"},
 		{"command as one string", server(strings.Replace(goodAgent, `["sh", "-c", "true"]`, `"claude -p --verbose"`, 1)), 8, "not one string"},
 		{"relative program", server(strings.Replace(goodAgent, `"sh"`, `"./run.sh"`, 1)), 8, "relative path"},
 		{"text inside an argument", server(strings.Replace(goodAgent, `"true"`, `"--prompt={text}"`, 1)), 8, "whole argument"},
 		{"text twice", server(strings.Replace(goodAgent, `"-c", "true"`, `"{text}", "{text}"`, 1)), 8, "once"},
 		{"plain http elsewhere", strings.Replace(server(goodAgent), "https://chat.example.com", "http://chat.example.com", 1), 3, "plain http"},
-		{"two token sources", server("token_file = \"/x\"\n" + goodAgent), 1, "exactly one"},
+		{"two token sources", server("token_file = \"~/x\"\n" + goodAgent), 1, "exactly one"},
 		{"no agents", server(""), 1, "no agents"},
 		{"no scopes", server("[[servers.agents]]\nname = \"Claude\"\ncommand = [\"sh\"]\n"), 5, "no scopes"},
 		{"unknown kind", server(strings.Replace(goodAgent, `"room"`, `"channel"`, 1)), 11, `kind must be`},
@@ -101,6 +102,9 @@ func TestMistakesNameTheLine(t *testing.T) {
 }
 
 func TestInlineTokenNeedsAPrivateFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permissions")
+	}
 	body := "[[servers]]\nname = \"techat\"\nurl = \"https://chat.example.com\"\ntoken = \"tcc_abc\"\n" + goodAgent
 	p := problemAt(t, body, 0o644)
 	if p.Line != 4 || !strings.Contains(p.Msg, "chmod 600") || strings.Contains(p.Msg, "tcc_abc") {
@@ -116,7 +120,7 @@ func TestUnreadableFile(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "techat-connector init") {
 		t.Errorf("got %v", err)
 	}
-	if os.Getuid() != 0 {
+	if runtime.GOOS != "windows" && os.Getuid() != 0 {
 		_, err = Load(write(t, server(goodAgent), 0o000))
 		if err == nil || !strings.Contains(err.Error(), "cannot read") {
 			t.Errorf("got %v", err)
@@ -141,11 +145,13 @@ func TestToken(t *testing.T) {
 			t.Errorf("got %q %v, want %q", got, err, tc.want)
 		}
 	}
-	os.Chmod(file, 0o644)
-	if _, err := (Server{tokenFile: file}).Token(); err == nil || !strings.Contains(err.Error(), "chmod 600 "+file) {
-		t.Errorf("a token file others can read: got %v", err)
+	if runtime.GOOS != "windows" {
+		os.Chmod(file, 0o644)
+		if _, err := (Server{tokenFile: file}).Token(); err == nil || !strings.Contains(err.Error(), "chmod 600 "+file) {
+			t.Errorf("a token file others can read: got %v", err)
+		}
+		os.Chmod(file, 0o600)
 	}
-	os.Chmod(file, 0o600)
 	os.WriteFile(file, []byte("two words"), 0o600)
 	if _, err := (Server{tokenFile: file}).Token(); err == nil {
 		t.Error("a token with a space inside was accepted")
@@ -161,7 +167,7 @@ func TestWriteSample(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, _ := os.Stat(path)
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v, want 0600", info.Mode().Perm())
 	}
 	os.WriteFile(path, []byte("mine"), 0o600)

@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -255,8 +254,6 @@ func TestConflictOnStartedRunsNothing(t *testing.T) {
 	}
 }
 
-func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
-
 func readPid(t *testing.T, path string) int {
 	var pid int
 	ok := (&fakeapi.Server{}).WaitFor(5*time.Second, func() bool {
@@ -273,18 +270,12 @@ func readPid(t *testing.T, path string) int {
 	return pid
 }
 
-// spawner starts a child that would outlive it, records both pids and waits.
-func (h *harness) spawner() string {
-	return h.script("spawn.sh", "sleep 300 &\necho $! > "+strconvQuote(filepath.Join(h.dir, "child.pid"))+
-		"\necho $$ > "+strconvQuote(filepath.Join(h.dir, "parent.pid"))+"\nwait\n")
-}
-
 func strconvQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func TestCancelStopsTheSessionAndItsChildren(t *testing.T) {
 	h := newHarness(t)
 	f := newFake(t, testToken)
-	h.start(h.config(h.serverTOML("techat", f, testToken, h.agentTOML("Claude", []string{h.spawner()}, ""))), fastOptions())
+	h.start(h.config(h.serverTOML("techat", f, testToken, h.agentTOML("Claude", h.spawner(), ""))), fastOptions())
 
 	id := h.add(f, room("Claude", "a long session", f))
 	h.waitStatus(f, id, "started")
@@ -450,7 +441,7 @@ func TestEveryServerRefusedEndsRun(t *testing.T) {
 func TestStoppingTheConnectorStopsAndReportsSessions(t *testing.T) {
 	h := newHarness(t)
 	f := newFake(t, testToken)
-	h.start(h.config(h.serverTOML("techat", f, testToken, h.agentTOML("Claude", []string{h.spawner()}, ""))), fastOptions())
+	h.start(h.config(h.serverTOML("techat", f, testToken, h.agentTOML("Claude", h.spawner(), ""))), fastOptions())
 
 	id := h.add(f, room("Claude", "a session cut short", f))
 	h.waitStatus(f, id, "started")

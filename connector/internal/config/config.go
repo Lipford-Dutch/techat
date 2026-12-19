@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -131,11 +132,12 @@ type rawScope struct {
 // Load reads, parses and validates the config at path. Any problem comes back
 // as *Error naming the line.
 func Load(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, &Error{[]Problem{{File: path, Msg: readMsg(err)}}}
 	}
-	info, err := os.Stat(path)
+	defer f.Close()
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return nil, &Error{[]Problem{{File: path, Msg: readMsg(err)}}}
 	}
@@ -146,7 +148,7 @@ func Load(path string) (*Config, error) {
 		return nil, &Error{decodeProblems(path, err)}
 	}
 
-	v := validator{file: path, lines: scanLines(data), mode: info.Mode().Perm()}
+	v := validator{file: path, lines: scanLines(data), source: f}
 	cfg := v.build(raw)
 	if len(v.problems) > 0 {
 		return nil, &Error{v.problems}
@@ -160,6 +162,9 @@ func readMsg(err error) string {
 	case errors.Is(err, os.ErrNotExist):
 		return "no config file here; run `techat-connector init` to write a sample, or pass --config"
 	case errors.Is(err, os.ErrPermission):
+		if runtime.GOOS == "windows" {
+			return "cannot read the config file; check Properties > Security"
+		}
 		return "cannot read the config file; check its owner and mode (it should be 0600)"
 	default:
 		return "cannot read the config file: " + err.Error()
@@ -189,7 +194,7 @@ func decodeProblems(path string, err error) []Problem {
 type validator struct {
 	file     string
 	lines    map[string]int
-	mode     os.FileMode
+	source   *os.File
 	problems []Problem
 }
 
@@ -269,8 +274,8 @@ func (v *validator) server(p string, rs rawServer) Server {
 	if rs.Token != "" {
 		sources++
 		s.tokenInline = rs.Token
-		if v.mode&0o077 != 0 {
-			v.add(p+".token", "the token is in this file, which other users can read (mode %04o); run `chmod 600 %s`, or move the token to token_file or token_env", v.mode, v.file)
+		if err := privateFile(v.source); err != nil {
+			v.add(p+".token", "the token is in this file: %v", err)
 		}
 	}
 	if sources != 1 {
@@ -404,9 +409,12 @@ func (v *validator) program(p, prog string) string {
 	case prog == "" || prog == TextPlaceholder:
 		v.add(p, "the first item of command must be the program to run, such as \"claude\"")
 		return ""
+	case runtime.GOOS == "windows" && (strings.EqualFold(filepath.Ext(prog), ".bat") || strings.EqualFold(filepath.Ext(prog), ".cmd")):
+		v.add(p, "the program %q is a batch shim; use the native .exe", prog)
+		return ""
 	case strings.HasPrefix(prog, "~/"):
 		return v.absPath(p, prog)
-	case strings.Contains(prog, "/") && !filepath.IsAbs(prog):
+	case (strings.Contains(prog, "/") || filepath.Base(prog) != prog) && !filepath.IsAbs(prog):
 		v.add(p, "the program %q is a relative path; give a full path or a name found on PATH", prog)
 		return ""
 	}
@@ -464,7 +472,7 @@ func (v *validator) absPath(p, raw string) string {
 		path = filepath.Join(home, path[2:])
 	}
 	if !filepath.IsAbs(path) {
-		v.add(p, "%q is a relative path; give a full path starting with / (or ~/)", raw)
+		v.add(p, "%q is a relative path; give an absolute path or start with ~/", raw)
 		return ""
 	}
 	return filepath.Clean(path)
@@ -491,10 +499,7 @@ func (s Server) Token() (string, error) {
 	var tok string
 	switch {
 	case s.tokenFile != "":
-		if info, err := os.Stat(s.tokenFile); err == nil && info.Mode().Perm()&0o077 != 0 {
-			return "", fmt.Errorf("server %q: the token file %s can be read by other users (mode %04o); run `chmod 600 %s`", s.Name, s.tokenFile, info.Mode().Perm(), s.tokenFile)
-		}
-		data, err := os.ReadFile(s.tokenFile)
+		data, err := readToken(s.tokenFile)
 		if err != nil {
 			return "", fmt.Errorf("server %q: cannot read %s: %s; write the connector token from your techat profile into that file", s.Name, s.TokenSource(), errMsg(err))
 		}
@@ -552,6 +557,12 @@ func DefaultPath() (string, error) {
 // DefaultStateDir holds the state file and session output when the config
 // does not name state_dir.
 func DefaultStateDir() string {
+	if runtime.GOOS == "windows" {
+		if dir, err := os.UserCacheDir(); err == nil {
+			return filepath.Join(dir, "techat-connector")
+		}
+		return ""
+	}
 	if runtime.GOOS == "darwin" {
 		if dir, err := os.UserConfigDir(); err == nil {
 			return filepath.Join(dir, "techat-connector")
@@ -571,3 +582,15 @@ func IsDigits(s string) bool { return digitsRe.MatchString(s) }
 
 // IsSlug reports whether s is a room slug.
 func IsSlug(s string) bool { return slugRe.MatchString(s) }
+
+func readToken(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if err := privateFile(f); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(f)
+}
