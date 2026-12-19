@@ -113,3 +113,10 @@ in an archived room. Removing a message removes its reactions.
 
 Rooms with messages you have not read are bold in the sidebar with a count.
 [Mentions and unread](mentions-and-unread.md) says how that works.
+
+## Pin a message
+
+Choose **Pin** on a top-level message to keep it handy for everyone in the
+room. Open **Pinned** in the header to jump to a message or unpin it.
+Anyone who can post can manage the five pins. Removing a message also
+removes its pin. The list disappears when the last pin goes away.

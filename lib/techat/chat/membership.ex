@@ -8,9 +8,17 @@ defmodule Techat.Chat.Membership do
   schema "memberships" do
     belongs_to :room, Techat.Chat.Room
     belongs_to :member, Techat.Accounts.Member
+    field :notification_level, :string, default: "all"
     field :last_viewed_at, :utc_datetime_usec
     field :last_read_message_id, :integer
 
     timestamps(type: :utc_datetime)
+  end
+
+  def notification_changeset(membership, level) do
+    membership
+    |> Ecto.Changeset.cast(%{notification_level: level}, [:notification_level])
+    |> Ecto.Changeset.validate_required([:notification_level])
+    |> Ecto.Changeset.validate_inclusion(:notification_level, ~w(all mentions muted))
   end
 end

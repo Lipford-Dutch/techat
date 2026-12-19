@@ -292,4 +292,27 @@ defmodule Techat.Chat.Memberships do
       from(m in Member, where: m.id == ^id and m.kind == "person" and is_nil(m.deactivated_at))
     )
   end
+
+  def notification_levels(%Scope{member: %Member{id: id}}) do
+    Repo.all(
+      from m in Membership,
+        where: m.member_id == ^id and m.notification_level != "all",
+        select: {m.room_id, m.notification_level}
+    )
+    |> Map.new()
+  end
+
+  def set_notification_level(scope, room, level) do
+    with :ok <- Access.check_read(scope, room),
+         %Membership{} = membership <-
+           Repo.get_by(Membership, member_id: scope.member.id, room_id: room.id) ||
+             {:error, :not_joined},
+         {:ok, updated} <-
+           Repo.update(Membership.notification_changeset(membership, level),
+             stale_error_field: :room_id
+           ) do
+      Events.rooms_changed([scope.member.id])
+      {:ok, updated}
+    end
+  end
 end

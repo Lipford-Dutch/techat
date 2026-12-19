@@ -118,7 +118,8 @@ defmodule Techat.Push.Dispatch do
       true ->
         settings = Subscriptions.settings_for(member.id)
 
-        with true <- Map.fetch!(settings, target.kind) || :switched_off,
+        with true <- room_enabled?(target) || :switched_off,
+             true <- Map.fetch!(settings, target.kind) || :switched_off,
              true <- Subscriptions.any?(member.id) || :no_devices,
              {:send, count} <- Throttle.take(member.id, target.conversation) do
           Outbox.enqueue(member.id, %{
@@ -144,4 +145,17 @@ defmodule Techat.Push.Dispatch do
   defp enabled?, do: Keyword.get(config(), :enabled, true)
 
   defp config, do: Application.get_env(:techat, Techat.Push, [])
+
+  defp room_enabled?(target) do
+    case Repo.get_by(Techat.Chat.Membership, room_id: target.room.id, member_id: target.member_id) do
+      %{notification_level: "muted"} ->
+        false
+
+      %{notification_level: "mentions"} ->
+        target.kind in [:questions, :mentions] or Map.get(target, :mentioned?, false)
+
+      _ ->
+        true
+    end
+  end
 end

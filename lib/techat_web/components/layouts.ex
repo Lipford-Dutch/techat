@@ -197,6 +197,7 @@ defmodule TechatWeb.Layouts do
             </div>
             <.room_list rooms={@rooms} current_room_id={@current_room_id} counts={@sidebar.counts}>
               <:badge :let={room}>
+                <.muted_indicator :if={@sidebar[:levels][room.id] == "muted"} />
                 <.unread_badge
                   id={"unread-#{room.id}"}
                   count={get_in(@sidebar.counts, [room.id, :messages]) || 0}
@@ -224,6 +225,7 @@ defmodule TechatWeb.Layouts do
             </div>
             <.direct_list
               direct={@sidebar.direct}
+              levels={@sidebar[:levels] || %{}}
               counts={@sidebar.counts}
               presence={@presence}
               viewer_id={@current_scope.member.id}

@@ -189,7 +189,7 @@ defmodule TechatWeb.Mcp.Tools do
       "name" => "search",
       "title" => "Search messages",
       "description" =>
-        "Search the messages in your rooms, newest first, #{Search.page_size()} a page. Words and \"quoted phrases\" must all be present; there is no other syntax. Use it to find an earlier decision before asking again. " <>
+        "Search the messages in your rooms, newest first, #{Search.page_size()} a page. Words and \"quoted phrases\" must all be present. Filter with from:@Sam, in:general or has:file, alone or together. Use it to find an earlier decision before asking again. " <>
           @untrusted,
       "annotations" => @read_only_annotations,
       "inputSchema" => %{

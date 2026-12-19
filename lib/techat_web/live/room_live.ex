@@ -97,6 +97,7 @@ defmodule TechatWeb.RoomLive do
     socket
     |> assign(
       room: room,
+      pins: Chat.list_pins(scope, room),
       room_label: label,
       page_title: label,
       member?: Chat.member?(scope, room),
@@ -303,6 +304,8 @@ defmodule TechatWeb.RoomLive do
       fill
     >
       <.room_header
+        level={Map.get(@sidebar.levels, @room.id, "all")}
+        pins={@pins}
         room={@room}
         label={@room_label}
         members={@room_members}
@@ -374,6 +377,14 @@ defmodule TechatWeb.RoomLive do
                       message={message}
                       viewer_id={@current_scope.member.id}
                     />
+                    <button
+                      :if={@can_post? and is_nil(message.parent_id)}
+                      class="btn btn-ghost btn-xs"
+                      phx-click={if message.pinned_at, do: "unpin", else: "pin"}
+                      phx-value-id={message.id}
+                    >
+                      {if message.pinned_at, do: "Unpin", else: "Pin"}
+                    </button>
                     <.reply_action room={@room} message={message} />
                     <.start_action :if={@startable_agents != []} message={message} />
                   </:action>
@@ -585,6 +596,8 @@ defmodule TechatWeb.RoomLive do
   attr :can_post?, :boolean, required: true
   attr :can_manage?, :boolean, required: true
   attr :addable, :list, required: true
+  attr :pins, :list, required: true
+  attr :level, :string, required: true
   attr :rename_form, :any, required: true
 
   defp room_header(assigns) do
@@ -615,10 +628,57 @@ defmodule TechatWeb.RoomLive do
           Join room
         </button>
 
+        <details :if={@pins != []} id="room-pins" class="sm:relative" phx-hook="Popover">
+          <summary class="btn btn-ghost btn-sm list-none text-ink-muted">
+            Pinned ({length(@pins)})
+          </summary>
+          <ul class="absolute right-4 top-full z-20 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-line bg-base-100 p-3 shadow-lg sm:right-0">
+            <li :for={pin <- @pins} class="flex items-center gap-2">
+              <.link
+                navigate={~p"/rooms/#{@room.slug}?at=#{pin.id}"}
+                class="min-w-0 flex-1 truncate py-2 text-primary hover:underline"
+              >
+                {if pin.body == "",
+                  do: Enum.map_join(pin.uploads, ", ", & &1.original_name),
+                  else: pin.body}
+              </.link>
+              <button
+                :if={@can_post?}
+                class="btn btn-ghost btn-xs"
+                phx-click="unpin"
+                phx-value-id={pin.id}
+              >Unpin</button>
+            </li>
+          </ul>
+        </details>
+        <details :if={@member?} id="room-notifications" class="sm:relative" phx-hook="Popover">
+          <summary
+            class="btn btn-ghost btn-sm btn-square list-none text-ink-muted"
+            aria-label={"Room notifications, #{@level}"}
+            title="Room notifications"
+          >
+            <.icon
+              name={if @level == "muted", do: "hero-bell-slash-mini", else: "hero-bell-mini"}
+              class="size-4"
+            />
+          </summary>
+          <div class="absolute right-4 top-full z-20 mt-1.5 w-52 rounded-lg border border-line bg-base-100 p-3 shadow-lg sm:right-0">
+            <p class="mb-1 text-meta font-semibold">Room notifications</p>
+            <button
+              :for={{level, label} <- [{"all", "All"}, {"mentions", "Mentions"}, {"muted", "Muted"}]}
+              class="btn btn-ghost btn-sm w-full justify-start"
+              phx-click="notification_level"
+              phx-value-level={level}
+              aria-pressed={to_string(@level == level)}
+            >
+              {label}<.icon :if={@level == level} name="hero-check-mini" class="size-4" />
+            </button>
+          </div>
+        </details>
         <details id="room-members" class="sm:relative" phx-hook="Popover">
           <summary class="btn btn-ghost btn-sm list-none gap-1.5 font-medium text-ink-muted hover:text-base-content [&::-webkit-details-marker]:hidden">
             <.icon name="hero-users-micro" class="size-4" />
-            <span>Members ({length(@members)})</span>
+            <span class={@pins != [] && "max-sm:sr-only"}>Members ({length(@members)})</span>
           </summary>
           <div
             role="dialog"
@@ -781,6 +841,32 @@ defmodule TechatWeb.RoomLive do
   ## Messages
 
   @impl true
+  def handle_event("notification_level", %{"level" => level}, socket) do
+    case Chat.set_notification_level(socket.assigns.current_scope, socket.assigns.room, level) do
+      {:ok, _} -> {:noreply, put_flash(socket, :info, "Room notifications updated.")}
+      _ -> {:noreply, put_flash(socket, :error, "Could not change room notifications.")}
+    end
+  end
+
+  def handle_event(event, %{"id" => id}, socket) when event in ["pin", "unpin"] do
+    %{current_scope: scope, room: room} = socket.assigns
+    change = if event == "pin", do: &Chat.pin_message/2, else: &Chat.unpin_message/2
+
+    with {:ok, message} <- MessageEvents.message_here(scope, room, id),
+         {:ok, _} <- change.(scope, message.id) do
+      {:noreply, socket}
+    else
+      {:error, :pin_limit} ->
+        {:noreply, put_flash(socket, :error, "Unpin one of the five messages first.")}
+
+      {:error, :too_fast} ->
+        {:noreply, put_flash(socket, :error, "Wait a moment and try again.")}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Could not change this pin.")}
+    end
+  end
+
   def handle_event("choose_answer", %{"message" => id, "choice" => choice}, socket) do
     case Techat.Questions.choose(socket.assigns.current_scope, id, choice) do
       {:ok, _} ->
@@ -1156,8 +1242,27 @@ defmodule TechatWeb.RoomLive do
     end
   end
 
+  def handle_info({:pins_changed, id}, socket) do
+    %{current_scope: scope, room: room} = socket.assigns
+    socket = assign(socket, pins: Chat.list_pins(scope, room))
+
+    with {:ok, message} <- MessageEvents.message_here(scope, room, id),
+         true <- loaded?(socket, message),
+         false <- MapSet.member?(socket.assigns.editing_ids, id) do
+      {:noreply, put_entry(socket, message)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
   def handle_info({event, message}, socket)
       when event in [:message_updated, :message_deleted] do
+    socket =
+      if Enum.any?(socket.assigns.pins, &(&1.id == message.id)),
+        do:
+          assign(socket, pins: Chat.list_pins(socket.assigns.current_scope, socket.assigns.room)),
+        else: socket
+
     if loaded?(socket, message),
       do: {:noreply, put_entry(socket, message)},
       else: {:noreply, socket}

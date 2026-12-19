@@ -715,9 +715,11 @@ Decided in M11 (2026-11-30):
     and never a private room they have left or were removed from, whatever was
     indexed earlier. Nothing is filtered after the query. A deactivated member
     finds nothing.
-68. **A query is words and quoted phrases, nothing more.** Each term is cut to
+68. **Search filters narrow the same readable rooms query.** Parse `from:`,
+    `in:` and `has:file` before full-text search. Filter-only searches use the
+    messages table directly. Each remaining word or quoted phrase is cut to
     its letters and digits and written back in double quotes for FTS5, so
-    syntax cannot be injected or raise. A query with no word left, or over 200
+    syntax cannot be injected or raise. A query with no word or filter left, or over 200
     characters, 1,000 bytes or 12 terms, gets a message saying what to type
     instead of results. A member searches at most 20 times in any 10 seconds
     (`Techat.Search.SearchLimiter`, the shared limiter).
@@ -1513,6 +1515,11 @@ Decided in M12 (2026-11-30):
     sidebar's rooms and direct messages, already checked and already on the
     page, and filters them in the browser: no new query, no new route, and
     nothing the sidebar would not show.
+155. **Room notifications and pins (#64).** Room notification levels belong to memberships. The default keeps
+    existing alerts. Mentions limits counts to mentions and push to mentions
+    and direct questions. Muted suppresses both. Pins belong to top-level
+    messages, with a limit of five per room checked in the write transaction.
+    Posting rights govern changes and removing a message clears its pin.
 <!-- decisions-next -->
 
 Proposed in planning, open to challenge:

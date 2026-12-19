@@ -119,6 +119,7 @@ defmodule Techat.Push.Notifications do
     %{
       member_id: member_id,
       kind: kind,
+      mentioned?: member_id in (message.mention_ids || []),
       conversation: conversation,
       room: room,
       thread_id: thread_id,

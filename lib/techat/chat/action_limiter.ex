@@ -10,6 +10,7 @@ defmodule Techat.Chat.ActionLimiter do
   token (`token`, 20 in 60 seconds) and turn notifications
   on for a device or send it a test (`push`, 20 in 60 seconds), and put a
   reaction on a message or take it off (`react`, 30 in 10 seconds).
+  Pinning and unpinning share a limit (`pin`, 20 in 60 seconds).
   Set per action under this module in the config, as
   `limits: [typing: {count, seconds}, direct: {count, seconds}]`. The table
   is a `Techat.Limiter`, keyed by action and member id only.
@@ -28,6 +29,7 @@ defmodule Techat.Chat.ActionLimiter do
     connector: {20, 60},
     token: {20, 60},
     push: {20, 60},
+    pin: {20, 60},
     react: {30, 10}
   ]
   # The sweeper keeps two of its windows; the longest limit sets it.

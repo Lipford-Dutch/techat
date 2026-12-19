@@ -350,6 +350,8 @@ defmodule Techat.Chat.Messages do
               body_html: nil,
               deleted_at: DateTime.utc_now(:second)
             )
+            |> Ecto.Changeset.force_change(:pinned_at, nil)
+            |> Ecto.Changeset.force_change(:pinned_by_id, nil)
             |> Repo.update!()
 
           :ok = Index.delete(removed.id)

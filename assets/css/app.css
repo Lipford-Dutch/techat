@@ -180,7 +180,7 @@
 .btn-xs.btn-square { min-width: 24px; }
 @media (pointer: coarse) {
   .btn { min-height: 44px; }
-  .btn.btn-square { min-width: 44px; }
+  .btn.btn-square, .message-actions .btn { min-width: 44px; }
   .sidebar-link, #room-list a, #direct-list a { min-height: 44px; }
 }
 @media (pointer: coarse), (width < 48rem) {

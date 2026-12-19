@@ -47,7 +47,7 @@ defmodule Techat.Search do
     * `:too_fast` - past the rate in `Techat.Search.SearchLimiter`
     * `:not_found` - there is no member acting
 
-  The typed text is only ever words and quoted phrases: `OR`, `NEAR`, `*`, a
+  After from:, in: and has:file filters, text is words and quoted phrases: `OR`, `NEAR`, `*`, a
   quote or a colon in it are plain characters, never search syntax.
   """
   def search(scope, text, opts \\ [])
@@ -59,7 +59,7 @@ defmodule Techat.Search do
 
       case filters(opts) do
         {:ok, filters} ->
-          rows = Repo.all(matches(scope, parsed.match, filters, page))
+          rows = Repo.all(matches(scope, parsed.match, filters ++ [tokens: parsed.filters], page))
           {results, more} = Enum.split(rows, @page_size)
           results = Repo.preload(results, [:room, :uploads, author: :owner, mentions: :member])
           {:ok, %{results: results, page: page, more?: more != [], words: parsed.words}}
@@ -74,25 +74,54 @@ defmodule Techat.Search do
 
   @doc "The query behind `search/3`, for its plan. Not for callers."
   def matches(scope, match, filters, page) do
-    from(f in "messages_fts",
-      join: m in Message,
-      on: m.id == f.rowid,
-      join: r in subquery(Access.readable_rooms(scope)),
-      on: r.id == m.room_id,
-      where: fragment("messages_fts MATCH ?", ^match),
-      where: is_nil(m.deleted_at),
-      order_by: [desc: f.rowid],
-      limit: ^(@page_size + 1),
-      offset: ^((page - 1) * @page_size),
-      select: m
-    )
-    |> filter(:room, filters[:room])
-    |> filter(:author, filters[:author])
+    query =
+      if match == "" do
+        from m in Message, as: :message, order_by: [desc: m.id]
+      else
+        from f in "messages_fts",
+          join: m in Message,
+          as: :message,
+          on: m.id == f.rowid,
+          where: fragment("messages_fts MATCH ?", ^match),
+          order_by: [desc: f.rowid],
+          select: m
+      end
+
+    query =
+      from [message: m] in query,
+        join: r in subquery(Access.readable_rooms(scope)),
+        as: :room,
+        on: r.id == m.room_id,
+        where: is_nil(m.deleted_at),
+        limit: ^(@page_size + 1),
+        offset: ^((page - 1) * @page_size)
+
+    query =
+      if filters[:room], do: where(query, [message: m], m.room_id == ^filters[:room]), else: query
+
+    query =
+      if filters[:author],
+        do: where(query, [message: m], m.author_id == ^filters[:author]),
+        else: query
+
+    Enum.reduce(filters[:tokens] || [], query, &filter/2)
   end
 
-  defp filter(query, _kind, nil), do: query
-  defp filter(query, :room, id), do: where(query, [_f, m], m.room_id == ^id)
-  defp filter(query, :author, id), do: where(query, [_f, m], m.author_id == ^id)
+  defp filter("in:" <> slug, query), do: where(query, [room: r], r.slug == ^slug)
+
+  defp filter("from:" <> value, query) do
+    name = value |> String.trim(~s(")) |> String.trim_leading("@")
+
+    authors =
+      from a in Member, where: fragment("? = ? COLLATE NOCASE", a.name, ^name), select: a.id
+
+    where(query, [message: m], m.author_id in subquery(authors))
+  end
+
+  defp filter("has:file", query) do
+    files = from u in Techat.Uploads.Upload, where: u.message_id == parent_as(:message).id
+    where(query, exists(files))
+  end
 
   # The filters as ids. A filter that is not an id answers `:none`: it names
   # nothing, so nothing matches.

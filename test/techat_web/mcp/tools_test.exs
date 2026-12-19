@@ -249,6 +249,14 @@ defmodule TechatWeb.Mcp.ToolsTest do
     m = post_as(sam, g, "the release notes are ready")
     hidden = room_fixture(sam, %{name: "Hidden", kind: "private"})
     post_as(sam, hidden, "secret release notes")
+    {_, hidden_results} = token |> call_tool("search", %{"query" => "in:hidden"}) |> tool_ok!()
+    assert hidden_results["results"] == []
+
+    {_, filtered} =
+      token |> call_tool("search", %{"query" => "in:general from:@Sam"}) |> tool_ok!()
+
+    assert [%{"id" => id}] = filtered["results"]
+    assert id == m.id
 
     {text, s} = token |> call_tool("search", %{"query" => "\"release notes\""}) |> tool_ok!()
     assert [%{"id" => id}] = s["results"]

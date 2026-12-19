@@ -314,6 +314,8 @@ defmodule TechatWeb.Api.MessagesTest do
       message_fixture(sam, other, "quokka elsewhere")
       m = message_fixture(sam, g, "quokka here")
 
+      assert %{"results" => []} = json!(get_api(token, "/api/search?q=in:#{other.slug}"), 200)
+      assert %{"results" => [_]} = json!(get_api(token, "/api/search?q=in:general%20quokka"), 200)
       body = json!(get_api(token, "/api/search?q=quokka"), 200)
       assert [%{"id" => id, "room" => "general", "url" => url}] = body["results"]
       assert id == m.id

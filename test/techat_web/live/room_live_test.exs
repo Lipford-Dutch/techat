@@ -645,4 +645,35 @@ defmodule TechatWeb.RoomLiveTest do
       assert get_resp_header(conn, "cache-control") == ["no-store"]
     end
   end
+
+  test "preferences sync across tabs and pins across members", %{
+    sam_conn: conn,
+    rae_conn: other,
+    general: room,
+    sam: sam
+  } do
+    message = message_fixture(sam, room, "Start here")
+    {:ok, view, _} = live(conn, ~p"/rooms/general")
+    {:ok, tab, _} = live(conn, ~p"/rooms/general")
+    {:ok, peer, _} = live(other, ~p"/rooms/general")
+    view |> element("#room-notifications button[phx-value-level=muted]") |> render_click()
+
+    assert has_element?(
+             tab,
+             "#room-notifications button[phx-value-level=muted][aria-pressed=true]"
+           )
+
+    assert has_element?(tab, "span[title=Muted]")
+    refute has_element?(peer, "#room-pins")
+    view |> element("button[phx-click=pin]") |> render_click()
+
+    assert has_element?(
+             peer,
+             "#room-pins a[href='/rooms/general?at=#{message.id}']",
+             "Start here"
+           )
+
+    peer |> element("#room-pins button") |> render_click()
+    refute has_element?(view, "#room-pins")
+  end
 end

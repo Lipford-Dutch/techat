@@ -24,6 +24,32 @@ defmodule Techat.SearchTest do
     room
   end
 
+  test "prefixes intersect with visibility and existing filters", %{
+    sam: sam,
+    rae: rae,
+    room: room
+  } do
+    visible = message_fixture(sam, room, "launch notes")
+    secret = private_room(sam)
+    message_fixture(sam, secret, "launch notes")
+    other = member_fixture()
+    {:ok, dm} = Chat.start_direct(scope(sam), [other.id])
+    message_fixture(sam, dm, "launch notes")
+    assert ids(scope(rae), ~s(from:"Sam Taylor")) == [visible.id]
+    assert ids(scope(rae), ~s(from:"@sam taylor" in:plans "launch notes")) == [visible.id]
+    assert ids(scope(rae), "in:plans", author: rae) == []
+    assert ids(scope(rae), "in:plans in:general") == []
+
+    for slug <- [secret.slug, dm.slug, "unknown"] do
+      assert ids(scope(rae), "in:#{slug}") == []
+      assert ids(scope(rae), "launch in:#{slug}") == []
+    end
+
+    for text <- ["from:", "in:", ~s(from:"Sam Taylor), ~s("in:plans"), "has:unknown"] do
+      assert ids(scope(rae), text) == []
+    end
+  end
+
   describe "finding messages" do
     test "words match in any order, case and accent are ignored, newest first",
          %{sam: sam, rae: rae, room: room} do
@@ -366,6 +392,8 @@ defmodule Techat.SearchTest do
       {:ok, message} =
         Chat.create_message(scope(sam), room, %{"body" => ""}, [temp_file(png(), "roadmap.png")])
 
+      assert ids(scope(rae), "has:file") == [message.id]
+      assert ids(scope(rae), "in:plans has:file") == [message.id]
       assert [_] = stored_files()
 
       assert %{rows: [[""]]} =
@@ -391,6 +419,7 @@ defmodule Techat.SearchTest do
           temp_file(png(), "roadmap.png")
         ])
 
+      assert ids(scope(rae), ~s(quokka from:"Sam Taylor" in:plans has:file)) == [message.id]
       assert ids(scope(rae), "quokka") == [message.id]
       assert ids(scope(rae), "roadmap") == []
 

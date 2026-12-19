@@ -46,6 +46,8 @@ defmodule Techat.Chat.Message do
     field :body, :string
     field :body_html, :string
     field :edited_at, :utc_datetime
+    field :pinned_at, :utc_datetime_usec
+    belongs_to :pinned_by, Techat.Accounts.Member
     field :deleted_at, :utc_datetime
     # The member ids the body mentions, found when it is rendered.
     field :mention_ids, {:array, :integer}, virtual: true, default: []
