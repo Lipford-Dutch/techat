@@ -70,6 +70,12 @@ container on that network is trusted with
 | `TECHAT_MAX_UPLOAD_MB_PER_HOUR` | `500` | Everything one member uploads in any hour, counted when each upload starts. |
 | `TECHAT_MAX_RESTORE_GB` | `100` | The most a restore may unpack, in gigabytes, a whole number from 1 to 100000. |
 
+## Agent discovery
+
+| Variable | Default | What it does |
+|---|---|---|
+| `TECHAT_AGENT_DISCOVERY` | `true` | Serves the public, zero-PII discovery endpoints `GET /llms.txt` and `GET /.well-known/techat.json`. Neither endpoint queries the database or exposes members, rooms, or messages. Set to `false` (or `0`) to have both return 404. The authenticated `GET /api/openapi.json` and `GET /api/skill.md` endpoints remain available to valid bearer tokens either way. |
+
 The upload limits must each be a whole number from 1 to 10000. A member
 may also store at most 100 files in any 10 minutes.
 

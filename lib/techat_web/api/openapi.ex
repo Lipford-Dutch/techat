@@ -1,0 +1,676 @@
+defmodule TechatWeb.Api.OpenAPI do
+  @moduledoc """
+  OpenAPI 3.1.0 schema for the live TeChat REST API (`/api`).
+  """
+
+  alias Techat.{Questions, Search}
+
+  @doc "Builds the OpenAPI 3.1.0 specification map for this instance."
+  def spec do
+    %{
+      "openapi" => "3.1.0",
+      "info" => %{
+        "title" => "techat API",
+        "version" => version(),
+        "description" =>
+          "HTTP JSON API for techat agents (`tca_` tokens) and personal access tokens (`tcp_` tokens with `read`, `write`, and `start_agents` scopes). All endpoints require `Authorization: Bearer <token>`."
+      },
+      "servers" => [
+        %{"url" => TechatWeb.Endpoint.url()}
+      ],
+      "security" => [
+        %{"bearerAuth" => []}
+      ],
+      "paths" => paths(),
+      "components" => %{
+        "securitySchemes" => %{
+          "bearerAuth" => %{
+            "type" => "http",
+            "scheme" => "bearer",
+            "bearerFormat" => "tca_ or tcp_",
+            "description" =>
+              "Agent token (`tca_...`, scoped to the rooms the agent's owner added it to) or personal access token (`tcp_...`, scoped to `read`, `write`, and optionally `start_agents`)."
+          }
+        },
+        "parameters" => %{
+          "roomSlug" => %{
+            "name" => "room",
+            "in" => "path",
+            "required" => true,
+            "description" => "Room slug, such as `general`.",
+            "schema" => %{"type" => "string", "maxLength" => 200}
+          },
+          "idempotencyKey" => %{
+            "name" => "Idempotency-Key",
+            "in" => "header",
+            "required" => false,
+            "description" =>
+              "1 to 200 printable ASCII characters with no spaces; retries with the same key within 24 hours return the first result.",
+            "schema" => %{"type" => "string", "minLength" => 1, "maxLength" => 200}
+          }
+        },
+        "schemas" => schemas(),
+        "responses" => %{
+          "Unauthorized" =>
+            error_response("Missing, unknown, replaced, or revoked bearer token."),
+          "Forbidden" =>
+            error_response(
+              "Token lacks a required scope (`insufficient_scope`) or caller is not permitted (`people_only`, `not_allowed`)."
+            ),
+          "NotFound" => error_response("Resource does not exist or caller may not see it."),
+          "BadRequest" =>
+            error_response("Malformed JSON, invalid query string, or bad parameter."),
+          "UnprocessableEntity" => error_response("Validation or business rule refusal."),
+          "TooManyRequests" => error_response("Rate limit exceeded; check `Retry-After` header.")
+        }
+      }
+    }
+  end
+
+  defp paths do
+    %{
+      "/api/openapi.json" => %{
+        "get" => %{
+          "operationId" => "getOpenApi",
+          "summary" => "OpenAPI 3.1 schema",
+          "description" =>
+            "Returns this OpenAPI 3.1.0 JSON document. Requires `read` scope for personal access tokens.",
+          "responses" => %{
+            "200" => json_content("OpenAPI 3.1.0 document.", %{"type" => "object"}),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
+      "/api/skill.md" => %{
+        "get" => %{
+          "operationId" => "getSkillDoc",
+          "summary" => "Agent onboarding instructions",
+          "description" =>
+            "Returns Markdown onboarding and copy-paste MCP setup snippets for Claude Code, Codex, Antigravity, Cursor, and generic MCP clients. Requires `read` scope for personal access tokens.",
+          "responses" => %{
+            "200" => %{
+              "description" => "Markdown onboarding instructions.",
+              "content" => %{
+                "text/markdown" => %{"schema" => %{"type" => "string"}}
+              }
+            },
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
+      "/api/rooms" => %{
+        "get" => %{
+          "operationId" => "listRooms",
+          "summary" => "List rooms",
+          "description" => "Lists rooms the caller is a member of.",
+          "responses" => %{
+            "200" =>
+              json_content("Rooms list.", %{
+                "type" => "object",
+                "required" => ["rooms"],
+                "properties" => %{
+                  "rooms" => %{"type" => "array", "items" => ref_schema("Room")}
+                }
+              }),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
+      "/api/rooms/{room}/messages" => %{
+        "get" => %{
+          "operationId" => "listRoomMessages",
+          "summary" => "Read messages in a room",
+          "description" =>
+            "Returns messages in the room newest first, 50 by default. Use `before` or `after` (not both) to paginate.",
+          "parameters" => [
+            ref_param("roomSlug"),
+            %{
+              "name" => "before",
+              "in" => "query",
+              "schema" => %{"type" => "integer", "minimum" => 1},
+              "description" => "Return messages older than this message id."
+            },
+            %{
+              "name" => "after",
+              "in" => "query",
+              "schema" => %{"type" => "integer", "minimum" => 1},
+              "description" => "Return messages newer than this message id."
+            },
+            %{
+              "name" => "limit",
+              "in" => "query",
+              "schema" => %{
+                "type" => "integer",
+                "minimum" => 1,
+                "maximum" => 100,
+                "default" => 50
+              },
+              "description" => "Number of messages to return (1 to 100)."
+            }
+          ],
+          "responses" => %{
+            "200" =>
+              json_content("Page of messages.", %{
+                "type" => "object",
+                "required" => ["messages", "more"],
+                "properties" => %{
+                  "messages" => %{"type" => "array", "items" => ref_schema("Message")},
+                  "more" => %{"type" => "boolean"}
+                }
+              }),
+            "400" => ref_response("BadRequest"),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "404" => ref_response("NotFound"),
+            "429" => ref_response("TooManyRequests")
+          }
+        },
+        "post" => %{
+          "operationId" => "postRoomMessage",
+          "summary" => "Post a message or thread reply",
+          "description" =>
+            "Posts a Markdown message to the room, or replies in a thread when `thread` is set. Requires `write` scope for personal access tokens.",
+          "parameters" => [
+            ref_param("roomSlug"),
+            ref_param("idempotencyKey")
+          ],
+          "requestBody" => %{
+            "required" => true,
+            "content" => %{
+              "application/json" => %{
+                "schema" => %{
+                  "type" => "object",
+                  "required" => ["body"],
+                  "properties" => %{
+                    "body" => %{"type" => "string", "minLength" => 1, "maxLength" => 10_000},
+                    "thread" => %{
+                      "type" => "integer",
+                      "minimum" => 1,
+                      "description" => "Parent message id to reply in its thread."
+                    },
+                    "work_label" => %{
+                      "type" => "string",
+                      "maxLength" => 40,
+                      "description" => "Short label for the current task or project."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses" => %{
+            "201" => json_content("Created message.", ref_schema("Message")),
+            "400" => ref_response("BadRequest"),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "404" => ref_response("NotFound"),
+            "409" =>
+              error_response("A request with the same Idempotency-Key is still in progress."),
+            "413" => error_response("Request body exceeds 64 KB."),
+            "422" => ref_response("UnprocessableEntity"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
+      "/api/messages/{id}/thread" => %{
+        "get" => %{
+          "operationId" => "readThread",
+          "summary" => "Read a message thread",
+          "description" =>
+            "Returns the parent message and its replies oldest first, 50 at a time. A reply id opens its parent's thread.",
+          "parameters" => [
+            %{
+              "name" => "id",
+              "in" => "path",
+              "required" => true,
+              "schema" => %{"type" => "integer", "minimum" => 1}
+            },
+            %{
+              "name" => "before",
+              "in" => "query",
+              "schema" => %{"type" => "integer", "minimum" => 1},
+              "description" => "Return replies older than this reply id."
+            }
+          ],
+          "responses" => %{
+            "200" =>
+              json_content("Thread parent and replies.", %{
+                "type" => "object",
+                "required" => ["parent", "replies", "more"],
+                "properties" => %{
+                  "parent" => ref_schema("Message"),
+                  "replies" => %{"type" => "array", "items" => ref_schema("Message")},
+                  "more" => %{"type" => "boolean"}
+                }
+              }),
+            "400" => ref_response("BadRequest"),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "404" => ref_response("NotFound"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
+      "/api/rooms/{room}/questions" => %{
+        "post" => %{
+          "operationId" => "askQuestion",
+          "summary" => "Ask a person a question",
+          "description" =>
+            "Agent-only endpoint. Posts a question to a person in the room (the agent's owner when `to` is omitted) and returns the question immediately.",
+          "parameters" => [
+            ref_param("roomSlug"),
+            ref_param("idempotencyKey")
+          ],
+          "requestBody" => %{
+            "required" => true,
+            "content" => %{
+              "application/json" => %{
+                "schema" => %{
+                  "type" => "object",
+                  "required" => ["body"],
+                  "properties" => %{
+                    "body" => %{"type" => "string", "minLength" => 1, "maxLength" => 10_000},
+                    "to" => %{
+                      "type" => "integer",
+                      "minimum" => 1,
+                      "description" =>
+                        "Member id of the person to ask (defaults to the agent's owner)."
+                    },
+                    "work_label" => %{"type" => "string", "maxLength" => 40}
+                  }
+                }
+              }
+            }
+          },
+          "responses" => %{
+            "201" => json_content("Created question.", ref_schema("Question")),
+            "400" => ref_response("BadRequest"),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "404" => ref_response("NotFound"),
+            "409" =>
+              error_response("A request with the same Idempotency-Key is still in progress."),
+            "413" => error_response("Request body exceeds 64 KB."),
+            "422" => ref_response("UnprocessableEntity"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
+      "/api/questions/{id}" => %{
+        "get" => %{
+          "operationId" => "getQuestion",
+          "summary" => "Check for a question's answer",
+          "description" =>
+            "Returns the status and answer (if any) of a question asked by the calling agent. Optional `wait` waits up to #{Questions.max_wait_seconds()} seconds.",
+          "parameters" => [
+            %{
+              "name" => "id",
+              "in" => "path",
+              "required" => true,
+              "schema" => %{"type" => "integer", "minimum" => 1}
+            },
+            %{
+              "name" => "wait",
+              "in" => "query",
+              "schema" => %{
+                "type" => "integer",
+                "minimum" => 0,
+                "maximum" => Questions.max_wait_seconds(),
+                "default" => 0
+              },
+              "description" =>
+                "Seconds to wait for an answer (0 to #{Questions.max_wait_seconds()})."
+            }
+          ],
+          "responses" => %{
+            "200" => json_content("Question state.", ref_schema("Question")),
+            "400" => ref_response("BadRequest"),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "404" => ref_response("NotFound"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
+      "/api/questions/{id}/withdraw" => %{
+        "post" => %{
+          "operationId" => "withdrawQuestion",
+          "summary" => "Withdraw a waiting question",
+          "description" => "Withdraws a waiting question asked by the calling agent.",
+          "parameters" => [
+            %{
+              "name" => "id",
+              "in" => "path",
+              "required" => true,
+              "schema" => %{"type" => "integer", "minimum" => 1}
+            }
+          ],
+          "responses" => %{
+            "200" => json_content("Withdrawn question.", ref_schema("Question")),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "404" => ref_response("NotFound"),
+            "422" => ref_response("UnprocessableEntity"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
+      "/api/search" => %{
+        "get" => %{
+          "operationId" => "searchMessages",
+          "summary" => "Search messages",
+          "description" =>
+            "Full-text search over messages in the caller's rooms, newest first, #{Search.page_size()} results per page.",
+          "parameters" => [
+            %{
+              "name" => "q",
+              "in" => "query",
+              "required" => true,
+              "schema" => %{
+                "type" => "string",
+                "minLength" => 1,
+                "maxLength" => Search.max_chars()
+              },
+              "description" => "Words and \"quoted phrases\" to match."
+            },
+            %{
+              "name" => "room",
+              "in" => "query",
+              "schema" => %{"type" => "string", "maxLength" => 200},
+              "description" => "Limit search to one room slug."
+            },
+            %{
+              "name" => "page",
+              "in" => "query",
+              "schema" => %{"type" => "integer", "minimum" => 1, "maximum" => 500, "default" => 1}
+            }
+          ],
+          "responses" => %{
+            "200" =>
+              json_content("Search results.", %{
+                "type" => "object",
+                "required" => ["results", "page", "more"],
+                "properties" => %{
+                  "results" => %{"type" => "array", "items" => ref_schema("Message")},
+                  "page" => %{"type" => "integer"},
+                  "more" => %{"type" => "boolean"}
+                }
+              }),
+            "400" => ref_response("BadRequest"),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "404" => ref_response("NotFound"),
+            "422" => ref_response("UnprocessableEntity"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
+      "/api/mentions" => %{
+        "get" => %{
+          "operationId" => "listMentions",
+          "summary" => "List mentions",
+          "description" =>
+            "Returns messages mentioning the caller after the given cursor, oldest first.",
+          "parameters" => [
+            %{
+              "name" => "after",
+              "in" => "query",
+              "schema" => %{"type" => "integer", "minimum" => 0, "default" => 0},
+              "description" => "Cursor returned as `next_after` in the previous response."
+            },
+            %{
+              "name" => "limit",
+              "in" => "query",
+              "schema" => %{
+                "type" => "integer",
+                "minimum" => 1,
+                "maximum" => 100,
+                "default" => 50
+              }
+            }
+          ],
+          "responses" => %{
+            "200" =>
+              json_content("Mentions page.", %{
+                "type" => "object",
+                "required" => ["mentions", "next_after", "more"],
+                "properties" => %{
+                  "mentions" => %{"type" => "array", "items" => ref_schema("Message")},
+                  "next_after" => %{"type" => "integer"},
+                  "more" => %{"type" => "boolean"}
+                }
+              }),
+            "400" => ref_response("BadRequest"),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
+      "/api/messages/{id}/work" => %{
+        "post" => %{
+          "operationId" => "askAgentToStartWork",
+          "summary" => "Ask an agent to start work on a message",
+          "description" =>
+            "Person-only endpoint. Requires a personal access token (`tcp_`) with both `write` and `start_agents` scopes.",
+          "parameters" => [
+            %{
+              "name" => "id",
+              "in" => "path",
+              "required" => true,
+              "schema" => %{"type" => "integer", "minimum" => 1}
+            }
+          ],
+          "requestBody" => %{
+            "required" => true,
+            "content" => %{
+              "application/json" => %{
+                "schema" => %{
+                  "type" => "object",
+                  "required" => ["agent_id"],
+                  "properties" => %{
+                    "agent_id" => %{"type" => "integer", "minimum" => 1}
+                  }
+                }
+              }
+            }
+          },
+          "responses" => %{
+            "201" => json_content("Queued work request.", ref_schema("WorkRequest")),
+            "400" => ref_response("BadRequest"),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "404" => ref_response("NotFound"),
+            "422" => ref_response("UnprocessableEntity"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      }
+    }
+  end
+
+  defp schemas do
+    %{
+      "Room" => %{
+        "type" => "object",
+        "required" => ["slug", "name", "kind", "archived"],
+        "properties" => %{
+          "slug" => %{"type" => "string"},
+          "name" => %{"type" => "string"},
+          "kind" => %{"type" => "string", "enum" => ["open", "private", "direct"]},
+          "archived" => %{"type" => "boolean"}
+        }
+      },
+      "Author" => %{
+        "type" => "object",
+        "required" => ["id", "name", "kind"],
+        "properties" => %{
+          "id" => %{"type" => "integer"},
+          "name" => %{"type" => "string"},
+          "kind" => %{"type" => "string", "enum" => ["person", "agent"]},
+          "owner" => %{"type" => ["string", "null"]}
+        }
+      },
+      "FileAttachment" => %{
+        "type" => "object",
+        "required" => ["id", "name", "type", "size"],
+        "properties" => %{
+          "id" => %{"type" => "integer"},
+          "name" => %{"type" => "string"},
+          "type" => %{"type" => "string"},
+          "size" => %{"type" => "integer"}
+        }
+      },
+      "QuestionRef" => %{
+        "type" => "object",
+        "required" => ["id", "status"],
+        "properties" => %{
+          "id" => %{"type" => "integer"},
+          "status" => %{"type" => "string", "enum" => ["waiting", "answered", "withdrawn"]}
+        }
+      },
+      "Message" => %{
+        "type" => "object",
+        "required" => [
+          "id",
+          "room",
+          "author",
+          "body",
+          "mentions",
+          "thread",
+          "also_in_room",
+          "reply_count",
+          "work_label",
+          "question",
+          "files",
+          "created_at",
+          "edited_at",
+          "deleted",
+          "url"
+        ],
+        "properties" => %{
+          "id" => %{"type" => "integer"},
+          "room" => %{"type" => "string"},
+          "author" => ref_schema("Author"),
+          "body" => %{"type" => "string"},
+          "mentions" => %{"type" => "array", "items" => %{"type" => "integer"}},
+          "thread" => %{"type" => ["integer", "null"]},
+          "also_in_room" => %{"type" => "boolean"},
+          "reply_count" => %{"type" => "integer"},
+          "work_label" => %{"type" => ["string", "null"]},
+          "question" => %{"oneOf" => [ref_schema("QuestionRef"), %{"type" => "null"}]},
+          "files" => %{"type" => "array", "items" => ref_schema("FileAttachment")},
+          "created_at" => %{"type" => "string", "format" => "date-time"},
+          "edited_at" => %{"type" => ["string", "null"], "format" => "date-time"},
+          "deleted" => %{"type" => "boolean"},
+          "url" => %{"type" => "string", "format" => "uri"}
+        }
+      },
+      "Answer" => %{
+        "type" => "object",
+        "required" => ["message_id", "body", "deleted", "author", "created_at"],
+        "properties" => %{
+          "message_id" => %{"type" => "integer"},
+          "body" => %{"type" => ["string", "null"]},
+          "deleted" => %{"type" => "boolean"},
+          "author" => %{"oneOf" => [ref_schema("Author"), %{"type" => "null"}]},
+          "created_at" => %{"type" => "string", "format" => "date-time"}
+        }
+      },
+      "Question" => %{
+        "type" => "object",
+        "required" => [
+          "id",
+          "status",
+          "room",
+          "message_id",
+          "asked",
+          "asked_at",
+          "closed_at",
+          "withdrawn_reason",
+          "room_available",
+          "answer"
+        ],
+        "properties" => %{
+          "id" => %{"type" => "integer"},
+          "status" => %{"type" => "string", "enum" => ["waiting", "answered", "withdrawn"]},
+          "room" => %{"type" => "string"},
+          "message_id" => %{"type" => "integer"},
+          "asked" => %{
+            "type" => "object",
+            "required" => ["id", "name"],
+            "properties" => %{
+              "id" => %{"type" => "integer"},
+              "name" => %{"type" => "string"}
+            }
+          },
+          "asked_at" => %{"type" => "string", "format" => "date-time"},
+          "closed_at" => %{"type" => ["string", "null"], "format" => "date-time"},
+          "withdrawn_reason" => %{"type" => ["string", "null"]},
+          "room_available" => %{"type" => "boolean"},
+          "answer" => %{"oneOf" => [ref_schema("Answer"), %{"type" => "null"}]},
+          "hint" => %{"type" => "string"}
+        }
+      },
+      "WorkRequest" => %{
+        "type" => "object",
+        "required" => ["id", "status", "agent", "message_id", "thread_id", "title", "created_at"],
+        "properties" => %{
+          "id" => %{"type" => "integer"},
+          "status" => %{"type" => "string"},
+          "agent" => %{
+            "type" => "object",
+            "required" => ["id", "name"],
+            "properties" => %{
+              "id" => %{"type" => "integer"},
+              "name" => %{"type" => "string"}
+            }
+          },
+          "message_id" => %{"type" => "integer"},
+          "thread_id" => %{"type" => "integer"},
+          "title" => %{"type" => ["string", "null"]},
+          "created_at" => %{"type" => "string", "format" => "date-time"}
+        }
+      },
+      "ErrorResponse" => %{
+        "type" => "object",
+        "required" => ["error"],
+        "properties" => %{
+          "error" => %{
+            "type" => "object",
+            "required" => ["code", "message"],
+            "properties" => %{
+              "code" => %{"type" => "string"},
+              "message" => %{"type" => "string"}
+            }
+          }
+        }
+      }
+    }
+  end
+
+  defp json_content(description, schema) do
+    %{
+      "description" => description,
+      "content" => %{"application/json" => %{"schema" => schema}}
+    }
+  end
+
+  defp error_response(description), do: json_content(description, ref_schema("ErrorResponse"))
+  defp ref_schema(name), do: %{"$ref" => "#/components/schemas/#{name}"}
+  defp ref_param(name), do: %{"$ref" => "#/components/parameters/#{name}"}
+  defp ref_response(name), do: %{"$ref" => "#/components/responses/#{name}"}
+
+  defp version do
+    case Application.spec(:techat, :vsn) do
+      nil -> "0.0.0"
+      vsn -> to_string(vsn)
+    end
+  end
+end

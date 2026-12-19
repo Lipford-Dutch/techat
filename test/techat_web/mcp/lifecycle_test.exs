@@ -46,6 +46,27 @@ defmodule TechatWeb.Mcp.LifecycleTest do
         assert tool["description"] =~ ~r/\w{20,}|\w+ \w+ \w+/
         assert %{"type" => "object", "properties" => %{}} = tool["inputSchema"]
         assert tool["inputSchema"]["additionalProperties"] == false
+        assert is_map(tool["annotations"])
+      end
+
+      annotations_by_name = Map.new(tools, &{&1["name"], &1["annotations"]})
+
+      for name <- ~w(list_rooms read_room read_thread check_answer search check_mentions) do
+        assert annotations_by_name[name] == %{
+                 "readOnlyHint" => true,
+                 "destructiveHint" => false,
+                 "idempotentHint" => true,
+                 "openWorldHint" => false
+               }
+      end
+
+      for name <- ~w(post_message ask_question) do
+        assert annotations_by_name[name] == %{
+                 "readOnlyHint" => false,
+                 "destructiveHint" => false,
+                 "idempotentHint" => false,
+                 "openWorldHint" => false
+               }
       end
     end
 
@@ -86,6 +107,17 @@ defmodule TechatWeb.Mcp.LifecycleTest do
       assert %{"result" => r} = rpc!(modern(token, 1, "tools/list"), 200)
       assert r["resultType"] == "complete"
       assert Enum.map(r["tools"], & &1["name"]) == @tools
+
+      for tool <- r["tools"] do
+        assert %{
+                 "readOnlyHint" => ro,
+                 "destructiveHint" => dest,
+                 "idempotentHint" => idem,
+                 "openWorldHint" => false
+               } = tool["annotations"]
+
+        assert is_boolean(ro) and is_boolean(dest) and is_boolean(idem)
+      end
     end
 
     test "a tool call carries resultType and serverInfo", %{token: token} do
