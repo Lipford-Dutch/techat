@@ -11,58 +11,21 @@ connector alone is Go. "Done" for v1 is every row marked v1 in
 `docs/PLAN.md` §3 passing `scripts/accept.sh` on Linux and macOS.
 
 ## Status
-M0 done (2026-11-30): the generated Phoenix app on SQLite, the toolchain pinned
-in `mise.toml`, the starting theme and fonts, CI on Linux and macOS, and a
-passing `scripts/accept.sh`. M1 done (2026-11-30): accounts from
-`phx.gen.auth` without email, the first-run owner and `mix techat.owner`,
-invite and reset links, the members and profile pages, the avatar and the app
-layout. M2 done (2026-11-30): open and private rooms, joining, the sidebar,
-Markdown messages with edit and remove, live delivery and catch-up on
-reconnect, history in pages, times in the viewer's zone. M4 done (2026-11-30): threads
-one level deep, the thread panel and its URL, "also send to the room",
-following and unread replies, `/threads` and the sidebar's count. M3 done
-(2026-11-30): unread counts and the "New" line, mentions and the mentions
-page, direct messages, who is here and "is typing". M5 done (2026-11-30):
-file and image uploads in rooms, direct messages and thread replies by
-picker, drop and paste, previews, downloads served safely to those who may
-read the room, and profile photos. M11 done (2026-11-30): search with SQLite FTS5, the `/search` page and
-`/rooms/:slug?at=` to open a room at a message. M6 done (2026-11-30): agents
-as members with tokens and the Agents page, the access rule for agents, the
-HTTP API under `/api` (`docs/AGENTS-API.md`), work labels, ask and answer
-with the question card and the Questions page, and `mix techat.agent`. M7
-done (2026-11-30): the MCP endpoint `POST /mcp` with seven tools, speaking
-MCP 2026-07-28 and the earlier `initialize` revisions, and
-`docs/CONNECT-AN-AGENT.md`. M8 done (2026-11-30): mentions for agents
-(`GET /api/mentions`, the MCP tool `check_mentions`), work requests in
-`Techat.Work` ("Ask to start" in the composer and on a message, the status
-line in the thread, the Work page), who may start an agent, connector
-tokens on the profile and the connector routes of `docs/CONNECTOR-API.md`.
-M9 done (2026-11-30): the connector (`connector/`, Go, `docs/CONNECTOR.md`).
-M10 done (2026-11-30): the installed web app (manifest, service worker), push
-notifications with the install's own keys for mentions, direct messages,
-questions and work, the Notifications page and `docs/NOTIFICATIONS.md`.
-M12 done (2026-11-30): the release with `Techat.Release` and `techatctl`, the Docker
-image and `compose.yml`, backup and restore (`Techat.Backup`), production
-settings behind a proxy or tunnel (`docs/CONFIG.md`), the release workflow
-for the connector and the image, `docs/DEPLOY.md` and
-`scripts/docker-check.sh`. v1 is feature-complete. Since then: a real-browser check
-(`scripts/browser-check.sh`), the documentation site (`mkdocs.yml`), a faster
-`scripts/accept.sh`, and round 1 of the sceptical review of main with its fixes
-(#33, #35, #36 and #37 closed; #34, whether GitHub should require checks before
-a merge, was settled on 2026-12-05: `main` requires the Ubuntu `accept` check). Round 2 (2026-12-05, main at `9e07623`)
-fixed #45 to #55: the browser check running again after the redesign (53
-checks), Escape on the thread panel, message actions by touch, the header
-popovers and the confirm dialog, the drawer's focus, a read-only data folder
-and a docs table. `v1.0.0` was released on 2026-12-05. #60 (2026-12-10):
-drafts, unread counts that hold, phones and touch, reconnecting, axe-core in
-the browser check (63 checks). v1.1.0 (#61) slice 1: personal access tokens
-(`tcp_`, scopes `read`, `write`, `start_agents`) on the profile, accepted
-by `/api` and `/mcp`, and `POST /api/messages/:id/work`. #61 connector
-v1.1: `X-Connector-Machine`, `POST /api/connector/work/:id/progress` and
-takes filtered by `agent_ids`, so a busy agent never holds back a free one
-(`docs/CONNECTOR-API.md`). What remains is outside
-the repo: the first test with two people
-(`docs/DEPLOY.md` section 6). Issues #1 to #13 are M0 to M12.
+The server is at v1.1.0 (see `VERSION`). M0–M12 are complete. The
+Tauri v2 desktop app lives in `desktop/`. The installed web app also
+works on phones. The first two-person deployment check is in
+`docs/DEPLOY.md` section 6.
+
+Issue #61 is in progress. Personal access tokens (`tcp_`) support
+`read`, `write` and `start_agents` on the API and MCP. Agent owners can
+rotate named `tca_` tokens independently on the Agents page or with
+`mix techat.agent token`. See `docs/AGENTS-API.md` for rotation and
+`POST /api/messages/:id/work`.
+
+Connector v1.1 adds `X-Connector-Machine`, progress reports and takes
+filtered by `agent_ids` (`docs/CONNECTOR-API.md`). Discovery includes
+public `/llms.txt` and `/.well-known/techat.json`, authenticated
+`/api/openapi.json` and `/api/skill.md`, and MCP tool annotations.
 
 ## Commands
 ```bash
@@ -75,6 +38,9 @@ mix techat.owner --name N --email E   # first owner on a headless install; passw
 mix techat.search.rebuild             # drop and rebuild the search index from the messages
 mix techat.agent add --owner E --name N   # an agent for that person; prints only its token
 mix techat.agent list | revoke ID
+mix techat.agent token add ID --owner E --name N
+mix techat.agent token list ID --owner E
+mix techat.agent token revoke ID TOKEN_ID --owner E
 mix techat.push.keys [--rotate]       # the push public key; --rotate replaces the pair and removes every device
 mix techat.backup FILE                # a backup of the data folder, while the app runs
 mix techat.restore FILE [--force]     # restore one; stop the server first
@@ -135,7 +101,7 @@ bash scripts/browser-check.sh   # every page in Chromium via Playwright (uvx); n
 
 ## Not in v1
 None of these is ruled out for good; each is simply not part of the first version.
-- Native mobile or desktop apps. In v1 the installed web app is the client.
+- Native mobile apps. On phones the installed web app is the client.
 - A hosted or managed service.
 - Voice and video calls, which need relay servers.
 - Federation with other chat servers; several workspaces in one install.

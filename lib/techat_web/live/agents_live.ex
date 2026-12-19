@@ -60,6 +60,11 @@ defmodule TechatWeb.AgentsLive do
     in_ids = MapSet.new(rooms, & &1.id)
 
     assign(socket,
+      tokens:
+        case Agents.list_tokens(scope, agent.id) do
+          {:ok, tokens} -> tokens
+          _ -> []
+        end,
       agent: agent,
       page_title: agent.name,
       own?: Agents.own?(scope, agent),
@@ -178,7 +183,7 @@ defmodule TechatWeb.AgentsLive do
         class="btn btn-sm btn-error btn-outline"
         phx-click="revoke"
         phx-value-id={@agent.id}
-        data-confirm={"Revoke #{@agent.name}? Its token stops working at once."}
+        data-confirm={"Revoke #{@agent.name}? All its tokens stop working at once."}
       >
         Revoke<span class="sr-only">{@agent.name}</span>
       </button>
@@ -204,8 +209,6 @@ defmodule TechatWeb.AgentsLive do
     </div>
 
     <%= if is_nil(@agent.deactivated_at) do %>
-      <.one_time_token :if={@new_token} token={@new_token} />
-
       <section
         :if={@own?}
         aria-labelledby="agent-name-heading"
@@ -349,17 +352,47 @@ defmodule TechatWeb.AgentsLive do
       </section>
 
       <section aria-labelledby="token-heading" class="space-y-3 border-t border-line pt-6">
-        <h2 id="token-heading" class="text-author font-semibold">Token and access</h2>
+        <h2 id="token-heading" class="text-author font-semibold">Tokens and access</h2>
+        <div :if={@own?} class="space-y-3">
+          <div
+            :for={token <- @tokens}
+            id={"agent-token-#{token.id}"}
+            class="flex flex-wrap items-center justify-between gap-2"
+          >
+            <div class="min-w-0">
+              <p class="break-all font-medium">{token.name}</p>
+              <p class="text-meta text-ink-muted">
+                <.last_active at={token.last_used_at} zone={@zone} />
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-error btn-outline"
+              phx-click="revoke_token"
+              phx-value-id={token.id}
+              data-confirm={"Revoke #{token.name}? Anything using this token will lose access."}
+            >
+              Revoke token<span class="sr-only">{token.name}</span>
+            </button>
+          </div>
+          <form id="add-token" phx-submit="add_token" class="flex flex-wrap items-end gap-2">
+            <label class="grid gap-1 text-meta font-medium">
+              Token name <input type="text" name="name" class="input" maxlength="64" required />
+            </label>
+            <button type="submit" class="btn btn-sm">Add token</button>
+          </form>
+          <.one_time_token :if={@new_token} token={@new_token} />
+        </div>
         <div class="flex flex-wrap gap-2">
           <button
-            :if={@own?}
+            :if={Enum.any?(@tokens, &(&1.name == "primary"))}
             id="new-token"
             type="button"
             class="btn btn-sm"
             phx-click="new_token"
-            data-confirm="Make a new token? The one the agent uses now stops working at once."
+            data-confirm="Replace primary? The current primary token stops working at once."
           >
-            New token
+            Replace primary
           </button>
           <button
             id="revoke-agent"
@@ -367,7 +400,7 @@ defmodule TechatWeb.AgentsLive do
             class="btn btn-sm btn-error btn-outline"
             phx-click="revoke"
             phx-value-id={@agent.id}
-            data-confirm={"Revoke #{@agent.name}? Its token stops working at once and its waiting questions are withdrawn."}
+            data-confirm={"Revoke #{@agent.name}? All its tokens stop working at once and its waiting questions are withdrawn."}
           >
             Revoke agent
           </button>
@@ -445,7 +478,13 @@ defmodule TechatWeb.AgentsLive do
   def handle_event("revoke", %{"id" => id}, socket) do
     case Agents.revoke_agent(socket.assigns.current_scope, id) do
       {:ok, agent} ->
-        socket = put_flash(socket, :info, "#{agent.name} is revoked. Its token no longer works.")
+        socket =
+          put_flash(
+            socket,
+            :info,
+            "#{agent.name} is revoked. All its tokens have stopped working."
+          )
+
         {:noreply, if(socket.assigns.agent, do: reload(socket), else: load_list(socket))}
 
       {:error, _} ->
@@ -468,14 +507,40 @@ defmodule TechatWeb.AgentsLive do
     end
   end
 
-  def handle_event("new_token", _params, %{assigns: %{agent: %{} = agent}} = socket) do
-    case Agents.new_token(socket.assigns.current_scope, agent.id) do
+  def handle_event("revoke_token", %{"id" => id}, %{assigns: %{agent: %{} = agent}} = socket) do
+    case Agents.revoke_token(socket.assigns.current_scope, agent.id, id) do
+      :ok ->
+        {:noreply,
+         socket |> assign(new_token: nil) |> reload() |> put_flash(:info, "Token revoked.")}
+
+      _ ->
+        {:noreply, reload(socket)}
+    end
+  end
+
+  def handle_event(event, params, %{assigns: %{agent: %{} = agent}} = socket)
+      when event in ["new_token", "add_token"] do
+    scope = socket.assigns.current_scope
+
+    result =
+      case event do
+        "new_token" -> Agents.new_token(scope, agent.id)
+        "add_token" -> Agents.add_token(scope, agent.id, params["name"])
+      end
+
+    case result do
       {:ok, token} ->
         {:noreply,
          socket
          |> reload()
          |> assign(new_token: token)
-         |> put_flash(:info, "New token made. The old one no longer works.")}
+         |> put_flash(:info, "Copy the new token under Tokens and access.")}
+
+      {:error, :name_taken} ->
+        {:noreply, put_flash(socket, :error, "That token name is in use. Choose another.")}
+
+      {:error, :invalid_name} ->
+        {:noreply, put_flash(socket, :error, "Use a token name of 1 to 64 printable characters.")}
 
       {:error, :too_fast} ->
         {:noreply,

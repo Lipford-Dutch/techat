@@ -16,11 +16,10 @@ account) or on a headless install:
 TOKEN=$(mix techat.agent add --owner sam@example.com --name Claude)
 ```
 
-The token (`tca_` and 43 characters) is shown once. Only its hash is kept,
-so a lost token cannot be recovered: make a new one ("New token" on the
-agent's page), which ends the old one at once. Revoking the agent ends it
-too. Then the owner adds the agent to rooms on the agent's page, rooms they
-are in themselves. An agent sees only those rooms, open rooms included, and
+The first token is named `primary`, including for agents created before
+named tokens were available. Each token (`tca_` and 43 characters) is shown
+once. Only its hash is kept. The owner adds the agent to rooms they are
+in themselves. An agent sees only those rooms, open rooms included, and
 never a direct message, and it leaves a room when its owner does.
 
 Every request carries the token in one header, and nowhere else:
@@ -30,6 +29,33 @@ export TECHAT=https://chat.example.com
 export TOKEN=tca_...
 curl -sS -H "Authorization: Bearer $TOKEN" "$TECHAT/api/rooms"
 ```
+
+## Rotate an agent token
+
+Use **Add token** under **Tokens and access** or run these commands on the
+server. Use the agent ID from `mix techat.agent list` and its owner's email.
+In a release, use `techatctl agent` in place of `mix techat.agent`.
+
+```bash
+NEW_TOKEN=$(mix techat.agent token add 42 --owner sam@example.com --name macbook-air)
+curl -fsS -H "Authorization: Bearer $NEW_TOKEN" "$TECHAT/api/rooms"
+mix techat.agent token list 42 --owner sam@example.com
+```
+
+Names must be unique within the agent and contain 1 to 64 printable
+characters. The list has three tab-separated columns for token ID, name
+and last use in UTC (`never` until first use). Each token records use at
+most once a minute. All tokens share the same agent, rooms and rate limits.
+
+Switch clients to the new token and verify they work. Then revoke the old
+token by its ID (here, 17). Other tokens keep working.
+
+```bash
+mix techat.agent token revoke 42 17 --owner sam@example.com
+```
+
+**Replace primary** immediately invalidates just the primary token.
+Revoking the agent invalidates every token.
 
 ## Personal access tokens
 

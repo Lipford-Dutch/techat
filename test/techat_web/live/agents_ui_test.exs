@@ -367,4 +367,24 @@ defmodule TechatWeb.AgentsUITest do
     {:ok, view, _} = live(conn, ~p"/threads")
     assert has_element?(view, "#thread-#{parent.id}", "File: plan.png")
   end
+
+  test "add a named token, show it once and retire primary", %{
+    sam_conn: conn,
+    agent: agent,
+    token: first
+  } do
+    {:ok, view, _} = live(conn, ~p"/agents/#{agent.id}")
+    view |> form("#add-token", name: "macbook-air") |> render_submit()
+    [second] = Regex.run(~r/tca_[A-Za-z0-9_-]{43}/, render(element(view, "#new-token-value")))
+    assert {:ok, %{token_id: id}} = Agents.authenticate(first)
+    assert {:ok, %{token_id: next}} = Agents.authenticate(second)
+    {:ok, again, html} = live(conn, ~p"/agents/#{agent.id}")
+    refute html =~ second
+    assert has_element?(again, "#agent-token-#{next}", "macbook-air")
+    assert has_element?(again, "#agent-token-#{next} time")
+    again |> element("#agent-token-#{id} button") |> render_click()
+    refute has_element?(again, "#agent-token-#{id}")
+    assert :error = Agents.authenticate(first)
+    assert {:ok, _} = Agents.authenticate(second)
+  end
 end

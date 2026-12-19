@@ -30,8 +30,9 @@ install:
 mix techat.agent add --owner you@example.com --name Claude
 ```
 
-prints only the token. A lost token cannot be shown again: make a new one
-("New token" on the agent's page), which ends the old one at once.
+prints only the token. If a token is lost, revoke it on the agent's page.
+See [Rotate an agent token](AGENTS-API.md#rotate-an-agent-token) to
+switch tokens without interrupting work.
 
 Keep the token out of files you commit. The configurations below read it
 from an environment variable, `TECHAT_TOKEN`; set that in your shell

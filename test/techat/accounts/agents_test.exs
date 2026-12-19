@@ -255,4 +255,64 @@ defmodule Techat.Accounts.AgentsTest do
       refute Enum.any?(Chat.list_direct_choices(scope(sam)), &(&1.id == agent.id))
     end
   end
+
+  test "tokens track independent use and the latest use wins regardless of id", %{sam: sam} do
+    {agent, first} = agent_fixture(sam)
+    s = scope(sam)
+    {:ok, second} = Agents.add_token(s, agent.id, " air ")
+
+    assert {:ok, [%{name: "primary", last_used_at: nil}, %{name: "air", last_used_at: nil}]} =
+             Agents.list_tokens(s, agent.id)
+
+    assert {:ok, %{token_id: id}} = Agents.authenticate(second)
+
+    assert {:ok, [%{last_used_at: nil}, %{id: ^id, last_used_at: %DateTime{}}]} =
+             Agents.list_tokens(s, agent.id)
+
+    earlier = DateTime.add(DateTime.utc_now(:second), -120)
+    Repo.update_all(from(t in MemberToken, where: t.id == ^id), set: [used_at: earlier])
+    assert {:ok, _} = Agents.authenticate(first)
+
+    assert {:ok, [%{last_used_at: latest}, %{last_used_at: ^earlier}]} =
+             Agents.list_tokens(s, agent.id)
+
+    assert DateTime.after?(latest, earlier)
+    assert Agents.last_active([agent.id])[agent.id] == latest
+    assert {:ok, _} = Agents.new_token(s, agent.id)
+    assert :error = Agents.authenticate(first)
+    assert {:ok, %{token_id: ^id}} = Agents.authenticate(second)
+    assert :ok = Agents.revoke_token(s, agent.id, id)
+    assert :error = Agents.authenticate(second)
+    assert {:ok, [%{name: "primary"}]} = Agents.list_tokens(s, agent.id)
+  end
+
+  test "names are unique per agent and only the owner can manage tokens", %{
+    sam: sam,
+    owner: owner,
+    lee: lee
+  } do
+    {agent, first} = agent_fixture(sam)
+    {other, _} = agent_fixture(sam)
+    s = scope(sam)
+    {:ok, second} = Agents.add_token(s, agent.id, "air")
+    {:ok, %{token_id: id}} = Agents.authenticate(second)
+    assert {:error, :name_taken} = Agents.add_token(s, agent.id, " air ")
+    assert {:ok, _} = Agents.add_token(s, other.id, "air")
+
+    for name <- [nil, " ", "a\tb", String.duplicate("a", 65)] do
+      assert {:error, :invalid_name} = Agents.add_token(s, agent.id, name)
+    end
+
+    for outsider <- [owner, lee, agent] do
+      assert {:error, :not_found} = Agents.add_token(scope(outsider), agent.id, "extra")
+      assert {:error, :not_found} = Agents.list_tokens(scope(outsider), agent.id)
+      assert {:error, :not_found} = Agents.revoke_token(scope(outsider), agent.id, id)
+    end
+
+    assert {:error, :not_found} = Agents.revoke_token(s, other.id, id)
+    assert {:ok, _} = Agents.authenticate(second)
+    assert {:ok, _} = Agents.revoke_agent(s, agent.id)
+    assert :error = Agents.authenticate(first)
+    assert :error = Agents.authenticate(second)
+  end
 end

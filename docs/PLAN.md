@@ -785,8 +785,10 @@ Decided in M6 (2026-11-30):
     removed a `secure_compare` that compared the hash with itself). Only
     the canonical spelling is accepted: the text must encode back to
     itself, since unpadded Base64 lets the last character carry unused
-    bits. An agent has one token at a time:
-    "New token" replaces it. Its last use is written at most once a minute.
+    bits. Each agent starts with a `primary` token. Its owner can add named
+    tokens, switch clients and then revoke the old token by ID. "Replace
+    primary" replaces only that token. Last use is written at most once a
+    minute per token. Agent activity shows the latest use of any active token.
     A token is accepted only as `Authorization: Bearer` (the scheme in any
     case); never from a query string, a form field or a cookie, and a
     person's session is not an API credential. `authorization` is in the
@@ -816,8 +818,8 @@ Decided in M6 (2026-11-30):
     with them (the only way an owner loses a room in v1; a deactivated
     owner's agents keep their rows but their token is refused), and agents do
     not count as members left in a private room (decision 40). Revoking
-    deactivates the agent (its messages stay, with the badge), deletes its
-    token and withdraws its waiting questions, in one transaction. The
+    deactivates the agent (its messages stay, with the badge), deletes all its
+    tokens and withdraws its waiting questions, in one transaction. The
     owner's Members page lists people only; agents are on the Agents page.
     Adding agents and making new tokens share a per-person limit of 20 in
     any minute (`Techat.Chat.ActionLimiter`, action `agent`).

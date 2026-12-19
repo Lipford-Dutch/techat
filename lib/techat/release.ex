@@ -24,6 +24,9 @@ defmodule Techat.Release do
 
     owner --name NAME --email EMAIL     create the first owner; password on standard input
     agent add --owner EMAIL --name NAME add an agent; prints only its token
+    agent token add ID --owner EMAIL --name NAME
+    agent token list ID --owner EMAIL
+    agent token revoke ID TOKEN_ID --owner EMAIL
     agent list                          id, name, owner and state of every agent
     agent revoke ID                     revoke an agent
     search rebuild                      rebuild the search index
@@ -77,6 +80,32 @@ defmodule Techat.Release do
   defp command(["agent", "add" | args]) do
     with {:ok, %{owner: owner, name: name}} <- options(args, [:owner, :name]) do
       add_agent(owner, name)
+    end
+  end
+
+  defp command(["agent", "token", "add", id | args]) do
+    with {:ok, opts} <- options(args, [:owner, :name]) do
+      token_command(opts.owner, fn scope -> Agents.add_token(scope, id, opts.name) end)
+    end
+  end
+
+  defp command(["agent", "token", "list", id | args]) do
+    with {:ok, opts} <- options(args, [:owner]) do
+      token_command(opts.owner, fn scope ->
+        with {:ok, tokens} <- Agents.list_tokens(scope, id) do
+          {:ok,
+           Enum.map_join(tokens, "\n", fn t ->
+             used = if t.last_used_at, do: DateTime.to_iso8601(t.last_used_at), else: "never"
+             Enum.join([t.id, t.name, used], "\t")
+           end)}
+        end
+      end)
+    end
+  end
+
+  defp command(["agent", "token", "revoke", id, token_id | args]) do
+    with {:ok, opts} <- options(args, [:owner]) do
+      token_command(opts.owner, fn scope -> Agents.revoke_token(scope, id, token_id) end)
     end
   end
 
@@ -173,18 +202,35 @@ defmodule Techat.Release do
   def add_agent(owner_email, name) do
     start()
 
-    owner =
-      Repo.one(
-        from(m in Member,
-          where: m.email == ^owner_email and m.kind == "person" and is_nil(m.deactivated_at)
-        )
-      )
+    owner = active_person(owner_email)
 
     case owner && Agents.add_agent(Scope.for_member(owner), %{"name" => name}) do
       nil -> {:error, "No active person signs in with #{owner_email}, so no agent was added."}
       {:ok, _agent, token} -> {:ok, token}
       {:error, %Ecto.Changeset{} = cs} -> {:error, "The agent was not added: #{errors(cs)}"}
       {:error, _} -> {:error, "The agent was not added."}
+    end
+  end
+
+  defp active_person(owner_email) do
+    Repo.one(
+      from(m in Member,
+        where: m.email == ^owner_email and m.kind == "person" and is_nil(m.deactivated_at)
+      )
+    )
+  end
+
+  defp token_command(email, action) do
+    start()
+    owner = active_person(email)
+
+    case owner && action.(Scope.for_member(owner)) do
+      :ok -> {:ok, "Token revoked."}
+      {:ok, text} -> {:ok, text}
+      {:error, :name_taken} -> {:error, "That token name is already in use."}
+      {:error, :invalid_name} -> {:error, "Use a token name of 1 to 64 printable characters."}
+      {:error, :too_fast} -> {:error, "Too many tokens. Try again in a minute."}
+      _ -> {:error, "Check the owner email, agent id and token id."}
     end
   end
 
