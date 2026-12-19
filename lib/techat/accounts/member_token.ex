@@ -17,6 +17,7 @@ defmodule Techat.Accounts.MemberToken do
   schema "members_tokens" do
     field :token, :binary
     field :context, :string
+    field :name, :string
     field :used_at, :utc_datetime
     belongs_to :member, Techat.Accounts.Member
 

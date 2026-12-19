@@ -4,6 +4,9 @@ defmodule Mix.Tasks.Techat.Agent do
   Agents from the command line, the same as the agents page.
 
       mix techat.agent add --owner sam@example.com --name Claude
+      mix techat.agent token add ID --owner EMAIL --name NAME
+      mix techat.agent token list ID --owner EMAIL
+      mix techat.agent token revoke ID TOKEN_ID --owner EMAIL
       mix techat.agent list
       mix techat.agent revoke ID
 
@@ -32,6 +35,11 @@ defmodule Mix.Tasks.Techat.Agent do
     Release.add_agent(opts[:owner], opts[:name]) |> finish()
   end
 
+  def run(["token" | _] = args) do
+    Mix.Task.run("app.config")
+    Release.run(["agent" | args]) |> finish()
+  end
+
   def run(["list"]) do
     Mix.Task.run("app.config")
     Release.list_agents() |> finish()
@@ -46,6 +54,9 @@ defmodule Mix.Tasks.Techat.Agent do
     Mix.raise("""
     Usage:
       mix techat.agent add --owner EMAIL --name NAME
+      mix techat.agent token add ID --owner EMAIL --name NAME
+      mix techat.agent token list ID --owner EMAIL
+      mix techat.agent token revoke ID TOKEN_ID --owner EMAIL
       mix techat.agent list
       mix techat.agent revoke ID\
     """)

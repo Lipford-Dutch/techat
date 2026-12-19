@@ -2,7 +2,7 @@ defmodule Techat.Accounts.AgentToken do
   @moduledoc """
   An agent's token: 32 random bytes, shown once as `tca_` and the bytes in
   URL-safe Base64, stored only as their SHA-256 hash in `members_tokens`
-  (context `agent`). An agent has one token at a time. Its last use is
+  (context `agent`). Each named token’s last use is
   written at most once a minute.
 
   A presented token is found by an equality lookup on the SHA-256 of its
@@ -22,11 +22,11 @@ defmodule Techat.Accounts.AgentToken do
   @touch_after_seconds 60
 
   @doc "A new token for the agent: the value to show once and the hashed record to store."
-  def build(%Member{id: id}) do
+  def build(%Member{id: id}, name \\ "primary") do
     bytes = :crypto.strong_rand_bytes(@rand_size)
 
     {@prefix <> Base.url_encode64(bytes, padding: false),
-     %MemberToken{token: MemberToken.hash(bytes), context: "agent", member_id: id}}
+     %MemberToken{token: MemberToken.hash(bytes), context: "agent", name: name, member_id: id}}
   end
 
   @doc """

@@ -100,7 +100,8 @@ defmodule Techat.Accounts.Agents do
   def last_active(ids) do
     from(t in MemberToken,
       where: t.member_id in ^ids and t.context == "agent" and not is_nil(t.used_at),
-      select: {t.member_id, t.used_at}
+      group_by: t.member_id,
+      select: {t.member_id, max(t.used_at)}
     )
     |> Repo.all()
     |> Map.new()
@@ -133,25 +134,66 @@ defmodule Techat.Accounts.Agents do
     end
   end
 
-  @doc """
-  Makes a new token for one of the acting person's own active agents; the
-  old one stops working at once. Returns `{:ok, token}`, shown once.
-  """
-  def new_token(scope, id) do
+  @doc "Replace only the primary token, preserving the original single-token operation."
+  def new_token(scope, id), do: issue_token(scope, id, "primary", :replace)
+
+  @doc "Add a named token without interrupting any other token."
+  def add_token(scope, id, name) when is_binary(name) do
+    name = String.trim(name)
+
+    if String.length(name) in 1..64 and not String.match?(name, ~r/[[:cntrl:]]/u),
+      do: issue_token(scope, id, name, :add),
+      else: {:error, :invalid_name}
+  end
+
+  def add_token(_, _, _), do: {:error, :invalid_name}
+
+  defp issue_token(scope, id, name, mode) do
     with {:ok, agent} <- own_active(scope, id),
          :ok <- Techat.Chat.ActionLimiter.hit(:agent, scope.member.id) do
       Repo.transact(fn ->
-        delete_tokens(agent.id)
-        {token, record} = AgentToken.build(agent)
-        Repo.insert!(record)
-        {:ok, token}
+        if mode == :replace do
+          Repo.delete_all(from t in agent_tokens(agent.id), where: t.name == ^name)
+        end
+
+        {token, record} = AgentToken.build(agent, name)
+
+        case Repo.insert(record, on_conflict: :nothing) do
+          {:ok, %{id: nil}} -> {:error, :name_taken}
+          {:ok, _} -> {:ok, token}
+        end
       end)
+    end
+  end
+
+  @doc "Active token metadata for the agent's owner, without hashes."
+  def list_tokens(scope, id) do
+    with {:ok, agent} <- own_active(scope, id) do
+      tokens =
+        Repo.all(
+          from t in agent_tokens(agent.id),
+            order_by: t.id,
+            select: %{id: t.id, name: t.name, last_used_at: t.used_at}
+        )
+
+      {:ok, tokens}
+    end
+  end
+
+  @doc "Revoke one token by id, leaving the agent and its other tokens active."
+  def revoke_token(scope, id, token_id) do
+    with {:ok, agent} <- own_active(scope, id),
+         {:ok, token_id} <- Techat.Accounts.parse_id(token_id) do
+      case Repo.delete_all(from t in agent_tokens(agent.id), where: t.id == ^token_id) do
+        {1, _} -> :ok
+        {0, _} -> {:error, :not_found}
+      end
     end
   end
 
   @doc """
   Revokes an agent: its owner may, and so may the owner of the install. It
-  is deactivated (its messages stay, with its badge), its token is deleted
+  is deactivated (its messages stay, with its badge), all its tokens are deleted
   at once, and its waiting questions are withdrawn. Revoking twice is
   harmless.
   """
@@ -294,10 +336,10 @@ defmodule Techat.Accounts.Agents do
 
   ## Helpers
 
-  defp delete_tokens(agent_id) do
-    Repo.delete_all(
-      from(t in MemberToken, where: t.member_id == ^agent_id and t.context == "agent")
-    )
+  defp delete_tokens(agent_id), do: Repo.delete_all(agent_tokens(agent_id))
+
+  defp agent_tokens(agent_id) do
+    from(t in MemberToken, where: t.member_id == ^agent_id and t.context == "agent")
   end
 
   defp own_active(scope, id) do
