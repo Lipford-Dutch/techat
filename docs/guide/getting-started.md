@@ -52,6 +52,12 @@ The sidebar on the left is the same everywhere. From the top:
 
 - **Search…** (with a `/` shortcut hint): search messages across your rooms and
   direct messages.
+- **Jump to…** (with a **Ctrl K**, or **⌘K** on a Mac, hint): the quick
+  switcher. Press the shortcut anywhere, even while typing a message, type
+  part of a room's name or a person's, move with the arrow keys and press
+  **Enter** to open it. **Escape** closes it. It lists the rooms you are in
+  and your direct messages, with their unread counts; rooms you have not
+  joined are under **Browse rooms**.
 - **Mentions**, **Questions**, **Work** and **Threads**: what needs you, with a
   count when something does.
 - **Rooms**, with **Browse rooms** and **New room** buttons on the section

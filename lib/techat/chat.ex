@@ -1,13 +1,13 @@
 defmodule Techat.Chat do
   @moduledoc """
-  Rooms, memberships, messages, threads, unread state, mentions and direct
-  messages. Every rule of the chat lives behind this
+  Rooms, memberships, messages, reactions, threads, unread state, mentions
+  and direct messages. Every rule of the chat lives behind this
   module; LiveViews, and later the HTTP API and the MCP endpoint, call it and
   nothing below it. Each function that acts for someone takes their
   `%Techat.Accounts.Scope{}` and checks access through `Techat.Chat.Access`.
 
   The work is split into `Techat.Chat.Rooms`, `Memberships`, `Messages`,
-  `Threads`, `Unread`, `Mentions` and `Direct`; this module hands each call
+  `Reactions`, `Threads`, `Unread`, `Mentions` and `Direct`; this module hands each call
   to the one that does it.
   """
 
@@ -18,6 +18,7 @@ defmodule Techat.Chat do
     Mentions,
     Memberships,
     Messages,
+    Reactions,
     Rooms,
     Threads,
     Unread
@@ -97,6 +98,12 @@ defmodule Techat.Chat do
   defdelegate edit_agent_message(scope, id, body), to: Messages
   defdelegate update_message(scope, id, attrs), to: Messages
   defdelegate delete_message(scope, id), to: Messages
+
+  ## Reactions
+
+  defdelegate toggle_reaction(scope, message_id, key), to: Reactions
+  defdelegate reaction_palette, to: Reactions, as: :palette
+  defdelegate reaction_summary(message, viewer_id), to: Reactions, as: :summary
 
   ## Threads
 

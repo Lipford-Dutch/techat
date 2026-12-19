@@ -13,7 +13,7 @@ defmodule TechatWeb.RoomLive do
 
   alias Techat.Chat
   alias TechatWeb.{FormParams, MessageEntries, MessageEvents, MessageFiles, ThreadPanel, Times}
-  alias TechatWeb.{UploadComponents, WorkComponents}
+  alias TechatWeb.{ReactionComponents, UploadComponents, WorkComponents}
 
   import TechatWeb.ThreadComponents
   import TechatWeb.WorkComponents, only: [work_status: 1, start_action: 1, agent_chooser: 1]
@@ -369,11 +369,21 @@ defmodule TechatWeb.RoomLive do
                   answer_path={thread_path(@room, entry.message)}
                 >
                   <:action :let={message}>
+                    <ReactionComponents.react_action
+                      :if={@can_post?}
+                      message={message}
+                      viewer_id={@current_scope.member.id}
+                    />
                     <.reply_action room={@room} message={message} />
                     <.start_action :if={@startable_agents != []} message={message} />
                   </:action>
                   <:footer :let={message}>
                     <UploadComponents.attachments message={message} />
+                    <ReactionComponents.reactions
+                      message={message}
+                      viewer_id={@current_scope.member.id}
+                      can_react={@can_post?}
+                    />
                     <.work_status message={message} viewer_id={@current_scope.member.id} />
                     <.thread_footer room={@room} message={message} zone={@zone} />
                   </:footer>
@@ -991,6 +1001,23 @@ defmodule TechatWeb.RoomLive do
     end
   end
 
+  # A reaction on a message in the room's list. The thread panel handles
+  # `thread_react` for the open thread.
+  def handle_event("react", %{"id" => id, "key" => key}, socket) when is_binary(key) do
+    %{current_scope: scope, room: room} = socket.assigns
+
+    with {:ok, message} <- MessageEvents.message_here(scope, room, id),
+         {:ok, _change, _message} <- Chat.toggle_reaction(scope, message.id, key) do
+      {:noreply, socket}
+    else
+      {:error, reason} when reason in [:too_fast, :archived, :not_joined] ->
+        {:noreply, put_flash(socket, :error, ReactionComponents.refusal(reason))}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
   ## The room
 
   def handle_event("join", _params, socket) do
@@ -1142,6 +1169,15 @@ defmodule TechatWeb.RoomLive do
     if loaded?(socket, parent) and not MapSet.member?(socket.assigns.editing_ids, parent.id),
       do: {:noreply, put_entry(socket, parent)},
       else: {:noreply, socket}
+  end
+
+  # Someone reacted. A message being edited keeps its form, as above; a
+  # thread-only reply is the thread panel's.
+  def handle_info({:reactions_changed, message}, socket) do
+    if (is_nil(message.parent_id) or message.also_in_room) and loaded?(socket, message) and
+         not MapSet.member?(socket.assigns.editing_ids, message.id),
+       do: {:noreply, put_entry(socket, message)},
+       else: {:noreply, socket}
   end
 
   def handle_info({:room_updated, room}, socket), do: {:noreply, recheck(socket, room)}

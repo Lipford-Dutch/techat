@@ -135,6 +135,22 @@ code blocks and tables use the full available width.
   motion). Every time is a `<time>` with the full local time and zone in
   `title` and ISO 8601 UTC in `datetime`. Built in
   `lib/techat_web/components/message_group_components.ex`.
+- **Reactions (#64):** a small palette of six, by stable key, each a
+  Heroicon (`micro`, monochrome, `currentColor`) with a word: Done
+  (`check`), Agree (`thumbs_up`), Looking (`eyes`), Thanks (`heart`),
+  Celebrate (`celebrate`), Question (`question`). No custom emoji, no
+  picker beyond the six, no animation. "Add a reaction" (`face-smile`) sits
+  with the message's hover actions and opens a `<details>` popover holding
+  the six as `btn-xs btn-square` buttons, each with its word as label and
+  tooltip; yours are `mention-tint` and `aria-pressed`. Under a message
+  that has any, one pill per reaction used (`.reaction` in `app.css`):
+  icon and count in `meta` at 600 weight, `radius-full`, a `line` border on
+  `surface-100`, 24px tall (32px on touch). Your own is `brand` on
+  `mention-tint`, never color alone: it is `aria-pressed="true"`. The
+  tooltip says who ("Done: You and Rae Lee"); the label adds the count.
+  A pill is a button that toggles yours where you may post, plain text
+  elsewhere. A removed message shows none. Built in
+  `lib/techat_web/components/reaction_components.ex`.
 - **Day separator (M2):** a `meta` line in `ink-muted` with the absolute
   date (`2026-11-28`) between two `line` rules, `role="separator"`. Never
   "Today" or "Yesterday".
@@ -549,7 +565,8 @@ code blocks and tables use the full available width.
   on `surface-100`, `surface-200`, `surface-300` and `mention-tint` (M6). The tints are neither `brand` nor `agent`, so an
   avatar never reads as a mention or as an agent.
 - **App layout (M1):** `Layouts.app`. A compact sidebar on `surface-200`: the
-  wordmark, the search trigger bar (`Search…` with `/`), compact navigation
+  wordmark, the search trigger bar (`Search…` with `/`), "Jump to…" (the
+  quick switcher, with its shortcut), compact navigation
   links (`Mentions`, `Questions`, `Work`, `Threads`, each with `size-4` icons
   and `bg-base-300 font-semibold` active state), the room list and direct
   messages sections (with inline icon actions on their section headers), and
@@ -579,6 +596,18 @@ code blocks and tables use the full available width.
   it suits you." with "Reload" (`btn-primary btn-sm`) and "Later"; nothing
   reloads by itself. A "Skip to content" link comes first; landmarks are `nav` (labelled
   "Main") and `main`.
+- **Quick switcher (#64):** Cmd+K on a Mac, Ctrl+K elsewhere, from
+  anywhere (a text field included), or "Jump to…" at the top of the sidebar
+  with its shortcut in a `kbd`. A modal `<dialog>` like the confirm dialog
+  (`rounded-xl border border-line bg-base-100 shadow-lg`, `max-w-md`) with a
+  search field (`role="combobox"`) above a `listbox` of the member's rooms
+  and direct messages, the sidebar's own list: `#` or the lock for a room,
+  the person icon for a direct message, the name, "here" for the room on
+  screen and the unread badge. Typing filters by name in the browser; Up and
+  Down move the choice (`surface-300`, `aria-selected`), Enter opens it,
+  Escape or the backdrop closes and focus goes back where it was. A footer
+  line in `meta` names the keys (hidden on touch). Rooms not joined stay in
+  Browse rooms. Built in `lib/techat_web/components/quick_switcher_components.ex`.
 - **Signed-out pages (M1):** `Layouts.signed_out` for setup, sign in,
   joining by invite and password reset: no sidebar, full-height `surface-200`
   canvas with a clean top bar (logo and compact theme toggle) and one

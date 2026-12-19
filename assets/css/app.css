@@ -272,3 +272,16 @@ mark {
 .question-choice {
   @apply h-auto min-h-10 max-w-full border-line bg-base-100 px-3 py-2 whitespace-normal wrap-anywhere shadow-none;
 }
+
+/* A reaction pill under a message (docs/DESIGN.md section 6, "Reactions"):
+   icon and count in meta at 600 weight, radius-full, a line border on
+   surface-100. Your own is brand on mention-tint and aria-pressed. */
+.reaction {
+  @apply inline-flex h-6 items-center gap-1 rounded-full border border-line bg-base-100 px-2 text-meta font-semibold text-ink-muted tabular-nums;
+}
+button.reaction:hover { @apply border-line-strong text-base-content; }
+.reaction--mine { @apply border-primary/40 bg-mention-tint text-primary; }
+button.reaction--mine:hover { @apply border-primary text-primary; }
+@media (pointer: coarse) {
+  .reaction { @apply h-8 px-2.5; }
+}

@@ -85,7 +85,9 @@ defmodule TechatWeb.ThreadPanel do
         focus: focus,
         latest?: latest?,
         form: blank_form(),
-        error: nil
+        error: nil,
+        # Replies with their edit form open, kept through a live redraw.
+        editing_ids: MapSet.new()
       }
     )
     |> stream(:thread_replies, Enum.map(replies, &entry(socket, &1)),
@@ -209,11 +211,12 @@ defmodule TechatWeb.ThreadPanel do
       {:ok, reply} ->
         form = to_form(%{"body" => reply.body}, as: :message)
 
-        stream_insert(
-          socket,
+        socket
+        |> stream_insert(
           :thread_replies,
           entry(socket, reply, %{editing?: true, edit_form: form})
         )
+        |> put_thread(editing_ids: MapSet.put(socket.assigns.thread.editing_ids, reply.id))
 
       _ ->
         socket
@@ -222,8 +225,13 @@ defmodule TechatWeb.ThreadPanel do
 
   defp thread_event("cancel_edit", %{"id" => id}, socket) do
     case own_reply(socket, id) do
-      {:ok, reply} -> stream_insert(socket, :thread_replies, entry(socket, reply))
-      _ -> socket
+      {:ok, reply} ->
+        socket
+        |> stream_insert(:thread_replies, entry(socket, reply))
+        |> not_editing(reply.id)
+
+      _ ->
+        socket
     end
   end
 
@@ -233,7 +241,7 @@ defmodule TechatWeb.ThreadPanel do
     with {:ok, reply} <- own_reply(socket, id) do
       case Chat.update_message(socket.assigns.current_scope, reply.id, attrs) do
         {:ok, _reply} ->
-          socket
+          not_editing(socket, reply.id)
 
         {:error, %Ecto.Changeset{} = changeset} ->
           form = to_form(Map.put(changeset, :action, :update), as: :message)
@@ -285,6 +293,29 @@ defmodule TechatWeb.ThreadPanel do
     end
   end
 
+  # A reaction on the thread's parent or one of its replies.
+  defp thread_event("react", %{"id" => id, "key" => key}, socket) when is_binary(key) do
+    %{current_scope: scope, room: room, thread: thread} = socket.assigns
+
+    found =
+      with {:error, _} <- MessageEvents.message_here(scope, room, id, {:thread, thread.parent.id}) do
+        if to_string(id) == to_string(thread.parent.id),
+          do: MessageEvents.message_here(scope, room, id),
+          else: {:error, :not_found}
+      end
+
+    with {:ok, message} <- found,
+         {:ok, _change, _message} <- Chat.toggle_reaction(scope, message.id, key) do
+      socket
+    else
+      {:error, reason} when reason in [:too_fast, :archived, :not_joined] ->
+        put_flash(socket, :error, TechatWeb.ReactionComponents.refusal(reason))
+
+      _ ->
+        socket
+    end
+  end
+
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   defp thread_event(_action, _params, socket), do: socket
 
@@ -293,6 +324,9 @@ defmodule TechatWeb.ThreadPanel do
     %{current_scope: scope, room: room, thread: thread} = socket.assigns
     MessageEvents.own_message(scope, room, id, {:thread, thread.parent.id})
   end
+
+  defp not_editing(socket, id),
+    do: put_thread(socket, editing_ids: MapSet.delete(socket.assigns.thread.editing_ids, id))
 
   defp put_thread(socket, changes),
     do: assign(socket, :thread, Map.merge(socket.assigns.thread, Map.new(changes)))
@@ -323,6 +357,22 @@ defmodule TechatWeb.ThreadPanel do
       {:cont, put_thread(socket, parent: parent)}
     else
       {:cont, socket}
+    end
+  end
+
+  # Someone reacted to the parent or a reply on screen; the room's list hears
+  # it too. A reply being edited keeps its form.
+  defp handle_info({:reactions_changed, message}, socket) do
+    cond do
+      open?(socket, message.id) ->
+        {:cont, put_thread(socket, parent: %{message | room: socket.assigns.room})}
+
+      open?(socket, message.parent_id) and shown?(socket.assigns.thread, message) and
+          not MapSet.member?(socket.assigns.thread.editing_ids, message.id) ->
+        {:cont, stream_insert(socket, :thread_replies, entry(socket, message))}
+
+      true ->
+        {:cont, socket}
     end
   end
 

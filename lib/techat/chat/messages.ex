@@ -331,7 +331,7 @@ defmodule Techat.Chat.Messages do
 
   @doc """
   Removes the acting member's own message: it stays in place, marked removed,
-  its text is gone from the database and its files from the disk (after the
+  its text and reactions are gone from the database and its files from the disk (after the
   commit; a file already missing is no error). A removed reply no longer counts
   in its parent's reply count or latest reply.
   """
@@ -341,6 +341,7 @@ defmodule Techat.Chat.Messages do
       {:ok, {message, stored_names}} =
         Repo.transaction(fn ->
           Mentions.put_mentions(message, [])
+          Techat.Chat.Reactions.delete_for_message(message.id)
 
           removed =
             message
@@ -357,7 +358,7 @@ defmodule Techat.Chat.Messages do
         end)
 
       Uploads.remove_files(stored_names)
-      message = %{message | mentions: [], uploads: []}
+      message = %{message | mentions: [], uploads: [], reactions: []}
       Events.message(:message_deleted, message)
       Events.activity(message.room_id, :changed, message)
       if message.parent_id, do: Threads.parent_changed(message.parent_id)
