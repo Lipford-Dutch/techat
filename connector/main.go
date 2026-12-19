@@ -139,7 +139,7 @@ func runCheck(path string, stdout, stderr io.Writer) int {
 	for _, s := range cfg.Servers {
 		tok, _ := s.Token() // CheckLocal resolved it
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		res, err := api.New(s.URL, tok, version).Ping(ctx)
+		res, err := api.New(s.URL, tok, version).WithMachine(api.Hostname()).Ping(ctx)
 		cancel()
 		switch {
 		case err != nil:
@@ -149,7 +149,11 @@ func runCheck(path string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "server %q: the token from %s was refused; make a new connector token on your profile and put it there\n", s.Name, s.TokenSource())
 			code = exitFailure
 		case res.Status == 404 || res.Status == 200:
-			fmt.Fprintf(stdout, "server %q: %s accepted the token\n", s.Name, s.URL)
+			extra := ""
+			if res.Has(api.FeatureAgentIDs) {
+				extra = "; it takes work per agent"
+			}
+			fmt.Fprintf(stdout, "server %q: %s accepted the token%s\n", s.Name, s.URL, extra)
 		default:
 			fmt.Fprintf(stderr, "server %q: %s answered %d; is this the server's address?\n", s.Name, s.URL, res.Status)
 			code = exitFailure

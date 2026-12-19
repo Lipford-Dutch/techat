@@ -1,8 +1,10 @@
 defmodule TechatWeb.Api.ConnectorController do
   @moduledoc """
   The connector routes of `docs/CONNECTOR-API.md`, for the connector
-  token's person: take the next request (waiting a bounded time), report
-  it started, finished or declined, and read it. Errors are
+  token's person: take the next request (waiting a bounded time, for any
+  of the person's agents or only those named in `agent_ids`), report it
+  started, finished or declined, report progress while it runs, and read
+  it. Errors are
   `{"error": "..."}`; a refused report is a 409 with the request as it
   stands under `work`.
   """
@@ -12,11 +14,16 @@ defmodule TechatWeb.Api.ConnectorController do
   alias TechatWeb.Api.{ConnectorJSON, Errors}
 
   @int32 -2_147_483_648..2_147_483_647
+  @max_agent_ids 100
 
-  @doc "`GET /api/connector/work?wait=`: 200 with the request and its claim, or 204."
+  @doc """
+  `GET /api/connector/work?wait=&agent_ids=`: 200 with the request and its
+  claim, or 204. Without `agent_ids`, work for any of the person's agents.
+  """
   def take(conn, params) do
-    with {:ok, wait} <- wait(params["wait"]) do
-      case Work.take(conn.assigns.current_connector, wait) do
+    with {:ok, wait} <- wait(params["wait"]),
+         {:ok, agent_ids} <- agent_ids(params) do
+      case Work.take(conn.assigns.current_connector, wait, agent_ids) do
         {:ok, request, claim} -> json(conn, ConnectorJSON.work(request, claim))
         :none -> send_resp(conn, 204, "")
         {:error, :revoked} -> revoked(conn)
@@ -69,6 +76,30 @@ defmodule TechatWeb.Api.ConnectorController do
     end
   end
 
+  @doc """
+  `POST /api/connector/work/:id/progress` with `claim`, `message` and
+  optionally `kind`: 201 with the progress line as kept.
+  """
+  def progress(conn, %{"id" => id} = params) do
+    connector = conn.assigns.current_connector
+
+    with {:ok, claim} <- claim(params),
+         {:ok, message} <- progress_message(params),
+         {:ok, kind} <- progress_kind(params) do
+      case Work.report_progress(connector, id, claim, kind, message) do
+        {:ok, request} ->
+          conn
+          |> put_status(201)
+          |> json(ConnectorJSON.progress(request))
+
+        other ->
+          answer(conn, other)
+      end
+    else
+      {:error, message} -> refuse_or_404(conn, connector, id, message)
+    end
+  end
+
   # The token stopped working while the take waited: as the plug would say.
   defp revoked(conn) do
     conn
@@ -115,6 +146,62 @@ defmodule TechatWeb.Api.ConnectorController do
   end
 
   defp wait(_value), do: {:error, "wait must be a whole number."}
+
+  # `agent_ids`: agent ids separated by commas. Absent means every agent.
+  defp agent_ids(%{"agent_ids" => value}) when is_binary(value) do
+    ids = String.split(value, ",")
+
+    cond do
+      not Enum.all?(ids, &(&1 =~ ~r/\A[0-9]{1,18}\z/)) ->
+        {:error, "agent_ids must be agent ids separated by commas."}
+
+      length(ids) > @max_agent_ids ->
+        {:error, "agent_ids may name at most #{@max_agent_ids} agents."}
+
+      true ->
+        {:ok, ids |> Enum.map(&String.to_integer/1) |> Enum.uniq()}
+    end
+  end
+
+  defp agent_ids(%{"agent_ids" => _}),
+    do: {:error, "agent_ids must be agent ids separated by commas."}
+
+  defp agent_ids(_params), do: {:ok, nil}
+
+  # `message`: text with words in it, kept as one line, cut at the limit.
+  defp progress_message(%{"message" => message}) when is_binary(message) do
+    line =
+      if String.valid?(message) do
+        message
+        |> String.replace(~r/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/u, " ")
+        |> String.trim()
+        |> String.slice(0, Work.progress_max())
+        |> String.trim_trailing()
+      else
+        ""
+      end
+
+    if line == "",
+      do: {:error, "message must be text with words in it."},
+      else: {:ok, line}
+  end
+
+  defp progress_message(%{"message" => nil}), do: {:error, "message is required."}
+  defp progress_message(%{"message" => _}), do: {:error, "message must be text."}
+  defp progress_message(_params), do: {:error, "message is required."}
+
+  defp progress_kind(%{"kind" => kind}) when is_binary(kind) do
+    if kind in Work.progress_kinds(),
+      do: {:ok, kind},
+      else: {:error, "kind must be one of #{Enum.join(Work.progress_kinds(), ", ")}."}
+  end
+
+  defp progress_kind(%{"kind" => nil}), do: {:ok, hd(Work.progress_kinds())}
+
+  defp progress_kind(%{"kind" => _}),
+    do: {:error, "kind must be one of #{Enum.join(Work.progress_kinds(), ", ")}."}
+
+  defp progress_kind(_params), do: {:ok, hd(Work.progress_kinds())}
 
   defp claim(%{"claim" => claim}) when is_binary(claim) do
     if byte_size(claim) in 1..200 and String.valid?(claim),

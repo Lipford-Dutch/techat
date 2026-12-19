@@ -32,6 +32,16 @@ type serverLoop struct {
 	refused sync.Once
 	denied  atomic.Bool
 	wg      sync.WaitGroup
+
+	// filters is set while the server says it filters takes by agent
+	// (X-Connector-Features: agent_ids); only then does a take name some
+	// agents and not others.
+	filters atomic.Bool
+	// noProgress is set once the server answers a progress report 404
+	// without naming the feature: it does not take them (Cairn before
+	// v1.1, techat before v1.1).
+	noProgress   atomic.Bool
+	progressNote sync.Once
 }
 
 func (l *serverLoop) event(id, format string, args ...any) {
@@ -60,13 +70,23 @@ func (l *serverLoop) run(parent context.Context) bool {
 
 	bo := newBackoff(l.opts.BackoffBase, l.opts.BackoffMax)
 	for ctx.Err() == nil {
-		if !l.slots.waitFree(ctx) {
+		ids, ok := l.slots.waitTake(ctx, l.filters.Load())
+		if !ok {
 			break
 		}
+		wait := l.opts.Wait
+		if ids != nil && len(ids) < len(l.cfg.Agents) {
+			// Some agents are busy: a shorter wait, so an agent that frees
+			// up meanwhile is asked for again soon.
+			wait = min(wait, l.opts.PartialWait)
+		}
 		began := time.Now()
-		res, err := l.client.Take(ctx, l.opts.Wait)
+		res, err := l.client.Take(ctx, wait, ids)
 		if ctx.Err() != nil {
 			break
+		}
+		if err == nil && (res.Status == 200 || res.Status == 204) {
+			l.noteFilters(res.Has(api.FeatureAgentIDs))
 		}
 		if err != nil {
 			d := bo.next()
@@ -112,6 +132,19 @@ func (l *serverLoop) run(parent context.Context) bool {
 		}
 	}
 	return l.denied.Load()
+}
+
+// noteFilters records whether the server filters takes by agent, and says
+// so when that changes.
+func (l *serverLoop) noteFilters(on bool) {
+	if l.filters.Swap(on) == on || len(l.cfg.Agents) < 2 {
+		return
+	}
+	if on {
+		l.event("", "the server takes work per agent; a busy agent no longer holds back the others")
+	} else {
+		l.event("", "the server no longer takes work per agent; waiting until every agent is free before taking more")
+	}
 }
 
 // unauthorized stops this server's work: its token was refused.
@@ -176,39 +209,58 @@ func sleep(ctx context.Context, d time.Duration) bool {
 // slots counts running sessions per agent (by index in the server's list).
 type slots struct {
 	mu      sync.Mutex
+	ids     []string // each agent's id from the config; "" for one matched by name
 	max     []int
 	used    []int
 	changed chan struct{}
 }
 
 func newSlots(agents []config.Agent) *slots {
-	s := &slots{max: make([]int, len(agents)), used: make([]int, len(agents)), changed: make(chan struct{})}
+	s := &slots{ids: make([]string, len(agents)), max: make([]int, len(agents)), used: make([]int, len(agents)), changed: make(chan struct{})}
 	for i, a := range agents {
-		s.max[i] = a.MaxSessions
+		s.ids[i], s.max[i] = a.ID, a.MaxSessions
 	}
 	return s
 }
 
-// waitFree waits until every agent has a free place, so whatever the server
-// hands out next can be started. It reports false when ctx ends first.
-func (s *slots) waitFree(ctx context.Context) bool {
+// waitTake waits until a take can be made, and returns the agent ids to
+// name in it, so whatever the server hands out next can be started:
+//
+//   - When every agent has a free place, every agent's id, or nil when
+//     some agent is matched by name (a take cannot name it).
+//   - With perAgent (the server filters by agent) and every agent given
+//     by id, as soon as any agent has a free place: the free agents' ids,
+//     so a busy agent never holds back the others.
+//
+// It reports false when ctx ends first.
+func (s *slots) waitTake(ctx context.Context, perAgent bool) ([]string, bool) {
 	for {
 		s.mu.Lock()
-		free := true
+		byID := true
+		var free []string
 		for i := range s.max {
-			if s.used[i] >= s.max[i] {
-				free = false
+			if s.ids[i] == "" {
+				byID = false
+			}
+			if s.used[i] < s.max[i] {
+				free = append(free, s.ids[i])
 			}
 		}
+		all := len(free) == len(s.max)
 		ch := s.changed
 		s.mu.Unlock()
-		if free {
-			return true
+		switch {
+		case all && byID:
+			return free, true
+		case all:
+			return nil, true
+		case perAgent && byID && len(free) > 0:
+			return free, true
 		}
 		select {
 		case <-ch:
 		case <-ctx.Done():
-			return false
+			return nil, false
 		}
 	}
 }

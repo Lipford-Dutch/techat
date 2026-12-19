@@ -3,7 +3,8 @@ defmodule TechatWeb.Api.ConnectorJSON do
   The one shape of a work request on the connector routes, as
   `docs/CONNECTOR-API.md` gives it: `scope` is the room and `source` the
   message and its thread. The claim is sent only with the take that
-  handed it out. Times are ISO 8601 in UTC.
+  handed it out. `machine` names the machine whose connector took it, and
+  `progress` is the latest progress line a running session reported. Times are ISO 8601 in UTC.
   """
 
   alias Techat.Work.Request
@@ -31,11 +32,23 @@ defmodule TechatWeb.Api.ConnectorJSON do
       started_at: iso(r.started_at),
       ended_at: iso(r.ended_at),
       exit_status: r.exit_status,
-      reason: r.reason
+      reason: r.reason,
+      machine: r.machine,
+      progress: progress_line(r)
     }
 
     if claim, do: Map.put(json, :claim, claim), else: json
   end
+
+  @doc "The answer to a progress report: the line as kept, with its request's id."
+  def progress(%Request{} = r) do
+    r |> progress_line() |> Map.put(:work_id, r.id)
+  end
+
+  defp progress_line(%Request{progress: nil}), do: nil
+
+  defp progress_line(%Request{} = r),
+    do: %{kind: r.progress_kind, message: r.progress, at: iso(r.progress_at)}
 
   defp iso(nil), do: nil
   defp iso(%DateTime{} = dt), do: dt |> DateTime.truncate(:second) |> DateTime.to_iso8601()

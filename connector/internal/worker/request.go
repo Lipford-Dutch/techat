@@ -265,14 +265,26 @@ func (l *serverLoop) saveEnded(rec state.Record, exit int) {
 }
 
 // watch waits for the session, reading the request back every PollEvery to
-// see a cancel. It returns the exit status to report.
+// see a cancel, and reporting progress every ProgressEvery while the
+// server takes it. It returns the exit status to report.
 func (l *serverLoop) watch(ctx context.Context, w api.Work, agent config.Agent, proc *session.Proc) int {
 	t := time.NewTicker(l.opts.PollEvery)
 	defer t.Stop()
+	began := time.Now()
+	var progress <-chan time.Time
+	if !l.noProgress.Load() {
+		pt := time.NewTicker(l.opts.ProgressEvery)
+		defer pt.Stop()
+		progress = pt.C
+	}
 	for {
 		select {
 		case <-proc.Done():
 			return proc.ExitStatus()
+		case <-progress:
+			if !l.reportProgress(ctx, w, time.Since(began)) {
+				progress = nil
+			}
 		case <-ctx.Done():
 			l.event(w.ID, "the connector is stopping; stopping the session")
 			proc.Stop(agent.StopGrace)
@@ -294,6 +306,56 @@ func (l *serverLoop) watch(ctx context.Context, w api.Work, agent config.Agent, 
 				l.unauthorized()
 			}
 		}
+	}
+}
+
+// reportProgress tells the server the session is still running, and for how
+// long; the line holds nothing from the session or the request. It reports
+// whether to keep sending for this session. A 404 from a server that does
+// not name the feature means the server does not take progress: nothing
+// more is sent to it.
+func (l *serverLoop) reportProgress(ctx context.Context, w api.Work, ran time.Duration) bool {
+	if l.noProgress.Load() {
+		return false
+	}
+	res, err := l.client.Progress(ctx, w.ID, w.Claim, api.ProgressInfo, "running for "+runningFor(ran))
+	switch {
+	case err != nil:
+		return true // unreachable for now; try at the next tick
+	case res.Status == 200 || res.Status == 201:
+		return true
+	case res.Status == 401:
+		l.unauthorized()
+		return false
+	case res.Status == 404 && !res.Has(api.FeatureProgress):
+		l.noProgress.Store(true)
+		l.progressNote.Do(func() {
+			l.event(w.ID, "this server does not take progress reports; not sending them")
+		})
+		return false
+	case res.Status == 429 || res.Status >= 500:
+		return true
+	default:
+		// 409 (no longer started, or the claim moved on), 404, 422: the
+		// poll sees a cancel; stop reporting for this session.
+		return false
+	}
+}
+
+// runningFor is a duration in words, to the minute.
+func runningFor(d time.Duration) string {
+	m := int(d / time.Minute)
+	switch {
+	case m < 1:
+		return "less than a minute"
+	case m == 1:
+		return "1 minute"
+	case m < 60:
+		return fmt.Sprintf("%d minutes", m)
+	case m%60 == 0:
+		return fmt.Sprintf("%dh", m/60)
+	default:
+		return fmt.Sprintf("%dh %dm", m/60, m%60)
 	}
 }
 

@@ -35,6 +35,7 @@ type Item struct {
 	Reason     string
 	Started    int // times started was accepted
 	Declined   string
+	Progress   []string // "kind: message" for every progress line accepted
 	Work       Work
 }
 
@@ -45,6 +46,11 @@ type Server struct {
 
 	// DeclineRoute makes POST .../declined exist (techat); off, it is 404 (Cairn).
 	DeclineRoute atomic.Bool
+	// V11 makes the server techat v1.1: a take honours agent_ids, POST
+	// .../progress exists, and every authenticated answer names the
+	// features in X-Connector-Features. Off, it is a v1.0 server: agent_ids
+	// is ignored, progress is 404 and no features are named.
+	V11 atomic.Bool
 	// Down makes every request fail at the connection.
 	Down atomic.Bool
 	// RetryAfter, when set, is sent with every 204.
@@ -77,12 +83,15 @@ type Server struct {
 	claims    int
 	changed   chan struct{}
 	calls     []string
+	machines  []string
+	takeIDs   []string
 }
 
 // New starts a fake that accepts token.
 func New(token string) *Server {
 	s := &Server{Token: token, changed: make(chan struct{})}
 	s.DeclineRoute.Store(true)
+	s.V11.Store(true)
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s
 }
@@ -165,6 +174,22 @@ func (s *Server) Calls() []string {
 	return append([]string(nil), s.calls...)
 }
 
+// Machines lists the X-Connector-Machine of every request that reached the
+// server ("" when absent).
+func (s *Server) Machines() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.machines...)
+}
+
+// TakeAgentIDs lists the agent_ids of every take that reached the handler
+// ("" when absent).
+func (s *Server) TakeAgentIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.takeIDs...)
+}
+
 // WaitFor polls cond every 10ms until it holds or d passes.
 func (s *Server) WaitFor(d time.Duration, cond func() bool) bool {
 	end := time.Now().Add(d)
@@ -209,7 +234,7 @@ func (s *Server) signal() {
 	s.changed = make(chan struct{})
 }
 
-var routeRe = regexp.MustCompile(`^/api/connector/work/([0-9]+)(/(started|finished|declined))?$`)
+var routeRe = regexp.MustCompile(`^/api/connector/work/([0-9]+)(/(started|finished|declined|progress))?$`)
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.Attempts.Add(1)
@@ -228,10 +253,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}()
 	w = rec
+	s.mu.Lock()
+	s.machines = append(s.machines, r.Header.Get("X-Connector-Machine"))
+	s.mu.Unlock()
 
 	if r.Header.Get("Authorization") != "Bearer "+s.Token || s.revoked.Load() {
 		writeJSON(w, 401, map[string]any{"error": "unauthorized"})
 		return
+	}
+	if s.V11.Load() {
+		w.Header().Set("X-Connector-Features", "agent_ids, progress, machine")
 	}
 	if s.TooMany.Load() {
 		w.Header().Set("Retry-After", "1")
@@ -279,6 +310,17 @@ func (s *Server) take(w http.ResponseWriter, r *http.Request) {
 	if s.IgnoreWait.Load() {
 		wait = 0
 	}
+	raw := r.URL.Query().Get("agent_ids")
+	s.mu.Lock()
+	s.takeIDs = append(s.takeIDs, raw)
+	s.mu.Unlock()
+	var only map[string]bool
+	if raw != "" && s.V11.Load() {
+		only = map[string]bool{}
+		for _, id := range strings.Split(raw, ",") {
+			only[id] = true
+		}
+	}
 	deadline := time.Now().Add(time.Duration(min(wait, 25)) * time.Second)
 	if id := s.AlwaysHandOut.Load(); id > 0 {
 		s.mu.Lock()
@@ -295,7 +337,7 @@ func (s *Server) take(w http.ResponseWriter, r *http.Request) {
 	for {
 		s.mu.Lock()
 		for _, it := range s.items {
-			if it.Status == "queued" && !it.HandedOut {
+			if it.Status == "queued" && !it.HandedOut && (only == nil || only[fmt.Sprint(it.Work.AgentID)]) {
 				s.claims++
 				it.HandedOut, it.Claim = true, fmt.Sprintf("claim-%d", s.claims)
 				s.noteActive()
@@ -329,7 +371,7 @@ func (s *Server) take(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) report(w http.ResponseWriter, r *http.Request, id int64, what string) {
-	if what == "declined" && !s.DeclineRoute.Load() {
+	if (what == "declined" && !s.DeclineRoute.Load()) || (what == "progress" && !s.V11.Load()) {
 		writeJSON(w, 404, map[string]any{"error": "not found"})
 		return
 	}
@@ -337,6 +379,8 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, id int64, what s
 		Claim      any `json:"claim"`
 		ExitStatus any `json:"exit_status"`
 		Reason     any `json:"reason"`
+		Kind       any `json:"kind"`
+		Message    any `json:"message"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, 400, map[string]any{"error": "not JSON"})
@@ -375,6 +419,23 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, id int64, what s
 		return
 	}
 	switch what {
+	case "progress":
+		kind, _ := body.Kind.(string)
+		msg, ok := body.Message.(string)
+		if !ok || strings.TrimSpace(msg) == "" || len([]rune(msg)) > 200 || strings.ContainsAny(msg, "\r\n") {
+			writeJSON(w, 422, map[string]any{"error": "message must be text with words in it."})
+			return
+		}
+		if kind == "" {
+			kind = "info"
+		}
+		if it.Status != "started" || claim != it.Claim {
+			conflict("This request is not running.")
+			return
+		}
+		it.Progress = append(it.Progress, kind+": "+msg)
+		writeJSON(w, 201, map[string]any{"work_id": it.ID, "kind": kind, "message": msg})
+		return
 	case "started", "declined":
 		if it.Status != "queued" || !it.HandedOut || claim != it.Claim {
 			conflict("This request is not waiting to start.")

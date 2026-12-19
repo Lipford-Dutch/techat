@@ -145,7 +145,7 @@ token_file = "~/.config/techat-connector/techat.token"
 # allow_insecure = false                 # true allows plain http to another machine
 
   [[servers.agents]]
-  name = "Claude"                    # as you named the agent in techat (or id = 7)
+  name = "Claude"                    # as you named the agent in techat, or id = 7 (see below)
   command = ["claude", "-p", "--permission-mode", "acceptEdits"]
   max_sessions = 1                   # sessions of this agent at once, 1 to 16
   stop_grace_seconds = 10            # between asking a session to stop and killing it
@@ -271,14 +271,32 @@ For each server, the connector:
    not report started is not run, and is taken up normally if the server
    hands it out again.
 4. Reads the request back every 5 seconds while it runs. On a cancel it
-   stops the session (see "What is stopped" below).
+   stops the session (see "What is stopped" below). Once a minute it also
+   reports progress ("running for 12 minutes"), which the request's status
+   line shows; the line says only how long it has run, never anything from
+   the session or its output. A server that does not take progress
+   (techat 1.0) answers 404 once, and the connector sends no more to it.
 5. When the session's first process exits, stops anything it left behind,
    frees the agent's place, and reports the exit status: 0 finishes the
    request, anything else fails it.
 
-It asks for work only while every agent of that server has a free place
-(`max_sessions`), so it never takes a request it cannot start; other requests
-wait in techat's queue.
+It never takes a request it cannot start. **With every agent given by `id`**
+and a server that takes work per agent (techat 1.1 and later, which says so
+in each answer), it asks only for the agents that have a free place
+(`max_sessions`), so a busy agent's queued requests never hold back an idle
+agent's: give each agent `id = N` (its number, from the address of its page
+under **Agents**) rather than `name` to get this. While some agents are
+busy it waits at most 5 seconds per ask, so an agent that frees up is asked
+for again soon. With an agent given by `name`, or a server that does not
+take work per agent (Cairn, techat 1.0), it asks for work only while every
+agent of that server has a free place; other requests wait in the queue.
+
+**Which machine.** Every request names this machine to the server in
+`X-Connector-Machine`, from its host name (trimmed to 64 printable
+characters). techat shows it on your profile under **Your connectors** and
+in the status line of the work this connector runs ("started on omarchy"),
+so with connectors on several machines you can see which one has what. The
+connector's log names it on start.
 
 **Nothing is started twice, and nothing is lost.** Before reporting a request
 started it saves it in a small state file, `state.json` in the state folder,

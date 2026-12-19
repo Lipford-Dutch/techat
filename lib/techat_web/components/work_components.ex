@@ -83,6 +83,12 @@ defmodule TechatWeb.WorkComponents do
       when status in ["failed", "cancelled"] and is_binary(reason),
       do: "#{status}: #{reason}"
 
+  def state_text(%Request{status: "started"} = r) do
+    on = if r.machine, do: " on #{r.machine}", else: ""
+    progress = if r.progress, do: ": #{r.progress}", else: ""
+    "started" <> on <> progress
+  end
+
   def state_text(%Request{status: status}), do: status
 
   defp owner_name(%Request{agent: %{owner: %{name: name}}}), do: name

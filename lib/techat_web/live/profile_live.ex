@@ -221,6 +221,9 @@ defmodule TechatWeb.ProfileLive do
               <p class="text-meta font-medium text-ink-muted">
                 <%= if c.last_seen_at do %>
                   Last checked in {Times.full(c.last_seen_at, @zone)}
+                  <span :if={c.machine}>
+                    from {c.machine}
+                  </span>
                 <% else %>
                   Has not checked in yet.
                 <% end %>

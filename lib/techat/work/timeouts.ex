@@ -47,7 +47,12 @@ defmodule Techat.Work.Timeouts do
           where: r.id == ^request.id and r.status == "queued",
           where: r.handed_out_at == ^request.handed_out_at
         ),
-        set: [handed_out_at: nil, claim_hash: nil, updated_at: DateTime.utc_now(:second)]
+        set: [
+          handed_out_at: nil,
+          claim_hash: nil,
+          machine: nil,
+          updated_at: DateTime.utc_now(:second)
+        ]
       )
 
     if count == 1, do: Events.announce(Repo.get!(Request, request.id))

@@ -14,6 +14,7 @@ defmodule Techat.Work.Connectors do
 
   @max_per_person 20
   @touch_after_seconds 15
+  @machine_max 64
 
   @doc "The most connectors one person may have."
   def max_per_person, do: @max_per_person
@@ -88,30 +89,53 @@ defmodule Techat.Work.Connectors do
   The connector holding a bearer token, with its person, as `{:ok,
   connector}`; `:error` for anything else (not a connector token, an
   unknown or revoked one, a person who was deactivated). Marks it checked
-  in, at most every #{@touch_after_seconds} seconds.
+  in, at most every #{@touch_after_seconds} seconds, and records the
+  machine it names (`X-Connector-Machine`) whenever that changes. A
+  machine name that is missing or not usable (see `machine/1`) leaves the
+  one recorded as it was.
   """
-  def authenticate(token) do
+  def authenticate(token, machine \\ nil) do
     with {:ok, digest} <- ConnectorToken.hash_token(token),
          %Connector{} = connector <-
            Repo.one(from(c in Connector, where: c.token_hash == ^digest, preload: :member)),
          true <- Plug.Crypto.secure_compare(connector.token_hash, digest),
          %Member{kind: "person"} = member <- connector.member,
          true <- Access.active?(Scope.for_member(member)) do
-      {:ok, touch(connector)}
+      {:ok, touch(connector, machine(machine))}
     else
       _ -> :error
     end
   end
 
-  defp touch(%Connector{last_seen_at: seen} = connector) do
-    now = DateTime.utc_now(:second)
+  @doc """
+  A machine name as a connector sends it, tidied: trimmed, at most
+  #{@machine_max} characters, printable text only. `nil` for anything
+  else (missing, empty, not UTF-8, or holding control characters), which
+  is ignored rather than refused, so an older connector is unaffected.
+  """
+  def machine(name) when is_binary(name) do
+    name = String.trim(name)
 
-    if is_nil(seen) or DateTime.diff(now, seen) >= @touch_after_seconds do
+    cond do
+      name == "" -> nil
+      not String.valid?(name) -> nil
+      name =~ ~r/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u -> nil
+      true -> String.slice(name, 0, @machine_max)
+    end
+  end
+
+  def machine(_name), do: nil
+
+  defp touch(%Connector{last_seen_at: seen, machine: known} = connector, machine) do
+    now = DateTime.utc_now(:second)
+    machine = machine || known
+
+    if is_nil(seen) or DateTime.diff(now, seen) >= @touch_after_seconds or machine != known do
       Repo.update_all(from(c in Connector, where: c.id == ^connector.id),
-        set: [last_seen_at: now]
+        set: [last_seen_at: now, machine: machine]
       )
 
-      %{connector | last_seen_at: now}
+      %{connector | last_seen_at: now, machine: machine}
     else
       connector
     end
