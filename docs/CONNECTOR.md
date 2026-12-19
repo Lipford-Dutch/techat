@@ -16,7 +16,7 @@ techat first, and Cairn (where a scope is a project) as well.
 
 ### Download a release
 
-Each release of techat attaches the connector, built for Linux and macOS on
+Each release of techat attaches the connector, built for Linux, macOS and Windows on
 Intel (`amd64`) and ARM (`arm64`, which includes Apple silicon), and a
 `SHA256SUMS` file to check it against. Pick the file for your machine:
 
@@ -26,6 +26,8 @@ Intel (`amd64`) and ARM (`arm64`, which includes Apple silicon), and a
 | Linux, ARM | `techat-connector-linux-arm64` |
 | Mac with Apple silicon | `techat-connector-darwin-arm64` |
 | Mac with an Intel processor | `techat-connector-darwin-amd64` |
+| Windows, Intel or AMD | `techat-connector-windows-amd64.zip` |
+| Windows, ARM | `techat-connector-windows-arm64.zip` |
 
 Download it and the checksums, check it, and install it (this example is a
 Mac with Apple silicon and version `v1.0.0`; change both to yours):
@@ -53,6 +55,41 @@ runs as it is. If you downloaded it with a browser instead, macOS refuses to
 open it; clear the mark with `xattr -d com.apple.quarantine techat-connector`
 after checking the checksum.
 
+### Windows
+
+Download the zip for your processor and `SHA256SUMS` from the same release.
+In PowerShell, change `amd64` to `arm64` for Windows on ARM.
+
+```powershell
+$file = 'techat-connector-windows-amd64.zip'
+$hash = (Get-FileHash $file -Algorithm SHA256).Hash
+if (!(Select-String -Path SHA256SUMS -SimpleMatch "$hash  $file" -Quiet)) { throw 'Checksum mismatch' }
+Expand-Archive $file -DestinationPath .\techat
+cd .\techat
+.\techat-connector.exe init
+```
+
+Edit `%APPDATA%\techat-connector\config.toml`. Create a connector token under
+**Your connectors** in your techat profile. Save just the token as UTF-8
+without a BOM in `techat.token` next to the config. In **Properties > Security**,
+keep access to the token limited to your account, SYSTEM and Administrators.
+Keep the folder private too. Use `--config "C:\My folder\config.toml"` on
+each command to choose another location. State and session logs default to
+`%LOCALAPPDATA%\techat-connector`.
+
+Set the server URL, agent name and room mapping. Use forward slashes in TOML
+paths, for example `folder = "C:/src/website"`. Point the command directly at
+a native executable, for example `command = ["C:/Tools/claude.exe", "-p"]`.
+If a name on PATH resolves to a batch shim (`.cmd` or `.bat`), use the full
+path to the underlying executable. Shell commands are unsupported.
+
+```powershell
+.\techat-connector.exe check
+.\techat-connector.exe run
+```
+
+Press Ctrl-C to stop. Restart the connector after editing its config.
+
 ### Or build it
 
 To build from this repository instead, use the Go version pinned in
@@ -66,10 +103,10 @@ techat-connector version
 ```
 
 The result is one static file with no runtime to install. To build for
-another machine, set `GOOS` (`linux` or `darwin`) and `GOARCH` (`amd64` or
-`arm64`). Windows is not supported.
+another machine, set `GOOS` (`linux`, `darwin` or `windows`) and `GOARCH` (`amd64` or
+`arm64`).
 
-## Set it up
+## Set it up on Linux or macOS
 
 1. On your techat profile, make a connector token (**Your connectors**). It
    is shown once. Save it in a file only you can read:
@@ -179,9 +216,9 @@ token_file = "~/.config/techat-connector/techat.token"
 ```
 
 - **The token** comes from exactly one of `token_file` or `token_env`. A
-  token file must be readable by you alone (mode 0600); `check` and `run`
-  refuse one that others can read. A `token = "..."` written in the config
-  itself is accepted only while the config is mode 0600. The token is never
+  token file must be private (mode 0600 on Unix, restricted permissions as
+  described above on Windows). The same check applies to the config file
+  when it contains an inline `token = "..."`. The token is never
   logged and never passed to a session.
 - **Agents** are matched by `id` first, then by `name` (exactly). Two
   entries for the same name, or the same id, on one server are refused.
@@ -312,7 +349,7 @@ a process it cannot confirm is never signalled, and the log names it. That
 session is reported ended with exit status 125.
 
 **Session output** goes to `sessions/<server>-<id>.log` in the state folder
-(mode 0600, up to `session_log_max_mb` per session, kept 14 days), never to
+(mode 0600 on Unix, up to `session_log_max_mb` per session, kept 14 days), never to
 chat and never to the connector's log.
 
 When a server is unreachable it tries again with growing waits (1 second,
@@ -324,7 +361,12 @@ the others; when no server is left it ends with exit status 3.
 
 ### What is stopped
 
-A session is started in its own process group. Stopping it (on a cancel,
+On Windows, the agent starts suspended until it belongs to a Job Object.
+Cancellation, connector shutdown or a normal agent exit closes the job and
+terminates its remaining processes immediately. Windows also closes the job
+if the connector crashes. The Unix grace period does not apply.
+
+On Linux and macOS, a session starts in its own process group. Stopping it (on a cancel,
 when the connector stops, or after its first process exits) sends SIGTERM,
 waits `stop_grace_seconds`, then sends SIGKILL to whatever is left of:
 

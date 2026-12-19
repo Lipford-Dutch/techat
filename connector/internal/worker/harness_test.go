@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -65,6 +66,9 @@ func newHarness(t *testing.T) *harness {
 // script writes an executable shell script and returns its path.
 func (h *harness) script(name, body string) string {
 	h.t.Helper()
+	if runtime.GOOS == "windows" {
+		h.t.Skip("requires a POSIX shell script")
+	}
 	path := filepath.Join(h.dir, name)
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
 		h.t.Fatal(err)
@@ -75,6 +79,10 @@ func (h *harness) script(name, body string) string {
 // recorder is a command that saves its folder, arguments, standard input
 // and environment under rec/<pid>/ and then runs extra.
 func (h *harness) recorder(extra string) string {
+	if runtime.GOOS == "windows" {
+		h.t.Setenv("TECHAT_TEST_RECORD", h.rec)
+		return os.Args[0]
+	}
 	return h.script("record.sh", fmt.Sprintf(`d=%q/$$
 mkdir -p "$d"
 pwd -P > "$d/pwd"

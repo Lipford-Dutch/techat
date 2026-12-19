@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
 )
 
 // CheckLocal finds what would stop a session from starting on this machine:
@@ -19,8 +22,8 @@ func (c *Config) CheckLocal() []Problem {
 			add(s.Line, "%s", err.Error())
 		}
 		for _, a := range s.Agents {
-			if _, err := exec.LookPath(a.Program); err != nil {
-				add(a.Line, "agent %s: the program %q is not found or not executable; install it, or give its full path", a.Label(), a.Program)
+			if _, err := ResolveProgram(a.Program); err != nil {
+				add(a.Line, "agent %s: %v", a.Label(), err)
 			}
 			for _, sc := range a.Scopes {
 				info, err := os.Stat(sc.Folder)
@@ -57,4 +60,22 @@ func (c *Config) Warnings() []Problem {
 		}
 	}
 	return out
+}
+
+// ResolveProgram applies the same executable policy at check and launch time.
+func ResolveProgram(program string) (string, error) {
+	path, err := exec.LookPath(program)
+	if err != nil {
+		return "", fmt.Errorf("the program %q is not found or not executable; install it, or give its full path", program)
+	}
+	if runtime.GOOS == "windows" {
+		switch strings.ToLower(filepath.Base(path)) {
+		case "cmd.exe", "powershell.exe", "powershell_ise.exe", "pwsh.exe", "bash.exe", "sh.exe", "wscript.exe", "cscript.exe":
+			return "", fmt.Errorf("cannot run shell %q; configure the agent executable directly", path)
+		}
+		if !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".exe") {
+			return "", fmt.Errorf("use a native .exe instead of %q; shell scripts and batch shims are unsupported", path)
+		}
+	}
+	return path, nil
 }

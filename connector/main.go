@@ -12,14 +12,13 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"syscall"
 	"time"
 
-	"github.com/Lipford-Dutch/techat/connector/internal/api"
 	"github.com/Lipford-Dutch/techat/connector/internal/config"
 	"github.com/Lipford-Dutch/techat/connector/internal/logx"
 	"github.com/Lipford-Dutch/techat/connector/internal/worker"
+
+	"github.com/Lipford-Dutch/techat/connector/internal/api"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -36,7 +35,7 @@ const (
 const usage = `techat-connector starts your agents' sessions when someone asks them to work.
 
 Usage:
-  techat-connector init    [--config PATH]   write a commented sample config (mode 0600)
+  techat-connector init    [--config PATH]   write a commented sample config` + modeNote + `
   techat-connector check   [--config PATH]   check the config and each server's token
   techat-connector run     [--config PATH]   take work requests and run them
   techat-connector version                   print the version
@@ -108,15 +107,12 @@ func displayPath(p string) string {
 }
 
 func runInit(path string, stdout, stderr io.Writer) int {
-	dir := filepath.Dir(path)
-	if info, err := os.Stat(dir); err == nil && info.Mode().Perm()&0o022 != 0 {
-		fmt.Fprintf(stderr, "warning: other users can write to %s (mode %04o), so they could replace the config; run `chmod go-w %s`\n", dir, info.Mode().Perm(), dir)
-	}
+	warnDir(path, stderr)
 	if err := config.WriteSample(path); err != nil {
 		fmt.Fprintf(stderr, "techat-connector init: %v\n", err)
 		return exitFailure
 	}
-	fmt.Fprintf(stdout, "Wrote a sample config to %s (mode 0600).\nEdit it, then run `techat-connector check`.\n", path)
+	fmt.Fprintf(stdout, "Wrote a sample config to %s%s.\nEdit it, then run `techat-connector check`.\n", path, modeNote)
 	return exitOK
 }
 
@@ -172,7 +168,7 @@ func runRun(path string, stderr io.Writer) int {
 		return exitUsage
 	}
 	// SIGHUP (a closed terminal) stops it cleanly too.
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
 	go func() {
 		<-ctx.Done()
 		stop() // a second signal ends the connector at once

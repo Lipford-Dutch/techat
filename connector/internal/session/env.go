@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -32,14 +33,14 @@ var (
 func Env(base []string, serverURL string, w api.Work, marker string, tokenEnvs []string, tokens []string) (env []string, rejected []string) {
 	drop := map[string]bool{}
 	for _, k := range managed {
-		drop[k] = true
+		drop[envKey(k)] = true
 	}
 	for _, k := range tokenEnvs {
-		drop[k] = true
+		drop[envKey(k)] = true
 	}
 	for _, kv := range base {
 		k, v, _ := strings.Cut(kv, "=")
-		if drop[k] || containsAny(v, tokens) {
+		if drop[envKey(k)] || containsAny(v, tokens) {
 			continue
 		}
 		env = append(env, kv)
@@ -119,4 +120,11 @@ func containsAny(v string, needles []string) bool {
 		}
 	}
 	return false
+}
+
+func envKey(k string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToUpper(k)
+	}
+	return k
 }

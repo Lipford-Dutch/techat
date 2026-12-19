@@ -45,9 +45,58 @@ jobs:
       - id: check
         run: bash scripts/release-tag.sh "$TAG" | tee -a "$GITHUB_OUTPUT"
 
+  connector-windows:
+    name: sign Windows connector (${{ matrix.arch }})
+    needs: tag
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    env:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: connector/go.mod
+          cache-dependency-path: connector/go.sum
+      - name: Build the connector
+        working-directory: connector
+        env:
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags "-s -w -X main.version=$env:TAG" -o ../dist/techat-connector.exe .
+      - name: Log in to Azure
+        run: az login --service-principal -u $env:AZURE_CLIENT_ID -p $env:AZURE_CLIENT_SECRET --tenant $env:AZURE_TENANT_ID --allow-no-subscriptions --output none
+      - uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          trusted-signing-account-name: kodade-signing
+          certificate-profile-name: kodade-public-trust
+          files-folder: ${{ github.workspace }}\dist
+          files-folder-filter: "*.exe"
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Verify and package the signed executable
+        run: |
+          $exe = 'dist/techat-connector.exe'
+          if ((Get-AuthenticodeSignature $exe).Status -ne 'Valid') { throw 'Invalid connector signature' }
+          Compress-Archive -Path $exe -DestinationPath techat-connector-windows-${{ matrix.arch }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: connector-windows-${{ matrix.arch }}
+          path: techat-connector-windows-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
   connector:
     name: connector binaries
-    needs: tag
+    needs: [tag, connector-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -62,6 +111,12 @@ jobs:
         with:
           install_args: go
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: connector-windows-*
+          merge-multiple: true
+          path: dist
+
       - name: Build for Linux and macOS, amd64 and arm64
         working-directory: connector
         run: |
@@ -73,7 +128,10 @@ jobs:
                 -o "../dist/techat-connector-$os-$arch" .
             done
           done
-          cd ../dist && sha256sum techat-connector-* > SHA256SUMS && cat SHA256SUMS
+          cd ../dist
+          test -f techat-connector-windows-amd64.zip
+          test -f techat-connector-windows-arm64.zip
+          sha256sum techat-connector-* > SHA256SUMS && cat SHA256SUMS
 
       - name: Attach to the release
         env:

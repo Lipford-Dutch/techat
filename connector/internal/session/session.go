@@ -5,6 +5,7 @@
 package session
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -12,11 +13,13 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Lipford-Dutch/techat/connector/internal/config"
 )
+
+// MarkerVar is the environment variable holding a session's random marker.
+const MarkerVar = "CONNECTOR_SESSION"
 
 // Exit statuses the connector reports when the command did not say.
 const (
@@ -71,14 +74,15 @@ type Proc struct {
 	exit      int
 	outR      *os.File
 	outDone   chan struct{}
+	closeJob  func()
 }
 
-// Start runs the session in its own process group, so it can be stopped with
+// Start runs the session in a process group or Windows job, so it can be stopped with
 // everything it started. On failure it returns the exit status to report.
 func Start(s Spec) (*Proc, int, error) {
-	path, err := exec.LookPath(s.Program)
+	path, err := config.ResolveProgram(s.Program)
 	if err != nil {
-		return nil, ExitNotFound, fmt.Errorf("the program %q is not found or not executable", s.Program)
+		return nil, ExitNotFound, err
 	}
 	if info, err := os.Stat(s.Dir); err != nil || !info.IsDir() {
 		return nil, ExitCannotRun, fmt.Errorf("the folder %s does not exist or is not a folder", s.Dir)
@@ -94,17 +98,12 @@ func Start(s Spec) (*Proc, int, error) {
 		inW.Close()
 		return nil, ExitCannotRun, err
 	}
-	cmd := &exec.Cmd{
-		Path:        path,
-		Args:        append([]string{s.Program}, s.Args...),
-		Dir:         s.Dir,
-		Env:         s.Env,
-		Stdin:       inR,
-		Stdout:      outW,
-		Stderr:      outW,
-		SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
-	}
-	err = cmd.Start()
+	cmd := exec.CommandContext(context.Background(), path, s.Args...)
+	cmd.Args[0] = s.Program
+	cmd.Dir, cmd.Env = s.Dir, s.Env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, outW
+	p := &Proc{cmd: cmd, marker: s.Marker, done: make(chan struct{}), outR: outR, outDone: make(chan struct{})}
+	err = p.start()
 	inR.Close()
 	outW.Close()
 	if err != nil {
@@ -113,8 +112,6 @@ func Start(s Spec) (*Proc, int, error) {
 		return nil, ExitCannotRun, err
 	}
 
-	p := &Proc{cmd: cmd, marker: s.Marker, done: make(chan struct{}), outR: outR, outDone: make(chan struct{})}
-	p.startTime, _ = StartTime(cmd.Process.Pid)
 	go func() {
 		inW.WriteString(s.Stdin)
 		inW.Close()
@@ -125,6 +122,9 @@ func Start(s Spec) (*Proc, int, error) {
 	}()
 	go func() {
 		cmd.Wait()
+		if p.closeJob != nil {
+			p.closeJob()
+		}
 		inW.Close() // unblocks the writer if nothing read the text
 		p.exit = exitStatus(cmd.ProcessState)
 		close(p.done)
@@ -144,7 +144,7 @@ func copyCapped(w io.Writer, r io.Reader, max int64) {
 	}
 }
 
-// Pid is the session's process id, which is also its process group.
+// Pid is the session's process id.
 func (p *Proc) Pid() int { return p.cmd.Process.Pid }
 
 // StartTime is the session's start time as StartTime reported it, "" if
@@ -158,16 +158,6 @@ func (p *Proc) Done() <-chan struct{} { return p.done }
 // own, or 128 plus the signal that ended it.
 func (p *Proc) ExitStatus() int { return p.exit }
 
-// Stop ends the session and everything it started: SIGTERM, up to grace,
-// then SIGKILL (see StopAll).
-func (p *Proc) Stop(grace time.Duration) { StopAll(p.Pid(), p.marker, grace, p.done) }
-
-// Cleanup stops whatever the session left behind once it has exited.
-func (p *Proc) Cleanup(grace time.Duration) {
-	<-p.done
-	StopAll(p.Pid(), p.marker, grace, nil)
-}
-
 // CloseOutput waits up to wait for the session's output to drain, then
 // stops reading it, so a process that escaped and kept the pipe open cannot
 // hold the output file.
@@ -178,14 +168,4 @@ func (p *Proc) CloseOutput(wait time.Duration) {
 	}
 	p.outR.Close()
 	<-p.outDone
-}
-
-func exitStatus(ps *os.ProcessState) int {
-	if ps == nil {
-		return ExitCannotRun
-	}
-	if ws, ok := ps.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		return 128 + int(ws.Signal())
-	}
-	return ps.ExitCode()
 }

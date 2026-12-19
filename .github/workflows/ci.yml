@@ -60,3 +60,28 @@ jobs:
             go-${{ runner.os }}-${{ runner.arch }}-
 
       - run: bash scripts/accept.sh
+
+  connector-windows:
+    name: connector (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: connector
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: connector/go.mod
+          cache-dependency-path: connector/go.sum
+      - run: go vet ./...
+      - run: go build ./...
+      - run: go test -run '^$' ./...
+      # Model a private user profile even when the runner shares its temp folder.
+      - name: Run native tests with private token fixtures
+        run: |
+          $env:TMP = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/connector-tests"
+          $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+          icacls $env:TMP /inheritance:r /grant:r "${user}:(OI)(CI)F"
+          if ($LASTEXITCODE) { throw 'Failed to set fixture permissions' }
+          go test ./...
