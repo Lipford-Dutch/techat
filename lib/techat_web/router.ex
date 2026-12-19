@@ -140,6 +140,9 @@ defmodule TechatWeb.Router do
     get "/rooms", RoomController, :index
     get "/rooms/:room/messages", MessageController, :index
     post "/rooms/:room/messages", MessageController, :create
+    patch "/messages/:id", MessageController, :update
+    patch "/v1/messages/:id", MessageController, :update
+    post "/v1/rooms/:room/questions", QuestionController, :create
     get "/messages/:id/thread", MessageController, :thread
     post "/rooms/:room/questions", QuestionController, :create
     get "/questions/:id", QuestionController, :show

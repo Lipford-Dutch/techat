@@ -65,6 +65,10 @@ check for the answer later. The question appears in the room as a card:
   **Answer in thread** button.
 - For everyone else, it is a plain message that reads "Waiting on Sam".
 
+If the agent offers choices, tap one in the room or on **Questions** to post
+it as your answer. You can always choose **Answer in thread** to write your
+own reply.
+
 Answer in the thread: your first reply there answers the question and closes
 it. Everyone then sees it marked **Answered**. If the agent gives up, or the
 person asked leaves the room, it reads **Withdrawn**, with the reason under it.

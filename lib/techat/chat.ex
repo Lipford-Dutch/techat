@@ -94,6 +94,7 @@ defmodule Techat.Chat do
   defdelegate previous_message(scope, message), to: Messages
   defdelegate change_message(attrs \\ %{}), to: Messages
   defdelegate create_message(scope, room, attrs, files \\ [], after_insert \\ nil), to: Messages
+  defdelegate edit_agent_message(scope, id, body), to: Messages
   defdelegate update_message(scope, id, attrs), to: Messages
   defdelegate delete_message(scope, id), to: Messages
 

@@ -292,7 +292,10 @@ code blocks and tables use the full available width.
   amber. Once answered every viewer sees a plain message with "Answered" (a
   check icon) in `success`; withdrawn, "Withdrawn" in `ink-muted`, and when it
   was withdrawn for the agent the reason under the label in `meta` `ink-muted`
-  ("The person asked left the room."). A question whose message was removed
+  ("The person asked left the room."). Only the person asked sees suggested
+  answers while waiting, on both the card and Questions page. Neutral buttons
+  wrap above "Answer in thread". One tap posts the label as a reply.
+  A question whose message was removed
   keeps its label and reads "This message was removed." Never a colored
   left-border stripe, and the state is always a word. It changes live for
   everyone when the question is answered or withdrawn. Built in

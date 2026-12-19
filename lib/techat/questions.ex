@@ -32,7 +32,7 @@ defmodule Techat.Questions do
 
   @doc """
   Asks a question in `room` as the acting agent. `attrs` holds `"body"`,
-  optionally `"to"` (the member id of the person asked) and
+  optionally `"choices"` (up to six short answers), `"to"` (the member id of the person asked) and
   `"work_label"`. With no `"to"` the agent's owner is asked. Returns
   `{:ok, question}` with its message, or `{:error, reason}`: `:not_found`
   when the acting member is not an agent that may post here,
@@ -42,6 +42,7 @@ defmodule Techat.Questions do
   """
   def ask(%Scope{member: %Member{kind: "agent"} = agent} = scope, %Room{} = room, attrs) do
     with :ok <- Access.check_post(scope, room),
+         {:ok, choices} <- normalize_choices(attrs["choices"]),
          {:ok, asked_id} <- asked(agent, room, Map.get(attrs, "to")) do
       message_attrs = Map.take(attrs, ["body", "work_label"])
 
@@ -50,6 +51,7 @@ defmodule Techat.Questions do
           message_id: message.id,
           room_id: room.id,
           agent_id: agent.id,
+          choices: choices,
           asked_id: asked_id
         }
         |> Repo.insert()
@@ -63,6 +65,32 @@ defmodule Techat.Questions do
   end
 
   def ask(_scope, _room, _attrs), do: {:error, :not_found}
+
+  defp normalize_choices(nil), do: {:ok, []}
+
+  defp normalize_choices(values) when is_list(values) and length(values) <= 6 do
+    if Enum.all?(values, &valid_choice?/1) do
+      {:ok, values |> Enum.map(&String.trim/1) |> Enum.uniq()}
+    else
+      invalid_choices()
+    end
+  end
+
+  defp normalize_choices(_), do: invalid_choices()
+
+  defp valid_choice?(value) do
+    Techat.Text.visible?(value) and String.length(String.trim(value)) <= 80 and
+      not Regex.match?(~r/[[:cntrl:]]/u, value)
+  end
+
+  defp invalid_choices do
+    {:error,
+     Ecto.Changeset.add_error(
+       Ecto.Changeset.change(%Question{}),
+       :choices,
+       "Send up to six nonblank, single-line answers of at most 80 characters each."
+     )}
+  end
 
   defp asked(agent, room, nil) do
     if active_person_in_room?(agent.owner_id, room.id),
@@ -90,6 +118,30 @@ defmodule Techat.Questions do
   end
 
   ## Answering
+
+  @doc "Posts a stored choice as the asked person's ordinary thread reply."
+  def choose(scope, message_id, choice) do
+    with {:ok, %{question: %Question{} = q} = message} <- Chat.get_message(scope, message_id),
+         true <- q.asked_id == scope.member.id and Question.waiting?(q),
+         true <- not Message.deleted?(message) and choice in (q.choices || []) do
+      # Roll back the entire reply if another answer or withdrawal won the race.
+      confirm = fn reply ->
+        if Repo.get_by(Question, id: q.id, answer_id: reply.id),
+          do: {:ok, reply},
+          else: {:error, :closed}
+      end
+
+      Chat.create_message(
+        scope,
+        message.room,
+        %{"body" => choice, "parent_id" => message.id},
+        [],
+        confirm
+      )
+    else
+      _ -> {:error, :not_found}
+    end
+  end
 
   @doc false
   # Called inside the transaction that saves a reply: when the reply's

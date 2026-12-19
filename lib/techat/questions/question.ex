@@ -12,6 +12,7 @@ defmodule Techat.Questions.Question do
     belongs_to :agent, Techat.Accounts.Member
     belongs_to :asked, Techat.Accounts.Member
     belongs_to :answer, Techat.Chat.Message
+    field :choices, {:array, :string}
     field :status, :string, default: "waiting"
     field :closed_at, :utc_datetime_usec
     # Set when it was withdrawn for the agent rather than by it.

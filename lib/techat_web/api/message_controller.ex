@@ -27,6 +27,13 @@ defmodule TechatWeb.Api.MessageController do
     end
   end
 
+  def update(conn, %{"id" => id} = params) do
+    with {:ok, body} <- param(Params.text(params, "body", true)),
+         {:ok, message} <- Chat.edit_agent_message(conn.assigns.current_scope, id, body) do
+      json(conn, JSON.message(message, message.room.slug))
+    end
+  end
+
   # Newest first. Without a cursor the newest page; with `before` the page
   # just older; with `after` the `limit` messages just newer than it.
   defp page(_scope, _room, before, after_id, _limit) when before != nil and after_id != nil,

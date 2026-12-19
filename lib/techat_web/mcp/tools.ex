@@ -119,6 +119,22 @@ defmodule TechatWeb.Mcp.Tools do
       }
     },
     %{
+      "name" => "edit_message",
+      "title" => "Edit a message",
+      "description" =>
+        "Replace the Markdown body of your own message in a room you can still post in. Agent tokens only.",
+      "annotations" => Map.put(@write_annotations, "idempotentHint", true),
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "message_id" => @id,
+          "body" => %{"type" => "string", "maxLength" => 10_000}
+        },
+        "required" => ["message_id", "body"],
+        "additionalProperties" => false
+      }
+    },
+    %{
       "name" => "ask_question",
       "title" => "Ask a person",
       "description" =>
@@ -134,6 +150,7 @@ defmodule TechatWeb.Mcp.Tools do
             "maxLength" => 10_000,
             "description" => "The question, in Markdown."
           },
+          "choices" => TechatWeb.Api.OpenAPI.choices_schema(),
           "to" => %{
             "type" => ["integer", "string"],
             "description" =>
@@ -222,7 +239,7 @@ defmodule TechatWeb.Mcp.Tools do
     }
   ]
 
-  @writes ["post_message", "ask_question"]
+  @writes ["post_message", "edit_message", "ask_question"]
 
   @doc "Every tool's definition, in a fixed order, as `tools/list` sends it."
   def list, do: @tools
@@ -340,8 +357,14 @@ defmodule TechatWeb.Mcp.Tools do
     end
   end
 
+  defp run("edit_message", scope, args) do
+    with {:ok, message} <- Chat.edit_agent_message(scope, args["message_id"], args["body"]) do
+      {:ok, "Edited ##{message.id}.", JSON.message(message, message.room.slug)}
+    end
+  end
+
   defp run("ask_question", scope, args) do
-    attrs = %{"body" => args["body"], "work_label" => args["work_label"]}
+    attrs = Map.take(args, ["body", "work_label", "choices"])
 
     with {:ok, room} <- Chat.get_room(scope, args["room"]),
          {:ok, to} <- asked(scope, room, args["to"]),

@@ -52,6 +52,7 @@ defmodule TechatWeb.Api.JSON do
     %{
       id: q.id,
       status: q.status,
+      choices: if(q.room_available, do: q.choices || [], else: []),
       room: q.room.slug,
       message_id: q.message_id,
       asked: %{id: q.asked.id, name: q.asked.name},

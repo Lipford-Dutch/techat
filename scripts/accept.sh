@@ -618,7 +618,7 @@ python3 -c 'import sys; sys.stdout.write("{\"body\": \"" + "x" * 66000 + "\"}")'
 
 # M7: with an agent in general, curl speaks MCP to POST /mcp with the agent's
 # token, as a client would: initialize (answered with a protocol version),
-# the initialized notification (202), then tools/list, which names all eight
+# the initialized notification (202), then tools/list, which names all nine
 # tools (M8 added check_mentions); the same request without a token is a JSON
 # 401; a foreign Origin is a 403; GET is a 405; and the token is not in the
 # server's log.
@@ -643,8 +643,8 @@ grep -q '"protocolVersion":"2025-11-25"' "$scratch/mcp.json" || fail "initialize
   fail "tools/list did not answer 200"
 tools="$(python3 -c 'import json, sys
 print(" ".join(t["name"] for t in json.load(open(sys.argv[1]))["result"]["tools"]))' "$scratch/mcp.json")"
-[ "$tools" = "list_rooms read_room read_thread post_message ask_question check_answer search check_mentions" ] ||
-  fail "tools/list did not name the eight tools: $tools"
+[ "$tools" = "list_rooms read_room read_thread post_message edit_message ask_question check_answer search check_mentions" ] ||
+  fail "tools/list did not name the nine tools: $tools"
 [ "$(mcp '{"jsonrpc": "2.0", "id": 3, "method": "tools/list"}' -H 'MCP-Protocol-Version: 2025-11-25')" = "401" ] &&
   grep -q '"code":"unauthorized"' "$scratch/mcp.json" || fail "tools/list without a token was not a JSON 401"
 [ "$(mcp '{"jsonrpc": "2.0", "id": 4, "method": "tools/list"}' -H "$auth" -H 'Origin: https://evil.example')" = "403" ] ||
