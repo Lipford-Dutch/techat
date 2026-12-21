@@ -1,7 +1,7 @@
 // Moving through a room's messages, or a thread's, by keyboard
 // (docs/DESIGN.md, "Keyboard"). A list of messages is one Tab stop: the
-// element marked data-message-keys holds the messages (li[role=article],
-// each a feed article), and exactly one of them has tabindex="0", the one
+// element marked data-message-keys holds the messages (li[data-message-id],
+// list items), and exactly one of them has tabindex="0", the one
 // that last had focus, else the newest. Up and Down move between them, Home
 // and End go to the first loaded and the newest. Tab from a message goes
 // into its own links and buttons and then out of the list; Shift+Tab
@@ -14,7 +14,7 @@
 // no such button ignores the key. Up in an empty composer edits your last
 // message in view (the composer sends techat:edit-last).
 
-const ITEM = "li[data-message-id][role=article]"
+const ITEM = "li[data-message-id]"
 const GROUP = "[data-message-keys]"
 const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]"
 
@@ -124,7 +124,8 @@ const onKey = e => {
   if (e.defaultPrevented || e.isComposing) return
   const target = e.target
   const group = target instanceof Element ? target.closest(GROUP) : null
-  if (!group) return
+  // A dialog opened from a message (a picture full size) keeps its keys.
+  if (!group || target.closest("dialog")) return
   if (e.key === "Escape") {
     // An edit box and an open menu keep their own Escape.
     if (typingIn(target)) return
@@ -223,11 +224,11 @@ const restore = () => {
   const lost = !document.activeElement || document.activeElement === document.body
   const then = last
   last = null
+  const to = lost && then.to()
   then.done?.()
-  if (!lost) return
-  const to = then.to()
-  if (to?.matches(ITEM)) focusItem(to)
-  else to?.focus()
+  if (!to) return
+  if (to.matches(ITEM)) focusItem(to)
+  else to.focus()
 }
 
 let pending = false

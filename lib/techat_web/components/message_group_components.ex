@@ -11,8 +11,8 @@ defmodule TechatWeb.MessageGroupComponents do
   label, if any; a later message from the same agent with another work
   label starts a new group, so the label always shows.
 
-  With `keys` (a room's list and a thread's), the item is an article in a
-  feed that moves by keyboard (`assets/js/message_keys.js`): out of the Tab
+  With `keys` (a room's list and a thread's), the item is in a list that
+  moves by keyboard (`assets/js/message_keys.js`): out of the Tab
   order until it is the list's one stop, and focus on it, or on a control
   in it, shows the wash, the time and the actions as a hover does.
   """
@@ -36,7 +36,7 @@ defmodule TechatWeb.MessageGroupComponents do
 
   attr :keys, :boolean,
     default: false,
-    doc: "an article in a list moved through by keyboard (a room's, a thread's)"
+    doc: "an item of a list moved through by keyboard (a room's, a thread's)"
 
   slot :inner_block, required: true
 
@@ -64,7 +64,6 @@ defmodule TechatWeb.MessageGroupComponents do
       data-message-id={@message.id}
       data-own={@keys && to_string(not is_nil(@viewer_id) and @message.author_id == @viewer_id)}
       data-removed={@keys && Techat.Chat.Message.deleted?(@message)}
-      role={@keys && "article"}
       tabindex={@keys && "-1"}
       phx-mounted={@keys && Phoenix.LiveView.JS.ignore_attributes(["tabindex"])}
       class={["group/item rounded-md", @entry.head? && "pt-3"]}

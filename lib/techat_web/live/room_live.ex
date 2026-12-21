@@ -577,15 +577,9 @@ defmodule TechatWeb.RoomLive do
             aria-relevant="additions"
             aria-label="Messages"
           >
-            <%!-- A feed: one Tab stop, Up and Down between its articles
+            <%!-- One Tab stop, Up and Down between its messages
                   (assets/js/message_keys.js). --%>
-            <ol
-              id="messages"
-              role="feed"
-              aria-label="Messages"
-              phx-update="stream"
-              data-room-id={@room.id}
-            >
+            <ol id="messages" phx-update="stream" data-room-id={@room.id}>
               <.message_group
                 :for={{dom_id, entry} <- @streams.messages}
                 id={dom_id}

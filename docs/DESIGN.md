@@ -917,8 +917,11 @@ full row.
   ring itself (`.field-in-ring`, used in the room composer, thread composer
   and quick switcher).
 - **Keyboard (#96):** a room's message list and a thread's are each one Tab
-  stop: a `feed` of `article`s with a roving `tabindex`, the stop being the
-  message that last had focus, else the newest (`assets/js/message_keys.js`).
+  stop: its list items take a roving `tabindex`, the stop being the message
+  that last had focus, else the newest (`assets/js/message_keys.js`). The
+  list stays a list inside its `log`: `feed` is not allowed on a list and an
+  empty feed is an error, and `listbox` or `grid` would forbid or reshape the
+  links and buttons inside each message.
   Up and Down move between messages, Home and End go to the first loaded and
   the newest, PageUp and PageDown scroll; the focused message scrolls into
   view at its nearest edge, never jumping the page. Keyboard focus on a

@@ -177,7 +177,7 @@ defmodule TechatWeb.ThreadComponents do
         data-thread={@thread.parent.id}
         data-at={@thread.focus}
       >
-        <ol id="thread-parent" role="feed" aria-label="Thread parent">
+        <ol id="thread-parent" aria-label="Thread parent">
           <.message_group
             id={"thread-parent-#{@thread.parent.id}"}
             entry={%{message: @thread.parent, day: nil, head?: true}}
@@ -265,7 +265,7 @@ defmodule TechatWeb.ThreadComponents do
           aria-relevant="additions"
           aria-label="Replies"
         >
-          <ol id="thread-replies" role="feed" aria-label="Replies" phx-update="stream">
+          <ol id="thread-replies" phx-update="stream">
             <.message_group
               :for={{dom_id, entry} <- @replies}
               id={dom_id}

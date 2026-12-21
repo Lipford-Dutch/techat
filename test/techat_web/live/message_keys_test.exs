@@ -45,13 +45,16 @@ defmodule TechatWeb.MessageKeysTest do
   end
 
   describe "the room's list" do
-    test "is a feed of articles out of the Tab order, with its composer named", ctx do
+    test "is a list of messages out of the Tab order, with its composer named", ctx do
       {:ok, view, _} = live(ctx.sam_conn, ~p"/rooms/general")
 
-      assert has_element?(view, ~s(#message-scroller[data-message-keys="room"][data-composer="composer-body"]))
-      assert has_element?(view, ~s(ol#messages[role="feed"]))
-      assert has_element?(view, ~s(#message-#{ctx.mine.id}[role="article"][tabindex="-1"]))
-      assert has_element?(view, ~s(#message-#{ctx.theirs.id}[role="article"][tabindex="-1"]))
+      assert has_element?(
+               view,
+               ~s(#message-scroller[data-message-keys="room"][data-composer="composer-body"])
+             )
+
+      assert has_element?(view, ~s(ol#messages > li#message-#{ctx.mine.id}[tabindex="-1"]))
+      assert has_element?(view, ~s(ol#messages > li#message-#{ctx.theirs.id}[tabindex="-1"]))
     end
 
     test "E has a button only on your own message, R on every one, P for a member", ctx do
@@ -136,8 +139,8 @@ defmodule TechatWeb.MessageKeysTest do
                ~s(#thread-scroller[data-message-keys="thread"][data-composer="thread-composer-body"])
              )
 
-      assert has_element?(view, ~s(ol#thread-parent[role="feed"] > li[role="article"]))
-      assert has_element?(view, ~s(ol#thread-replies[role="feed"]))
+      assert has_element?(view, ~s(ol#thread-parent > li[tabindex="-1"]))
+      assert has_element?(view, ~s(ol#thread-replies > li#thread-reply-#{own.id}[tabindex="-1"]))
       assert has_element?(view, ~s(#thread-reply-#{own.id}[data-own="true"] [data-key-edit]))
       refute has_element?(view, ~s(#thread-reply-#{other.id} [data-key-edit]))
       assert has_element?(view, ~s(#thread-parent-#{ctx.theirs.id} [data-key-pin]))
@@ -170,7 +173,10 @@ defmodule TechatWeb.MessageKeysTest do
         assert has_element?(view, "#shortcuts-dialog dd", action)
       end
 
-      assert has_element?(view, ~s(#account-menu li.hidden.sm\\:block > #shortcuts-link[data-open-shortcuts]))
+      assert has_element?(
+               view,
+               ~s(#account-menu li.hidden.sm\\:block > #shortcuts-link[data-open-shortcuts])
+             )
 
       menu = html |> LazyHTML.from_document() |> LazyHTML.query("#account-menu li")
       items = Enum.map(menu, &LazyHTML.text/1)
@@ -193,7 +199,10 @@ defmodule TechatWeb.MessageKeysTest do
       assert has_element?(view, ~s(#theme-toggle[role="group"][aria-label="Theme"]))
 
       for theme <- ~w(system light dark) do
-        assert has_element?(view, ~s(#theme-toggle button[data-phx-theme="#{theme}"][aria-pressed]))
+        assert has_element?(
+                 view,
+                 ~s(#theme-toggle button[data-phx-theme="#{theme}"][aria-pressed])
+               )
       end
 
       {:ok, view, _} = live(Phoenix.ConnTest.build_conn(), ~p"/sign-in")

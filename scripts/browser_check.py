@@ -1786,12 +1786,14 @@ def theme_pressed(run):
     def pressed(scope):
         return [b.get_attribute("aria-pressed") for b in scope.locator("[data-phx-theme]").all()]
 
-    toggle = page.locator("#account-menu").get_by_role("group", name="Theme")
+    toggle = page.locator("#account-menu #theme-toggle")
+    expect(toggle).to_have_attribute("role", "group")
+    expect(toggle).to_have_attribute("aria-label", "Theme")
     theme_button(page, "Use the dark theme").click()
     expect(toggle.locator("[data-phx-theme=dark]")).to_have_attribute("aria-pressed", "true")
     ensure(pressed(toggle) == ["false", "false", "true"], f"dark chosen, the toggle says {pressed(toggle)}")
     page = run.owner.goto(ROOM)
-    toggle = page.locator("#account-menu").get_by_role("group", name="Theme")
+    toggle = page.locator("#account-menu #theme-toggle")
     expect(toggle.locator("[data-phx-theme=dark]")).to_have_attribute("aria-pressed", "true")
     theme_button(page, "Use the system theme").click()
     expect(toggle.locator("[data-phx-theme=system]")).to_have_attribute("aria-pressed", "true")
@@ -2269,14 +2271,14 @@ def keyboard(run):
 
 # --- the message list by keyboard (#96) -------------------------------------
 
-FOCUSED_MESSAGE = """() => document.activeElement?.closest?.('li[role=article]')?.dataset.messageId ?? null"""
+FOCUSED_MESSAGE = """() => document.activeElement?.closest?.('[data-message-keys] li[data-message-id]')?.dataset.messageId ?? null"""
 
 
 def message_focused(page, message_id):
     """Waits until the message itself (not a control in it) has focus."""
     try:
         page.wait_for_function(
-            "id => document.activeElement?.matches?.(`li[role=article][data-message-id='${id}']`)",
+            "id => document.activeElement?.matches?.(`[data-message-keys] li[data-message-id='${id}']`)",
             arg=str(message_id),
         )
     except Exception:  # noqa: BLE001 - said in a sentence
@@ -2462,7 +2464,7 @@ def message_keys_history(run):
     ensure(now in (oldest, before) or now == page.evaluate(
         f"() => document.getElementById('message-{oldest}')?.previousElementSibling?.dataset.messageId"),
         f"focus moved to message {now} as older ones loaded (it was on {before}, the oldest {oldest})")
-    ensure(page.evaluate("() => document.activeElement?.matches('li[role=article]')"),
+    ensure(page.evaluate("() => document.activeElement?.matches('[data-message-keys] li[data-message-id]')"),
            "focus left the messages as older ones loaded")
     page.keyboard.press("ArrowUp")
     ensure(page.evaluate(FOCUSED_MESSAGE) != now, "Up did not move on into the older messages")
@@ -2481,7 +2483,7 @@ def thread_keys(run):
     expect(page.locator("#thread-attach-button")).to_be_focused()
     page.keyboard.press("Shift+Tab")
     message_focused(page, newest)
-    one_stop(page, "#thread-scroller li[role=article]")
+    one_stop(page, "#thread-scroller li[data-message-id]")
     page.keyboard.press("Home")
     parent_id, _ = run.state["thread"]
     message_focused(page, parent_id)
@@ -2533,10 +2535,12 @@ def shortcuts_list(run):
             axe(page, f"the shortcuts list, {scheme}, {width}px")
             page.keyboard.press("Escape")
             expect(dialog).not_to_have_attribute("open", "")
-        page.locator("#sidebar-open").click()
-        page.locator("#signed-in-member").click()
-        expect(page.locator("#shortcuts-link")).to_be_hidden()
-        page.keyboard.press("Escape")
+        # Below 640px the menu has no such item: single keys are out of reach.
+        ensure(page.locator("#shortcuts-link").evaluate("el => getComputedStyle(el.parentElement).display")
+               == "none", "the account menu offers Keyboard shortcuts at 390px")
+        page.set_viewport_size({"width": 1280, "height": 800})
+        ensure(page.locator("#shortcuts-link").evaluate("el => getComputedStyle(el.parentElement).display")
+               != "none", "the account menu has no Keyboard shortcuts at 1280px")
     finally:
         page.emulate_media(color_scheme="light")
         page.set_viewport_size({"width": 1280, "height": 800})
