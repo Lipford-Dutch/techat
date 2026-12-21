@@ -780,11 +780,17 @@ def mentions(run):
     expect(run.kai.page.locator("#mentions-count")).to_contain_text("1")
 
 
-@check("mentions: '@Kai' or '@Lee' and Enter straight after a send picks the name, 40 rounds running")
+@check("mentions: '@Kai' or '@Ada' and Enter straight after a send picks the name, 40 rounds running")
 def fast_mention(run):
-    # Two people take turns, so neither posts fast enough to be refused, and
-    # not Lee, whose typing signals the typing check counts on.
-    turns = [(run.owner.goto(ROOM), "@Kai", "@Kai Moss "), (run.kai.goto(ROOM), "@Lee", "@Lee Park ")]
+    # A room of its own, so the 40 messages leave the check room's history
+    # alone. Two people take turns, so neither posts fast enough to be
+    # refused, and not Lee, whose typing signals the typing check counts on.
+    page = run.owner.goto("/rooms/new")
+    page.get_by_label("Name").fill("Fast mention")
+    page.get_by_role("button", name="Create room").click()
+    page.wait_for_url(re.compile("/rooms/fast-mention$"))
+    connected(page)
+    turns = [(page, "@Kai", "@Kai Moss "), (join(run.kai, "/rooms/fast-mention"), "@Ada", "@Ada Owner ")]
     for i in range(40):
         page, typed, picked = turns[i % 2]
         box = page.locator("#composer-body")
@@ -801,7 +807,7 @@ def fast_mention(run):
         expect(message_by_text(page, f"fast round {i}")).to_have_count(1)
         box.fill("")
     for page, _, _ in turns:
-        half = page.locator("#messages > li .message-body", has_text=re.compile(r"^\s*@(Kai|Lee)\s*$"))
+        half = page.locator("#messages > li .message-body", has_text=re.compile(r"^\s*@(Kai|Ada)\s*$"))
         ensure(half.count() == 0, "a half-typed mention was posted")
 
 
