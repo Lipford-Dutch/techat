@@ -103,8 +103,8 @@ defmodule Techat.Uploads do
   end
 
   @doc """
-  Reads what each checked file is (`Techat.Uploads.FileType`, at most its
-  first 64 KB) and cleans its name. Run after the limits, once per send.
+  Reads what each checked file is (`Techat.Uploads.FileType`, its first
+  64 KB, and a WebP's chunk headers) and cleans its name. Run after the limits, once per send.
   An HEIC or HEIF photo is refused, `{:error, :heic}`: its location could
   not be removed, and most browsers cannot show it.
   """
@@ -282,20 +282,34 @@ defmodule Techat.Uploads do
   row's size updated. A file over `Techat.Uploads.Metadata.max_strip_bytes/0`
   is left as it is. Safe beside a running server, and safe to run again.
   Returns `{:ok, %{changed: n, too_large: n}}`.
+
+  Each image's row also gets the width and height it is shown at
+  (`Techat.Uploads.FileType`): a photo stored before techat read its EXIF
+  orientation, turned a quarter (orientation 5 to 8), had its width and
+  height the wrong way round.
   """
   def strip_stored do
     uploads =
       Repo.all(
         from(u in Upload,
           where: u.content_type in ^Metadata.stripped_types(),
-          select: %{id: u.id, stored_name: u.stored_name, content_type: u.content_type},
+          select: %{
+            id: u.id,
+            stored_name: u.stored_name,
+            content_type: u.content_type,
+            width: u.width,
+            height: u.height
+          },
           order_by: [asc: u.id]
         )
       )
 
     counts =
       Enum.reduce(uploads, %{changed: 0, too_large: 0}, fn upload, counts ->
-        case strip_one_stored(upload) do
+        outcome = strip_one_stored(upload)
+        displayed_size(upload)
+
+        case outcome do
           :changed -> Map.update!(counts, :changed, &(&1 + 1))
           :too_large -> Map.update!(counts, :too_large, &(&1 + 1))
           _ -> counts
@@ -323,6 +337,16 @@ defmodule Techat.Uploads do
           File.rm(tmp)
           :failed
       end
+    end
+  end
+
+  # The row says the size the image is shown at, as a new upload's does.
+  defp displayed_size(%{stored_name: name} = upload) do
+    with true <- Storage.valid_name?(name),
+         {_type, w, h} when is_integer(w) and is_integer(h) <-
+           FileType.detect(Storage.path!(name)),
+         true <- {w, h} != {upload.width, upload.height} do
+      Repo.update_all(from(u in Upload, where: u.id == ^upload.id), set: [width: w, height: h])
     end
   end
 

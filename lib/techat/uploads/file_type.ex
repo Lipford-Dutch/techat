@@ -11,6 +11,12 @@ defmodule Techat.Uploads.FileType do
   moves forward at least one byte per step, so its work is bounded by the
   length of its input whatever the bytes say. An image whose size is not
   found in what was read is that image with an unknown size.
+
+  The size is the one the picture is shown at: a JPEG or WebP whose EXIF
+  orientation is 5 to 8 is turned a quarter, so its width and height trade
+  places. A WebP keeps EXIF after the image data, so for one whose `VP8X`
+  header says it has EXIF, the file's chunk headers are walked (at most
+  1,000 of them, 8 bytes each) to find it.
   """
 
   @images ~w(image/png image/jpeg image/gif image/webp)
@@ -30,9 +36,32 @@ defmodule Techat.Uploads.FileType do
   Width and height are nil when not found.
   """
   def detect(path) do
-    case File.open(path, [:read, :binary], &IO.binread(&1, @read_bytes)) do
-      {:ok, data} when is_binary(data) -> detect_binary(data)
+    case File.open(path, [:read, :binary], &detect_open/1) do
+      {:ok, found} -> found
       _ -> {"application/octet-stream", nil, nil}
+    end
+  end
+
+  defp detect_open(io) do
+    case IO.binread(io, @read_bytes) do
+      <<"RIFF", _::little-32, "WEBP", rest::binary>> ->
+        # A WebP keeps its EXIF chunk after the image data, often past the
+        # bytes read here: walk the chunk headers of the file itself.
+        {w, h} = webp_size(rest)
+        displayed("image/webp", w, h, webp_orientation(&pread(io, &1, &2)))
+
+      data when is_binary(data) ->
+        detect_binary(data)
+
+      _ ->
+        other()
+    end
+  end
+
+  defp pread(io, at, length) do
+    case :file.pread(io, at, length) do
+      {:ok, data} -> data
+      _ -> <<>>
     end
   end
 
@@ -55,7 +84,7 @@ defmodule Techat.Uploads.FileType do
 
       <<"RIFF", _size::little-32, "WEBP", rest::binary>> ->
         {w, h} = webp_size(rest)
-        {"image/webp", w, h}
+        displayed("image/webp", w, h, webp_orientation(&slice(data, &1, &2)))
 
       <<0xFF, 0xD8, 0xFF, _::binary>> ->
         {w, h} = jpeg_segments(binary_part(data, 2, byte_size(data) - 2), nil)
@@ -102,6 +131,49 @@ defmodule Techat.Uploads.FileType do
     do: {w + 1, h + 1}
 
   defp webp_size(_), do: {nil, nil}
+
+  # Orientations 5..8 turn the picture a quarter, so width and height trade.
+  defp displayed(type, w, h, orientation) when orientation in 5..8, do: {type, h, w}
+  defp displayed(type, w, h, _orientation), do: {type, w, h}
+
+  # The EXIF orientation of an extended WebP (one with VP8X whose EXIF flag
+  # is set), from its first EXIF chunk. `read.(at, length)` gives the bytes
+  # at an offset, fewer at the end. Each step moves past a whole chunk, at
+  # most @webp_max_chunks of them, so the walk is bounded whatever the
+  # sizes say.
+  @webp_max_chunks 1_000
+  @webp_exif_read 4_096
+
+  defp webp_orientation(read) do
+    case read.(12, 9) do
+      <<"VP8X", _len::little-32, flags>> when Bitwise.band(flags, 0x08) != 0 ->
+        webp_find_exif(read, 12, @webp_max_chunks)
+
+      _ ->
+        nil
+    end
+  end
+
+  defp webp_find_exif(_read, _at, 0), do: nil
+
+  defp webp_find_exif(read, at, left) do
+    case read.(at, 8) do
+      <<"EXIF", len::little-32>> ->
+        read.(at + 8, min(len, @webp_exif_read))
+        |> Techat.Uploads.Metadata.webp_exif_orientation()
+
+      <<_fourcc::binary-size(4), len::little-32>> ->
+        webp_find_exif(read, at + 8 + len + rem(len, 2), left - 1)
+
+      _ ->
+        nil
+    end
+  end
+
+  defp slice(data, at, _length) when at >= byte_size(data), do: <<>>
+
+  defp slice(data, at, length),
+    do: binary_part(data, at, min(length, byte_size(data) - at))
 
   # The JPEG segments after the start marker. Each is 0xFF, then any number
   # of 0xFF fill bytes, then a marker byte; most markers carry a two-byte

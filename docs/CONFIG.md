@@ -96,12 +96,13 @@ folder, never among the web server's public files, and served only to
 members who may read them. Uploaded JPEG, PNG and WebP images have EXIF, XMP,
 IPTC, comment and text metadata stripped automatically before they are stored
 (so location and camera metadata are removed without re-encoding pixels; a
-JPEG keeps only its orientation); other files are stored as uploaded. HEIC and
+JPEG or WebP keeps only its orientation); other files are stored as uploaded. HEIC and
 HEIF photos are refused. Stripping reads a file into memory whole, so with
 `TECHAT_MAX_UPLOAD_MB` raised above 64, an image over 64 MB is stored as
 uploaded, metadata included. Files stored before stripping existed (or before
 it covered WebP) are stripped by `techatctl uploads strip`, which says how many
-it changed. A deactivated member's photo and files stay
+it changed and also corrects the stored width and height of a photo turned a
+quarter by its orientation. A deactivated member's photo and files stay
 available to the members who could already see them.
 
 ## Started by another program

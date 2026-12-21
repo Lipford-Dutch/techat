@@ -285,6 +285,83 @@ defmodule Techat.Uploads.MetadataTest do
       assert Metadata.strip(out, "image/webp") == :unchanged
     end
 
+    # Raw TIFF, as the WebP format puts EXIF: orientation, a camera and GPS.
+    defp webp_exif(orientation) do
+      IO.iodata_to_binary([
+        <<"II", 42::little-16, 8::little-32>>,
+        <<3::little-16>>,
+        <<0x010F::little-16, 2::little-16, 10::little-32, 50::little-32>>,
+        <<0x0112::little-16, 3::little-16, 1::little-32, orientation::little-16, 0::16>>,
+        <<0x8825::little-16, 4::little-16, 1::little-32, 60::little-32>>,
+        <<0::little-32>>,
+        <<"TestPhone", 0>>,
+        <<"GPS 37.7749N 122.4194W">>
+      ])
+    end
+
+    test "keeps an orientation other than 1 in a minimal EXIF chunk, strips GPS, and reports displayed size" do
+      image = <<0x2F, 1, 2, 3, 4, 5, 6>>
+
+      for exif <- [webp_exif(6), "Exif\0\0" <> webp_exif(6)] do
+        original =
+          riff([
+            vp8x(0x10 ||| 0x08 ||| 0x04, 300, 200),
+            webp_chunk("VP8L", image),
+            webp_chunk("EXIF", exif),
+            webp_chunk("XMP ", "<x:xmpmeta>GPS</x:xmpmeta>")
+          ])
+
+        # Coded 300x200 with Orientation=6 displays as 200x300.
+        assert FileType.detect_binary(original) == {"image/webp", 200, 300}
+
+        assert {:stripped, out} = Metadata.strip(original, "image/webp")
+        out = IO.iodata_to_binary(out)
+        chunks = parse_webp(out)
+
+        assert Enum.map(chunks, &elem(&1, 0)) == ["VP8X", "VP8L", "EXIF"]
+        {"VP8X", <<flags, _::binary>>} = hd(chunks)
+        assert flags == (0x10 ||| 0x08)
+        {"EXIF", minimal} = List.keyfind(chunks, "EXIF", 0)
+        assert byte_size(minimal) == 26
+        assert Metadata.webp_exif_orientation(minimal) == 6
+        refute out =~ "GPS"
+        refute out =~ "TestPhone"
+        assert FileType.detect_binary(out) == {"image/webp", 200, 300}
+
+        # Stripping again is a no-op when only the minimal chunk remains.
+        assert Metadata.strip(out, "image/webp") == :unchanged
+      end
+    end
+
+    test "drops EXIF whole when its orientation is 1, or there is no VP8X to declare it" do
+      image = <<0x2F, 1, 2, 3, 4, 5, 6>>
+
+      upright =
+        riff([vp8x(0x08, 300, 200), webp_chunk("VP8L", image), webp_chunk("EXIF", webp_exif(1))])
+
+      assert {:stripped, out} = Metadata.strip(upright, "image/webp")
+      chunks = out |> IO.iodata_to_binary() |> parse_webp()
+      assert Enum.map(chunks, &elem(&1, 0)) == ["VP8X", "VP8L"]
+      assert {"VP8X", <<0, _::binary>>} = hd(chunks)
+
+      simple = riff([webp_chunk("VP8L", image), webp_chunk("EXIF", webp_exif(6))])
+      assert {:stripped, out} = Metadata.strip(simple, "image/webp")
+      assert out |> IO.iodata_to_binary() |> parse_webp() |> Enum.map(&elem(&1, 0)) == ["VP8L"]
+    end
+
+    @tag :tmp_dir
+    test "finds the orientation of a WebP whose EXIF lies past the first 64 KB", %{tmp_dir: dir} do
+      image = <<0x2F>> <> :binary.copy(<<7>>, 100_000)
+
+      big =
+        riff([vp8x(0x08, 300, 200), webp_chunk("VP8L", image), webp_chunk("EXIF", webp_exif(8))])
+
+      path = Path.join(dir, "big.webp")
+      File.write!(path, big)
+
+      assert FileType.detect(path) == {"image/webp", 200, 300}
+    end
+
     test "drops bytes after the RIFF data, and keeps a WebP with no metadata as it is" do
       plain = riff([webp_chunk("VP8L", <<0x2F, 1, 2, 3, 4>>)])
       assert Metadata.strip(plain, "image/webp") == :unchanged
