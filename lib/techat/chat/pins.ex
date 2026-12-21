@@ -31,26 +31,37 @@ defmodule Techat.Chat.Pins do
   #{@preview_max} characters. A files-only message lists its file names.
   """
   def preview(%Message{} = message) do
-    text =
-      case message.body do
-        body when is_binary(body) and body != "" ->
-          Techat.Search.PlainText.from_markdown(body)
+    cond do
+      Message.deleted?(message) ->
+        "This message was removed."
 
-        _ ->
-          ""
-      end
+      true ->
+        text =
+          case message.body do
+            body when is_binary(body) and body != "" ->
+              Techat.Search.PlainText.from_markdown(body)
 
-    text =
-      if text == "" and is_list(message.uploads) and message.uploads != [] do
-        Enum.map_join(message.uploads, ", ", & &1.original_name)
-      else
-        text
-      end
+            _ ->
+              ""
+          end
 
-    if String.length(text) > @preview_max do
-      String.slice(text, 0, @preview_max - 1) <> "…"
-    else
-      text
+        text =
+          cond do
+            text != "" ->
+              text
+
+            is_list(message.uploads) and message.uploads != [] ->
+              Enum.map_join(message.uploads, ", ", & &1.original_name)
+
+            true ->
+              "Pinned message"
+          end
+
+        if String.length(text) > @preview_max do
+          String.slice(text, 0, @preview_max - 1) <> "…"
+        else
+          text
+        end
     end
   end
 

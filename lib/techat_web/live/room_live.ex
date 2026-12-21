@@ -722,6 +722,7 @@ defmodule TechatWeb.RoomLive do
           clock={@clock}
           viewer_id={@current_scope.member.id}
           can_post={@can_post?}
+          can_pin={@can_pin?}
           members={mention_choices(@room_members, @current_scope.member.id)}
           search={search_completion?(@room_members)}
           upload={@uploads.reply_files}
@@ -1177,7 +1178,7 @@ defmodule TechatWeb.RoomLive do
 
             <div
               :if={
-                (@room.kind == "private" and @can_post? and @addable != []) or
+                (@room.kind in ["private", "open"] and @can_post? and @addable != []) or
                   @room.kind == "open" or
                   (@can_post? and @room.kind != "direct" and @addable_agents != []) or
                   @members_error
@@ -1185,15 +1186,19 @@ defmodule TechatWeb.RoomLive do
               class="mt-3 space-y-3 border-t border-line pt-3"
             >
               <form
-                :if={@room.kind == "private" and @can_post? and @addable != []}
+                :if={@room.kind in ["private", "open"] and @can_post? and @addable != []}
                 id="add-member-form"
                 phx-submit="add_member"
                 class="flex flex-wrap items-end gap-2"
               >
                 <label class="min-w-0 flex-1">
-                  <span class="label mb-1">Add people</span>
+                  <span class={field_label_class()}>
+                    {if @room.kind == "open", do: "Add a guest", else: "Add people"}
+                  </span>
                   <select name="member_id" class="select select-sm w-full">
-                    <option :for={member <- @addable} value={member.id}>{member.name}</option>
+                    <option :for={member <- @addable} value={member.id}>
+                      {if member.role == "guest", do: "#{member.name} (guest)", else: member.name}
+                    </option>
                   </select>
                 </label>
                 <button type="submit" class="btn btn-sm">Add</button>
@@ -1226,7 +1231,7 @@ defmodule TechatWeb.RoomLive do
                 class="flex flex-wrap items-end gap-2"
               >
                 <label class="min-w-0 flex-1">
-                  <span class="label mb-1">Add one of your agents</span>
+                  <span class={field_label_class()}>Add one of your agents</span>
                   <select name="agent_id" class="select select-sm w-full">
                     <option :for={agent <- @addable_agents} value={agent.id}>{agent.name}</option>
                   </select>

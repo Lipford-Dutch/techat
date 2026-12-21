@@ -110,6 +110,7 @@ defmodule TechatWeb.ThreadComponents do
   attr :clock, :atom, default: :h24
   attr :viewer_id, :integer, required: true
   attr :can_post, :boolean, required: true
+  attr :can_pin, :boolean, default: false
   attr :members, :list, default: [], doc: "who `@` offers in the reply box (M3)"
   attr :search, :boolean, default: false, doc: "ask the server who `@` offers, for a big room"
   attr :upload, :any, default: nil, doc: "the composer's files, `@uploads.reply_files`"
@@ -195,7 +196,7 @@ defmodule TechatWeb.ThreadComponents do
                   scope="thread"
                 />
                 <button
-                  :if={@can_post and is_nil(message.parent_id)}
+                  :if={@can_pin and is_nil(message.parent_id)}
                   id={"thread-pin-#{message.id}"}
                   type="button"
                   class={[

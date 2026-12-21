@@ -85,6 +85,8 @@ defmodule TechatWeb.Layouts do
   slot :aside, doc: "a panel beside the main area of a `fill` page (the thread panel)"
 
   def app(assigns) do
+    assigns = assign(assigns, :unread, Map.get(assigns.sidebar, :total, 0))
+
     ~H"""
     <.skip_link />
     <span id="app-badge" phx-hook="AppBadge" data-count={@unread} hidden></span>

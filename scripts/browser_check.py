@@ -2632,9 +2632,7 @@ def axe(page, where):
     page.wait_for_function(SETTLED)
     if not page.evaluate("() => !!window.axe"):
         page.evaluate(AXE.read_text())
-    # What is still fading in would be read at half its contrast, and Phoenix's
-    # topbar <canvas> sits outside landmarks until its hide animation finishes.
-    page.locator("body > canvas").wait_for(state="hidden", timeout=2000)
+    # What is still fading in would be read at half its contrast.
     page.evaluate(
         """() => Promise.race([new Promise(done => setTimeout(done, 1000)),
              Promise.all(document.getAnimations().map(a => a.finished.catch(() => null)))])"""

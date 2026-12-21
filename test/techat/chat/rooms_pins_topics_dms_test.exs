@@ -29,6 +29,23 @@ defmodule Techat.Chat.RoomsPinsTopicsDmsTest do
     refute preview =~ "["
     assert preview =~ "Important release plan"
     assert String.length(preview) <= 80
+
+    # Files-only and removed messages still render a readable line.
+    files_only = %Techat.Chat.Message{
+      body: "",
+      deleted_at: nil,
+      uploads: [%{original_name: "plan.pdf"}, %{original_name: "shot.png"}]
+    }
+
+    assert Techat.Chat.Pins.preview(files_only) == "plan.pdf, shot.png"
+
+    removed = %Techat.Chat.Message{
+      body: nil,
+      deleted_at: DateTime.utc_now(:second),
+      uploads: []
+    }
+
+    assert Techat.Chat.Pins.preview(removed) == "This message was removed."
   end
 
   test "room topic validates length, single line, permissions, and API/MCP shape", %{
@@ -101,19 +118,23 @@ defmodule Techat.Chat.RoomsPinsTopicsDmsTest do
     message_fixture(sam, dm_lee, "ping Lee")
     assert Enum.map(Chat.list_my_direct(me), & &1.id) == [dm_lee.id, dm_kai.id]
 
-    # Closing hides it only for the acting member.
+    # Closing hides it only for the acting member and does not mark anything read.
+    message_fixture(other.member, dm_lee, "unread before close")
+    assert Chat.unread_counts(me)[dm_lee.id].messages == 1
     assert {:ok, _} = Chat.close_direct(me, dm_lee.id)
     assert Enum.map(Chat.list_my_direct(me), & &1.id) == [dm_kai.id]
     assert Enum.map(Chat.list_my_direct(other), & &1.id) == [dm_lee.id]
 
-    # A new message brings it back.
+    # A new message brings it back with both unread messages counted.
     message_fixture(other.member, dm_lee, "back again")
     assert Enum.map(Chat.list_my_direct(me), & &1.id) == [dm_lee.id, dm_kai.id]
+    assert Chat.unread_counts(me)[dm_lee.id].messages == 2
 
-    # Closing again and reopening via start_direct brings it back too.
+    # Closing again and reopening via start_direct brings it back with its unread count intact.
     assert {:ok, _} = Chat.close_direct(me, dm_lee.id)
     assert Enum.map(Chat.list_my_direct(me), & &1.id) == [dm_kai.id]
     assert {:ok, _} = Chat.start_direct(me, [other.member.id])
     assert Enum.map(Chat.list_my_direct(me), & &1.id) == [dm_lee.id, dm_kai.id]
+    assert Chat.unread_counts(me)[dm_lee.id].messages == 2
   end
 end

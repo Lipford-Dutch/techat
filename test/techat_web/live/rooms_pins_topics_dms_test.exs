@@ -127,7 +127,7 @@ defmodule TechatWeb.RoomsPinsTopicsDmsTest do
   end
 
   test "confirmations and visible errors in Browse rooms and Agents page",
-       %{sam_conn: sam_conn, sam: sam, general: general} do
+       %{owner_conn: owner_conn, sam_conn: sam_conn, sam: sam, general: general} do
     sam_scope = Scope.for_member(sam)
     ops = room_fixture(sam, name: "ops")
     {:ok, agent, _token} = Agents.add_agent(sam_scope, %{"name" => "Claude"})
@@ -144,8 +144,9 @@ defmodule TechatWeb.RoomsPinsTopicsDmsTest do
     render_click(browse, "leave", %{"id" => "999999"})
     assert render(browse) =~ "Could not leave that room."
 
-    # Agents page: Remove asks first with exact wording, and refusals show an error.
-    {:ok, agent_view, _} = live(sam_conn, ~p"/agents/#{agent.id}")
+    # Install owner viewing another member's agent sees Remove with confirmation,
+    # and refusals from remove_room and revoke show an error.
+    {:ok, agent_view, _} = live(owner_conn, ~p"/agents/#{agent.id}")
 
     assert has_element?(
              agent_view,
@@ -159,7 +160,7 @@ defmodule TechatWeb.RoomsPinsTopicsDmsTest do
     assert render(agent_view) =~ "Could not revoke that agent."
   end
 
-  test "closing a direct message hides it from the sidebar and a new message brings it back",
+  test "closing a direct message hides it from the sidebar and a new message or New direct message brings it back",
        %{sam_conn: sam_conn, sam: sam, rae: rae} do
     {:ok, dm} = Chat.start_direct(Scope.for_member(sam), [rae.id])
     {:ok, view, _} = live(sam_conn, ~p"/rooms/general")
@@ -173,6 +174,85 @@ defmodule TechatWeb.RoomsPinsTopicsDmsTest do
     # Rae posts a new message -> DM comes back live.
     message_fixture(rae, dm, "hello again")
     assert has_element?(view, "#direct-link-#{dm.id}")
+
+    # Close again and reopen via New direct message's Message button.
+    view |> element("#close-direct-#{dm.id}") |> render_click()
+    refute has_element?(view, "#direct-link-#{dm.id}")
+
+    {:ok, new_dm, _} = live(sam_conn, ~p"/direct/new")
+    new_dm |> element(~s(button[phx-click="message"][phx-value-id="#{rae.id}"])) |> render_click()
+    assert Enum.any?(Chat.list_my_direct(Scope.for_member(sam)), &(&1.id == dm.id))
+  end
+
+  test "a guest sees no add controls or thread pin button, and hand-sent add events are refused",
+       %{sam: sam, rae: rae, general: general} do
+    sam_scope = Scope.for_member(sam)
+    {:ok, agent, _token} = Agents.add_agent(sam_scope, %{"name" => "Claude"})
+    guest = guest_fixture([general], %{"name" => "Gus Guest"})
+    guest_scope = Scope.for_member(guest)
+    guest_conn = sign_in_member(build_conn(), guest)
+    msg = message_fixture(sam, general, "Hello guest")
+
+    {:ok, view, _} = live(guest_conn, ~p"/rooms/general/threads/#{msg.id}")
+    refute has_element?(view, "#room-members #add-member-form")
+    refute has_element?(view, "#room-members #add-agent-form")
+    refute has_element?(view, "#thread-pin-#{msg.id}")
+
+    # Hand-sent events from a guest never add anyone and never crash.
+    render_hook(view, "add_member", %{"member_id" => to_string(rae.id)})
+    assert has_element?(view, "#members-popover-error")
+
+    render_hook(view, "add_agent", %{"agent_id" => to_string(agent.id)})
+    assert has_element?(view, "#members-popover-error")
+
+    # Context functions refuse guests directly.
+    priv = room_fixture(sam, name: "Priv", kind: "private")
+    {:ok, _} = Chat.add_member(sam_scope, priv.id, guest.id)
+    assert {:error, :not_found} = Chat.add_member(guest_scope, priv.id, rae.id)
+    assert {:error, :not_found} = Agents.add_to_room(guest_scope, agent.id, general.id)
+  end
+
+  test "every browser route responds without a 500 for signed-out, owner, member and guest",
+       %{owner: owner, owner_conn: owner_conn, sam_conn: sam_conn, sam: sam, general: general} do
+    {:ok, agent, _token} = Agents.add_agent(Scope.for_member(owner), %{"name" => "RouteBot"})
+    msg = message_fixture(sam, general, "Route check message")
+    guest = guest_fixture([general], %{"name" => "Route Guest"})
+    guest_conn = sign_in_member(build_conn(), guest)
+
+    routes = [
+      ~p"/",
+      ~p"/sign-in",
+      ~p"/invite",
+      ~p"/reset-password",
+      ~p"/profile",
+      ~p"/agents",
+      ~p"/agents/#{agent.id}",
+      ~p"/questions",
+      ~p"/work",
+      ~p"/mentions",
+      ~p"/direct/new",
+      ~p"/rooms",
+      ~p"/rooms/new",
+      ~p"/rooms/general",
+      ~p"/rooms/general/threads/#{msg.id}",
+      ~p"/threads",
+      ~p"/search",
+      ~p"/settings/notifications",
+      ~p"/settings/tokens",
+      ~p"/members",
+      ~p"/admin"
+    ]
+
+    for {role, base_conn} <- [
+          {:signed_out, build_conn()},
+          {:owner, owner_conn},
+          {:member, sam_conn},
+          {:guest, guest_conn}
+        ],
+        path <- routes do
+      conn = get(recycle(base_conn), path)
+      assert conn.status < 500, "#{role} GET #{path} returned #{conn.status}"
+    end
   end
 
   test "room and Work pages each render a single phone menu button", %{sam_conn: sam_conn} do
