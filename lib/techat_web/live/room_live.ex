@@ -1748,19 +1748,15 @@ defmodule TechatWeb.RoomLive do
       room: room,
       oldest: oldest,
       newest: newest,
-      zone: zone,
-      editing_ids: editing_ids
+      zone: zone
     } = socket.assigns
 
     messages = loaded_messages_in_range(scope, room, oldest.id, newest.id)
     previous = Chat.previous_message(scope, oldest)
     entries = MessageEntries.build(messages, previous, zone)
 
-    Enum.reduce(entries, socket, fn entry, acc ->
-      if MapSet.member?(editing_ids, entry.id),
-        do: acc,
-        else: stream_insert(acc, :messages, with_new_line(entry, acc))
-    end)
+    # A message being edited keeps its form (`with_new_line/2`).
+    Enum.reduce(entries, socket, &stream_insert(&2, :messages, with_new_line(&1, &2)))
   end
 
   defp loaded_messages_in_range(scope, room, oldest_id, newest_id) do
