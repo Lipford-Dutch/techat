@@ -447,6 +447,8 @@ code blocks and tables use the full available width.
   browser. Allow them in the browser's settings for this site, then reload
   this page.", "Notifications need techat to be opened over HTTPS. …", "This
   browser cannot show notifications from a website. Try another browser."
+  (in the desktop app: "The desktop app does not show notifications yet.
+  Turn them on in your browser or on your phone.")
   A refusal shows under it in `meta` `danger`. "Your devices" lists each on
   `surface-100` with a `line` border and `radius-md`: the name in `body`
   semibold, a `badge-primary` "This device" for this one, "Added …" and

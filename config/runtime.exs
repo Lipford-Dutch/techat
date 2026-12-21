@@ -246,6 +246,25 @@ if config_env() == :prod do
       end
     end)
 
+  # The address techat listens on (TECHAT_BIND). By default every interface,
+  # IPv6 and IPv4: in a container the port is published on loopback only
+  # (see compose.yml). The desktop app sets 127.0.0.1, so its local
+  # workspace is reachable from this computer only.
+  bind_ip =
+    case String.trim(System.get_env("TECHAT_BIND", "")) do
+      "" ->
+        {0, 0, 0, 0, 0, 0, 0, 0}
+
+      value ->
+        case :inet.parse_strict_address(String.to_charlist(value)) do
+          {:ok, ip} ->
+            ip
+
+          _ ->
+            raise "TECHAT_BIND must be an IP address with no port, for example TECHAT_BIND=127.0.0.1; it is #{inspect(value)}."
+        end
+    end
+
   # Cookies are Secure and HSTS is sent when the public address is https.
   # There is no redirect to https: the proxy or tunnel does that, and a
   # redirect here would loop behind one that speaks plain HTTP to the app.
@@ -254,10 +273,6 @@ if config_env() == :prod do
   config :techat, TechatWeb.Endpoint,
     url: [host: host, port: public_port, scheme: scheme],
     check_origin: {TechatWeb.Origins, :allowed?, []},
-    http: [
-      # Enable IPv6 and bind on all interfaces: in a container, the port is
-      # published on loopback only (see compose.yml).
-      ip: {0, 0, 0, 0, 0, 0, 0, 0}
-    ],
+    http: [ip: bind_ip],
     secret_key_base: secret_key_base
 end
