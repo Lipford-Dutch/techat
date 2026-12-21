@@ -59,17 +59,28 @@ defmodule Techat.Work.Starters do
            Repo.get(Member, member_id) || {:error, :not_found},
          # A guest never starts an agent, so is never on an allow-list.
          true <- member.role != "guest" || {:error, :not_found},
-         true <- member.id != agent.owner_id || {:error, :not_found} do
-      Repo.insert_all(
-        Starter,
-        [%{agent_id: agent.id, member_id: member.id, inserted_at: DateTime.utc_now(:second)}],
-        on_conflict: :nothing
-      )
-
+         true <- member.id != agent.owner_id || {:error, :not_found},
+         {:ok, _} <- Repo.transact(fn -> insert_starter(agent, member.id) end) do
       {:ok, member}
     else
       %Member{} -> {:error, :not_found}
       error -> error
+    end
+  end
+
+  # Checked again under the write lock: a person made a guest a moment ago
+  # is never put on the list (`Techat.Accounts.Admin.make_guest/3` empties it).
+  defp insert_starter(agent, member_id) do
+    if Repo.exists?(from(m in Member, where: m.id == ^member_id and m.role != "guest")) do
+      Repo.insert_all(
+        Starter,
+        [%{agent_id: agent.id, member_id: member_id, inserted_at: DateTime.utc_now(:second)}],
+        on_conflict: :nothing
+      )
+
+      {:ok, :allowed}
+    else
+      {:error, :not_found}
     end
   end
 
