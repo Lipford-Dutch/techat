@@ -388,7 +388,7 @@ defmodule TechatWeb.Mcp.Tools do
       shaped = JSON.question(question)
 
       text =
-        "Asked #{shaped.asked.name} in #{shaped.room} as question #{shaped.id}. " <>
+        "Asked #{Text.person(shaped.asked)} in #{shaped.room} as question #{shaped.id}. " <>
           "Nothing waits here: call check_answer with question_id #{shaped.id} " <>
           "(wait_seconds up to #{Questions.max_wait_seconds()}) between other work until it is answered."
 
@@ -431,7 +431,7 @@ defmodule TechatWeb.Mcp.Tools do
             "Question #{shaped.id} was withdrawn, so it will not be answered. #{why}#{gone}"
 
           _ ->
-            "Still waiting for #{shaped.asked.name} to answer question #{shaped.id}. " <>
+            "Still waiting for #{Text.person(shaped.asked)} to answer question #{shaped.id}. " <>
               "Carry on with other work and call check_answer again later " <>
               "(wait_seconds up to #{Questions.max_wait_seconds()} waits here for it)."
         end

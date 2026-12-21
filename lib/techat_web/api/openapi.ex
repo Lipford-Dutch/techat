@@ -619,7 +619,12 @@ defmodule TechatWeb.Api.OpenAPI do
           "id" => %{"type" => "integer"},
           "name" => %{"type" => "string"},
           "kind" => %{"type" => "string", "enum" => ["person", "agent"]},
-          "owner" => %{"type" => ["string", "null"]}
+          "owner" => %{"type" => ["string", "null"]},
+          "guest" => %{
+            "type" => "boolean",
+            "description" =>
+              "Present and true for a guest, who sees only the rooms they were added to."
+          }
         }
       },
       "FileAttachment" => %{

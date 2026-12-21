@@ -1019,7 +1019,9 @@ defmodule TechatWeb.RoomLive do
                     {if @room.kind == "open", do: "Add a guest", else: "Add a member"}
                   </span>
                   <select name="member_id" class="select w-full">
-                    <option :for={member <- @addable} value={member.id}>{member.name}</option>
+                    <option :for={member <- @addable} value={member.id}>
+                      {if member.role == "guest", do: "#{member.name} (guest)", else: member.name}
+                    </option>
                   </select>
                 </label>
                 <button type="submit" class="btn btn-sm">Add</button>
@@ -1106,11 +1108,19 @@ defmodule TechatWeb.RoomLive do
     for m <- members, m.id != viewer_id, do: completion(m)
   end
 
-  # One choice for `@` completion: an agent carries its badge text.
+  # One choice for `@` completion: an agent carries its badge text, a
+  # guest the word "guest".
   defp completion(member) do
-    if TechatWeb.MemberComponents.agent?(member),
-      do: %{id: member.id, name: member.name, agent: TechatWeb.MemberComponents.label(member)},
-      else: %{id: member.id, name: member.name}
+    cond do
+      TechatWeb.MemberComponents.agent?(member) ->
+        %{id: member.id, name: member.name, agent: TechatWeb.MemberComponents.label(member)}
+
+      member.role == "guest" ->
+        %{id: member.id, name: member.name, guest: true}
+
+      true ->
+        %{id: member.id, name: member.name}
+    end
   end
 
   ## Messages

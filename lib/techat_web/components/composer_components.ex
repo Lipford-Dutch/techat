@@ -355,6 +355,14 @@ defmodule TechatWeb.ComposerComponents do
               word.textContent = "agent"
               li.appendChild(word)
             }
+            // A guest carries the role badge, as on their messages.
+            if (member.guest) {
+              const badge = document.createElement("span")
+              badge.className = "role-badge badge badge-sm badge-ghost ml-1"
+              badge.dataset.role = "guest"
+              badge.textContent = "guest"
+              li.appendChild(badge)
+            }
             li.addEventListener("mousedown", e => { e.preventDefault(); this.choose(i) })
             return li
           }))

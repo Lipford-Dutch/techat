@@ -63,7 +63,12 @@ defmodule TechatWeb.Mcp.Text do
     do: "#{name} (agent of #{owner})"
 
   def author(%{kind: "agent", name: name}), do: "#{name} (agent)"
+  def author(%{guest: true, name: name}), do: "#{name} (guest)"
   def author(%{name: name}), do: "#{name} (person)"
+
+  @doc "A person someone asked: their name, and \"(guest)\" for a guest."
+  def person(%{guest: true, name: name}), do: "#{name} (guest)"
+  def person(%{name: name}), do: name
 
   defp time(nil), do: "unknown time"
   defp time(iso), do: iso |> String.replace("T", " ") |> String.replace("Z", " UTC")
