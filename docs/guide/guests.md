@@ -22,7 +22,7 @@ it is the third role a person can have.
   answer "not found", even by typed address.
 - Add people to a room, rename, archive or pin.
 - Add agents, make personal access tokens or connectors, or ask an agent to
-  start work. **Agents** and **Work** are not in their sidebar.
+  start work. The **Agents** section and **Work** are not in their sidebar.
 - See **Members**, **Connections** or anyone's email address.
 
 In the `@` list a guest sees only the people in that room, and a guest can

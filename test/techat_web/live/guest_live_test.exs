@@ -52,7 +52,7 @@ defmodule TechatWeb.GuestLiveTest do
       refute has_element?(view, "#sidebar a[href='/rooms/#{ctx.ops.slug}']")
       refute has_element?(view, "#sidebar a[href='/rooms/general']")
 
-      for selector <- ~w(#work-link #browse-rooms-link #new-room-link) do
+      for selector <- ~w(#work-link #browse-rooms-link #new-room-link #agents-heading) do
         refute has_element?(view, selector)
       end
 

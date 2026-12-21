@@ -241,7 +241,10 @@ defmodule TechatWeb.Layouts do
             />
           </section>
 
-          <section aria-labelledby="agents-heading">
+          <section
+            :if={not Techat.Accounts.Member.guest?(@current_scope.member)}
+            aria-labelledby="agents-heading"
+          >
             <div class="flex items-center justify-between gap-1 px-2">
               <p id="agents-heading" class="text-meta font-medium text-ink-muted">Agents</p>
               <div class="flex items-center gap-0.5">

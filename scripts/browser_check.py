@@ -376,7 +376,7 @@ def guest_one_room(run):
 
     # One room, and none of what a guest may not open.
     expect(joined.locator("#sidebar a[href^='/rooms/']")).to_have_count(1)
-    for selector in ["#work-link", "#browse-rooms-link", "#new-room-link"]:
+    for selector in ["#work-link", "#browse-rooms-link", "#new-room-link", "#agents-heading"]:
         expect(joined.locator(selector)).to_have_count(0)
     joined.locator("#signed-in-member").click()
     menu = joined.locator("#account-menu > div")

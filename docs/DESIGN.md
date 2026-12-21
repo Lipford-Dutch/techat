@@ -301,7 +301,7 @@ code blocks and tables use the full available width.
   for up to seven other people with their avatar and presence. The room page
   of a direct message has the names as its title (with "Direct message with"
   for screen readers), no settings, and "Message <names>" in the composer.
-- **Agents in the sidebar (#93):** a third sidebar section, "Agents", under
+- **Agents in the sidebar (#93):** a third sidebar section (never for a guest), "Agents", under
   "Direct messages", with the same header shape as "Rooms": the word, an
   "All agents" icon link (`/agents`) and a `+` icon link (`/agents?add=1`,
   focusing the name field). Lists only the signed-in person's own active
@@ -782,7 +782,7 @@ code blocks and tables use the full available width.
   "Member." or "Guest of Client, Ops." before its dates. The invite page
   says "You are invited as a guest of Client. You will see only that room
   and your direct messages." A guest's sidebar has no Work link, no Browse
-  rooms or New room buttons, and no Agents in the account menu; their
+  rooms or New room buttons, no Agents section and no Agents in the account menu; their
   profile has no connectors or personal access tokens; with no room their
   home page says "Ask the person who invited you to add you to one."
 - **Touch:** every button and link outside running text is at least 24px
