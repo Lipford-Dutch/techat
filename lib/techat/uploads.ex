@@ -255,8 +255,10 @@ defmodule Techat.Uploads do
   end
 
   @doc """
-  A member's current photo, for any active member. An old photo, an
-  attachment or a missing id is `{:error, :not_found}`.
+  A member's current photo, for any active member; for a guest, only the
+  photo of someone who shares a room or a direct message with them (or
+  their own), so a guest sees no face from outside their rooms. An old
+  photo, an attachment or a missing id is `{:error, :not_found}`.
   """
   def get_photo(scope, id) do
     with true <- Access.active?(scope) || {:error, :not_found},
@@ -266,12 +268,32 @@ defmodule Techat.Uploads do
              from(u in Upload,
                as: :upload,
                where: u.id == ^id and u.kind == "photo",
-               where: exists(from(m in Member, where: m.photo_id == parent_as(:upload).id))
+               where: exists(photo_owners(scope))
              )
            ) || {:error, :not_found} do
       {:ok, upload}
     else
       _ -> {:error, :not_found}
+    end
+  end
+
+  # Whose photo the upload is, as far as `scope` may see it.
+  defp photo_owners(scope) do
+    owners = from(m in Member, as: :owner, where: m.photo_id == parent_as(:upload).id)
+
+    if Access.guest?(scope) do
+      me = scope.member.id
+
+      shared =
+        from(theirs in Techat.Chat.Membership,
+          join: mine in Techat.Chat.Membership,
+          on: mine.room_id == theirs.room_id and mine.member_id == ^me,
+          where: theirs.member_id == parent_as(:owner).id
+        )
+
+      where(owners, [m], m.id == ^me or exists(shared))
+    else
+      owners
     end
   end
 
