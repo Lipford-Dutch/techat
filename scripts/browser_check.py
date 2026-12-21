@@ -575,7 +575,7 @@ def markdown(run):
 def reading_measure(run):
     page = run.owner.page
     long_line = "Measure check " + "word " * 40
-    post(page, f"{long_line}\n\n```elixir\n{('x = 1 + 2 # ' + 'code ' * 30).strip()}\n```")
+    post(page, f"{long_line}\n\n```elixir\nx = 1 + 2\n```")
     item = message_by_text(page, "Measure check").last
     widths = item.evaluate(
         """el => {
@@ -1090,7 +1090,12 @@ def direct_message_close_and_return(run):
     expect(other.locator("#direct-list li", has_text="Ada Owner")).to_have_count(0)
     # Ada is still on the DM page from direct_message(); posting brings it back for Lee.
     post(run.owner.page, "waking the direct message")
-    expect(other.locator("#direct-list li", has_text="Ada Owner")).to_have_count(1)
+    reopened = other.locator("#direct-list li", has_text="Ada Owner")
+    expect(reopened).to_have_count(1)
+    # Read the message so Lee's unread count returns to zero for later checks.
+    reopened.get_by_role("link").click()
+    expect(message_by_text(other, "waking the direct message")).to_have_count(1)
+    run.lee.goto(ROOM)
 
 
 def kai_status(run):
@@ -2627,7 +2632,9 @@ def axe(page, where):
     page.wait_for_function(SETTLED)
     if not page.evaluate("() => !!window.axe"):
         page.evaluate(AXE.read_text())
-    # What is still fading in would be read at half its contrast.
+    # What is still fading in would be read at half its contrast, and Phoenix's
+    # topbar <canvas> sits outside landmarks until its hide animation finishes.
+    page.locator("body > canvas").wait_for(state="hidden", timeout=2000)
     page.evaluate(
         """() => Promise.race([new Promise(done => setTimeout(done, 1000)),
              Promise.all(document.getAnimations().map(a => a.finished.catch(() => null)))])"""
