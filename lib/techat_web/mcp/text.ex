@@ -21,6 +21,8 @@ defmodule TechatWeb.Mcp.Text do
         m.question && "question #{m.question.id}, #{m.question.status}",
         m.work_label && "work label #{m.work_label}",
         m.files != [] && "#{length(m.files)} #{plural(length(m.files), "file", "files")}",
+        m[:reactions] not in [nil, []] &&
+          "reactions: " <> Enum.map_join(m.reactions, ", ", &"#{&1.key} (#{&1.count})"),
         m.edited_at && "edited"
       ]
       |> Enum.filter(& &1)

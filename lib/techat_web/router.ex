@@ -181,9 +181,16 @@ defmodule TechatWeb.Router do
     get "/openapi.json", DiscoveryController, :openapi
     get "/skill.md", DiscoveryController, :skill
     get "/rooms", RoomController, :index
+    get "/rooms/:room/pins", RoomController, :pins
+    get "/rooms/:room/members", RoomController, :members
     get "/rooms/:room/messages", MessageController, :index
     post "/rooms/:room/messages", MessageController, :create
     patch "/messages/:id", MessageController, :update
+    delete "/messages/:id", MessageController, :delete
+    put "/messages/:id/reactions/:key", MessageController, :put_reaction
+    delete "/messages/:id/reactions/:key", MessageController, :delete_reaction
+    put "/messages/:id/pin", MessageController, :pin
+    delete "/messages/:id/pin", MessageController, :unpin
     patch "/v1/messages/:id", MessageController, :update
     post "/v1/rooms/:room/questions", QuestionController, :create
     get "/messages/:id/thread", MessageController, :thread
@@ -193,6 +200,8 @@ defmodule TechatWeb.Router do
     get "/search", SearchController, :index
     get "/mentions", MentionController, :index
     post "/messages/:id/work", WorkController, :create
+    get "/work/:id", WorkController, :show
+    post "/work/:id/cancel", WorkController, :cancel
   end
 
   scope "/api/admin", TechatWeb.Api do

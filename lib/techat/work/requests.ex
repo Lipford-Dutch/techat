@@ -121,14 +121,46 @@ defmodule Techat.Work.Requests do
 
   @doc """
   The text a session is given: the message as it was typed (a mention
-  reads `@Name`; files are left out), a blank line and the link to its
-  thread. Fixed when
-  asked, so a later edit does not change it.
+  reads `@Name`; files are left out), preceded by the thread's parent when
+  asked on a thread reply (`In reply to Sam: …`), then a blank line and
+  the link to its thread. Fixed when asked, so a later edit does not
+  change it.
   """
   def text(%Message{} = message, %Room{} = room) do
-    case message.body |> plain() |> String.trim() do
-      "" -> thread_url(message, room)
-      body -> body <> "\n\n" <> thread_url(message, room)
+    parts =
+      [
+        parent_context(message),
+        case message.body |> plain() |> String.trim() do
+          "" -> nil
+          body -> body
+        end,
+        thread_url(message, room)
+      ]
+      |> Enum.reject(&is_nil/1)
+
+    Enum.join(parts, "\n\n")
+  end
+
+  defp parent_context(%Message{parent_id: nil}), do: nil
+
+  defp parent_context(%Message{parent_id: parent_id, parent: preloaded}) do
+    parent =
+      case preloaded do
+        %Message{} = p -> Repo.preload(p, :author)
+        _ -> Repo.get(Message, parent_id) |> Repo.preload(:author)
+      end
+
+    case parent do
+      %Message{deleted_at: nil} = p ->
+        who = if p.author, do: p.author.name, else: "someone"
+
+        case p.body |> plain() |> String.trim() do
+          "" -> "In reply to #{who}: (message with files)"
+          body -> "In reply to #{who}: #{body}"
+        end
+
+      _ ->
+        nil
     end
   end
 
@@ -277,6 +309,24 @@ defmodule Techat.Work.Requests do
   end
 
   ## Reading
+
+  @doc """
+  One work request visible to the acting member: whoever asked, the agent
+  it is for, or the agent's owner. `{:error, :not_found}` for anyone else.
+  """
+  def get_request(%Scope{member: %Member{id: me}} = scope, id) do
+    with true <- Access.active?(scope) || {:error, :not_found},
+         {:ok, id} <- Techat.Accounts.parse_id(id),
+         %Request{} = request <-
+           Repo.get(Request, id) |> Repo.preload(:agent) || {:error, :not_found},
+         true <-
+           (request.requester_id == me or request.agent_id == me or request.agent.owner_id == me) ||
+             {:error, :not_found} do
+      {:ok, request}
+    end
+  end
+
+  def get_request(_scope, _id), do: {:error, :not_found}
 
   @doc """
   One page of the Work page: the requests the acting person asked for and

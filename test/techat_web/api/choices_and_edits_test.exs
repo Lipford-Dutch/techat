@@ -113,8 +113,14 @@ defmodule TechatWeb.Api.ChoicesAndEditsTest do
     assert {:error, :not_found} = Chat.edit_agent_message(Scope.for_member(sam), human.id, "No")
 
     {_, pat} = pat_fixture(sam)
-    error!(edit(pat, human.id, "No"), 404)
-    tool_error!(call_tool(pat, "edit_message", %{message_id: human.id, body: "No"}))
+    assert %{"body" => "Edited by PAT"} = edit(pat, human.id, "Edited by PAT") |> json!(200)
+
+    assert {_, %{"body" => "Edited by MCP PAT"}} =
+             call_tool(pat, "edit_message", %{message_id: human.id, body: "Edited by MCP PAT"})
+             |> tool_ok!()
+
+    error!(edit(pat, foreign.id, "No"), 404)
+    tool_error!(call_tool(pat, "edit_message", %{message_id: foreign.id, body: "No"}))
 
     for msg <- [removed, human, foreign] do
       assert {:error, :not_found} = Chat.edit_agent_message(scope, msg.id, "No")

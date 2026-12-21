@@ -371,6 +371,29 @@ defmodule Techat.Chat.Messages do
     end
   end
 
+  @doc """
+  Removes the acting member's own message, or succeeds when it is already
+  removed (while they may still post in its room). Used by the API and MCP
+  so retries are idempotent.
+  """
+  def delete_message_idempotent(scope, id) do
+    case delete_message(scope, id) do
+      {:ok, message} ->
+        {:ok, :deleted, message}
+
+      {:error, :not_found} ->
+        with {:ok, message} <- get_message(scope, id),
+             true <- message.author_id == scope.member.id || {:error, :not_found},
+             true <- Message.deleted?(message) || {:error, :not_found},
+             :ok <- Access.check_post(scope, message.room) do
+          {:ok, :already_deleted, message}
+        end
+
+      error ->
+        error
+    end
+  end
+
   # The member's own message, not yet removed, in a room they may still post in.
   defp own_message(scope, id) do
     with {:ok, message} <- get_message(scope, id),

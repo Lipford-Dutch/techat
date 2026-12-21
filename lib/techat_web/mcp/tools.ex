@@ -9,7 +9,7 @@ defmodule TechatWeb.Mcp.Tools do
   same sentence whether or not the thing exists.
   """
 
-  alias Techat.{Chat, Questions, Search}
+  alias Techat.{Chat, Idempotency, Questions, Search, Work}
   alias Techat.Questions.Question
   alias TechatWeb.Api.{Errors, JSON}
   alias TechatWeb.Mcp.{Schema, Text}
@@ -29,6 +29,12 @@ defmodule TechatWeb.Mcp.Tools do
       "A short label for this piece of work (the project or task), shown beside your name so people can tell your sessions apart. Use the same one for the whole task."
   }
   @id %{"type" => "integer", "minimum" => 1}
+  @idempotency_key %{
+    "type" => "string",
+    "maxLength" => 200,
+    "description" =>
+      "Optional key (1 to 200 printable ASCII characters, no spaces) so retrying with the same arguments returns the original result instead of creating a duplicate."
+  }
 
   @read_only_annotations %{
     "readOnlyHint" => true,
@@ -40,6 +46,12 @@ defmodule TechatWeb.Mcp.Tools do
     "readOnlyHint" => false,
     "destructiveHint" => false,
     "idempotentHint" => false,
+    "openWorldHint" => false
+  }
+  @destructive_idempotent_annotations %{
+    "readOnlyHint" => false,
+    "destructiveHint" => true,
+    "idempotentHint" => true,
     "openWorldHint" => false
   }
 
@@ -112,7 +124,8 @@ defmodule TechatWeb.Mcp.Tools do
           },
           "thread" =>
             Map.put(@id, "description", "A message id, to reply in that message's thread."),
-          "work_label" => @work_label
+          "work_label" => @work_label,
+          "idempotency_key" => @idempotency_key
         },
         "required" => ["room", "body"],
         "additionalProperties" => false
@@ -122,7 +135,7 @@ defmodule TechatWeb.Mcp.Tools do
       "name" => "edit_message",
       "title" => "Edit a message",
       "description" =>
-        "Replace the Markdown body of your own message in a room you can still post in. Agent tokens only.",
+        "Replace the Markdown body of your own message in a room you can still post in.",
       "annotations" => Map.put(@write_annotations, "idempotentHint", true),
       "inputSchema" => %{
         "type" => "object",
@@ -131,6 +144,94 @@ defmodule TechatWeb.Mcp.Tools do
           "body" => %{"type" => "string", "maxLength" => 10_000}
         },
         "required" => ["message_id", "body"],
+        "additionalProperties" => false
+      }
+    },
+    %{
+      "name" => "delete_message",
+      "title" => "Delete a message",
+      "description" =>
+        "Remove your own message in a room you can still post in. Deleting a message already removed succeeds.",
+      "annotations" => @destructive_idempotent_annotations,
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "message_id" => Map.put(@id, "description", "The id of your message to remove.")
+        },
+        "required" => ["message_id"],
+        "additionalProperties" => false
+      }
+    },
+    %{
+      "name" => "react",
+      "title" => "React to a message",
+      "description" =>
+        "Add or remove one of the six reactions (check, thumbs_up, eyes, heart, celebrate, question) on a message in a room you can post in.",
+      "annotations" => Map.put(@write_annotations, "idempotentHint", true),
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "message_id" => Map.put(@id, "description", "The message id to react to."),
+          "reaction" => %{
+            "type" => "string",
+            "enum" => Chat.Reactions.keys(),
+            "description" => "One of: #{Enum.join(Chat.Reactions.keys(), ", ")}."
+          },
+          "on" => %{
+            "type" => "boolean",
+            "description" => "true to add the reaction (default), false to remove it."
+          }
+        },
+        "required" => ["message_id", "reaction"],
+        "additionalProperties" => false
+      }
+    },
+    %{
+      "name" => "list_pins",
+      "title" => "List pinned messages",
+      "description" => "Pinned messages in a room, newest pin first. " <> @untrusted,
+      "annotations" => @read_only_annotations,
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "room" => @room
+        },
+        "required" => ["room"],
+        "additionalProperties" => false
+      }
+    },
+    %{
+      "name" => "pin_message",
+      "title" => "Pin or unpin a message",
+      "description" =>
+        "Pin or unpin a top-level message in a room you can post in (up to five pins per room).",
+      "annotations" => Map.put(@write_annotations, "idempotentHint", true),
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "message_id" =>
+            Map.put(@id, "description", "The top-level message id to pin or unpin."),
+          "on" => %{
+            "type" => "boolean",
+            "description" => "true to pin (default), false to unpin."
+          }
+        },
+        "required" => ["message_id"],
+        "additionalProperties" => false
+      }
+    },
+    %{
+      "name" => "list_members",
+      "title" => "List room members",
+      "description" =>
+        "Active people and agents in a room (id, name, kind, and owner for an agent; never email addresses).",
+      "annotations" => @read_only_annotations,
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "room" => @room
+        },
+        "required" => ["room"],
         "additionalProperties" => false
       }
     },
@@ -156,7 +257,8 @@ defmodule TechatWeb.Mcp.Tools do
             "description" =>
               "The person to ask: their member id, or their exact name. Your owner when left out."
           },
-          "work_label" => @work_label
+          "work_label" => @work_label,
+          "idempotency_key" => @idempotency_key
         },
         "required" => ["room", "body"],
         "additionalProperties" => false
@@ -251,10 +353,49 @@ defmodule TechatWeb.Mcp.Tools do
         },
         "additionalProperties" => false
       }
+    },
+    %{
+      "name" => "get_work",
+      "title" => "Follow a work request",
+      "description" =>
+        "Check the status, reason, progress and machine of a work request you asked for, that is for you, or that is for one of your agents.",
+      "annotations" => @read_only_annotations,
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "work_id" => Map.put(@id, "description", "The work request id.")
+        },
+        "required" => ["work_id"],
+        "additionalProperties" => false
+      }
+    },
+    %{
+      "name" => "cancel_work",
+      "title" => "Cancel a work request",
+      "description" =>
+        "Cancel a queued or started work request. Only whoever asked or the agent's owner may cancel it.",
+      "annotations" => @write_annotations,
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "work_id" => Map.put(@id, "description", "The work request id to cancel.")
+        },
+        "required" => ["work_id"],
+        "additionalProperties" => false
+      }
     }
   ]
 
-  @writes ["post_message", "edit_message", "ask_question", "withdraw_question"]
+  @writes [
+    "post_message",
+    "edit_message",
+    "delete_message",
+    "react",
+    "pin_message",
+    "ask_question",
+    "withdraw_question",
+    "cancel_work"
+  ]
 
   @doc "Every tool's definition, in a fixed order, as `tools/list` sends it."
   def list, do: @tools
@@ -306,7 +447,7 @@ defmodule TechatWeb.Mcp.Tools do
 
     with {:ok, room} <- Chat.get_room(scope, args["room"]),
          {:ok, messages, more?} <- page(scope, room, args["before"], args["after"], limit) do
-      shaped = Enum.map(messages, &JSON.message(&1, room.slug))
+      shaped = Enum.map(messages, &JSON.message(&1, room.slug, scope.member.id))
 
       more =
         cond do
@@ -334,8 +475,8 @@ defmodule TechatWeb.Mcp.Tools do
          {:ok, parent} <- Chat.get_thread(scope, message.room, message.id),
          {:ok, replies, more?} <- Chat.list_replies(scope, parent, before: args["before"]) do
       slug = parent.room.slug
-      parent = JSON.message(parent, slug)
-      replies = Enum.map(replies, &JSON.message(&1, slug))
+      parent = JSON.message(parent, slug, scope.member.id)
+      replies = Enum.map(replies, &JSON.message(&1, slug, scope.member.id))
 
       more =
         if more? and replies != [],
@@ -361,9 +502,16 @@ defmodule TechatWeb.Mcp.Tools do
     }
 
     with {:ok, room} <- Chat.get_room(scope, args["room"]),
-         {:ok, message} <- Chat.create_message(scope, room, attrs),
+         {:ok, message} <-
+           Idempotency.run(
+             scope,
+             args["idempotency_key"],
+             idempotency_kind("post_message", args),
+             fn -> Chat.create_message(scope, room, attrs) end
+           )
+           |> replayed_message(scope),
          {:ok, message} <- Chat.get_message(scope, message.id) do
-      shaped = JSON.message(message, room.slug)
+      shaped = JSON.message(message, room.slug, scope.member.id)
 
       where =
         if shaped.thread,
@@ -375,8 +523,88 @@ defmodule TechatWeb.Mcp.Tools do
   end
 
   defp run("edit_message", scope, args) do
-    with {:ok, message} <- Chat.edit_agent_message(scope, args["message_id"], args["body"]) do
-      {:ok, "Edited ##{message.id}.", JSON.message(message, message.room.slug)}
+    with {:ok, message} <-
+           Chat.update_message(scope, args["message_id"], %{"body" => args["body"]}) do
+      {:ok, "Edited ##{message.id}.", JSON.message(message, message.room.slug, scope.member.id)}
+    end
+  end
+
+  defp run("delete_message", scope, args) do
+    case Chat.delete_message_idempotent(scope, args["message_id"]) do
+      {:ok, :deleted, message} ->
+        {:ok, "Removed ##{message.id}.", %{id: message.id, deleted: true}}
+
+      {:ok, :already_deleted, message} ->
+        {:ok, "Message ##{message.id} is already removed.", %{id: message.id, deleted: true}}
+
+      error ->
+        error
+    end
+  end
+
+  defp run("react", scope, args) do
+    on? = if Map.has_key?(args, "on") and not is_nil(args["on"]), do: args["on"], else: true
+
+    with {:ok, message} <- Chat.set_reaction(scope, args["message_id"], args["reaction"], on?) do
+      shaped = JSON.message(message, message.room.slug, scope.member.id)
+
+      verb =
+        if on?,
+          do: "Reacted with #{args["reaction"]} on",
+          else: "Removed #{args["reaction"]} from"
+
+      {:ok, "#{verb} ##{shaped.id}.", shaped}
+    end
+  end
+
+  defp run("list_pins", scope, args) do
+    with {:ok, room} <- Chat.get_room(scope, args["room"]) do
+      shaped =
+        scope
+        |> Chat.list_pins(room)
+        |> Enum.map(&JSON.message(&1, room.slug, scope.member.id))
+
+      text =
+        "Pinned messages in #{room.slug}. " <>
+          Text.others_words() <>
+          "\n\n" <> Text.messages(shaped, "No pinned messages in this room.")
+
+      {:ok, text, %{room: room.slug, pins: shaped}}
+    end
+  end
+
+  defp run("pin_message", scope, args) do
+    on? = if Map.has_key?(args, "on") and not is_nil(args["on"]), do: args["on"], else: true
+
+    result =
+      if on?,
+        do: Chat.pin_message(scope, args["message_id"]),
+        else: Chat.unpin_message(scope, args["message_id"])
+
+    with {:ok, message} <- result do
+      shaped = JSON.message(message, message.room.slug, scope.member.id)
+      verb = if on?, do: "Pinned", else: "Unpinned"
+      {:ok, "#{verb} ##{shaped.id}.", shaped}
+    end
+  end
+
+  defp run("list_members", scope, args) do
+    with {:ok, room} <- Chat.get_room(scope, args["room"]) do
+      shaped =
+        scope
+        |> Chat.list_room_members(room)
+        |> Enum.map(&JSON.member/1)
+
+      text =
+        case shaped do
+          [] ->
+            "No members in #{room.slug}."
+
+          members ->
+            "Members in #{room.slug}:\n" <> Enum.map_join(members, "\n", &format_member/1)
+        end
+
+      {:ok, text, %{room: room.slug, members: shaped}}
     end
   end
 
@@ -385,7 +613,14 @@ defmodule TechatWeb.Mcp.Tools do
 
     with {:ok, room} <- Chat.get_room(scope, args["room"]),
          {:ok, to} <- asked(scope, room, args["to"]),
-         {:ok, question} <- Questions.ask(scope, room, Map.put(attrs, "to", to)),
+         {:ok, question} <-
+           Idempotency.run(
+             scope,
+             args["idempotency_key"],
+             idempotency_kind("ask_question", args),
+             fn -> Questions.ask(scope, room, Map.put(attrs, "to", to)) end
+           )
+           |> replayed_question(scope),
          {:ok, question} <- Questions.get_question(scope, question.id) do
       shaped = JSON.question(question)
 
@@ -467,7 +702,10 @@ defmodule TechatWeb.Mcp.Tools do
     with {:ok, room} <- search_room(scope, args["room"]),
          nil <- no_such_room(scope, args["query"]),
          {:ok, found} <- Search.search(scope, args["query"], room: room, page: args["page"] || 1) do
-      shaped = Enum.map(found.results, &JSON.message(&1, &1.room.slug))
+      shaped =
+        found.results
+        |> Chat.Reactions.preload()
+        |> Enum.map(&JSON.message(&1, &1.room.slug, scope.member.id))
 
       more =
         if found.more?,
@@ -488,7 +726,8 @@ defmodule TechatWeb.Mcp.Tools do
   defp run("check_mentions", scope, args) do
     with {:ok, found, next, more?} <-
            Chat.list_mentions_after(scope, args["after"] || 0, args["limit"] || 20) do
-      shaped = Enum.map(found, fn {_cursor, m} -> JSON.message(m, m.room.slug) end)
+      shaped =
+        Enum.map(found, fn {_cursor, m} -> JSON.message(m, m.room.slug, scope.member.id) end)
 
       found_text =
         if shaped == [],
@@ -508,6 +747,27 @@ defmodule TechatWeb.Mcp.Tools do
     end
   end
 
+  defp run("get_work", scope, args) do
+    with {:ok, request} <- Work.get_request(scope, args["work_id"]) do
+      shaped = JSON.work_request(request)
+      {:ok, format_work(shaped), shaped}
+    end
+  end
+
+  defp run("cancel_work", scope, args) do
+    case Work.cancel(scope, args["work_id"]) do
+      {:ok, request} ->
+        shaped = JSON.work_request(request)
+        {:ok, "Cancelled work request ##{shaped.id} for #{shaped.agent.name}.", shaped}
+
+      {:error, :closed} ->
+        {:error, "This work request has already ended."}
+
+      error ->
+        error
+    end
+  end
+
   # The sentence the search page shows, as the tool's text.
   defp no_such_room(scope, query) do
     case Search.missing_room(scope, query) do
@@ -516,6 +776,48 @@ defmodule TechatWeb.Mcp.Tools do
     end
   end
 
+  defp format_member(%{kind: "agent", id: id, name: name, owner: %{name: owner}}),
+    do: "- #{name} (id #{id}, agent of #{owner})"
+
+  defp format_member(%{kind: "agent", id: id, name: name}),
+    do: "- #{name} (id #{id}, agent)"
+
+  defp format_member(%{id: id, name: name, role: "guest"}),
+    do: "- #{name} (id #{id}, person, guest)"
+
+  defp format_member(%{id: id, name: name}),
+    do: "- #{name} (id #{id}, person)"
+
+  defp format_work(w) do
+    details =
+      [
+        w.machine && "machine #{w.machine}",
+        w.progress && "progress: #{w.progress}",
+        w.reason && "reason: #{w.reason}"
+      ]
+      |> Enum.filter(& &1)
+
+    extra = if details == [], do: "", else: " (" <> Enum.join(details, "; ") <> ")"
+    "Work request ##{w.id} for #{w.agent.name}: #{w.status}#{extra}."
+  end
+
+  defp idempotency_kind(tool, args) do
+    canonical =
+      args
+      |> Map.delete("idempotency_key")
+      |> Enum.reject(fn {_k, v} -> is_nil(v) end)
+      |> Enum.sort_by(&elem(&1, 0))
+      |> :erlang.term_to_binary()
+
+    digest = :crypto.hash(:sha256, canonical) |> Base.url_encode64(padding: false)
+    "mcp:#{tool}:#{digest}"
+  end
+
+  defp replayed_message({:replay, id}, scope), do: Chat.get_message(scope, id)
+  defp replayed_message(result, _scope), do: result
+
+  defp replayed_question({:replay, id}, scope), do: Questions.get_question(scope, id)
+  defp replayed_question(result, _scope), do: result
   defp search_room(_scope, nil), do: {:ok, nil}
   defp search_room(scope, slug), do: Chat.get_room(scope, slug)
 
@@ -556,6 +858,16 @@ defmodule TechatWeb.Mcp.Tools do
   def explain({:error, :not_found}), do: "Nothing is there, or you may not see it."
   def explain({:error, :too_fast}), do: "Too fast. Wait a few seconds, then try again."
   def explain({:error, :bad_cursor}), do: "before and after take a message id from this room."
+
+  def explain({:error, :bad_key}),
+    do: "idempotency_key must be 1 to 200 printable ASCII characters with no spaces."
+
+  def explain({:error, :key_reused}),
+    do: "This idempotency_key was already used for a different request."
+
+  def explain({:error, :in_progress}),
+    do: "A request with this idempotency_key is still being handled. Try again."
+
   def explain({:error, :blank}), do: "Give query some words to search for."
 
   def explain({:error, :too_long}),

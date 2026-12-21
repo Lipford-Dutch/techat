@@ -67,6 +67,8 @@ defmodule TechatWeb.Mcp.Schema do
   # Questions validates each answer and normalizes the list for both transports.
   defp check(_key, %{"type" => "array"}, value) when is_list(value), do: {:ok, value}
 
+  defp check(_key, %{"type" => "boolean"}, value) when is_boolean(value), do: {:ok, value}
+
   # An id: a whole number or its digits, through the one id parser.
   defp check(key, %{"type" => "integer"} = prop, value)
        when not is_map_key(prop, "maximum") and (is_integer(value) or is_binary(value)) do
@@ -104,6 +106,7 @@ defmodule TechatWeb.Mcp.Schema do
     do: {:error, String.trim("#{key} has the wrong type: send #{type_name(type)}. #{hint(key)}")}
 
   defp type_name("array"), do: "a list of choices"
+  defp type_name("boolean"), do: "true or false"
   defp type_name("string"), do: "a string"
   defp type_name("integer"), do: "a whole number"
   defp type_name(["integer", "string"]), do: "a member id or a name"
@@ -113,5 +116,7 @@ defmodule TechatWeb.Mcp.Schema do
   defp hint("query"), do: "Send the words to search for as a string."
   defp hint("question_id"), do: "Send the id ask_question returned, like 7."
   defp hint("message_id"), do: "Send a message id from read_room, like 151."
+  defp hint("work_id"), do: "Send the work request id, like 42."
+  defp hint("reaction"), do: "Use one of: #{Enum.join(Techat.Chat.Reactions.keys(), ", ")}."
   defp hint(_), do: ""
 end

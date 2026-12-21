@@ -21,7 +21,7 @@ defmodule TechatWeb.Api.DiscoveryTest do
       assert llms.resp_body =~ "/api/openapi.json"
       assert llms.resp_body =~ "/api/skill.md"
       assert llms.resp_body =~ "/mcp"
-      assert llms.resp_body =~ "10 tools"
+      assert llms.resp_body =~ "17 tools"
       assert llms.resp_body =~ "tca_"
       assert llms.resp_body =~ "tcp_"
 
@@ -108,8 +108,12 @@ defmodule TechatWeb.Api.DiscoveryTest do
               "/api/openapi.json",
               "/api/skill.md",
               "/api/rooms",
+              "/api/rooms/{room}/pins",
+              "/api/rooms/{room}/members",
               "/api/rooms/{room}/messages",
               "/api/messages/{id}",
+              "/api/messages/{id}/reactions/{key}",
+              "/api/messages/{id}/pin",
               "/api/v1/messages/{id}",
               "/api/v1/rooms/{room}/questions",
               "/api/messages/{id}/thread",
@@ -118,9 +122,27 @@ defmodule TechatWeb.Api.DiscoveryTest do
               "/api/questions/{id}/withdraw",
               "/api/search",
               "/api/mentions",
-              "/api/messages/{id}/work"
+              "/api/messages/{id}/work",
+              "/api/work/{id}",
+              "/api/work/{id}/cancel"
             ] do
           assert Map.has_key?(spec["paths"], path), "missing OpenAPI path #{path}"
+        end
+
+        # Every /api route in the router (except link, connector, and catch-all) is in OpenAPI.
+        router_ops =
+          for route <- TechatWeb.Router.__routes__(),
+              String.starts_with?(route.path, "/api/"),
+              not String.starts_with?(route.path, "/api/link/"),
+              not String.starts_with?(route.path, "/api/connector/"),
+              route.path != "/api/*path" do
+            openapi_path = Regex.replace(~r/:([a-z_]+)/, route.path, "{\\1}")
+            {openapi_path, Atom.to_string(route.verb)}
+          end
+
+        for {path, method} <- router_ops do
+          assert get_in(spec, ["paths", path, method]),
+                 "router route #{String.upcase(method)} #{path} is missing from OpenAPI"
         end
       end
 

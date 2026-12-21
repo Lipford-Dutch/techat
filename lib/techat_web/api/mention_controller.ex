@@ -15,12 +15,15 @@ defmodule TechatWeb.Api.MentionController do
   action_fallback TechatWeb.Api.FallbackController
 
   def index(conn, params) do
+    scope = conn.assigns.current_scope
+
     with {:ok, after_cursor} <- cursor(params["after"]),
          {:ok, limit} <- param(Params.limit(params)),
          {:ok, found, next, more?} <-
-           Chat.list_mentions_after(conn.assigns.current_scope, after_cursor, limit) do
+           Chat.list_mentions_after(scope, after_cursor, limit) do
       json(conn, %{
-        mentions: Enum.map(found, fn {_cursor, m} -> JSON.message(m, m.room.slug) end),
+        mentions:
+          Enum.map(found, fn {_cursor, m} -> JSON.message(m, m.room.slug, scope.member.id) end),
         next_after: next,
         more: more?
       })
