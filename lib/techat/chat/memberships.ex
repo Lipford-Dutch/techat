@@ -26,10 +26,11 @@ defmodule Techat.Chat.Memberships do
   @doc """
   Joins an open room that is not archived. Joining twice is harmless. A
   private room cannot be joined this way; someone in it adds you. An agent
-  never joins by itself: its owner adds it (`Techat.Accounts.Agents`).
+  never joins by itself: its owner adds it (`Techat.Accounts.Agents`), and
+  a guest never joins by itself: someone in the room adds them.
   """
   def join_room(scope, room_id) do
-    with true <- Access.person?(scope) || {:error, :not_found},
+    with true <- Access.full_member?(scope) || {:error, :not_found},
          {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
          true <- room.kind == "open" || {:error, :not_found},
          true <- not Room.archived?(room) || {:error, :archived} do
@@ -94,32 +95,41 @@ defmodule Techat.Chat.Memberships do
   end
 
   @doc """
-  Adds an active person to a private room. Only a person already in the room
-  may, and not while it is archived. Agents are added by their owner
-  (`Techat.Accounts.Agents.add_to_room/3`).
+  Adds an active person to a private room, or a guest to an open one (a
+  member joins an open room by themselves; a guest cannot). Only a person
+  already in the room who is not a guest may, and not while it is archived.
+  Agents are added by their owner (`Techat.Accounts.Agents.add_to_room/3`).
   """
   def add_member(scope, room_id, member_id) do
-    with true <- Access.person?(scope) || {:error, :not_found},
+    with true <- Access.full_member?(scope) || {:error, :not_found},
          {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
-         true <- room.kind == "private" || {:error, :not_found},
+         true <- room.kind in ["private", "open"] || {:error, :not_found},
          :ok <- Access.check_post(scope, room),
          {:ok, member_id} <- Techat.Accounts.parse_id(member_id),
-         %Member{} = member <- active_person(member_id) || {:error, :no_member} do
+         %Member{} = member <- active_person(member_id) || {:error, :no_member},
+         true <- (room.kind == "private" or member.role == "guest") || {:error, :no_member} do
       insert_membership(room.id, member.id)
       Events.rooms_changed(member.id)
+      Events.to_room(room.id, {:room_updated, room})
       {:ok, member}
     end
   end
 
   @doc """
   Active people who are not yet in the room, by name, at most
-  #{@addable_limit}: the choices for "Add a member". Empty for anyone who may
-  not add to it.
+  #{@addable_limit}: the choices for "Add a member". For an open room, only
+  guests (everyone else joins by themselves). Empty for anyone who may not
+  add to it.
   """
-  def list_addable_members(scope, %Room{kind: "private"} = room) do
-    if Access.can_post?(scope, room) do
+  def list_addable_members(scope, %Room{kind: kind} = room) when kind in ["private", "open"] do
+    guests_only? = kind == "open"
+
+    # Most installs have no guest: an open room then asks one query.
+    if (not guests_only? or any_guest?()) and Access.full_member?(scope) and
+         Access.can_post?(scope, room) do
       from(m in Member,
         where: m.kind == "person" and is_nil(m.deactivated_at),
+        where: not (^guests_only?) or m.role == "guest",
         where:
           m.id not in subquery(
             from(ms in Membership, where: ms.room_id == ^room.id, select: ms.member_id)
@@ -135,15 +145,27 @@ defmodule Techat.Chat.Memberships do
 
   def list_addable_members(_scope, _room), do: []
 
+  defp any_guest?,
+    do: Repo.exists?(from(m in Member, where: m.role == "guest" and is_nil(m.deactivated_at)))
+
   @doc false
   # Adds a new member to every room joined by default (`general` at the
   # start). Runs inside the transaction that creates the member.
-  def join_default_rooms(%Member{id: member_id}) do
+  def join_default_rooms(%Member{} = member) do
+    room_ids =
+      Repo.all(from(r in Room, where: r.join_by_default and is_nil(r.archived_at), select: r.id))
+
+    join_rooms(member, room_ids)
+  end
+
+  @doc false
+  # Adds a new member to these rooms, each read up to its newest message: a
+  # guest's invite rooms. Runs inside the transaction that creates the member.
+  def join_rooms(%Member{id: member_id}, room_ids) do
     now = DateTime.utc_now(:second)
 
     rows =
-      from(r in Room, where: r.join_by_default and is_nil(r.archived_at), select: r.id)
-      |> Repo.all()
+      room_ids
       |> Enum.map(
         &%{
           room_id: &1,

@@ -55,15 +55,22 @@ defmodule Techat.Accounts.PersonalTokens do
       Repo.transact(fn ->
         count = Repo.aggregate(from(t in PersonalToken, where: t.member_id == ^me), :count)
 
-        if count >= @max_per_person do
-          {:error, :too_many}
-        else
-          {token, digest} = PersonalToken.build()
+        cond do
+          # Checked again under the write lock: a person made a guest a
+          # moment ago makes no token (`Techat.Accounts.Admin.make_guest/3`).
+          not acting_person?(scope) ->
+            {:error, :not_found}
 
-          with {:ok, record} <-
-                 changeset |> Ecto.Changeset.put_change(:token_hash, digest) |> Repo.insert() do
-            {:ok, {record, token}}
-          end
+          count >= @max_per_person ->
+            {:error, :too_many}
+
+          true ->
+            {token, digest} = PersonalToken.build()
+
+            with {:ok, record} <-
+                   changeset |> Ecto.Changeset.put_change(:token_hash, digest) |> Repo.insert() do
+              {:ok, {record, token}}
+            end
         end
       end)
       |> case do
@@ -138,7 +145,7 @@ defmodule Techat.Accounts.PersonalTokens do
          %PersonalToken{} = record <-
            Repo.one(from(t in PersonalToken, where: t.token_hash == ^digest, preload: :member)),
          %Member{kind: "person"} = member <- record.member,
-         true <- Access.active?(Scope.for_member(member)) do
+         true <- Access.full_member?(Scope.for_member(member)) do
       touch(record)
       {:ok, %Scope{member: member, token_scopes: effective_scopes(record.scopes, member)}}
     else
@@ -161,5 +168,6 @@ defmodule Techat.Accounts.PersonalTokens do
     :ok
   end
 
-  defp acting_person?(scope), do: Access.person?(scope) and Access.active?(scope)
+  # A guest makes no tokens.
+  defp acting_person?(scope), do: Access.full_member?(scope)
 end

@@ -1,5 +1,5 @@
 defmodule Mix.Tasks.Techat.Members do
-  @shortdoc "Lists people, deactivates and reactivates them, and changes owners"
+  @shortdoc "Lists people, deactivates and reactivates them, and changes owners and guests"
   @moduledoc """
   People from the command line, by the same rules as Members:
 
@@ -8,11 +8,14 @@ defmodule Mix.Tasks.Techat.Members do
       mix techat.members reactivate --email sam@example.com
       mix techat.members owner --email sam@example.com
       mix techat.members member --email sam@example.com
+      mix techat.members guest --email sam@example.com
 
   `list` prints one tab-separated line per person: id, name, email, role
-  (`owner` or `member`) and state (`active` or `deactivated`). Deactivating
-  signs a person out and revokes their personal access tokens and
-  connectors. `owner` makes them an owner; `member` takes the role away.
+  (`owner`, `member` or `guest`) and state (`active` or `deactivated`).
+  Deactivating signs a person out and revokes their personal access tokens
+  and connectors. `owner` makes them an owner; `member` makes a guest a
+  member, or takes the owner role away; `guest` makes a member a guest, who
+  sees only the rooms they are in (never someone with agents).
   The last active owner is never deactivated or made a member. In a
   release: `techatctl members`.
   """

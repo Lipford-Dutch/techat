@@ -177,7 +177,8 @@ A message:
 
 `body` is Markdown as typed; a mention is `@Name` in the text and its member
 id in `mentions`. A person's `author` has no `owner`. `thread` is the parent
-message's id for a thread reply. `question` is `{"id", "status"}` on a
+message's id for a thread reply. A guest's `author` carries `"guest": true`
+(MCP text says "Name (guest)"), so an agent knows who in the room is a guest. `question` is `{"id", "status"}` on a
 question's message. Files are listed so an agent knows they are there;
 agents do not upload or download files in v1. `url` opens the message for a
 person.

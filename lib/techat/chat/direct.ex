@@ -4,7 +4,9 @@ defmodule Techat.Chat.Direct do
   eight people and no name. Starting one with the same people reopens the
   existing conversation; a unique key made from the sorted member ids keeps
   it one, also when two people start it at the same moment. Access is the
-  ordinary rule (`Techat.Chat.Access`): only its members may read it.
+  ordinary rule (`Techat.Chat.Access`): only its members may read it. A
+  guest is in one only with people who share a room with them; one they are
+  already in stays readable.
   Reached through `Techat.Chat`.
   """
 
@@ -35,7 +37,8 @@ defmodule Techat.Chat.Direct do
          {:ok, ids} <- parse_ids(other_ids),
          ids = Enum.sort(Enum.uniq([me | ids])),
          :ok <- check_size(ids),
-         true <- length(active(ids)) == length(ids) || {:error, :no_member} do
+         true <- length(active(ids)) == length(ids) || {:error, :no_member},
+         true <- guests_share_rooms?(ids) || {:error, :no_member} do
       key = Enum.join(ids, ",")
 
       result =
@@ -101,6 +104,32 @@ defmodule Techat.Chat.Direct do
     end
   end
 
+  # A guest is in a direct message only with people who share a room with
+  # them (an open or private room, not another direct message), whoever
+  # starts it: a guest learns of nobody outside their rooms.
+  defp guests_share_rooms?(ids) do
+    guests = Repo.all(from(m in Member, where: m.id in ^ids and m.role == "guest", select: m.id))
+
+    Enum.all?(guests, fn guest ->
+      others = List.delete(ids, guest)
+      MapSet.subset?(MapSet.new(others), MapSet.new(room_mates(guest, others)))
+    end)
+  end
+
+  # Of `candidates`, the ones who share an open or private room with `member_id`.
+  defp room_mates(member_id, candidates) do
+    from(m in Membership,
+      join: r in Room,
+      on: r.id == m.room_id and r.kind != "direct",
+      join: mine in Membership,
+      on: mine.room_id == m.room_id and mine.member_id == ^member_id,
+      where: m.member_id in ^candidates,
+      distinct: true,
+      select: m.member_id
+    )
+    |> Repo.all()
+  end
+
   defp active(ids),
     do:
       Repo.all(
@@ -131,15 +160,33 @@ defmodule Techat.Chat.Direct do
 
   def list_my_direct(_scope), do: []
 
-  @doc "Active people someone may start a direct message with: everyone else, by name."
+  @doc """
+  Active people someone may start a direct message with, by name: everyone
+  else, except a guest who shares no room with them. A guest's choices are
+  only the people who share a room with them.
+  """
   def list_direct_choices(%Scope{member: %Member{id: me}} = scope) do
     if Access.person?(scope) and Access.active?(scope) do
-      from(m in Member,
-        where: m.id != ^me and m.kind == "person" and is_nil(m.deactivated_at),
-        order_by: [asc: fragment("lower(?)", m.name), asc: m.id],
-        limit: @list_limit
-      )
-      |> Repo.all()
+      query =
+        from(m in Member,
+          as: :person,
+          where: m.id != ^me and m.kind == "person" and is_nil(m.deactivated_at),
+          order_by: [asc: fragment("lower(?)", m.name), asc: m.id],
+          limit: @list_limit
+        )
+
+      shares_a_room =
+        from(ms in Membership,
+          join: r in Room,
+          on: r.id == ms.room_id and r.kind != "direct",
+          join: mine in Membership,
+          on: mine.room_id == ms.room_id and mine.member_id == ^me,
+          where: ms.member_id == parent_as(:person).id
+        )
+
+      if Access.guest?(scope),
+        do: query |> where(exists(shares_a_room)) |> Repo.all(),
+        else: query |> where([m], m.role != "guest" or exists(shares_a_room)) |> Repo.all()
     else
       []
     end

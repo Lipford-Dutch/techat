@@ -32,7 +32,8 @@ holds:
 
 - **Rename**, for the person who made the room and for the owner. Links to
   the room keep working after a rename.
-- **Add a member**, in a private room.
+- **Add a member**, in a private room, or **Add a guest**, in an open room
+  ([Guests](guests.md)).
 - **Archive room** and **Unarchive room**, for the person who made the room
   and for the owner. An archived room is read-only and leaves everyone's
   sidebar; it stays under Browse rooms.
@@ -133,5 +134,5 @@ Rooms with messages you have not read are bold in the sidebar with a count.
 
 Choose **Pin** on a top-level message to keep it handy for everyone in the
 room. Open **Pinned** in the header to jump to a message or unpin it.
-Anyone who can post can manage the five pins. Removing a message also
+Anyone who can post, except a guest, can manage the five pins. Removing a message also
 removes its pin. The list disappears when the last pin goes away.

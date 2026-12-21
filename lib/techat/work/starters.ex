@@ -33,6 +33,7 @@ defmodule Techat.Work.Starters do
       from(m in Member,
         as: :member,
         where: m.kind == "person" and is_nil(m.deactivated_at) and m.id != ^agent.owner_id,
+        where: m.role != "guest",
         where:
           not exists(
             from(s in Starter,
@@ -56,17 +57,30 @@ defmodule Techat.Work.Starters do
          {:ok, member_id} <- Techat.Accounts.parse_id(member_id),
          %Member{kind: "person", deactivated_at: nil} = member <-
            Repo.get(Member, member_id) || {:error, :not_found},
-         true <- member.id != agent.owner_id || {:error, :not_found} do
-      Repo.insert_all(
-        Starter,
-        [%{agent_id: agent.id, member_id: member.id, inserted_at: DateTime.utc_now(:second)}],
-        on_conflict: :nothing
-      )
-
+         # A guest never starts an agent, so is never on an allow-list.
+         true <- member.role != "guest" || {:error, :not_found},
+         true <- member.id != agent.owner_id || {:error, :not_found},
+         {:ok, _} <- Repo.transact(fn -> insert_starter(agent, member.id) end) do
       {:ok, member}
     else
       %Member{} -> {:error, :not_found}
       error -> error
+    end
+  end
+
+  # Checked again under the write lock: a person made a guest a moment ago
+  # is never put on the list (`Techat.Accounts.Admin.make_guest/3` empties it).
+  defp insert_starter(agent, member_id) do
+    if Repo.exists?(from(m in Member, where: m.id == ^member_id and m.role != "guest")) do
+      Repo.insert_all(
+        Starter,
+        [%{agent_id: agent.id, member_id: member_id, inserted_at: DateTime.utc_now(:second)}],
+        on_conflict: :nothing
+      )
+
+      {:ok, :allowed}
+    else
+      {:error, :not_found}
     end
   end
 
@@ -108,7 +122,7 @@ defmodule Techat.Work.Starters do
   end
 
   defp owner?(%Scope{member: %Member{id: me}} = scope, %Member{owner_id: owner_id}),
-    do: me == owner_id and Access.person?(scope) and Access.active?(scope)
+    do: me == owner_id and Access.full_member?(scope)
 
   defp owner?(_scope, _agent), do: false
 end

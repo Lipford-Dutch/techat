@@ -170,7 +170,7 @@ defmodule Techat.Work.Requests do
   in the room, and theirs or allowing them. Empty where they may not post.
   """
   def startable_agents(%Scope{member: %Member{id: me}} = scope, %Room{} = room) do
-    if Access.person?(scope) and Access.can_post?(scope, room) do
+    if Access.full_member?(scope) and Access.can_post?(scope, room) do
       from(a in Member,
         as: :agent,
         join: m in Membership,

@@ -139,7 +139,8 @@ defmodule TechatWeb.MemberAuth do
   LiveView hooks:
 
     * `:require_authenticated` - assigns `current_scope` and `session_token`,
-      or sends the visitor to sign in. A connected page listens on its
+      or sends the visitor to sign in. A guest gets 404 on the pages a guest
+      may not open (Agents, Work, Browse rooms, New room). A connected page listens on its
       member's access topic (`Techat.Accounts.Admin.access_topic/1`) and
       goes to sign-in when its session ended or its member was deactivated,
       by this server or by `techatctl` (`Techat.Accounts.AccessWatch`).
@@ -155,6 +156,9 @@ defmodule TechatWeb.MemberAuth do
     cond do
       is_nil(socket.assigns.current_scope) ->
         {:halt, Phoenix.LiveView.redirect(socket, to: sign_in_or_setup())}
+
+      guest_hidden?(socket) ->
+        raise TechatWeb.NotFoundError
 
       Phoenix.LiveView.connected?(socket) ->
         member_id = socket.assigns.current_scope.member.id
@@ -193,17 +197,49 @@ defmodule TechatWeb.MemberAuth do
     if Accounts.setup_needed?(), do: {:cont, socket}, else: raise(TechatWeb.NotFoundError)
   end
 
+  # Pages a guest may not open: they answer 404, by link or by hand-typed
+  # address. Members and Connections are owner pages already.
+  @guest_hidden [
+    TechatWeb.AgentsLive,
+    TechatWeb.WorkLive,
+    TechatWeb.BrowseRoomsLive,
+    TechatWeb.NewRoomLive
+  ]
+
+  defp guest_hidden?(socket) do
+    socket.view in @guest_hidden and Techat.Chat.Access.guest?(socket.assigns.current_scope)
+  end
+
   # What the member may do changed: recheck it, as the database has it now.
+  # The page keeps the member as they are now (a new role shows at once);
+  # a guest's page for what a guest may not see closes, as does a room page
+  # for a room they may no longer read.
   defp access_changed(:access_changed, socket) do
-    cond do
-      is_nil(Accounts.get_member_by_session_token(socket.assigns.session_token)) ->
+    case Accounts.get_member_by_session_token(socket.assigns.session_token) do
+      nil ->
         {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/sign-in")}
 
-      socket.assigns[:owner_page?] == true and not Admin.owner?(socket.assigns.current_scope) ->
-        {:halt, no_longer_owner(socket)}
+      {member, _used_at} ->
+        socket =
+          Phoenix.Component.assign(socket, :current_scope, %{
+            socket.assigns.current_scope
+            | member: member
+          })
 
-      true ->
-        {:halt, socket}
+        cond do
+          socket.assigns[:owner_page?] == true and not Admin.owner?(socket.assigns.current_scope) ->
+            {:halt, no_longer_owner(socket)}
+
+          guest_hidden?(socket) ->
+            {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/")}
+
+          match?(%Techat.Chat.Room{}, socket.assigns[:room]) and
+              not Techat.Chat.can_read?(socket.assigns.current_scope, socket.assigns.room) ->
+            {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/")}
+
+          true ->
+            {:halt, socket}
+        end
     end
   end
 

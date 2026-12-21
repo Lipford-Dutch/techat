@@ -1,8 +1,8 @@
 defmodule TechatWeb.MembersLive do
   @moduledoc """
   The owners' members page: members and pending invites, deactivate and
-  reactivate, make owner and remove owner, one-time reset links, and new
-  invite links. Anyone but an active owner gets 404 (see the
+  reactivate, make owner and remove owner, make guest and make member,
+  one-time reset links, and new invite links for a member or a guest. Anyone but an active owner gets 404 (see the
   `:require_owner` hook in the router), and the page closes the moment its
   member stops being an owner.
   """
@@ -18,7 +18,15 @@ defmodule TechatWeb.MembersLive do
         do: Times.from_connect_params(get_connect_params(socket)),
         else: Times.from_connect_params(nil)
 
-    {:ok, assign(socket, page_title: "Members", new_link: nil, zone: zone, clock: clock)}
+    {:ok,
+     assign(socket,
+       page_title: "Members",
+       new_link: nil,
+       zone: zone,
+       clock: clock,
+       invite_role: "member",
+       guest_form: nil
+     )}
   end
 
   @impl true
@@ -37,6 +45,8 @@ defmodule TechatWeb.MembersLive do
         members: members,
         more?: more?,
         invites: invites,
+        invite_rooms: invite_room_names(scope, invites),
+        guest_choices: Invites.guest_room_choices(scope),
         owner_count: Admin.active_owner_count()
       )
     else
@@ -67,9 +77,42 @@ defmodule TechatWeb.MembersLive do
         <p class="text-meta font-medium text-ink-muted">
           A link works once and for 7 days. Send it to one person yourself; techat sends no email.
         </p>
-        <.button id="create-invite" variant="primary" phx-click="create_invite">
-          Create invite link
-        </.button>
+        <form id="invite-form" phx-change="invite_role" phx-submit="create_invite" class="space-y-3">
+          <fieldset class="space-y-1">
+            <legend class="text-meta font-medium">They join as</legend>
+            <label class="flex items-center gap-2 text-body">
+              <input
+                type="radio"
+                name="role"
+                value="member"
+                class="radio radio-sm"
+                checked={@invite_role == "member"}
+              /> Member
+            </label>
+            <label class="flex items-center gap-2 text-body">
+              <input
+                type="radio"
+                name="role"
+                value="guest"
+                class="radio radio-sm"
+                checked={@invite_role == "guest"}
+              /> Guest: sees only the rooms you choose
+            </label>
+          </fieldset>
+          <fieldset :if={@invite_role == "guest"} id="invite-rooms" class="space-y-1">
+            <legend class="text-meta font-medium">Rooms they land in</legend>
+            <p :if={@guest_choices == []} class="text-meta font-medium text-ink-muted">
+              No rooms to choose. Make a room first.
+            </p>
+            <label :for={room <- @guest_choices} class="flex items-center gap-2 text-body">
+              <input type="checkbox" name="room_ids[]" value={room.id} class="checkbox checkbox-sm" />
+              {room.name}
+            </label>
+          </fieldset>
+          <.button id="create-invite" variant="primary">
+            Create invite link
+          </.button>
+        </form>
       </section>
 
       <section aria-labelledby="members-heading" class="space-y-2">
@@ -84,7 +127,7 @@ defmodule TechatWeb.MembersLive do
             <div class="min-w-0 flex-1">
               <p class="truncate text-author font-semibold">
                 {member.name}
-                <span :if={member.role == "owner"} class="badge badge-sm badge-ghost">owner</span>
+                <.role_badge member={member} />
               </p>
               <p class="truncate text-meta font-medium text-ink-muted">
                 {member.email}
@@ -112,7 +155,24 @@ defmodule TechatWeb.MembersLive do
                   Make reset link<span class="sr-only"> for {member.name}</span>
                 </.button>
                 <.button
-                  :if={is_nil(member.deactivated_at) and member.role != "owner"}
+                  :if={member.role == "member"}
+                  phx-click="guest_form"
+                  phx-value-id={member.id}
+                  class="btn btn-sm"
+                >
+                  Make guest<span class="sr-only">{member.name}</span>
+                </.button>
+                <.button
+                  :if={member.role == "guest"}
+                  phx-click="make_member"
+                  phx-value-id={member.id}
+                  data-confirm={"Make #{member.name} a member? They will see and can join every open room, make rooms, add people and agents, and make tokens."}
+                  class="btn btn-sm"
+                >
+                  Make member<span class="sr-only">{member.name}</span>
+                </.button>
+                <.button
+                  :if={is_nil(member.deactivated_at) and member.role == "member"}
                   phx-click="make_owner"
                   phx-value-id={member.id}
                   data-confirm={"Make #{member.name} an owner? #{member.name} will be able to invite and deactivate people, manage connections and make others owners."}
@@ -148,6 +208,40 @@ defmodule TechatWeb.MembersLive do
                 </.button>
               <% end %>
             </div>
+            <form
+              :if={@guest_form && @guest_form.member.id == member.id}
+              id="guest-form"
+              phx-submit="make_guest"
+              class="w-full space-y-2 rounded-md bg-base-200 p-3"
+            >
+              <input type="hidden" name="member_id" value={member.id} />
+              <p class="text-body">
+                As a guest, {member.name} sees only the rooms they are in and their direct messages. They can no longer browse, join or make rooms, add people, pin, add agents, make tokens or ask an agent to start. Their tokens and connectors are revoked.
+              </p>
+              <fieldset :if={@guest_form.rooms != []} class="space-y-1">
+                <legend class="text-meta font-medium">Take them out of</legend>
+                <label :for={room <- @guest_form.rooms} class="flex items-center gap-2 text-body">
+                  <input
+                    type="checkbox"
+                    name="leave[]"
+                    value={room.id}
+                    class="checkbox checkbox-sm"
+                  />
+                  {room.name}
+                </label>
+              </fieldset>
+              <div class="flex gap-2">
+                <.button
+                  class="btn btn-sm btn-primary"
+                  data-confirm={"Make #{member.name} a guest? They keep only the rooms you left unticked and their direct messages."}
+                >
+                  Make guest
+                </.button>
+                <button type="button" phx-click="close_guest_form" class="btn btn-sm">
+                  Cancel
+                </button>
+              </div>
+            </form>
           </li>
         </ul>
         <.pagination
@@ -167,6 +261,10 @@ defmodule TechatWeb.MembersLive do
             class="flex items-center justify-between gap-3 py-3"
           >
             <span class="text-body">
+              <span :if={invite.role == "guest"}>
+                {guest_of(@invite_rooms[invite.id])}
+              </span>
+              <span :if={invite.role != "guest"}>Member.</span>
               Made <time
                 datetime={Times.iso(invite.inserted_at)}
                 title={Times.full(invite.inserted_at, @zone, @clock)}
@@ -226,14 +324,67 @@ defmodule TechatWeb.MembersLive do
   end
 
   @impl true
-  def handle_event("create_invite", _params, socket) do
-    case Invites.create_invite(socket.assigns.current_scope) do
-      {:ok, _invite, token} ->
-        link = %{label: "Invite link", url: url(~p"/invite?token=#{token}")}
-        {:noreply, socket |> assign(new_link: link) |> load()}
+  def handle_event("invite_role", %{"role" => role}, socket) when role in ~w(member guest),
+    do: {:noreply, assign(socket, invite_role: role)}
+
+  def handle_event("create_invite", params, socket) do
+    role = if params["role"] == "guest", do: "guest", else: "member"
+    room_ids = if is_list(params["room_ids"]), do: params["room_ids"], else: []
+
+    case Invites.create_invite(socket.assigns.current_scope, role: role, room_ids: room_ids) do
+      {:ok, invite, token} ->
+        label = if invite.role == "guest", do: "Guest invite link", else: "Invite link"
+        link = %{label: label, url: url(~p"/invite?token=#{token}")}
+        {:noreply, socket |> assign(new_link: link, invite_role: "member") |> load()}
+
+      {:error, :no_rooms} ->
+        {:noreply, put_flash(socket, :error, "Choose at least one room for the guest.")}
 
       {:error, :not_found} ->
         raise TechatWeb.NotFoundError
+    end
+  end
+
+  def handle_event("guest_form", %{"id" => id}, socket) do
+    case Admin.guest_room_choices(socket.assigns.current_scope, id) do
+      {:ok, rooms} ->
+        member = Enum.find(socket.assigns.members, &(to_string(&1.id) == to_string(id)))
+
+        if member,
+          do: {:noreply, assign(socket, guest_form: %{member: member, rooms: rooms})},
+          else: {:noreply, socket}
+
+      {:error, reason} ->
+        {:noreply, socket |> put_flash(:error, error_message(reason)) |> load()}
+    end
+  end
+
+  def handle_event("close_guest_form", _params, socket),
+    do: {:noreply, assign(socket, guest_form: nil)}
+
+  def handle_event("make_guest", %{"member_id" => id} = params, socket) do
+    leave = if is_list(params["leave"]), do: params["leave"], else: []
+
+    case Admin.make_guest(socket.assigns.current_scope, id, leave) do
+      {:ok, member} ->
+        {:noreply,
+         socket
+         |> assign(guest_form: nil)
+         |> put_flash(:info, "#{member.name} is now a guest.")
+         |> load()}
+
+      {:error, reason} ->
+        {:noreply, socket |> put_flash(:error, error_message(reason)) |> load()}
+    end
+  end
+
+  def handle_event("make_member", %{"id" => id}, socket) do
+    case Admin.make_member(socket.assigns.current_scope, id) do
+      {:ok, member} ->
+        {:noreply, socket |> put_flash(:info, "#{member.name} is now a member.") |> load()}
+
+      {:error, reason} ->
+        {:noreply, socket |> put_flash(:error, error_message(reason)) |> load()}
     end
   end
 
@@ -314,6 +465,32 @@ defmodule TechatWeb.MembersLive do
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
+  # The rooms of each guest invite the viewer may read, and a count of the
+  # rest, so a private room's name stays with the people in it.
+  defp invite_room_names(scope, invites) do
+    for %{role: "guest"} = invite <- invites,
+        into: %{},
+        do: {invite.id, Invites.invite_rooms_for(scope, invite)}
+  end
+
+  defp guest_of({[], 0}), do: "Guest, with no room left."
+
+  defp guest_of({rooms, hidden}) do
+    names = Enum.map(rooms, & &1.name)
+
+    rest =
+      if hidden > 0,
+        do: ["#{hidden} private #{if hidden == 1, do: "room", else: "rooms"}"],
+        else: []
+
+    "Guest of " <> join_and(names ++ rest) <> "."
+  end
+
+  defp guest_of(nil), do: guest_of({[], 0})
+
+  defp join_and([one]), do: one
+  defp join_and(items), do: Enum.join(Enum.drop(items, -1), ", ") <> " and " <> List.last(items)
+
   # What comes back on a reactivation, and what the person makes again.
   defp reactivated(member) do
     "#{member.name} can sign in again, and their agents' tokens work again. " <>
@@ -324,6 +501,13 @@ defmodule TechatWeb.MembersLive do
     do: "That is the last active owner. Make someone else an owner first."
 
   defp error_message(:self), do: "You cannot deactivate yourself."
+
+  defp error_message(:has_agents),
+    do: "Revoke their agents on the Agents page first. A guest has no agents."
+
+  defp error_message(:owner), do: "That person is an owner. Remove the owner role first."
+
+  defp error_message(:guest), do: "That person is a guest. Make them a member first."
 
   defp error_message(:deactivated),
     do: "That member is deactivated. Reactivate them first."

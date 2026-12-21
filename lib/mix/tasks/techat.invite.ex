@@ -6,8 +6,11 @@ defmodule Mix.Tasks.Techat.Invite do
   owner (`mix techat.owner`).
 
       mix techat.invite
+      mix techat.invite --guest --rooms general,client-acme
 
-  Prints only the link. In a release: `techatctl invite`.
+  With `--guest`, the link makes a guest who lands in those rooms (by
+  address) and sees only them and their direct messages. Prints only the
+  link. In a release: `techatctl invite`.
   """
   use Mix.Task
 

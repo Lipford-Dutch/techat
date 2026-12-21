@@ -49,7 +49,7 @@ defmodule Techat.Link.Rooms do
   end
 
   defp eligible?(scope, room),
-    do: Chat.Access.person?(scope) and not Room.direct?(room) and Chat.can_post?(scope, room)
+    do: Chat.Access.full_member?(scope) and not Room.direct?(room) and Chat.can_post?(scope, room)
 
   def edit(scope, room, key, raw_project_id, action)
       when is_binary(raw_project_id) and action in ["link.created", "link.deleted"] do

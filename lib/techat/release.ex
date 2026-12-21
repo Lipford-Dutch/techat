@@ -26,11 +26,14 @@ defmodule Techat.Release do
     setup-code                          a new one-time code for /setup from another machine
     reset-link --email EMAIL            a one-time password reset link for that person (24 hours)
     invite                              a one-time invite link (7 days)
+    invite --guest --rooms SLUG,SLUG    a one-time invite link for a guest of those rooms
     members list                        id, name, email, role and state of every person
     members deactivate --email EMAIL    sign them out and revoke their tokens and connectors
     members reactivate --email EMAIL    let them sign in again
     members owner --email EMAIL         make them an owner
-    members member --email EMAIL        take the owner role away (never from the last owner)
+    members member --email EMAIL        make a guest a member, or take the owner role away
+                                        (never from the last owner)
+    members guest --email EMAIL         make a member a guest: they see only the rooms they are in
     agent add --owner EMAIL --name NAME add an agent; prints only its token
     agent token add ID --owner EMAIL --name NAME
     agent token list ID --owner EMAIL
@@ -100,10 +103,19 @@ defmodule Techat.Release do
 
   defp command(["setup-code"]), do: setup_code()
   defp command(["invite"]), do: invite()
+
+  defp command(["invite" | args]) do
+    case OptionParser.parse(args, strict: [guest: :boolean, rooms: :string]) do
+      {[guest: true, rooms: rooms], [], []} -> invite_guest(rooms)
+      {[rooms: rooms, guest: true], [], []} -> invite_guest(rooms)
+      _ -> usage()
+    end
+  end
+
   defp command(["members", "list"]), do: list_members()
 
   defp command(["members", action | args])
-       when action in ["deactivate", "reactivate", "owner", "member"] do
+       when action in ["deactivate", "reactivate", "owner", "member", "guest"] do
     with {:ok, %{email: email}} <- options(args, [:email]), do: member_action(action, email)
   end
 
@@ -355,7 +367,46 @@ defmodule Techat.Release do
     end
   end
 
-  @doc "One tab-separated line per person: id, name, email, `owner` or `member`, `active` or `deactivated`."
+  @doc """
+  A one-time invite link for a guest of the rooms with these slugs
+  (comma-separated): they see only those rooms and their direct messages.
+  The text is only the link.
+  """
+  def invite_guest(slugs) do
+    start()
+
+    slugs = slugs |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+
+    rooms =
+      Repo.all(
+        from(r in Techat.Chat.Room,
+          where: r.slug in ^slugs and r.kind != "direct" and is_nil(r.archived_at)
+        )
+      )
+
+    missing = slugs -- Enum.map(rooms, & &1.slug)
+
+    with {:ok, _owner} <- install_owner(),
+         true <- (slugs != [] and missing == []) || {:error, no_rooms(missing)},
+         {:ok, _invite, token} <-
+           Techat.Accounts.Invites.create_invite(:operator,
+             role: "guest",
+             room_ids: Enum.map(rooms, & &1.id)
+           ) do
+      {:ok, public_url("/invite?token=#{token}")}
+    else
+      {:error, :no_rooms} -> {:error, no_rooms([])}
+      error -> error
+    end
+  end
+
+  defp no_rooms([]), do: "Name at least one room with --rooms, so no invite was made."
+
+  defp no_rooms(missing),
+    do:
+      "No open or private room has the address #{Enum.join(missing, ", ")}, so no invite was made."
+
+  @doc "One tab-separated line per person: id, name, email, `owner`, `member` or `guest`, `active` or `deactivated`."
   def list_members do
     start()
 
@@ -371,10 +422,11 @@ defmodule Techat.Release do
   end
 
   @doc """
-  Deactivates, reactivates, makes an owner of, or takes the owner role from
-  the person with `email` (`"deactivate"`, `"reactivate"`, `"owner"`,
-  `"member"`), by the same rules as Members: the last active owner is never
-  deactivated or made a member.
+  Deactivates, reactivates, makes an owner of, makes a member of (from a
+  guest, or taking the owner role), or makes a guest of the person with
+  `email` (`"deactivate"`, `"reactivate"`, `"owner"`, `"member"`,
+  `"guest"`), by the same rules as Members: the last active owner is never
+  deactivated or made a member, and someone with agents is not made a guest.
   """
   def member_action(action, email) do
     start()
@@ -385,12 +437,15 @@ defmodule Techat.Release do
           "deactivate" -> Admin.deactivate_member(:operator, person.id)
           "reactivate" -> Admin.reactivate_member(:operator, person.id)
           "owner" -> Admin.make_owner(:operator, person.id)
+          "member" when person.role == "guest" -> Admin.make_member(:operator, person.id)
           "member" -> Admin.remove_owner(:operator, person.id)
+          "guest" -> Admin.make_guest(:operator, person.id)
         end
 
       case result do
         {:ok, member} ->
-          {:ok, member_done(action, member)}
+          done = if action == "member" and person.role == "guest", do: "from_guest", else: action
+          {:ok, member_done(done, member)}
 
         {:error, :last_owner} ->
           {:error,
@@ -400,6 +455,18 @@ defmodule Techat.Release do
         {:error, :deactivated} ->
           {:error,
            "#{member_label(person)} is deactivated, so nothing was changed; reactivate them first."}
+
+        {:error, :has_agents} ->
+          {:error,
+           "#{member_label(person)} has agents, so nothing was changed; revoke their agents first (a guest has none)."}
+
+        {:error, :owner} ->
+          {:error,
+           "#{member_label(person)} is an owner, so nothing was changed; make them a member first."}
+
+        {:error, :guest} ->
+          {:error,
+           "#{member_label(person)} is a guest, so nothing was changed; make them a member first."}
 
         {:error, _} ->
           {:error, "Nothing was changed."}
@@ -418,6 +485,14 @@ defmodule Techat.Release do
         "Personal access tokens and connectors were revoked; they make new ones on their profile."
 
   defp member_done("owner", m), do: "#{member_label(m)} is an owner."
+
+  defp member_done("guest", m),
+    do:
+      "#{member_label(m)} is a guest: they see only the rooms they are in and their direct messages. " <>
+        "Their personal access tokens and connectors are revoked."
+
+  defp member_done("from_guest", m),
+    do: "#{member_label(m)} is a member, not a guest: they see every open room again."
 
   defp member_done("member", m),
     do:

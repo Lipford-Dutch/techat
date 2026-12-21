@@ -38,7 +38,7 @@ defmodule TechatWeb.MembersLiveTest do
 
     test "creates an invite link and sees it once", %{conn: conn, scope: scope} do
       {:ok, view, _} = live(conn, ~p"/members")
-      html = view |> element("#create-invite") |> render_click()
+      html = view |> form("#invite-form") |> render_submit()
 
       [_, token] = Regex.run(~r{/invite\?token=([A-Za-z0-9_-]+)}, html)
       assert Invites.get_pending(token)

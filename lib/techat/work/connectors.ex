@@ -48,15 +48,22 @@ defmodule Techat.Work.Connectors do
       Repo.transact(fn ->
         count = Repo.aggregate(from(c in Connector, where: c.member_id == ^me), :count)
 
-        if count >= @max_per_person do
-          {:error, :too_many}
-        else
-          {token, digest} = ConnectorToken.build()
+        cond do
+          # Checked again under the write lock: a person made a guest a
+          # moment ago makes no connector (`Techat.Accounts.Admin.make_guest/3`).
+          not person?(scope) ->
+            {:error, :not_found}
 
-          with {:ok, connector} <-
-                 changeset |> Ecto.Changeset.put_change(:token_hash, digest) |> Repo.insert() do
-            {:ok, {connector, token}}
-          end
+          count >= @max_per_person ->
+            {:error, :too_many}
+
+          true ->
+            {token, digest} = ConnectorToken.build()
+
+            with {:ok, connector} <-
+                   changeset |> Ecto.Changeset.put_change(:token_hash, digest) |> Repo.insert() do
+              {:ok, {connector, token}}
+            end
         end
       end)
       |> case do
@@ -100,7 +107,8 @@ defmodule Techat.Work.Connectors do
            Repo.one(from(c in Connector, where: c.token_hash == ^digest, preload: :member)),
          true <- Plug.Crypto.secure_compare(connector.token_hash, digest),
          %Member{kind: "person"} = member <- connector.member,
-         true <- Access.active?(Scope.for_member(member)) do
+         # A guest has no connectors (`Techat.Accounts.Admin.make_guest/3`).
+         true <- Access.full_member?(Scope.for_member(member)) do
       {:ok, touch(connector, machine(machine))}
     else
       _ -> :error
@@ -141,5 +149,6 @@ defmodule Techat.Work.Connectors do
     end
   end
 
-  defp person?(scope), do: Access.person?(scope) and Access.active?(scope)
+  # A guest makes no connectors.
+  defp person?(scope), do: Access.full_member?(scope)
 end

@@ -13,6 +13,10 @@ Pick one person for a pair, or several for a group.
 If a conversation with exactly those people already exists, techat opens it
 instead of making a second one.
 
+A [guest](guests.md) is in a direct message only with people who share a room
+with them, so the list shows a guest only the people in their rooms, and
+shows others a guest only when they share a room.
+
 ## What is different from a room
 
 - Only the people in it can read it. The owner cannot.

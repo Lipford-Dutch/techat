@@ -55,7 +55,7 @@ defmodule TechatWeb.Api.JSON do
       choices: if(q.room_available, do: q.choices || [], else: []),
       room: q.room.slug,
       message_id: q.message_id,
-      asked: %{id: q.asked.id, name: q.asked.name},
+      asked: asked(q.asked),
       asked_at: iso(q.inserted_at),
       closed_at: iso(q.closed_at),
       withdrawn_reason: q.withdrawn_reason,
@@ -91,6 +91,9 @@ defmodule TechatWeb.Api.JSON do
 
   defp answer(_question), do: nil
 
+  defp asked(%Member{role: "guest"} = m), do: %{id: m.id, name: m.name, guest: true}
+  defp asked(m), do: %{id: m.id, name: m.name}
+
   defp author(%Member{kind: "agent"} = member) do
     %{
       id: member.id,
@@ -99,6 +102,10 @@ defmodule TechatWeb.Api.JSON do
       owner: owner_name(member)
     }
   end
+
+  # A guest is marked, so an agent knows who is reading (#98).
+  defp author(%Member{role: "guest"} = member),
+    do: %{id: member.id, name: member.name, kind: member.kind, guest: true}
 
   defp author(%Member{} = member), do: %{id: member.id, name: member.name, kind: member.kind}
 

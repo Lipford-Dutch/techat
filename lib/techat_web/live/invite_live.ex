@@ -1,7 +1,9 @@
 defmodule TechatWeb.InviteLive do
   @moduledoc """
   Joining with an invite link: name, email and password, then signed in.
-  A used, expired or revoked link shows a plain message.
+  A guest's link says so, and names the rooms they land in; one whose rooms
+  are all gone says it no longer has a room. A used, expired or revoked
+  link, or one whose maker is no longer an owner, shows a plain message.
   """
   use TechatWeb, :live_view
 
@@ -13,13 +15,17 @@ defmodule TechatWeb.InviteLive do
   @impl true
   def mount(params, _session, socket) do
     token = params["token"]
+    invite = Invites.get_pending(token)
+    guest_rooms = if(invite && invite.role == "guest", do: Invites.invite_rooms(invite))
 
     {:ok,
      socket
      |> assign(
        page_title: "Join techat",
        token: token,
-       valid?: Invites.get_pending(token) != nil,
+       valid?: invite != nil and guest_rooms != [],
+       no_rooms?: invite != nil and guest_rooms == [],
+       guest_rooms: guest_rooms,
        trigger_submit: false
      )
      |> assign_form(Accounts.change_registration())}
@@ -30,6 +36,16 @@ defmodule TechatWeb.InviteLive do
     ~H"""
     <Layouts.signed_out :if={@valid?} flash={@flash} title="Join techat">
       <:subtitle>Choose the name others see, and how you sign in.</:subtitle>
+      <p :if={@guest_rooms} id="invite-guest" class="text-body">
+        You are invited as a guest of {Enum.map_join(@guest_rooms, ", ", & &1.name)}. You will see only {if length(
+                                                                                                              @guest_rooms
+                                                                                                            ) ==
+                                                                                                              1,
+                                                                                                            do:
+                                                                                                              "that room",
+                                                                                                            else:
+                                                                                                              "those rooms"} and your direct messages.
+      </p>
       <.form
         for={@form}
         id="invite-form"
@@ -45,7 +61,21 @@ defmodule TechatWeb.InviteLive do
         </.button>
       </.form>
     </Layouts.signed_out>
-    <Layouts.signed_out :if={!@valid?} flash={@flash} title="This invite link no longer works">
+    <Layouts.signed_out
+      :if={@no_rooms?}
+      flash={@flash}
+      title="This invitation no longer has a room"
+    >
+      <p id="invite-no-rooms" class="text-body">
+        The rooms it was for were archived or closed. Ask an owner for a new link.
+      </p>
+      <.link navigate={~p"/sign-in"} class="link link-primary">Sign in</.link>
+    </Layouts.signed_out>
+    <Layouts.signed_out
+      :if={!@valid? and !@no_rooms?}
+      flash={@flash}
+      title="This invite link no longer works"
+    >
       <p id="invite-invalid" class="text-body">
         It has been used, has expired or was revoked. Ask an owner for a new link.
       </p>
@@ -67,6 +97,7 @@ defmodule TechatWeb.InviteLive do
     case Invites.accept_invite(socket.assigns.token, params) do
       {:ok, _member} -> {:noreply, assign(socket, trigger_submit: true)}
       {:error, :invalid_invite} -> {:noreply, assign(socket, valid?: false)}
+      {:error, :no_rooms} -> {:noreply, assign(socket, valid?: false, no_rooms?: true)}
       {:error, changeset} -> {:noreply, assign_form(socket, changeset)}
     end
   end

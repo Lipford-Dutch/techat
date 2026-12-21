@@ -1,7 +1,7 @@
 defmodule Techat.Accounts.Admin do
   @moduledoc """
   An owner's actions on other members: list them, deactivate and reactivate
-  them, make them owners or members, and make a one-time password reset
+  them, make them owners, members or guests, and make a one-time password reset
   link. Every function checks that the acting member is an active owner and
   answers `{:error, :not_found}` otherwise, so a member who is not an owner
   learns nothing.
@@ -59,10 +59,11 @@ defmodule Techat.Accounts.Admin do
 
   @doc """
   The PubSub topic told `:access_changed` when what a member may do may have
-  changed: deactivated, reactivated, or made or no longer an owner. Every
-  signed-in page listens on it (`TechatWeb.MemberAuth`): a page whose
-  member is signed out goes to sign-in, and an owner page whose member is
-  no longer an owner closes. Told here for a change made in this server,
+  changed: deactivated, reactivated, made or no longer an owner, or made a
+  guest or a member. Every signed-in page listens on it
+  (`TechatWeb.MemberAuth`): a page whose member is signed out goes to
+  sign-in, an owner page whose member is no longer an owner closes, and a
+  guest's page for something a guest may not see closes. Told here for a change made in this server,
   and by `Techat.Accounts.AccessWatch` for one made by another process
   (`techatctl`), within its interval.
   """
@@ -196,7 +197,8 @@ defmodule Techat.Accounts.Admin do
   @doc """
   Makes an active member an owner: they can invite and deactivate people,
   manage connections and make others owners. Already an owner is fine.
-  `{:error, :deactivated}` for a deactivated member.
+  `{:error, :deactivated}` for a deactivated member, `{:error, :guest}` for
+  a guest (make them a member first).
   """
   def make_owner(actor, id) do
     with true <- allowed?(actor) || {:error, :not_found},
@@ -206,11 +208,18 @@ defmodule Techat.Accounts.Admin do
       Repo.transact(fn ->
         with true <- allowed?(actor) || {:error, :not_found} do
           case Repo.update_all(
-                 from(m in Member, where: m.id == ^member.id and is_nil(m.deactivated_at)),
+                 from(m in Member,
+                   where: m.id == ^member.id and is_nil(m.deactivated_at) and m.role != "guest"
+                 ),
                  set: [role: "owner", updated_at: now]
                ) do
-            {1, _} -> {:ok, Repo.get!(Member, member.id)}
-            {0, _} -> {:error, :deactivated}
+            {1, _} ->
+              {:ok, Repo.get!(Member, member.id)}
+
+            {0, _} ->
+              if Repo.get!(Member, member.id).role == "guest",
+                do: {:error, :guest},
+                else: {:error, :deactivated}
           end
         end
       end)
@@ -257,6 +266,163 @@ defmodule Techat.Accounts.Admin do
         if changed == :changed, do: announce_access_change(member.id)
         announce_rooms(rooms)
         {:ok, Repo.get!(Member, member.id)}
+      end
+    end
+  end
+
+  @doc """
+  The rooms an owner may take a person out of when making them a guest:
+  the open and private rooms the person is in that the actor may read
+  (the operator, any), by name.
+  """
+  def guest_room_choices(actor, id) do
+    with true <- allowed?(actor) || {:error, :not_found},
+         {:ok, member} <- fetch(id) do
+      {:ok, Repo.all(rooms_of(actor, member.id))}
+    end
+  end
+
+  defp rooms_of(actor, member_id) do
+    rooms =
+      from(r in Techat.Chat.Room,
+        join: ms in Techat.Chat.Membership,
+        on: ms.room_id == r.id and ms.member_id == ^member_id,
+        where: r.kind != "direct",
+        order_by: [asc: fragment("lower(?)", r.name), asc: r.id]
+      )
+
+    case actor do
+      :operator ->
+        rooms
+
+      scope ->
+        readable = from(r in Techat.Chat.Access.readable_rooms(scope), select: r.id)
+        where(rooms, [r], r.id in subquery(readable))
+    end
+  end
+
+  @doc """
+  Makes a member a guest: from then on they see only the rooms they are in
+  and their direct messages, and can no longer browse, join or create rooms,
+  add people, pin, own agents, make tokens or ask an agent to start. They
+  leave the rooms in `leave_room_ids` (of `guest_room_choices/2`) and stay
+  in the rest; questions waiting on them in a room they leave are
+  withdrawn. Their personal access tokens and connectors are revoked, and
+  they come off every agent's allow-list. Already a guest is fine.
+  `{:error, :owner}` for an owner (take the role first), `{:error,
+  :has_agents}` while they own an active agent (revoke it first: a guest
+  owns no agents). Their open pages close or recheck at once.
+  """
+  def make_guest(actor, id, leave_room_ids \\ []) when is_list(leave_room_ids) do
+    with true <- allowed?(actor) || {:error, :not_found},
+         {:ok, member} <- fetch(id) do
+      now = DateTime.utc_now(:second)
+
+      result =
+        Repo.transact(fn ->
+          active_agents =
+            from(a in Member,
+              where: a.owner_id == ^member.id and a.kind == "agent",
+              where: is_nil(a.deactivated_at)
+            )
+
+          with true <- allowed?(actor) || {:error, :not_found},
+               true <- not Repo.exists?(active_agents) || {:error, :has_agents} do
+            case Repo.update_all(
+                   from(m in Member, where: m.id == ^member.id and m.role == "member"),
+                   set: [role: "guest", updated_at: now]
+                 ) do
+              {1, _} ->
+                left = leave_rooms(actor, member.id, leave_room_ids)
+                revoke_machine_access(member.id)
+                Repo.delete_all(from(s in Techat.Work.Starter, where: s.member_id == ^member.id))
+                {:ok, {:changed, left}}
+
+              {0, _} ->
+                case Repo.get!(Member, member.id).role do
+                  "guest" -> {:ok, {:unchanged, {[], []}}}
+                  _owner -> {:error, :owner}
+                end
+            end
+          end
+        end)
+
+      with {:ok, {changed, {rooms, withdrawn}}} <- result do
+        if changed == :changed do
+          announce_access_change(member.id)
+          Techat.Chat.Events.rooms_changed(member.id)
+
+          for room_id <- rooms,
+              do: Techat.Chat.Events.to_room(room_id, {:member_left, member.id})
+
+          Techat.Questions.announce(withdrawn)
+          Techat.Work.recheck_all()
+          Techat.Work.Events.connectors_changed(member.id)
+        end
+
+        {:ok, Repo.get!(Member, member.id)}
+      end
+    end
+  end
+
+  # Takes the person out of the chosen rooms they are in (only rooms the
+  # actor could offer), withdrawing questions waiting on them there.
+  defp leave_rooms(_actor, _member_id, []), do: {[], []}
+
+  defp leave_rooms(actor, member_id, room_ids) do
+    ids =
+      Enum.flat_map(room_ids, fn id ->
+        case Accounts.parse_id(id) do
+          {:ok, id} -> [id]
+          _ -> []
+        end
+      end)
+
+    rooms = Repo.all(from(r in rooms_of(actor, member_id), where: r.id in ^ids, select: r.id))
+
+    Repo.delete_all(
+      from(m in Techat.Chat.Membership, where: m.member_id == ^member_id and m.room_id in ^rooms)
+    )
+
+    withdrawn =
+      Enum.flat_map(rooms, fn room_id ->
+        Techat.Questions.withdraw_for([asked_id: member_id, room_id: room_id], "asked_left")
+      end)
+
+    {rooms, withdrawn}
+  end
+
+  @doc """
+  Makes a guest a member: they can see and join open rooms again, create
+  rooms, add agents and make tokens. Already a member or an owner is fine.
+  """
+  def make_member(actor, id) do
+    with true <- allowed?(actor) || {:error, :not_found},
+         {:ok, member} <- fetch(id) do
+      now = DateTime.utc_now(:second)
+
+      Repo.transact(fn ->
+        with true <- allowed?(actor) || {:error, :not_found} do
+          {count, _} =
+            Repo.update_all(
+              from(m in Member, where: m.id == ^member.id and m.role == "guest"),
+              set: [role: "member", updated_at: now]
+            )
+
+          {:ok, count}
+        end
+      end)
+      |> case do
+        {:ok, count} ->
+          if count == 1 do
+            announce_access_change(member.id)
+            Techat.Chat.Events.rooms_changed(member.id)
+          end
+
+          {:ok, Repo.get!(Member, member.id)}
+
+        error ->
+          error
       end
     end
   end

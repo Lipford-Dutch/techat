@@ -58,6 +58,7 @@ defmodule TechatWeb.NewDirectLive do
             <span class="min-w-0 flex-1 truncate text-body" title={member.name}>
               {member.name}
             </span>
+            <.role_badge member={member} only="guest" />
           </label>
         </fieldset>
         <p :if={@error} id="new-direct-error" class="text-meta font-medium text-error" role="alert">

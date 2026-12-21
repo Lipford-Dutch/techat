@@ -1,7 +1,8 @@
 defmodule TechatWeb.HomeLive do
   @moduledoc """
   Where a signed-in member lands: sent on to the room they last had open, or
-  `general`. With no room to go to, it points to "Browse rooms" and "New room".
+  `general`. With no room to go to, it points to "Browse rooms" and "New room",
+  or for a guest, to the person who invited them.
   """
   use TechatWeb, :live_view
 
@@ -29,7 +30,10 @@ defmodule TechatWeb.HomeLive do
     >
       <section id="home" class="space-y-3 py-6">
         <h1 class="text-display font-semibold">No rooms yet</h1>
-        <p class="text-body">
+        <p :if={Techat.Accounts.Member.guest?(@current_scope.member)} class="text-body">
+          You are not in any room. Ask the person who invited you to add you to one.
+        </p>
+        <p :if={not Techat.Accounts.Member.guest?(@current_scope.member)} class="text-body">
           You are not in any room.
           <.link navigate={~p"/rooms"} class="link link-primary">Browse rooms</.link>
           to join one, or <.link navigate={~p"/rooms/new"} class="link link-primary">make a new room</.link>.
