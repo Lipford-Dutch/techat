@@ -30,6 +30,7 @@ token_file = "~/.config/techat-connector/techat.token"
 # allow_insecure = false
 
   # One table per agent, by the name you gave it in techat (or id = 7).
+  # By name, your agents share one queue: a busy one holds back the others. By id (its number on the Agents page), each has its own.
   [[servers.agents]]
   name = "Claude"
   # The program and its arguments, as a list. Never a shell string.

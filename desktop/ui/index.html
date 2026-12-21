@@ -230,6 +230,25 @@
     button.choice .choice-text { display: block; font-weight: 400; color: var(--ink-muted); }
     button.choice.primary .choice-text { color: var(--on-brand); opacity: 0.9; }
     .footnote { margin-top: 8px; }
+
+    /* Asks before Remove, like the app's confirm dialog (docs/DESIGN.md). */
+    dialog {
+      width: calc(100% - 64px);
+      max-width: 400px;
+      margin: auto;
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface-100);
+      color: var(--ink);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
+    dialog h2 { font-size: 15px; line-height: 22px; font-weight: 600; margin-bottom: 4px; overflow-wrap: anywhere; }
+    dialog p { color: var(--ink-muted); margin-bottom: 20px; }
+    dialog .actions { justify-content: flex-end; }
+    button.danger.solid { background: var(--danger); border-color: var(--danger); color: var(--surface-100); }
+    button.danger.solid:hover:not(:disabled) { background: var(--danger); filter: brightness(1.08); }
   </style>
 </head>
 <body>
@@ -275,6 +294,7 @@
       <div id="error" class="error-box" role="alert"></div>
       <div class="actions">
         <button id="btn-retry" class="primary" type="button">Retry</button>
+        <button id="btn-quit" class="primary hidden" type="button">Quit</button>
         <button id="btn-switcher-from-error" type="button">Switch server…</button>
         <button id="btn-use-local" class="hidden" type="button">Use local workspace</button>
         <button id="btn-open-logs" class="hidden" type="button">Open logs folder</button>
@@ -316,6 +336,15 @@
     </section>
   </main>
 
+  <dialog id="confirm-remove" aria-labelledby="confirm-remove-title" aria-describedby="confirm-remove-text">
+    <h2 id="confirm-remove-title">Remove this server?</h2>
+    <p id="confirm-remove-text">The app forgets its address. Nothing on the server changes, and you can add it again.</p>
+    <div class="actions">
+      <button id="btn-remove-cancel" class="quiet" type="button">Cancel</button>
+      <button id="btn-remove-confirm" class="danger solid" type="button">Remove</button>
+    </div>
+  </dialog>
+
   <script>
     (function () {
       var tauri = window.__TAURI__;
@@ -333,6 +362,10 @@
       var btnUseLocal = $("btn-use-local");
       var btnRetry = $("btn-retry");
       var btnOpenLogs = $("btn-open-logs");
+      var btnQuit = $("btn-quit");
+      var btnSwitcherFromError = $("btn-switcher-from-error");
+      var confirmRemove = $("confirm-remove");
+      var removing = null;
       var profilesEl = $("profiles");
       var addRow = $("add-row");
       var form = $("remote-form");
@@ -368,12 +401,20 @@
       function renderError(msg) {
         var profile = state && state.active_profile;
         var remote = Boolean(profile && profile.mode === "remote");
+        var setupFailed = Boolean(state && state.setup_failed);
+        var stopped = Boolean(!remote && state && state.server_exited);
         $("error-target").textContent = describe(profile);
-        $("error-heading").textContent = remote ? "Could not reach the server" : "Could not start techat";
+        $("error-heading").textContent = setupFailed
+          ? "techat cannot open"
+          : remote ? "Could not reach the server" : stopped ? "techat stopped" : "Could not start techat";
         $("error").textContent = msg || "Something went wrong. Retry, or switch servers.";
-        btnUseLocal.classList.toggle("hidden", !remote);
-        btnOpenLogs.classList.toggle("hidden", remote || !profile);
-        btnRetry.textContent = !remote && state && state.server_exited ? "Restart" : "Retry";
+        // Without its folder the app can do nothing: Quit is all it offers.
+        btnQuit.classList.toggle("hidden", !setupFailed);
+        btnRetry.classList.toggle("hidden", setupFailed);
+        btnSwitcherFromError.classList.toggle("hidden", setupFailed);
+        btnUseLocal.classList.toggle("hidden", setupFailed || !remote);
+        btnOpenLogs.classList.toggle("hidden", setupFailed || remote || !profile);
+        btnRetry.textContent = stopped ? "Restart" : "Retry";
         setView("error");
       }
 
@@ -430,7 +471,7 @@
           }));
           if (profile.mode === "remote") {
             actions.appendChild(button("Edit", "small", function () { openForm(profile); }));
-            actions.appendChild(button("Remove", "danger small", function () { remove(profile.id); }));
+            actions.appendChild(button("Remove", "danger small", function (e) { askRemove(profile, e.currentTarget); }));
           }
 
           li.appendChild(meta);
@@ -565,6 +606,39 @@
         }
       }
 
+      // Remove asks first; Cancel, Escape or the backdrop keep the server and
+      // put focus back on its Remove button.
+      var removeReturnFocus = null;
+      function askRemove(profile, from) {
+        removing = profile.id;
+        removeReturnFocus = from;
+        $("confirm-remove-title").textContent = "Remove " + profile.name + "?";
+        if (typeof confirmRemove.showModal === "function") {
+          confirmRemove.showModal();
+          $("btn-remove-cancel").focus();
+        } else if (window.confirm("Remove " + profile.name + "?")) {
+          remove(profile.id);
+        }
+      }
+      function closeRemove() {
+        if (confirmRemove.open) confirmRemove.close();
+      }
+      confirmRemove.addEventListener("close", function () {
+        removing = null;
+        if (removeReturnFocus && document.contains(removeReturnFocus)) removeReturnFocus.focus();
+        removeReturnFocus = null;
+      });
+      confirmRemove.addEventListener("click", function (e) {
+        if (e.target === confirmRemove) closeRemove();
+      });
+      $("btn-remove-cancel").addEventListener("click", closeRemove);
+      $("btn-remove-confirm").addEventListener("click", function () {
+        var id = removing;
+        removeReturnFocus = null;
+        closeRemove();
+        if (id) remove(id);
+      });
+
       async function returnToActive() {
         if (!invoke) return;
         try {
@@ -592,6 +666,9 @@
       $("btn-switcher-from-connecting").addEventListener("click", openSwitcher);
       $("btn-switcher-from-error").addEventListener("click", openSwitcher);
       btnRetry.addEventListener("click", retry);
+      btnQuit.addEventListener("click", function () {
+        if (invoke) invoke("quit_app").catch(function () {});
+      });
       btnOpenLogs.addEventListener("click", function () {
         invoke("open_logs_folder").catch(function (err) { renderError(String(err)); });
       });
@@ -611,7 +688,7 @@
       });
 
       document.addEventListener("keydown", function (e) {
-        if (e.key !== "Escape") return;
+        if (e.key !== "Escape" || confirmRemove.open) return;
         if (!form.classList.contains("hidden")) {
           closeForm();
         } else if (currentView === "switcher" && state && state.active_origin) {
@@ -633,6 +710,8 @@
         }
         if (view === "switcher") {
           openSwitcher();
+        } else if (state && state.setup_failed) {
+          renderError(state.last_error);
         } else if (state && state.first_run) {
           setView("welcome");
         } else if (state && state.last_error) {

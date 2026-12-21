@@ -7,7 +7,7 @@ defmodule Techat.RuntimeConfigTest do
   @vars ~w(TECHAT_DATA SECRET_KEY_BASE PHX_HOST PHX_SCHEME PORT PHX_SERVER POOL_SIZE
            TECHAT_TRUSTED_PROXIES TECHAT_ALLOWED_ORIGINS TECHAT_MAX_UPLOAD_MB
            TECHAT_MAX_PHOTO_MB TECHAT_MAX_UPLOAD_MB_PER_HOUR TECHAT_MAX_RESTORE_GB
-           TECHAT_BIND)
+           TECHAT_BIND TECHAT_STOP_ON_STDIN_CLOSE)
   @secret String.duplicate("s", 64)
 
   setup do
@@ -62,6 +62,34 @@ defmodule Techat.RuntimeConfigTest do
 
     assert endpoint(read(Map.put(base(ctx), "TECHAT_BIND", "::1")))[:http][:ip] ==
              {0, 0, 0, 0, 0, 0, 0, 1}
+  end
+
+  test "the server stops with its standard input only when TECHAT_STOP_ON_STDIN_CLOSE is true",
+       ctx do
+    assert read(base(ctx))[:techat][:stop_on_stdin_close] == false
+
+    for value <- ["true", " 1 ", "TRUE"],
+        do:
+          assert(
+            read(Map.put(base(ctx), "TECHAT_STOP_ON_STDIN_CLOSE", value))[:techat][
+              :stop_on_stdin_close
+            ] == true
+          )
+
+    for value <- ["false", "0", ""],
+        do:
+          assert(
+            read(Map.put(base(ctx), "TECHAT_STOP_ON_STDIN_CLOSE", value))[:techat][
+              :stop_on_stdin_close
+            ] == false
+          )
+
+    error =
+      assert_raise RuntimeError, fn ->
+        read(Map.put(base(ctx), "TECHAT_STOP_ON_STDIN_CLOSE", "yes please"))
+      end
+
+    assert error.message =~ "TECHAT_STOP_ON_STDIN_CLOSE must be true or false"
   end
 
   defmodule Ok do

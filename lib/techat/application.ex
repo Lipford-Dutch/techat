@@ -15,6 +15,7 @@ defmodule Techat.Application do
     Techat.Accounts.AccessWatch,
     Techat.Checkpointer,
     Techat.Link.Worker,
+    Techat.StdinWatch,
     TechatWeb.Endpoint
   ]
 
@@ -28,8 +29,11 @@ defmodule Techat.Application do
     # leaves that to the server, or makes them when it needs them).
     if not tool?, do: Techat.Push.Keys.ensure!()
 
+    # The desktop app's server stops when the app that started it is
+    # gone (TECHAT_STOP_ON_STDIN_CLOSE); nothing else starts it.
     children =
       serving_lock(not tool? and Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint)) ++
+        Techat.StdinWatch.children() ++
         [
           TechatWeb.Telemetry,
           Techat.Repo,

@@ -114,6 +114,23 @@ agent_discovery? =
 
 config :techat, :agent_discovery, agent_discovery?
 
+# The desktop app starts its server with standard input as a pipe it holds,
+# and sets TECHAT_STOP_ON_STDIN_CLOSE=true so the server stops when the app is
+# gone, however it ended (Techat.StdinWatch). Off by default.
+stop_on_stdin_close? =
+  case System.get_env("TECHAT_STOP_ON_STDIN_CLOSE", "") |> String.trim() |> String.downcase() do
+    value when value in ["", "false", "0"] ->
+      false
+
+    value when value in ["true", "1"] ->
+      true
+
+    value ->
+      raise "TECHAT_STOP_ON_STDIN_CLOSE must be true or false, for example TECHAT_STOP_ON_STDIN_CLOSE=true; it is #{inspect(value)}."
+  end
+
+config :techat, :stop_on_stdin_close, stop_on_stdin_close?
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :techat, TechatWeb.Endpoint,
