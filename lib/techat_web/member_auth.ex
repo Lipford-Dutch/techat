@@ -27,10 +27,14 @@ defmodule TechatWeb.MemberAuth do
     |> redirect(to: return_to || ~p"/")
   end
 
-  @doc "Ends the session and disconnects its LiveViews."
-  def sign_out_member(conn) do
+  @doc """
+  Ends the session and disconnects its LiveViews. The session's push device
+  goes with it; `endpoint`, the push subscription the page had, removes a
+  device of this member saved before devices had a session.
+  """
+  def sign_out_member(conn, endpoint \\ nil) do
     if token = get_session(conn, :member_token) do
-      Accounts.delete_session_token(token)
+      Accounts.sign_out(token, endpoint)
       Accounts.disconnect([token])
     end
 

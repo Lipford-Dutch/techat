@@ -385,7 +385,7 @@ defmodule TechatWeb.NotificationsLive do
   end
 
   def handle_event("subscribe", params, socket) do
-    case Push.subscribe(socket.assigns.current_scope, params) do
+    case Push.subscribe(socket.assigns.current_scope, params, socket.assigns.session_token) do
       {:ok, device} ->
         {:reply, %{ok: true},
          socket

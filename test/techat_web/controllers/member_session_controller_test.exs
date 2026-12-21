@@ -117,6 +117,48 @@ defmodule TechatWeb.MemberSessionControllerTest do
     assert Techat.Accounts.get_member_by_session_token(token) == nil
   end
 
+  test "signing out removes this browser's push device, and only this member's",
+       %{conn: conn, member: member} do
+    previous = Application.get_env(:techat, Techat.Push)
+    Application.put_env(:techat, Techat.Push, Keyword.merge(previous || [], allow_loopback: true))
+    on_exit(fn -> Application.put_env(:techat, Techat.Push, previous) end)
+
+    other = member_fixture()
+    endpoint = "http://127.0.0.1:9/push/old-browser"
+
+    subscribe = fn who, endpoint, session ->
+      params = Techat.FakePush.subscription_params(Techat.FakePush.browser(), endpoint)
+
+      {:ok, device} =
+        Techat.Push.subscribe(Techat.Accounts.Scope.for_member(who), params, session)
+
+      device
+    end
+
+    conn = sign_in_member(conn, member)
+    token = get_session(conn, :member_token)
+    # One turned on in this session, one saved before devices had a session,
+    # one on another browser of the same person, and someone else's.
+    this_session = subscribe.(member, "http://127.0.0.1:9/push/this-session", token)
+    legacy = subscribe.(member, endpoint, nil)
+    elsewhere = subscribe.(member, "http://127.0.0.1:9/push/elsewhere", nil)
+    theirs = subscribe.(other, "http://127.0.0.1:9/push/theirs", nil)
+
+    conn = delete(conn, ~p"/sign-out", %{"endpoint" => endpoint})
+    assert redirected_to(conn) == "/sign-in"
+
+    gone? = &(Techat.Repo.get(Techat.Push.Subscription, &1.id) == nil)
+    assert gone?.(this_session)
+    assert gone?.(legacy)
+    refute gone?.(elsewhere)
+    refute gone?.(theirs)
+
+    # Someone else's endpoint sent with a sign-out removes nothing.
+    conn = sign_in_member(build_conn(), member)
+    delete(conn, ~p"/sign-out", %{"endpoint" => "http://127.0.0.1:9/push/theirs"})
+    refute gone?.(theirs)
+  end
+
   test "signed-in pages are never cached", %{conn: conn, member: member} do
     conn = conn |> sign_in_member(member) |> get(~p"/")
     assert get_resp_header(conn, "cache-control") == ["no-store"]

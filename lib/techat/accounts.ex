@@ -106,22 +106,60 @@ defmodule Techat.Accounts do
     :ok
   end
 
-  @doc "Ends one session."
+  @doc false
+  # The id of a member's live session, for the push device it turns on.
+  def session_token_id(member_id, token) when is_binary(token) do
+    Repo.one(
+      from(t in MemberToken,
+        where: t.member_id == ^member_id and t.token == ^token and t.context == "session",
+        select: t.id
+      )
+    )
+  end
+
+  @doc """
+  Ends one session. The push device it turned on goes with it (the
+  database deletes it with the token, `Techat.Push.Subscription`).
+  """
   def delete_session_token(token) do
     Repo.delete_all(from(t in MemberToken, where: t.token == ^token and t.context == "session"))
     :ok
+  end
+
+  @doc """
+  Signs a session out: ends it, and removes the push device with
+  `endpoint` when its member has one, as the page signing out names the
+  subscription it had (a device saved before devices had a session would
+  otherwise stay).
+  """
+  def sign_out(token, endpoint) when is_binary(token) do
+    member_id =
+      Repo.one(
+        from(t in MemberToken,
+          where: t.token == ^token and t.context == "session",
+          select: t.member_id
+        )
+      )
+
+    if member_id && is_binary(endpoint) && byte_size(endpoint) <= 2_048,
+      do: Techat.Push.forget_endpoint(member_id, endpoint)
+
+    delete_session_token(token)
   end
 
   @doc "The PubSub topic a session's LiveViews listen on, so ending it disconnects them."
   def session_topic(token), do: "member_sessions:" <> Base.url_encode64(token)
 
   @doc false
-  # Deletes a member's sessions, except `keep`, and disconnects their open
-  # LiveViews. Runs inside the caller's transaction; disconnects after it.
+  # Deletes a member's sessions, except `keep`, with the push devices they
+  # turned on. Ending every session (a reset, a deactivation) removes every
+  # device, those saved before devices had a session too. Runs inside the
+  # caller's transaction; the caller disconnects the returned tokens after it.
   def end_sessions(member_id, keep \\ nil) do
     query = from(t in MemberToken, where: t.member_id == ^member_id and t.context == "session")
     query = if keep, do: where(query, [t], t.token != ^keep), else: query
     {_, tokens} = Repo.delete_all(select(query, [t], t.token))
+    if is_nil(keep), do: Techat.Push.Subscriptions.remove_for_member(member_id)
     tokens
   end
 

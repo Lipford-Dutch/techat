@@ -62,10 +62,18 @@ defmodule Techat.Push.Subscriptions do
   `:stale_key` when `"key"`, the public key the browser subscribed with,
   is not the install's key now (the page was loaded before the keys were
   replaced, so every push to it would fail).
+
+  `session_token` is the session of the page that asked: the device is
+  deleted with it (`Techat.Push.Subscription`). A session that has ended
+  answers `{:error, :not_found}`. Without one (tests, and only tests), the
+  device belongs to no session.
   """
-  def subscribe(%Scope{member: %Member{kind: "person", id: me}} = scope, attrs)
+  def subscribe(scope, attrs, session_token \\ nil)
+
+  def subscribe(%Scope{member: %Member{kind: "person", id: me}} = scope, attrs, session_token)
       when is_map(attrs) do
     with true <- Techat.Chat.Access.active?(scope) || {:error, :not_found},
+         {:ok, session_id} <- session_id(me, session_token),
          {:ok, endpoint, p256dh, auth} <- parse(attrs),
          true <- attrs["key"] == Techat.Push.public_key() || {:error, :stale_key},
          {:ok, _} <- Endpoint.check(endpoint),
@@ -84,14 +92,26 @@ defmodule Techat.Push.Subscriptions do
             endpoint: endpoint,
             p256dh: p256dh,
             auth: auth,
-            name: name
+            name: name,
+            session_token_id: session_id
           })
         end
       end)
     end
   end
 
-  def subscribe(_scope, _attrs), do: {:error, :not_found}
+  def subscribe(_scope, _attrs, _session_token), do: {:error, :not_found}
+
+  defp session_id(_member_id, nil), do: {:ok, nil}
+
+  defp session_id(member_id, token) when is_binary(token) do
+    case Techat.Accounts.session_token_id(member_id, token) do
+      nil -> {:error, :not_found}
+      id -> {:ok, id}
+    end
+  end
+
+  defp session_id(_member_id, _token), do: {:error, :not_found}
 
   defp parse(%{"endpoint" => endpoint, "keys" => %{"p256dh" => p256dh, "auth" => auth}})
        when is_binary(endpoint) and is_binary(p256dh) and is_binary(auth) and
@@ -150,6 +170,28 @@ defmodule Techat.Push.Subscriptions do
   end
 
   def remove(_scope, _id), do: {:error, :not_found}
+
+  @doc """
+  Removes the member's device with this endpoint, if there is one: a
+  browser signing out says which endpoint it had, so a device saved before
+  devices belonged to a session goes too.
+  """
+  def forget_endpoint(member_id, endpoint) when is_binary(endpoint) do
+    Repo.delete_all(
+      from(s in Subscription, where: s.member_id == ^member_id and s.endpoint == ^endpoint)
+    )
+
+    :ok
+  end
+
+  def forget_endpoint(_member_id, _endpoint), do: :ok
+
+  @doc false
+  # Every device of one member, as ending all their sessions needs.
+  def remove_for_member(member_id) do
+    Repo.delete_all(from(s in Subscription, where: s.member_id == ^member_id))
+    :ok
+  end
 
   @doc "Removes every device of every person, as replacing the keys needs. Returns how many."
   def remove_all do
