@@ -26,6 +26,28 @@ pub const LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 pub const LOG_KEEP: usize = 4;
 
 // ---------------------------------------------------------------------------
+// Folders only you can read
+// ---------------------------------------------------------------------------
+
+/// Creates the folder `dir` (and those above it) and, on macOS and Linux,
+/// makes it readable by you only: 0700 when new, and a folder an older app
+/// made 0755 loses its group and other bits (never gaining any). The local
+/// workspace's database, uploads, log (which holds the setup code until
+/// there is an owner) and `secret_key_base` are inside.
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(dir)?.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            fs::set_permissions(dir, fs::Permissions::from_mode(mode & 0o700))?;
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // The port
 // ---------------------------------------------------------------------------
 
@@ -109,14 +131,31 @@ pub fn clear_pid(path: &Path, pid: u32) {
     }
 }
 
+/// The file in the data folder a running server keeps open, and locked, for
+/// as long as it runs (`Techat.ServingLock`).
+pub const SERVING_LOCK: &str = "serving.lock";
+
 /// Ends the server a previous run of the app started and left running, as
 /// recorded in the pid file. A process with that pid that is not ours (the
 /// number was reused) is left alone. Returns the pid it ended.
-pub fn end_stale_server(pid_path: &Path, release_dir: &Path) -> Option<u32> {
+///
+/// The app's server normally never outlives the app: it stops when its
+/// standard input, a pipe the app holds, closes (`Techat.StdinWatch`). This
+/// is the second line, for a server that did not.
+///
+/// On macOS and Linux a process is ours when its real executable is the
+/// BEAM of *a* techat release folder (any copy of the app, wherever it runs
+/// from) **and** it has this data folder's `serving.lock` open, which only a
+/// server running on this data folder does. Both are read from the system
+/// (the executable from `/proc/<pid>/exe` or `lsof`'s `txt` entry, the open
+/// files from `/proc/<pid>/fd` or `lsof`), never from the process's
+/// arguments. On Windows, see `windows_process_is_ours`: the folder is this
+/// app's `release_dir`.
+pub fn end_stale_server(pid_path: &Path, data_dir: &Path, release_dir: &Path) -> Option<u32> {
     let pid = read_pid(pid_path);
     let _ = fs::remove_file(pid_path);
     let pid = pid?;
-    if pid == std::process::id() || !is_our_server(pid, release_dir) {
+    if pid == std::process::id() || !is_our_server(pid, data_dir, release_dir) {
         return None;
     }
     end_process(pid);
@@ -124,42 +163,115 @@ pub fn end_stale_server(pid_path: &Path, release_dir: &Path) -> Option<u32> {
 }
 
 #[cfg(unix)]
-fn is_our_server(pid: u32, release_dir: &Path) -> bool {
-    process_executable(pid)
-        .map(|exe| executable_is_under(&exe, release_dir))
-        .unwrap_or(false)
+fn is_our_server(pid: u32, data_dir: &Path, _release_dir: &Path) -> bool {
+    let Some(exe) = process_executable(pid) else {
+        return false;
+    };
+    if !is_release_beam(&exe) {
+        return false;
+    }
+    let Ok(lock) = fs::canonicalize(data_dir.join(SERVING_LOCK)) else {
+        return false;
+    };
+    process_open_files(pid)
+        .iter()
+        .any(|open| open == &lock || fs::canonicalize(open).ok().as_ref() == Some(&lock))
 }
 
-/// The file a running process executes. Linux: `/proc/<pid>/exe`. macOS:
-/// `ps -o comm=`, which gives the full path the process was started from.
+/// True when `exe` is the BEAM of a techat release folder: it is
+/// `<release>/erts-<version>/bin/beam.smp` and `<release>/bin/techat` is a
+/// file beside it, after resolving links. Which copy of the release does not
+/// matter.
+#[cfg(unix)]
+pub fn is_release_beam(exe: &Path) -> bool {
+    let Ok(exe) = fs::canonicalize(exe) else {
+        return false;
+    };
+    if exe.file_name().and_then(|n| n.to_str()) != Some("beam.smp") {
+        return false;
+    }
+    let Some(bin) = exe.parent() else {
+        return false;
+    };
+    let Some(erts) = bin.parent() else {
+        return false;
+    };
+    let erts_name = erts.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if bin.file_name().and_then(|n| n.to_str()) != Some("bin") || !erts_name.starts_with("erts-") {
+        return false;
+    }
+    match erts.parent() {
+        Some(release) => release.join("bin").join("techat").is_file(),
+        None => false,
+    }
+}
+
+/// The file a running process executes, as the system knows it (not its
+/// argv[0], which whoever started it chose).
 #[cfg(target_os = "linux")]
 fn process_executable(pid: u32) -> Option<PathBuf> {
     fs::read_link(format!("/proc/{pid}/exe")).ok()
 }
 
+/// The files a process has open.
+#[cfg(target_os = "linux")]
+fn process_open_files(pid: u32) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|e| fs::read_link(e.ok()?.path()).ok())
+        .collect()
+}
+
+/// macOS: `lsof`'s first `txt` entry, the executable's real path, read by
+/// the kernel from the process's text vnode. `ps -o comm=` would give
+/// argv[0]. `proc_pidpath` gives the same as `lsof` but needs the `libc`
+/// crate; `lsof` ships with macOS.
 #[cfg(all(unix, not(target_os = "linux")))]
 fn process_executable(pid: u32) -> Option<PathBuf> {
-    let out = Command::new("ps")
-        .args(["-o", "comm=", "-p", &pid.to_string()])
+    lsof_names(pid, true).into_iter().next()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn process_open_files(pid: u32) -> Vec<PathBuf> {
+    lsof_names(pid, false)
+}
+
+/// The paths `lsof` lists for `pid`: its `txt` entries only (the executable
+/// first), or every open file. `-F n` prints one `n<path>` line each.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn lsof_names(pid: u32, txt_only: bool) -> Vec<PathBuf> {
+    let lsof = ["/usr/sbin/lsof", "/usr/bin/lsof"]
+        .into_iter()
+        .find(|p| Path::new(p).is_file())
+        .unwrap_or("lsof");
+    let mut cmd = Command::new(lsof);
+    cmd.args(["-w", "-n", "-P", "-a", "-p", &pid.to_string()]);
+    if txt_only {
+        cmd.args(["-d", "txt"]);
+    }
+    let Ok(out) = cmd
+        .arg("-Fn")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .ok()?;
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (out.status.success() && path.starts_with('/')).then(|| PathBuf::from(path))
+    else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix('n'))
+        .filter(|path| path.starts_with('/'))
+        .map(PathBuf::from)
+        .collect()
 }
 
-/// True when the executable `exe` lies inside `release_dir`, compared by
-/// whole path components (so `release-other/` is not inside `release/`),
-/// after resolving links. A path that cannot be resolved and climbs with
-/// `..` is never inside.
-pub fn executable_is_under(exe: &Path, release_dir: &Path) -> bool {
-    path_is_inside(exe, release_dir)
-}
-
-/// True when `path` lies inside the folder `dir` (the same rules as
-/// `executable_is_under`). Used for downloads, which are shown only when the
-/// file landed in the Downloads folder.
+/// True when `path` lies inside the folder `dir`, compared by whole path
+/// components (so `Downloads-other/` is not inside `Downloads/`), after
+/// resolving links. A path that cannot be resolved and climbs with `..` is
+/// never inside. Used for downloads, which are shown only when the file
+/// landed in the Downloads folder.
 pub fn path_is_inside(path: &Path, dir: &Path) -> bool {
     use std::path::Component;
     if path.as_os_str().is_empty() || dir.as_os_str().is_empty() {
@@ -258,7 +370,7 @@ fn end_process(pid: u32) {
 /// `Win32_Process` (PowerShell, the pid as a number only) and matches them
 /// with `windows_process_is_ours`.
 #[cfg(target_os = "windows")]
-fn is_our_server(pid: u32, release_dir: &Path) -> bool {
+fn is_our_server(pid: u32, _data_dir: &Path, release_dir: &Path) -> bool {
     let script = format!(
         "$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; if ($p) {{ $p.ExecutablePath; $p.CommandLine }}"
     );
@@ -504,29 +616,6 @@ mod tests {
     }
 
     #[test]
-    fn only_an_executable_inside_the_release_folder_is_ours() {
-        let rel = Path::new("/Applications/techat.app/Contents/Resources/resources/release");
-        let ours = |exe: &str| executable_is_under(Path::new(exe), rel);
-        assert!(ours(
-            "/Applications/techat.app/Contents/Resources/resources/release/erts-17.1.2/bin/beam.smp"
-        ));
-        // A sibling folder whose name starts the same is another folder.
-        assert!(!ours(
-            "/Applications/techat.app/Contents/Resources/resources/release-other/bin/beam.smp"
-        ));
-        assert!(!ours(
-            "/Applications/techat.app/Contents/Resources/resources/releasebin"
-        ));
-        // A path that climbs out with .. is not trusted.
-        assert!(!ours(
-            "/Applications/techat.app/Contents/Resources/resources/release/../release-other/beam.smp"
-        ));
-        assert!(!ours("/bin/sh"));
-        assert!(!ours(""));
-        assert!(!executable_is_under(Path::new("/bin/sh"), Path::new("")));
-    }
-
-    #[test]
     fn a_download_is_shown_only_inside_the_downloads_folder() {
         let dir = temp_dir("downloads");
         let downloads = dir.join("Downloads");
@@ -590,54 +679,148 @@ mod tests {
     }
 
     /// Not a test: the stand-in server the stale-server tests start, as a
-    /// copy of this test binary. It sleeps only when they ask it to.
+    /// copy of this test binary. It runs only when they ask it to, keeps the
+    /// file `TECHAT_TEST_STAND_IN_LOCK` open (a server's `serving.lock`) when
+    /// given, and sleeps.
     #[test]
     #[ignore]
     fn stand_in_server() {
         if env::var_os("TECHAT_TEST_STAND_IN").is_some() {
+            let _lock = env::var_os("TECHAT_TEST_STAND_IN_LOCK").map(|p| File::open(p).unwrap());
             thread::sleep(Duration::from_secs(60));
         }
     }
 
+    /// A process a test started. It is killed when the test ends, passed,
+    /// failed or interrupted by a panic, so `cargo test` never leaves one
+    /// behind. Only while it still runs `exe` (when known), so a pid the
+    /// system reused is never touched.
+    #[cfg(unix)]
+    struct TestProcess {
+        pid: u32,
+        exe: Option<PathBuf>,
+        child: Option<std::process::Child>,
+    }
+
+    #[cfg(unix)]
+    impl Drop for TestProcess {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.child.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            let still_ours = match &self.exe {
+                Some(want) => {
+                    process_executable(self.pid).and_then(|p| fs::canonicalize(p).ok())
+                        == fs::canonicalize(want).ok()
+                }
+                None => true,
+            };
+            if still_ours && process_alive(self.pid) {
+                end_test_process(self.pid);
+            }
+        }
+    }
+
+    /// Lays out a techat release folder at `root` the way `mix release`
+    /// does (`bin/techat` beside `erts-<version>/bin/beam.smp`), with a copy
+    /// of this test binary as the BEAM. Returns the BEAM's path.
+    #[cfg(unix)]
+    fn make_release(root: &Path) -> PathBuf {
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::write(root.join("bin/techat"), "#!/bin/sh\n").unwrap();
+        let beam = root.join("erts-17.1.2/bin/beam.smp");
+        fs::create_dir_all(beam.parent().unwrap()).unwrap();
+        fs::copy(env::current_exe().unwrap(), &beam).unwrap();
+        beam
+    }
+
+    /// A data folder with its `serving.lock`.
+    #[cfg(unix)]
+    fn make_data_dir(dir: &Path) -> PathBuf {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join(SERVING_LOCK), "").unwrap();
+        dir.to_path_buf()
+    }
+
+    /// Waits until `pid` runs a program named `exe_name` (when given) and
+    /// has `lock` open (when given).
+    #[cfg(unix)]
+    fn wait_until_running(pid: u32, exe_name: Option<&str>, lock: Option<&Path>) {
+        let lock = lock.map(|l| fs::canonicalize(l).unwrap());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            let exe_ok = exe_name.is_none()
+                || process_executable(pid)
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .as_deref()
+                    == exe_name;
+            let lock_ok = match &lock {
+                Some(lock) => process_open_files(pid)
+                    .iter()
+                    .any(|p| fs::canonicalize(p).ok().as_ref() == Some(lock)),
+                None => true,
+            };
+            if exe_ok && lock_ok {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("pid {pid} did not start {exe_name:?}");
+    }
+
     /// Starts a copy of this test binary at `exe` as a stand-in server,
     /// detached (its parent shell exits at once), as a server left by an app
-    /// that was killed is. Returns once the process runs `exe`.
+    /// that was killed is, keeping `lock` open when given. Returns once it
+    /// runs `exe` and has `lock` open.
     #[cfg(unix)]
-    fn spawn_orphan_server(exe: &Path) -> u32 {
-        fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        fs::copy(env::current_exe().unwrap(), exe).unwrap();
-        let out = Command::new("/bin/sh")
-            .arg("-c")
+    fn spawn_orphan_server(exe: &Path, lock: Option<&Path>) -> TestProcess {
+        if !exe.exists() {
+            fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            fs::copy(env::current_exe().unwrap(), exe).unwrap();
+        }
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c")
             .arg("\"$1\" local::tests::stand_in_server --exact --ignored >/dev/null 2>&1 & echo $!")
             .arg("sh")
             .arg(exe)
             .env("TECHAT_TEST_STAND_IN", "1")
-            .output()
-            .unwrap();
-        let pid: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
-        let want = fs::canonicalize(exe).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            if process_executable(pid).and_then(|p| fs::canonicalize(p).ok()) == Some(want.clone())
-            {
-                return pid;
-            }
-            thread::sleep(Duration::from_millis(20));
+            .env_remove("TECHAT_TEST_STAND_IN_LOCK");
+        if let Some(lock) = lock {
+            cmd.env("TECHAT_TEST_STAND_IN_LOCK", lock);
         }
-        panic!("the stand-in server did not start");
+        let out = cmd.output().unwrap();
+        let pid: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        let guard = TestProcess {
+            pid,
+            exe: Some(exe.to_path_buf()),
+            child: None,
+        };
+        wait_until_running(pid, Some("beam.smp"), lock);
+        guard
     }
 
-    /// A detached process that is not ours but names `arg` on its command line.
+    /// A detached process that is not ours but names `arg` on its command
+    /// line, with `lock` open.
     #[cfg(unix)]
-    fn spawn_orphan_mentioning(arg: &Path) -> u32 {
+    fn spawn_orphan_mentioning(arg: &Path, lock: &Path) -> TestProcess {
         let out = Command::new("/bin/sh")
             .arg("-c")
-            .arg("/bin/sh -c 'while :; do sleep 1; done' sh \"$1\" >/dev/null 2>&1 & echo $!")
+            .arg("/bin/sh -c 'exec 3<\"$2\"; while :; do sleep 1; done' sh \"$1\" \"$2\" >/dev/null 2>&1 & echo $!")
             .arg("sh")
             .arg(arg)
+            .arg(lock)
             .output()
             .unwrap();
-        String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+        let pid = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        let guard = TestProcess {
+            pid,
+            exe: None,
+            child: None,
+        };
+        wait_until_running(pid, None, Some(lock));
+        guard
     }
 
     #[cfg(unix)]
@@ -650,20 +833,61 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_stale_server_from_the_release_is_ended() {
+    fn a_release_beam_is_known_by_its_folder_wherever_it_is() {
+        let dir = temp_dir("release-beam");
+        let beam = make_release(&dir.join("techat.app/Contents/Resources/resources/release"));
+        assert!(is_release_beam(&beam));
+        // Through a link to the folder: the real path counts.
+        std::os::unix::fs::symlink(dir.join("techat.app"), dir.join("linked.app")).unwrap();
+        assert!(is_release_beam(&dir.join(
+            "linked.app/Contents/Resources/resources/release/erts-17.1.2/bin/beam.smp"
+        )));
+
+        // No bin/techat beside it: not a techat release.
+        let lone = dir.join("lone/erts-17.1.2/bin/beam.smp");
+        fs::create_dir_all(lone.parent().unwrap()).unwrap();
+        fs::write(&lone, "").unwrap();
+        assert!(!is_release_beam(&lone));
+        // Another program in the release, a folder not named erts-*, a
+        // path that is not there.
+        let release = dir.join("techat.app/Contents/Resources/resources/release");
+        fs::write(release.join("erts-17.1.2/bin/epmd"), "").unwrap();
+        assert!(!is_release_beam(&release.join("erts-17.1.2/bin/epmd")));
+        let odd = release.join("lib/bin/beam.smp");
+        fs::create_dir_all(odd.parent().unwrap()).unwrap();
+        fs::write(&odd, "").unwrap();
+        assert!(!is_release_beam(&odd));
+        assert!(!is_release_beam(&release.join("erts-9/bin/beam.smp")));
+        assert!(!is_release_beam(Path::new("/bin/sh")));
+        assert!(!is_release_beam(Path::new("")));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// The app ran from one folder (the disk image, an AppImage mount), was
+    /// killed, and now runs from another (/Applications, a new mount). The
+    /// server the first copy left is still ended.
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_server_from_another_copy_of_the_app_is_ended() {
         let dir = temp_dir("stale");
-        let release = dir.join("release");
-        let pid = spawn_orphan_server(&release.join("erts-17.1.2/bin/beam.smp"));
+        let data = make_data_dir(&dir.join("data"));
+        let first = make_release(&dir.join("first/techat.app/release"));
+        let second = dir.join("second/techat.app/release");
+        make_release(&second);
+
+        let server = spawn_orphan_server(&first, Some(&data.join(SERVING_LOCK)));
+        let pid = server.pid;
         assert!(process_alive(pid));
         let pid_path = dir.join(PID_FILE);
         write_pid(&pid_path, pid);
 
         let started = Instant::now();
-        assert_eq!(end_stale_server(&pid_path, &release), Some(pid));
+        assert_eq!(end_stale_server(&pid_path, &data, &second), Some(pid));
         assert!(!pid_path.exists());
         assert!(!process_alive(pid));
         // TERM was enough: no wait for the KILL.
         assert!(started.elapsed() < Duration::from_secs(10));
+        drop(server);
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -671,29 +895,129 @@ mod tests {
     #[test]
     fn a_reused_pid_that_is_not_ours_is_left_alone() {
         let dir = temp_dir("not-ours");
+        let data = make_data_dir(&dir.join("data"));
+        let lock = data.join(SERVING_LOCK);
+        let other_data = make_data_dir(&dir.join("other-data"));
         let release = dir.join("release");
-        fs::create_dir_all(&release).unwrap();
+        let beam = make_release(&release);
         let pid_path = dir.join(PID_FILE);
 
-        // A program in a sibling folder whose name starts the same.
-        let sibling = spawn_orphan_server(&dir.join("release-other/bin/beam.smp"));
-        // A program that only names a file of the release as an argument.
-        let mentions = spawn_orphan_mentioning(&release.join("README.md"));
-        // Anything else.
-        let elsewhere = spawn_orphan_server(&dir.join("elsewhere/bin/beam.smp"));
+        let not_ours = [
+            // A techat server on another data folder.
+            spawn_orphan_server(&beam, Some(&other_data.join(SERVING_LOCK))),
+            // A techat BEAM with no data folder open (a command, say).
+            spawn_orphan_server(&beam, None),
+            // A program called beam.smp outside a release, with the lock open.
+            spawn_orphan_server(
+                &dir.join("release-other/erts-17.1.2/bin/beam.smp"),
+                Some(&lock),
+            ),
+            // A program that only names the release as an argument.
+            spawn_orphan_mentioning(&release.join("bin/techat"), &lock),
+        ];
 
-        for pid in [sibling, mentions, elsewhere] {
+        for process in &not_ours {
+            let pid = process.pid;
             write_pid(&pid_path, pid);
-            assert_eq!(end_stale_server(&pid_path, &release), None, "pid {pid}");
+            assert_eq!(
+                end_stale_server(&pid_path, &data, &release),
+                None,
+                "pid {pid}"
+            );
             assert!(!pid_path.exists());
             assert!(process_alive(pid), "pid {pid} still running");
-            end_test_process(pid);
         }
+        drop(not_ours);
 
         // No file, or a damaged one: nothing to do.
-        assert_eq!(end_stale_server(&pid_path, &release), None);
+        assert_eq!(end_stale_server(&pid_path, &data, &release), None);
         fs::write(&pid_path, "not a pid").unwrap();
-        assert_eq!(end_stale_server(&pid_path, &release), None);
+        assert_eq!(end_stale_server(&pid_path, &data, &release), None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// argv[0] is chosen by whoever starts a process: a `sleep` that calls
+    /// itself the release's beam.smp, with the data folder's lock open, is
+    /// still not ours.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_only_calls_itself_the_beam_is_left_alone() {
+        let dir = temp_dir("argv0");
+        let data = make_data_dir(&dir.join("data"));
+        let lock = data.join(SERVING_LOCK);
+        let release = dir.join("release");
+        let beam = make_release(&release);
+
+        let child = Command::new("/bin/bash")
+            .arg("-c")
+            .arg("exec 3<\"$1\"; exec -a \"$2\" sleep 900")
+            .arg("bash")
+            .arg(&lock)
+            .arg(&beam)
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        let spoof = TestProcess {
+            pid: child.id(),
+            exe: None,
+            child: Some(child),
+        };
+        // Once `ps` shows the borrowed name, the exec is done.
+        wait_until_running(spoof.pid, None, Some(&lock));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let args = || {
+            let out = Command::new("ps")
+                .args(["-o", "args=", "-p", &spoof.pid.to_string()])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        while !args().starts_with(&format!("{} 900", beam.display())) {
+            assert!(Instant::now() < deadline, "the sleep did not start");
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        let pid_path = dir.join(PID_FILE);
+        write_pid(&pid_path, spoof.pid);
+        assert_eq!(end_stale_server(&pid_path, &data, &release), None);
+        assert!(process_alive(spoof.pid), "the sleep was ended");
+        drop(spoof);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_app_folders_are_readable_by_you_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("private");
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+
+        // New folders, and the folders above them.
+        let logs = dir.join("app data/logs");
+        create_private_dir(&logs).unwrap();
+        assert_eq!(mode(&logs), 0o700);
+
+        // One an older app made 0755 is tightened.
+        let data = dir.join("app data/data");
+        fs::create_dir_all(&data).unwrap();
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o755)).unwrap();
+        create_private_dir(&data).unwrap();
+        assert_eq!(mode(&data), 0o700);
+
+        // Only ever tightened: a read-only folder stays read-only.
+        let read_only = dir.join("app data/read-only");
+        fs::create_dir_all(&read_only).unwrap();
+        fs::set_permissions(&read_only, fs::Permissions::from_mode(0o555)).unwrap();
+        create_private_dir(&read_only).unwrap();
+        assert_eq!(mode(&read_only), 0o500);
+        fs::set_permissions(&read_only, fs::Permissions::from_mode(0o700)).unwrap();
+
+        // A folder that cannot be made says so.
+        let locked = dir.join("locked");
+        fs::create_dir_all(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(create_private_dir(&locked.join("app")).is_err());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
         let _ = fs::remove_dir_all(dir);
     }
 

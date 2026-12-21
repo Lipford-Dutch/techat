@@ -35,6 +35,10 @@ const MENU_RELOAD_VIEW: &str = "reload_view";
 const LOCAL_START_TIMEOUT: Duration = Duration::from_secs(60);
 /// How often the running local server is checked.
 const LOCAL_WATCH_INTERVAL: Duration = Duration::from_secs(2);
+/// How long a server is given to stop by itself once its standard input
+/// closes, before it is killed.
+const LOCAL_STOP_GRACE: Duration = Duration::from_secs(5);
+const CRASH_DUMP_FILE: &str = "erl_crash.dump";
 
 type ChildSlot = Arc<Mutex<Option<Child>>>;
 
@@ -55,6 +59,8 @@ struct RuntimeState {
     first_run: bool,
     /// The local server stopped after it had started; the error offers Restart.
     server_exited: bool,
+    /// The app could not make its own folders: the error offers Quit only.
+    setup_failed: bool,
 }
 
 #[derive(Clone)]
@@ -81,6 +87,7 @@ struct DesktopStateSnapshot {
     logs_dir: String,
     first_run: bool,
     server_exited: bool,
+    setup_failed: bool,
     status_message: String,
     last_error: Option<String>,
 }
@@ -102,6 +109,7 @@ impl AppState {
             logs_dir: self.logs_dir().display().to_string(),
             first_run: rt.first_run,
             server_exited: rt.server_exited,
+            setup_failed: rt.setup_failed,
             status_message: rt.status_message.clone(),
             last_error: rt.last_error.clone(),
         }
@@ -121,6 +129,10 @@ impl AppState {
 
     fn log_path(&self) -> PathBuf {
         self.logs_dir().join(local::LOG_FILE)
+    }
+
+    fn crash_dump_path(&self) -> PathBuf {
+        crash_dump_path(&self.app_data_dir)
     }
 
     fn is_current_generation(&self, gen: u64) -> bool {
@@ -234,22 +246,48 @@ fn find_release_dir(app: &AppHandle) -> Result<PathBuf, String> {
     ))
 }
 
+/// Where the BEAM writes `erl_crash.dump` when the server fails: beside
+/// the server's log, never in the app (the release folder is inside a
+/// signed bundle, read-only for a standard user).
+fn crash_dump_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join(local::LOGS_DIR).join(CRASH_DUMP_FILE)
+}
+
+/// Starts the bundled release's `bin/techat start` on the local workspace
+/// in `app_data_dir` (`data/`, `release_tmp/`, `logs/`).
+///
+/// Its standard input is a pipe this app holds open and never writes to,
+/// with `TECHAT_STOP_ON_STDIN_CLOSE=true`: when the app ends, however it
+/// ends, the pipe closes and the server stops by itself
+/// (`Techat.StdinWatch`), so it never outlives the app. Its working
+/// directory is the app data folder and `ERL_CRASH_DUMP` points into
+/// `logs/`, so nothing is ever written into the app's own folder. The last
+/// crash dump, if any, moves to `erl_crash.dump.1` first.
 fn spawn_backend(
     release_dir: &Path,
-    data_dir: &Path,
-    release_tmp: &Path,
+    app_data_dir: &Path,
     port: u16,
     secret_key_base: &str,
     log: Option<Arc<Mutex<RotatingLog>>>,
 ) -> Result<Child, String> {
     let bin_path = release_dir.join("bin").join(release_binary_name());
+    let data_dir = app_data_dir.join("data");
+    let release_tmp = app_data_dir.join("release_tmp");
+    let crash_dump = crash_dump_path(app_data_dir);
+    if crash_dump.exists() {
+        let mut older = crash_dump.as_os_str().to_owned();
+        older.push(".1");
+        let _ = fs::rename(&crash_dump, PathBuf::from(older));
+    }
 
     let mut cmd = Command::new(&bin_path);
     cmd.arg("start")
-        .current_dir(release_dir)
-        .env("TECHAT_DATA", data_dir)
-        .env("RELEASE_TMP", release_tmp)
+        .current_dir(app_data_dir)
+        .env("TECHAT_DATA", &data_dir)
+        .env("RELEASE_TMP", &release_tmp)
         .env("RELEASE_DISTRIBUTION", "none")
+        .env("ERL_CRASH_DUMP", &crash_dump)
+        .env("TECHAT_STOP_ON_STDIN_CLOSE", "true")
         .env("PORT", port.to_string())
         .env("SECRET_KEY_BASE", secret_key_base)
         .env("PHX_SERVER", "true")
@@ -258,7 +296,7 @@ fn spawn_backend(
         // Reachable from this computer only (docs/CONFIG.md).
         .env("TECHAT_BIND", "127.0.0.1")
         .env("LANG", "C.UTF-8")
-        .stdin(Stdio::null());
+        .stdin(Stdio::piped());
     if log.is_some() {
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     } else {
@@ -270,6 +308,9 @@ fn spawn_backend(
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
+    // The pipe's end held here stays in `child.stdin` for as long as the
+    // child is kept, and is not passed on to other programs this app starts
+    // (Rust opens it close-on-exec).
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("failed to launch {}: {e}", bin_path.display()))?;
@@ -282,6 +323,59 @@ fn spawn_backend(
         }
     }
     Ok(child)
+}
+
+/// How a server's exit reads to a person: "it exited with status 1", "it was
+/// ended by the system".
+fn describe_exit(status: &std::process::ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return match signal {
+                9 => "it was ended by the system".to_string(),
+                15 => "it was asked to stop by another program".to_string(),
+                2 => "it was interrupted".to_string(),
+                6 | 11 => "it crashed".to_string(),
+                n => format!("it was ended by signal {n}"),
+            };
+        }
+    }
+    match status.code() {
+        Some(code) => format!("it exited with status {code}"),
+        None => "it ended".to_string(),
+    }
+}
+
+/// The sentence the launcher shows when the local server stops: how it
+/// ended, where its log is, the crash dump when the BEAM wrote one, and what
+/// to do next.
+fn server_stopped_message(
+    while_starting: bool,
+    status: &std::process::ExitStatus,
+    log_path: &Path,
+    crash_dump: &Path,
+) -> String {
+    let what = if while_starting {
+        "The techat server stopped while starting"
+    } else {
+        "The techat server stopped"
+    };
+    let dump = if crash_dump.is_file() {
+        format!(" It saved a crash report to {}.", crash_dump.display())
+    } else {
+        String::new()
+    };
+    let next = if while_starting {
+        "Retry, or quit and open the app again."
+    } else {
+        "Restart it, or switch servers."
+    };
+    format!(
+        "{what}: {}. Its log is {}.{dump} {next}",
+        describe_exit(status),
+        log_path.display()
+    )
 }
 
 /// True when techat answers `/healthz` on the port: status 200 and the body
@@ -325,9 +419,21 @@ fn is_techat_health_answer(response: &[u8]) -> bool {
     proto_ok && status.next() == Some("200") && body == "ok"
 }
 
-/// Ends a bundled server process. On Windows `techat.bat` starts the BEAM as a
-/// child of `cmd.exe`, so the whole tree is ended first.
+/// Ends a bundled server process. Closing its standard input asks it to
+/// stop cleanly (`Techat.StdinWatch`), so the database is closed; one still
+/// running after `LOCAL_STOP_GRACE` is killed. On Windows `techat.bat`
+/// starts the BEAM as a child of `cmd.exe`, so the whole tree is ended.
 fn kill_child(mut child: Child) {
+    if let Some(stdin) = child.stdin.take() {
+        drop(stdin);
+        let deadline = Instant::now() + LOCAL_STOP_GRACE;
+        while Instant::now() < deadline {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
     #[cfg(target_os = "windows")]
     {
         let pid = child.id().to_string();
@@ -686,12 +792,20 @@ fn start_local(handle: AppHandle, state: AppState, generation: u64) {
     }
     let data_dir = state.app_data_dir.join("data");
     let release_tmp = state.app_data_dir.join("release_tmp");
-    if let Err(e) = fs::create_dir_all(&data_dir).and_then(|_| fs::create_dir_all(&release_tmp)) {
+    // Readable by you only: the database, uploads and the log are inside.
+    let prepared = local::create_private_dir(&state.app_data_dir)
+        .and_then(|_| local::create_private_dir(&data_dir))
+        .and_then(|_| local::create_private_dir(&state.logs_dir()))
+        .and_then(|_| fs::create_dir_all(&release_tmp));
+    if let Err(e) = prepared {
         show_error_if_current(
             &handle,
             &state,
             generation,
-            &format!("Could not prepare the data folder: {e}."),
+            &format!(
+                "Could not prepare the data folder {}: {e}. Check that you can write to it, then retry.",
+                state.app_data_dir.display()
+            ),
         );
         return;
     }
@@ -712,7 +826,7 @@ fn start_local(handle: AppHandle, state: AppState, generation: u64) {
     // A server left running by a crash or a force-quit still holds the data
     // folder and the port: end it first. A start that was superseded never
     // gets here, so this never ends a newer start's server.
-    local::end_stale_server(&state.pid_path(), &release_dir);
+    local::end_stale_server(&state.pid_path(), &data_dir, &release_dir);
 
     // The same port as last time, unless something else has taken it.
     let port = match local::choose_local_port(&state.port_path()) {
@@ -727,8 +841,7 @@ fn start_local(handle: AppHandle, state: AppState, generation: u64) {
     let log = start_server_log(&state, port);
     let child = match spawn_backend(
         &release_dir,
-        &data_dir,
-        &release_tmp,
+        &state.app_data_dir,
         port,
         &secret_key_base,
         log,
@@ -779,9 +892,11 @@ fn start_local(handle: AppHandle, state: AppState, generation: u64) {
                         &handle,
                         &state,
                         generation,
-                        &format!(
-                            "The techat server stopped while starting ({status}). Its log is {}. Retry, or quit and open the app again.",
-                            state.log_path().display()
+                        &server_stopped_message(
+                            true,
+                            &status,
+                            &state.log_path(),
+                            &state.crash_dump_path(),
                         ),
                     );
                 }
@@ -886,10 +1001,7 @@ fn watch_local(handle: AppHandle, state: AppState, generation: u64, pid: u32) {
             &handle,
             &state,
             generation,
-            &format!(
-                "The techat server stopped ({status}). Its log is {}. Restart it, or switch servers.",
-                state.log_path().display()
-            ),
+            &server_stopped_message(false, &status, &state.log_path(), &state.crash_dump_path()),
         );
         return;
     }
@@ -1084,6 +1196,26 @@ fn return_to_active(handle: AppHandle, state: State<'_, AppState>) -> Result<(),
     Ok(())
 }
 
+#[tauri::command]
+fn quit_app(handle: AppHandle) {
+    handle.exit(0);
+}
+
+/// Makes the app's own folders: the app data folder (readable by you only on
+/// macOS and Linux) and the config folder. The error names the folder and
+/// what to check.
+fn prepare_app_folders(app_data_dir: &Path, app_config_dir: &Path) -> Result<(), String> {
+    for dir in [app_data_dir, app_config_dir] {
+        local::create_private_dir(dir).map_err(|e| {
+            format!(
+                "techat could not create its folder {}: {e}. Check that you can write to the folder that holds it, and that the disk is not full, then open techat again.",
+                dir.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
 fn main() {
     let child_slot: ChildSlot = Arc::new(Mutex::new(None));
     let child_for_setup = Arc::clone(&child_slot);
@@ -1098,6 +1230,7 @@ fn main() {
             remove_remote_profile,
             return_to_active,
             open_logs_folder,
+            quit_app,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1110,11 +1243,15 @@ fn main() {
                 .path()
                 .app_config_dir()
                 .unwrap_or_else(|_| app_data_dir.clone());
-            fs::create_dir_all(&app_config_dir)?;
+            // A folder the app cannot make (a read-only Application Support,
+            // a full disk) is said in the window, with Quit, not a panic.
+            let setup_error = prepare_app_folders(&app_data_dir, &app_config_dir).err();
+            let setup_failed = setup_error.is_some();
 
             let config_path = app_config_dir.join("server-profiles.json");
             // Nothing chosen and no local workspace yet: ask first.
-            let first_run = !config_path.exists() && !app_data_dir.join("data").exists();
+            let first_run =
+                !setup_failed && !config_path.exists() && !app_data_dir.join("data").exists();
             let store = ProfileStore::load(&config_path);
             let initial_profile = store.active_profile();
 
@@ -1125,10 +1262,11 @@ fn main() {
                 active_origin: None,
                 generation: 0,
                 status_message: "Starting techat…".to_string(),
-                last_error: None,
+                last_error: setup_error,
                 bundled_ui_base: default_bundled_ui_base().to_string(),
                 first_run,
                 server_exited: false,
+                setup_failed,
             }));
 
             let state = AppState {
@@ -1261,7 +1399,7 @@ fn main() {
                 _ => {}
             });
 
-            if first_run {
+            if first_run || setup_failed {
                 update_window_title(&handle, &initial_profile);
             } else {
                 activate_profile(handle, state, initial_profile);
@@ -1286,6 +1424,169 @@ fn main() {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let mut bytes = [0u8; 6];
+        rand::thread_rng().fill_bytes(&mut bytes);
+        let suffix: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let dir = std::env::temp_dir().join(format!("techat-desktop-test-{label}-{suffix}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::canonicalize(dir).unwrap()
+    }
+
+    /// Every file under `dir`, relative to it.
+    fn files_under(dir: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for entry in fs::read_dir(&d).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    found.push(path.strip_prefix(dir).unwrap().to_path_buf());
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_server_is_described_in_words() {
+        use std::os::unix::process::ExitStatusExt;
+        let status = |raw: i32| std::process::ExitStatus::from_raw(raw);
+        // A wait status: the code in the high byte, or the signal number.
+        assert_eq!(describe_exit(&status(9)), "it was ended by the system");
+        assert_eq!(
+            describe_exit(&status(15)),
+            "it was asked to stop by another program"
+        );
+        assert_eq!(describe_exit(&status(11)), "it crashed");
+        assert_eq!(describe_exit(&status(1 << 8)), "it exited with status 1");
+        assert_eq!(describe_exit(&status(0)), "it exited with status 0");
+
+        let dir = temp_dir("stopped-words");
+        let log = dir.join("logs/server.log");
+        let dump = dir.join("logs/erl_crash.dump");
+        let msg = server_stopped_message(false, &status(9), &log, &dump);
+        assert_eq!(
+            msg,
+            format!(
+                "The techat server stopped: it was ended by the system. Its log is {}. Restart it, or switch servers.",
+                log.display()
+            )
+        );
+        assert!(!msg.contains("SIGKILL") && !msg.contains("signal:"));
+
+        // A crash dump, when the BEAM wrote one, is named.
+        fs::create_dir_all(dump.parent().unwrap()).unwrap();
+        fs::write(&dump, "=erl_crash_dump:0.5").unwrap();
+        let msg = server_stopped_message(true, &status(1 << 8), &log, &dump);
+        assert!(
+            msg.starts_with("The techat server stopped while starting: it exited with status 1.")
+        );
+        assert!(msg.contains(&format!("It saved a crash report to {}.", dump.display())));
+        assert!(msg.ends_with("Retry, or quit and open the app again."));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A stand-in release whose `bin/techat` records how it was started and
+    /// then fails the way the BEAM does: it writes `erl_crash.dump` to
+    /// `$ERL_CRASH_DUMP`, or to the working directory when that is unset.
+    #[cfg(unix)]
+    fn failing_release(root: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let release = root.join("techat.app/Contents/Resources/resources/release");
+        fs::create_dir_all(release.join("bin")).unwrap();
+        let script = release.join("bin/techat");
+        fs::write(
+            &script,
+            "#!/bin/sh\n\
+             pwd -P > \"$TECHAT_TEST_RECORD\"\n\
+             echo \"stop=$TECHAT_STOP_ON_STDIN_CLOSE\" >> \"$TECHAT_TEST_RECORD\"\n\
+             if [ -p /dev/stdin ]; then echo stdin=pipe >> \"$TECHAT_TEST_RECORD\"; fi\n\
+             echo 'Kernel pid terminated' >&2\n\
+             echo '=erl_crash_dump:0.5' > \"${ERL_CRASH_DUMP:-erl_crash.dump}\"\n\
+             exit 1\n",
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        release
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_start_writes_nothing_into_the_app() {
+        let dir = temp_dir("no-write-in-bundle");
+        let release = failing_release(&dir);
+        let app_data = dir.join("app data");
+        for sub in ["data", "logs", "release_tmp"] {
+            fs::create_dir_all(app_data.join(sub)).unwrap();
+        }
+        // A dump from an earlier run is kept, one back.
+        let dump = crash_dump_path(&app_data);
+        fs::write(&dump, "older").unwrap();
+        let record = dir.join("record.txt");
+        std::env::set_var("TECHAT_TEST_RECORD", &record);
+        let before = files_under(&release);
+
+        let mut child = spawn_backend(&release, &app_data, 4999, "s", None).unwrap();
+        assert!(
+            child.stdin.is_some(),
+            "the app holds the server's standard input"
+        );
+        let status = child.wait().unwrap();
+        assert_eq!(status.code(), Some(1));
+
+        // Nothing new in the release folder; the dump is beside the log.
+        assert_eq!(files_under(&release), before);
+        assert_eq!(fs::read_to_string(&dump).unwrap(), "=erl_crash_dump:0.5\n");
+        assert_eq!(
+            fs::read_to_string(app_data.join("logs/erl_crash.dump.1")).unwrap(),
+            "older"
+        );
+        let recorded = fs::read_to_string(&record).unwrap();
+        let mut lines = recorded.lines();
+        assert_eq!(
+            fs::canonicalize(lines.next().unwrap()).unwrap(),
+            fs::canonicalize(&app_data).unwrap(),
+            "the server runs in the app data folder"
+        );
+        assert_eq!(lines.next(), Some("stop=true"));
+        assert_eq!(lines.next(), Some("stdin=pipe"));
+
+        let msg = server_stopped_message(true, &status, &dir.join("logs/server.log"), &dump);
+        assert!(msg.contains(&dump.display().to_string()));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_the_app_cannot_make_is_named_not_a_panic() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("setup-folder");
+        let support = dir.join("Application Support");
+        fs::create_dir_all(&support).unwrap();
+        fs::set_permissions(&support, fs::Permissions::from_mode(0o555)).unwrap();
+        let app_data = support.join("com.lipforddutch.techat");
+
+        let err = prepare_app_folders(&app_data, &app_data).unwrap_err();
+        assert!(err.starts_with(&format!(
+            "techat could not create its folder {}: ",
+            app_data.display()
+        )));
+        assert!(err.contains("Check that you can write to the folder that holds it"));
+
+        fs::set_permissions(&support, fs::Permissions::from_mode(0o755)).unwrap();
+        prepare_app_folders(&app_data, &app_data).unwrap();
+        assert_eq!(
+            fs::metadata(&app_data).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn probe_remote_origin_detects_reachable_and_unreachable_http_servers() {
