@@ -135,9 +135,22 @@ defmodule TechatWeb.MemberAuth do
   end
 
   def on_mount(:require_owner, _params, _session, socket) do
-    if Admin.owner?(socket.assigns.current_scope),
-      do: {:cont, socket},
-      else: raise(TechatWeb.NotFoundError)
+    scope = socket.assigns.current_scope
+
+    cond do
+      not Admin.owner?(scope) ->
+        raise TechatWeb.NotFoundError
+
+      Phoenix.LiveView.connected?(socket) ->
+        # An owner page closes the moment its member stops being an owner.
+        Phoenix.PubSub.subscribe(Techat.PubSub, Admin.role_topic(scope.member.id))
+
+        {:cont,
+         Phoenix.LiveView.attach_hook(socket, :owner_removed, :handle_info, &owner_removed/2)}
+
+      true ->
+        {:cont, socket}
+    end
   end
 
   def on_mount(:redirect_if_authenticated, _params, session, socket) do
@@ -153,6 +166,16 @@ defmodule TechatWeb.MemberAuth do
   def on_mount(:require_setup, _params, _session, socket) do
     if Accounts.setup_needed?(), do: {:cont, socket}, else: raise(TechatWeb.NotFoundError)
   end
+
+  defp owner_removed(:owner_removed, socket) do
+    {:halt,
+     socket
+     |> Phoenix.LiveView.put_flash(:info, "You are no longer an owner.")
+     |> Phoenix.LiveView.redirect(to: ~p"/")}
+  end
+
+  defp owner_removed(_message, socket), do: {:cont, socket}
+
 
   defp sign_in_or_setup do
     if Accounts.setup_needed?(), do: ~p"/setup", else: ~p"/sign-in"

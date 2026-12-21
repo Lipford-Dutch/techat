@@ -2,7 +2,7 @@ defmodule Techat.Accounts.AdminTest do
   use Techat.DataCase
 
   alias Techat.Accounts
-  alias Techat.Accounts.{Admin, Member, Scope}
+  alias Techat.Accounts.{Admin, Agents, Member, PersonalTokens, Scope}
 
   setup do
     owner = owner_fixture()
@@ -96,4 +96,203 @@ defmodule Techat.Accounts.AdminTest do
       assert {:error, :not_found} = Admin.deactivate_member(scope, bad)
     end
   end
+
+  describe "owners" do
+    test "an owner makes an active member an owner, who can then act as one", %{scope: scope} do
+      member = member_fixture()
+      refute Admin.owner?(Scope.for_member(member))
+
+      assert {:ok, %Member{role: "owner"}} = Admin.make_owner(scope, "#{member.id}")
+      assert Admin.owner?(Scope.for_member(member))
+      assert {:ok, _, _} = Admin.list_members(Scope.for_member(member))
+      # Again is fine.
+      assert {:ok, %Member{role: "owner"}} = Admin.make_owner(scope, member.id)
+    end
+
+    test "a deactivated member is not made an owner", %{scope: scope} do
+      member = member_fixture()
+      {:ok, _} = Admin.deactivate_member(scope, member.id)
+
+      assert {:error, :deactivated} = Admin.make_owner(scope, member.id)
+      assert Repo.get!(Member, member.id).role == "member"
+    end
+
+    test "a member who is not an owner can neither make nor remove owners", %{owner: owner} do
+      member = member_fixture()
+      other = member_fixture()
+      scope = Scope.for_member(member)
+
+      assert {:error, :not_found} = Admin.make_owner(scope, member.id)
+      assert {:error, :not_found} = Admin.make_owner(scope, other.id)
+      assert {:error, :not_found} = Admin.remove_owner(scope, owner.id)
+      assert {:error, :not_found} = Admin.make_owner(nil, member.id)
+      assert Repo.get!(Member, member.id).role == "member"
+      assert Repo.get!(Member, owner.id).role == "owner"
+    end
+
+    test "an agent is never made an owner", %{owner: owner, scope: scope} do
+      {agent, _token} = agent_fixture(owner)
+      assert {:error, :not_found} = Admin.make_owner(scope, agent.id)
+    end
+
+    test "an owner takes the role from another owner, and from themself", %{
+      owner: owner,
+      scope: scope
+    } do
+      second = owner_fixture()
+      third = owner_fixture()
+
+      assert {:ok, %Member{role: "member"}} = Admin.remove_owner(scope, second.id)
+      refute Admin.owner?(Scope.for_member(second))
+
+      assert {:ok, %Member{role: "member"}} = Admin.remove_owner(scope, owner.id)
+      refute Admin.owner?(scope)
+      assert Admin.owner?(Scope.for_member(third))
+      # Already a member is fine.
+      assert {:ok, %Member{role: "member"}} =
+               Admin.remove_owner(Scope.for_member(third), second.id)
+    end
+
+    test "the last active owner keeps the role", %{owner: owner, scope: scope} do
+      assert {:error, :last_owner} = Admin.remove_owner(scope, owner.id)
+      assert Repo.get!(Member, owner.id).role == "owner"
+
+      # A deactivated second owner does not count as one.
+      second = owner_fixture()
+      {:ok, _} = Admin.deactivate_member(scope, second.id)
+      assert {:error, :last_owner} = Admin.remove_owner(scope, owner.id)
+      # But the deactivated one can lose the role.
+      assert {:ok, %Member{role: "member"}} = Admin.remove_owner(scope, second.id)
+    end
+
+    test "of two owners taking the role from each other at once, one stays an owner",
+         %{owner: owner} do
+      for _round <- 1..10 do
+        second = owner_fixture()
+
+        results =
+          [{owner, second}, {second, owner}]
+          |> Enum.map(fn {actor, target} ->
+            Task.async(fn -> Admin.remove_owner(Scope.for_member(actor), target.id) end)
+          end)
+          |> Enum.map(&Task.await/1)
+
+        assert Enum.count(results, &match?({:ok, _}, &1)) == 1
+        assert [_] = active_owners()
+
+        # Put the survivor back as `owner` and the other as a member for the next round.
+        [survivor] = active_owners()
+        Repo.update_all(from(m in Member, where: m.id in ^[owner.id, second.id]),
+          set: [role: "member"]
+        )
+
+        Repo.update_all(from(m in Member, where: m.id == ^owner.id), set: [role: "owner"])
+        assert survivor.id in [owner.id, second.id]
+      end
+    end
+
+    test "of three owners each taking the role from the next at once, one stays", %{
+      owner: owner
+    } do
+      second = owner_fixture()
+      third = owner_fixture()
+
+      [{owner, second}, {second, third}, {third, owner}]
+      |> Enum.map(fn {actor, target} ->
+        Task.async(fn -> Admin.remove_owner(Scope.for_member(actor), target.id) end)
+      end)
+      |> Enum.each(&Task.await/1)
+
+      assert [_ | _] = active_owners()
+    end
+
+    test "a deactivation and a demotion at once never leave no owner", %{owner: owner} do
+      second = owner_fixture()
+
+      [
+        Task.async(fn -> Admin.deactivate_member(Scope.for_member(owner), second.id) end),
+        Task.async(fn -> Admin.remove_owner(Scope.for_member(second), owner.id) end)
+      ]
+      |> Enum.each(&Task.await/1)
+
+      assert [_] = active_owners()
+    end
+
+    test "a demoted owner's personal access tokens lose admin, and do not get it back",
+         %{scope: scope} do
+      second = owner_fixture()
+      {_record, token} = pat_fixture(second, ["read", "admin"])
+      assert {:ok, %Scope{token_scopes: ["read", "admin"]}} = PersonalTokens.authenticate(token)
+
+      {:ok, _} = Admin.remove_owner(scope, second.id)
+      assert {:ok, %Scope{token_scopes: ["read"]}} = PersonalTokens.authenticate(token)
+
+      {:ok, _} = Admin.make_owner(scope, second.id)
+      assert {:ok, %Scope{token_scopes: ["read"]}} = PersonalTokens.authenticate(token)
+    end
+
+    test "a demoted owner's owner pages are told at once", %{scope: scope} do
+      second = owner_fixture()
+      Phoenix.PubSub.subscribe(Techat.PubSub, Admin.role_topic(second.id))
+
+      {:ok, _} = Admin.remove_owner(scope, second.id)
+      assert_receive :owner_removed
+
+      # Nothing is said when nothing changed.
+      {:ok, _} = Admin.remove_owner(scope, second.id)
+      refute_receive :owner_removed
+    end
+
+    test "the operator at the terminal needs no owner", %{owner: owner} do
+      member = member_fixture()
+
+      assert {:ok, %Member{role: "owner"}} = Admin.make_owner(:operator, member.id)
+      assert {:ok, %Member{role: "member"}} = Admin.remove_owner(:operator, owner.id)
+      assert {:error, :last_owner} = Admin.remove_owner(:operator, member.id)
+      assert {:error, :last_owner} = Admin.deactivate_member(:operator, member.id)
+      assert {:ok, token} = Admin.create_reset_token(:operator, member.id)
+      assert Accounts.get_member_by_reset_token(token).id == member.id
+    end
+  end
+
+  describe "deactivating revokes what a person could do by machine" do
+    test "personal access tokens and connectors are revoked and stay revoked", %{scope: scope} do
+      member = member_fixture()
+      {_record, pat} = pat_fixture(member)
+      {_connector, connector_token} = connector_fixture(member)
+      {agent, agent_token} = agent_fixture(member)
+
+      assert {:ok, _} = PersonalTokens.authenticate(pat)
+      assert {:ok, _} = Techat.Work.Connectors.authenticate(connector_token)
+      assert {:ok, _} = Agents.authenticate(agent_token)
+
+      {:ok, _} = Admin.deactivate_member(scope, member.id)
+
+      assert :error = PersonalTokens.authenticate(pat)
+      assert :error = Techat.Work.Connectors.authenticate(connector_token)
+      assert :error = Agents.authenticate(agent_token)
+      assert PersonalTokens.list_tokens(Scope.for_member(member)) == []
+
+      {:ok, _} = Admin.reactivate_member(scope, member.id)
+
+      # Personal tokens and connectors are made again; agents work again.
+      assert :error = PersonalTokens.authenticate(pat)
+      assert :error = Techat.Work.Connectors.authenticate(connector_token)
+      assert {:ok, %{agent: %{id: id}}} = Agents.authenticate(agent_token)
+      assert id == agent.id
+      assert Techat.Work.Connectors.list_connectors(Scope.for_member(member)) == []
+    end
+
+    test "a refused deactivation revokes nothing", %{owner: owner} do
+      second = owner_fixture()
+      {_record, pat} = pat_fixture(owner)
+      assert {:ok, _} = Admin.remove_owner(Scope.for_member(second), second.id)
+
+      assert {:error, :last_owner} = Admin.deactivate_member(:operator, owner.id)
+      assert {:ok, _} = PersonalTokens.authenticate(pat)
+    end
+  end
+
+  defp active_owners,
+    do: Repo.all(from(m in Member, where: m.role == "owner" and is_nil(m.deactivated_at)))
 end

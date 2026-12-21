@@ -15,7 +15,7 @@ defmodule Techat.Release do
   import Ecto.Query, only: [from: 2]
 
   alias Techat.Repo
-  alias Techat.Accounts.{Agents, Member, Scope}
+  alias Techat.Accounts.{Admin, Agents, Member, Scope}
 
   @app :techat
 
@@ -23,6 +23,13 @@ defmodule Techat.Release do
   Usage: techatctl COMMAND
 
     owner --name NAME --email EMAIL     create the first owner; password on standard input
+    reset-link --email EMAIL            a one-time password reset link for that person (24 hours)
+    invite                              a one-time invite link (7 days)
+    members list                        id, name, email, role and state of every person
+    members deactivate --email EMAIL    sign them out and revoke their tokens and connectors
+    members reactivate --email EMAIL    let them sign in again
+    members owner --email EMAIL         make them an owner
+    members member --email EMAIL        take the owner role away (never from the last owner)
     agent add --owner EMAIL --name NAME add an agent; prints only its token
     agent token add ID --owner EMAIL --name NAME
     agent token list ID --owner EMAIL
@@ -83,6 +90,18 @@ defmodule Techat.Release do
          {:ok, password} <- read_password() do
       create_owner(name, email, password)
     end
+  end
+
+  defp command(["reset-link" | args]) do
+    with {:ok, %{email: email}} <- options(args, [:email]), do: reset_link(email)
+  end
+
+  defp command(["invite"]), do: invite()
+  defp command(["members", "list"]), do: list_members()
+
+  defp command(["members", action | args])
+       when action in ["deactivate", "reactivate", "owner", "member"] do
+    with {:ok, %{email: email}} <- options(args, [:email]), do: member_action(action, email)
   end
 
   defp command(["agent", "add" | args]) do
@@ -277,6 +296,136 @@ defmodule Techat.Release do
       {:error, :already_set_up} -> {:error, "An owner already exists, so nothing was changed."}
       {:error, changeset} -> {:error, "The owner was not created: #{errors(changeset)}"}
     end
+  end
+
+  @doc """
+  A one-time password reset link for the person with `email`, the same as
+  an owner makes on Members: it works once, for 24 hours, and earlier links
+  for that person stop working. The shell is the authority, so no owner is
+  needed; this is how an owner who forgot their password gets back in. The
+  text is only the link.
+  """
+  def reset_link(email) do
+    start()
+
+    with {:ok, person} <- person(email) do
+      case Admin.create_reset_token(:operator, person.id) do
+        {:ok, token} ->
+          {:ok, public_url("/reset-password?token=#{token}")}
+
+        {:error, :deactivated} ->
+          {:error, "#{email} is deactivated. Reactivate them first: techatctl members reactivate --email #{email}"}
+      end
+    end
+  end
+
+  @doc "A one-time invite link, as Members makes: it works once, for 7 days. The text is only the link."
+  def invite do
+    start()
+
+    # Someone joining by invite is a member, so the owner comes first.
+    with {:ok, _owner} <- install_owner() do
+      {:ok, _invite, token} = Techat.Accounts.Invites.create_invite(:operator)
+      {:ok, public_url("/invite?token=#{token}")}
+    end
+  end
+
+  @doc "One tab-separated line per person: id, name, email, `owner` or `member`, `active` or `deactivated`."
+  def list_members do
+    start()
+
+    lines =
+      from(m in Member, where: m.kind == "person", order_by: [asc: m.name, asc: m.id])
+      |> Repo.all()
+      |> Enum.map(fn m ->
+        state = if m.deactivated_at, do: "deactivated", else: "active"
+        Enum.join([m.id, m.name, m.email, m.role, state], "\t")
+      end)
+
+    {:ok, Enum.join(lines, "\n")}
+  end
+
+  @doc """
+  Deactivates, reactivates, makes an owner of, or takes the owner role from
+  the person with `email` (`"deactivate"`, `"reactivate"`, `"owner"`,
+  `"member"`), by the same rules as Members: the last active owner is never
+  deactivated or made a member.
+  """
+  def member_action(action, email) do
+    start()
+
+    with {:ok, person} <- person(email) do
+      result =
+        case action do
+          "deactivate" -> Admin.deactivate_member(:operator, person.id)
+          "reactivate" -> Admin.reactivate_member(:operator, person.id)
+          "owner" -> Admin.make_owner(:operator, person.id)
+          "member" -> Admin.remove_owner(:operator, person.id)
+        end
+
+      case result do
+        {:ok, member} ->
+          {:ok, member_done(action, member)}
+
+        {:error, :last_owner} ->
+          {:error,
+           "#{member_label(person)} is the last active owner, so nothing was changed. " <>
+             "Make someone else an owner first: techatctl members owner --email EMAIL"}
+
+        {:error, :deactivated} ->
+          {:error,
+           "#{member_label(person)} is deactivated, so nothing was changed. Reactivate them first."}
+
+        {:error, _} ->
+          {:error, "Nothing was changed."}
+      end
+    end
+  end
+
+  defp member_done("deactivate", m),
+    do:
+      "Deactivated #{member_label(m)}: signed out, and their personal access tokens and connectors are revoked."
+
+  defp member_done("reactivate", m),
+    do:
+      "Reactivated #{member_label(m)}: they can sign in again, and their agents' tokens work again. " <>
+        "Personal access tokens and connectors were revoked; they make new ones on their profile."
+
+  defp member_done("owner", m), do: "#{member_label(m)} is an owner."
+  defp member_done("member", m), do: "#{member_label(m)} is a member, not an owner."
+
+  defp member_label(m), do: "#{m.name} <#{m.email}>"
+
+  # Any person with that email, active or not.
+  defp person(email) do
+    case Repo.one(from(m in Member, where: m.email == ^email and m.kind == "person")) do
+      %Member{} = member -> {:ok, member}
+      nil -> {:error, "No person signs in with #{email}, so nothing was changed."}
+    end
+  end
+
+  @doc false
+  # The install's public address and a path, as the server's links have
+  # them. Commands run without the web server, so this reads the endpoint's
+  # configuration rather than asking the endpoint.
+  def public_url(path) do
+    config = Application.get_env(@app, TechatWeb.Endpoint, [])
+    url = Keyword.get(config, :url, [])
+    scheme = Keyword.get(url, :scheme, "http")
+    port = Keyword.get(url, :port) || get_in(config, [:http, :port])
+
+    port =
+      case port do
+        p when is_integer(p) -> p
+        p when is_binary(p) -> String.to_integer(p)
+        _ -> nil
+      end
+
+    base =
+      %URI{scheme: scheme, host: Keyword.get(url, :host, "localhost"), port: port}
+      |> URI.to_string()
+
+    base <> path
   end
 
   @doc "Adds an agent owned by the active person with `owner_email`; the text is its token."

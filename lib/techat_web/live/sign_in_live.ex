@@ -13,7 +13,7 @@ defmodule TechatWeb.SignInLive do
   def render(assigns) do
     ~H"""
     <Layouts.signed_out flash={@flash} title="Sign in">
-      <:subtitle>New here? Ask the owner for an invite link.</:subtitle>
+      <:subtitle>New here? Ask an owner for an invite link.</:subtitle>
       <.form for={@form} id="sign-in-form" action={~p"/sign-in"} method="post">
         <.input
           field={@form[:email]}
@@ -34,7 +34,7 @@ defmodule TechatWeb.SignInLive do
         <.button variant="primary" class="btn btn-primary w-full">Sign in</.button>
       </.form>
       <p class="text-meta font-medium text-ink-muted">
-        Forgot your password? Ask the owner for a reset link.
+        Forgot your password? Ask an owner for a reset link.
       </p>
     </Layouts.signed_out>
     """
