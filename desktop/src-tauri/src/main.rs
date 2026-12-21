@@ -295,6 +295,9 @@ fn spawn_backend(
         .env("PHX_SCHEME", "http")
         // Reachable from this computer only (docs/CONFIG.md).
         .env("TECHAT_BIND", "127.0.0.1")
+        // First-run /setup asks no setup code: this server listens on
+        // loopback only, and the person at this computer is its owner.
+        .env("TECHAT_LOCAL_SETUP", "true")
         .env("LANG", "C.UTF-8")
         .stdin(Stdio::piped());
     if log.is_some() {
