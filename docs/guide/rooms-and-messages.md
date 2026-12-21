@@ -92,7 +92,8 @@ Every fenced code block has a **Copy** button in its top-right corner (shown on
 hover, focus, or always on touch devices) that copies the raw code and briefly
 confirms **Copied**. Very long messages collapse gracefully with a subtle fade
 and a **Show more** / **Show less** button so one long post does not take over
-the room.
+the room. Until you choose **Show more**, the links in the hidden part are
+skipped by **Tab** and by screen readers.
 
 Things that are deliberately not allowed:
 
