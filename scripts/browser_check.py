@@ -1565,6 +1565,48 @@ def add_agent(run):
     expect(page.locator("#connect-snippet-claude")).to_have_value(re.compile("YOUR_TOKEN"))
 
 
+# Makes the page's clipboard refuse every write: the Clipboard API rejects,
+# as a browser does without permission, and execCommand("copy") does nothing.
+REFUSE_CLIPBOARD = """() => {
+  navigator.clipboard.writeText = () =>
+    Promise.reject(new DOMException("Write permission denied.", "NotAllowedError"))
+  document.execCommand = () => false
+}"""
+
+COPY_BY_HAND = "Press Ctrl+C or Cmd+C to copy."
+
+
+@check("copy (#136): Copy says Copied only when the text is on the clipboard, and never throws")
+def copy_refused(run):
+    page = run.owner.goto(f"/agents/{run.state['agent_id']}")
+    field = page.locator("#connect-snippet-claude")
+    snippet = field.input_value()
+    copy = page.locator("#connect-copy")
+    note = page.locator("#connect-copied")
+    # Without the clipboard-write permission the Clipboard API is refused;
+    # the fallback copies or the note asks for the keys, and nothing is
+    # thrown (an uncaught error fails the check).
+    run.owner.context.clear_permissions()
+    copy.click()
+    expect(note).to_be_visible()
+    expect(note).to_have_text(re.compile(r"^\s*(Copied\.|" + re.escape(COPY_BY_HAND) + r")\s*$"))
+    # Refused both ways: the sentence, and the command selected to copy by hand.
+    page.evaluate(REFUSE_CLIPBOARD)
+    copy.click()
+    expect(note).to_have_text(COPY_BY_HAND)
+    expect(note).to_have_attribute("data-copied", "false")
+    expect(field).to_be_focused()
+    selected = field.evaluate("el => el.value.slice(el.selectionStart, el.selectionEnd)")
+    ensure(selected == snippet, f"the selected text is {selected!r}")
+    # Allowed: the clipboard holds the command and the note says Copied.
+    page = run.owner.goto(f"/agents/{run.state['agent_id']}")
+    run.owner.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.locator("#connect-copy").click()
+    expect(page.locator("#connect-copied")).to_have_text("Copied.")
+    copied = page.evaluate("() => navigator.clipboard.readText()")
+    ensure(copied == snippet, f"the clipboard holds {copied!r}")
+
+
 @check("agents: a post through the API shows live with the badge, work label and ring")
 def agent_post(run):
     page = run.lee.goto(ROOM)
@@ -1665,6 +1707,57 @@ def ask_to_start(run):
     api(run, "POST", f"/api/connector/work/{work['id']}/finished", connector, {**claim, "exit_status": 0})
     expect(status).to_have_attribute("data-status", "finished")
     expect(sidebar_agent).to_have_attribute("data-agent-state", "idle")
+
+
+@check("agents: an edit open on a message with work keeps its text and saves through started, progress and finished")
+def edit_through_work(run):
+    # #84 item 4, #139: each status change redraws the message; the edit box
+    # stays, with what was typed, and the edit still saves.
+    connector = run.state["connector"]
+    page = run.owner.goto(ROOM)
+    box = page.locator("#composer-body")
+    start = page.locator("#composer-start")
+    box.fill("")
+    box.press_sequentially("@Builder lint the docs")
+    expect(start).to_be_visible()
+    start.click()
+    expect(box).to_have_value("")
+    message = message_by_text(page, "lint the docs")
+    status = message.locator("[id^=work-request-]")
+    expect(status).to_have_attribute("data-status", "queued")
+    _, work = api(run, "GET", "/api/connector/work?wait=0", connector)
+    claim = {"claim": work["claim"]}
+    message.hover()
+    message.get_by_role("button", name="Edit this message").click()
+    edit = message.locator("textarea[id^=edit-body-]")
+    expect(edit).to_be_focused()
+    edit.press("End")
+    typed = "@Builder lint the docs"
+    steps = [
+        ("started", lambda: api(run, "POST", f"/api/connector/work/{work['id']}/started", connector, claim)),
+        ("started", lambda: api(
+            run, "POST", f"/api/connector/work/{work['id']}/progress", connector,
+            {**claim, "message": "Reading the guide"},
+        )),
+        ("finished", lambda: api(
+            run, "POST", f"/api/connector/work/{work['id']}/finished", connector,
+            {**claim, "exit_status": 0},
+        )),
+    ]
+    for n, (expected, change) in enumerate(steps, 1):
+        word = f" step{n}"
+        edit.press_sequentially(word)
+        typed += word
+        change()
+        expect(status).to_have_attribute("data-status", expected)
+        if n == 2:
+            expect(status).to_contain_text("Reading the guide")
+        expect(edit).to_have_value(typed)
+    edit.press("Enter")
+    expect(edit).to_have_count(0)
+    saved = message_by_text(page, typed)
+    expect(saved).to_contain_text("edited")
+    expect(saved.locator("[id^=work-request-]")).to_have_attribute("data-status", "finished")
 
 
 @check("agents & work: Work tabs, Retry, axe clean and no 390px overflow on /work and /agents")
@@ -3024,6 +3117,21 @@ def long_posts_and_quick_copy(run):
     copied_url = page.evaluate("() => navigator.clipboard.readText()")
     expected_url = f"{run.base}{ROOM}?at={code_id}"
     ensure(copied_url == expected_url, f"copied link mismatch: {copied_url!r} != {expected_url!r}")
+
+    # A refused copy (#136) says so: the code is selected with the sentence
+    # in the button, and Copy link says Not copied.
+    page.evaluate(REFUSE_CLIPBOARD)
+    code_block.hover()
+    copy_code_btn.click()
+    expect(copy_code_btn).to_have_text(COPY_BY_HAND)
+    expect(page.locator("#clipboard-status")).to_have_text(COPY_BY_HAND)
+    selected = page.evaluate("() => window.getSelection().toString()")
+    ensure(selected.strip() == code_snippet, f"the selected text is {selected!r}")
+    code_msg.hover()
+    copy_link_btn.click()
+    expect(copy_link_btn).to_have_text("Not copied")
+    expect(page.locator("#clipboard-status")).to_have_text(
+        "The link was not copied: the browser did not allow it.")
 
     # Opening the copied permalink navigates cleanly to that message.
     page.goto(copied_url)
