@@ -13,6 +13,23 @@ defmodule TechatWeb.ReactionComponents do
   import TechatWeb.CoreComponents, only: [icon: 1]
   import TechatWeb.MemberComponents, only: [label: 1]
 
+  # Heroicon class for each palette key (`Techat.Chat.Reactions.keys/0`).
+  # Kept in the web layer where Tailwind scans `@source "../../lib/techat_web"`.
+  @icons %{
+    "check" => "hero-check-micro",
+    "thumbs_up" => "hero-hand-thumb-up-micro",
+    "eyes" => "hero-eye-micro",
+    "heart" => "hero-heart-micro",
+    "celebrate" => "hero-sparkles-micro",
+    "question" => "hero-question-mark-circle-micro"
+  }
+
+  @doc "The Heroicon class name for a reaction key."
+  def icon_name(key), do: Map.fetch!(@icons, key)
+
+  @doc "The map of reaction keys to Heroicon class names."
+  def icons, do: @icons
+
   attr :message, :map, required: true
   attr :viewer_id, :integer, required: true
   attr :can_react, :boolean, default: false, doc: "whether the viewer may post in the room"
@@ -47,7 +64,7 @@ defmodule TechatWeb.ReactionComponents do
           aria-label={"#{r.label}, #{r.count}: #{r.names}"}
           title={"#{r.label}: #{r.names}"}
         >
-          <.icon name={r.icon} class="size-3.5 shrink-0" />
+          <.icon name={icon_name(r.key)} class="size-3.5 shrink-0" />
           <span aria-hidden="true">{r.count}</span>
         </button>
         <span
@@ -56,7 +73,7 @@ defmodule TechatWeb.ReactionComponents do
           class={["reaction", r.mine? && "reaction--mine"]}
           title={"#{r.label}: #{r.names}"}
         >
-          <.icon name={r.icon} class="size-3.5 shrink-0" />
+          <.icon name={icon_name(r.key)} class="size-3.5 shrink-0" />
           <span aria-hidden="true">{r.count}</span>
           <span class="sr-only">{r.label}, {r.count}: {r.names}</span>
         </span>
@@ -119,7 +136,7 @@ defmodule TechatWeb.ReactionComponents do
           aria-label={r.label}
           title={r.label}
         >
-          <.icon name={r.icon} class="size-4" />
+          <.icon name={icon_name(r.key)} class="size-4" />
         </button>
       </div>
     </details>

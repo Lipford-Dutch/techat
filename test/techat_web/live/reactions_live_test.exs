@@ -24,6 +24,18 @@ defmodule TechatWeb.ReactionsLiveTest do
 
   defp scope(member), do: Scope.for_member(member)
 
+  test "every reaction palette key has a Heroicon class in the web layer" do
+    icons = TechatWeb.ReactionComponents.icons()
+    keys = Techat.Chat.Reactions.keys()
+
+    assert MapSet.new(Map.keys(icons)) == MapSet.new(keys)
+
+    for key <- keys do
+      icon = TechatWeb.ReactionComponents.icon_name(key)
+      assert String.starts_with?(icon, "hero-")
+    end
+  end
+
   test "the palette offers six labelled choices on each message",
        %{sam_conn: sam_conn, sam: sam, general: general} do
     message = message_fixture(sam, general, "Shipped")
