@@ -506,6 +506,9 @@ let signingOut = false
 async function signOut(link) {
   if (signingOut) return
   signingOut = true
+  // The server closes this page's socket as the session ends; the reload
+  // that would follow must not cut off the sign-out's own navigation.
+  checkingSession = true
   const endpoint = await Promise.race([
     dropPushSubscription(),
     new Promise(resolve => setTimeout(() => resolve(null), 2000)),
