@@ -349,6 +349,66 @@ def create_room(run):
     join(run.kai)
 
 
+@check("guests: a guest invited to one room sees one room, no Agents, Work, Members or Connections, and posts, replies and reacts")
+def guest_one_room(run):
+    page = run.owner.goto("/rooms/new")
+    page.get_by_label("Name").fill("Guest check")
+    page.get_by_role("button", name="Create room").click()
+    page.wait_for_url(re.compile("/rooms/guest-check$"))
+    connected(page)
+    post(page, "welcome to the guest room")
+
+    page = run.owner.goto("/members")
+    page.get_by_label("Guest: sees only the rooms you choose").check()
+    page.locator("#invite-rooms").get_by_label("Guest check").check()
+    page.locator("#create-invite").click()
+    expect(page.locator("#new-link")).to_contain_text("Guest invite link")
+    link = page.locator("#new-link-url").input_value()
+    expect(page.locator("#invites li", has_text="Guest of Guest check.")).to_have_count(1)
+
+    gail = Person(run, "gail", "Gail Guest", "gail@example.com")
+    joined = gail.goto(link)
+    expect(joined.locator("#invite-guest")).to_contain_text("You are invited as a guest of Guest check.")
+    fill_registration(joined, gail)
+    joined.get_by_role("button", name="Join and sign in").click()
+    joined.wait_for_url(re.compile("/rooms/guest-check$"))
+    connected(joined)
+
+    # One room, and none of what a guest may not open.
+    expect(joined.locator("#sidebar a[href^='/rooms/']")).to_have_count(1)
+    for selector in ["#work-link", "#browse-rooms-link", "#new-room-link"]:
+        expect(joined.locator(selector)).to_have_count(0)
+    joined.locator("#signed-in-member").click()
+    menu = joined.locator("#account-menu > div")
+    for item in ["Agents", "Members", "Connections"]:
+        expect(menu.get_by_role("link", name=item)).to_have_count(0)
+    joined.locator("#signed-in-member").click()
+    for path in ["/rooms", "/rooms/new", "/rooms/general", ROOM, "/agents", "/work", "/members", "/admin"]:
+        status = gail.context.request.get(run.base + path).status
+        ensure(status == 404, f"a guest opens {path} with {status}")
+
+    # Post, reply in a thread, react; no pin.
+    post(joined, "hello from the guest")
+    welcome = message_by_text(joined, "welcome to the guest room")
+    welcome.hover()
+    expect(welcome.locator('button[aria-label="Pin"]')).to_have_count(0)
+    welcome.get_by_role("link", name="Reply in thread").click()
+    joined.wait_for_url(re.compile(r"/threads/\d+$"))
+    post(joined, "a guest reply", composer="#thread-composer-body")
+    expect(joined.locator("#thread-replies > li", has_text="a guest reply")).to_have_count(1)
+    welcome.hover()
+    welcome.locator('summary[aria-label="Add a reaction"]').click()
+    welcome.get_by_role("group", name="Reactions").get_by_role("button", name="Thanks").click()
+    expect(welcome.locator(".reaction")).to_have_count(1)
+
+    # The owner sees who is reading.
+    owner_page = run.owner.goto("/rooms/guest-check")
+    expect(message_by_text(owner_page, "hello from the guest").locator(".role-badge")).to_have_text("guest")
+    gail.context.close()
+    # The next checks start from the shared room.
+    run.owner.goto(ROOM)
+
+
 @check("rooms: Enter sends, Shift+Enter makes a new line; it reaches another person live")
 def post_enter(run):
     page, other = run.owner.page, run.lee.page
