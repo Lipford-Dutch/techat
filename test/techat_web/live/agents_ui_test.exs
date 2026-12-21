@@ -368,6 +368,22 @@ defmodule TechatWeb.AgentsUITest do
       {:ok, view, _} = live(conn, ~p"/rooms/general")
       assert has_element?(view, "#room-members time", want)
       assert has_element?(view, "#room-members", "Not active yet")
+
+      # A 12-hour browser sees 12-hour "Idle since" on /agents and /agents/:id.
+      today_utc = DateTime.new!(Date.utc_today(), ~T[14:05:00], "Etc/UTC")
+
+      Techat.Repo.update_all(
+        from(t in Techat.Accounts.MemberToken, where: t.member_id == ^agent.id),
+        set: [used_at: today_utc]
+      )
+
+      h12_conn = put_connect_params(conn, %{"time_zone" => "Etc/UTC", "hour_cycle" => "h12"})
+      {:ok, view, _} = live(h12_conn, ~p"/agents")
+      assert has_element?(view, "#agent-#{agent.id}", "Idle since")
+      assert has_element?(view, "#agent-#{agent.id} time", "2:05 PM")
+
+      {:ok, detail, _} = live(h12_conn, ~p"/agents/#{agent.id}")
+      assert has_element?(detail, "time", "2:05 PM")
     end
 
     test "the agents page is not stored", %{sam_conn: conn} do

@@ -354,6 +354,18 @@ defmodule TechatWeb.WorkUITest do
       assert_patch(view, ~p"/work?tab=done")
       assert has_element?(view, "#work-#{done_req.id}", "ran 4 minutes")
 
+      # A 12-hour browser sees 12-hour times on /work while keeping "ran 4 minutes"
+      today_1405 = DateTime.new!(Date.utc_today(), ~T[14:05:00], "Etc/UTC")
+      Repo.update!(Ecto.Changeset.change(done_req, inserted_at: today_1405))
+
+      {:ok, h12_view, _} =
+        conn
+        |> put_connect_params(%{"time_zone" => "Etc/UTC", "hour_cycle" => "h12"})
+        |> live(~p"/work?tab=done")
+
+      assert has_element?(h12_view, "#work-#{done_req.id} time", "2:05 PM")
+      assert has_element?(h12_view, "#work-#{done_req.id}", "ran 4 minutes")
+
       # Direct load with ?tab=failed&agent=ID filters both list and counts
       {:ok, filtered, _} = live(conn, ~p"/work?tab=failed&agent=#{agent.id}")
       assert has_element?(filtered, "#work-agent-filter", "Claude")
