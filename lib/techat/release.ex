@@ -84,8 +84,18 @@ defmodule Techat.Release do
 
   @doc false
   def run(args) when is_list(args) do
-    if Enum.any?(args, &(&1 in ["--help", "-h"])), do: usage(), else: command(args)
+    cond do
+      Enum.any?(args, &(&1 in ["--help", "-h"])) -> usage()
+      opens_database?(args) -> with :ok <- Techat.SchemaCheck.check(), do: command(args)
+      true -> command(args)
+    end
   end
+
+  # Every command but these opens the database, so a data folder a newer
+  # techat migrated is refused first, in one sentence. `restore` is the way
+  # back from one (a backup taken before the update), so it may run.
+  defp opens_database?([first | _]), do: first not in ["help", "version", "restore"]
+  defp opens_database?([]), do: false
 
   defp command(["owner" | args]) do
     with {:ok, %{name: name, email: email}} <- options(args, [:name, :email]),

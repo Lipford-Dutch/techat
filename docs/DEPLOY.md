@@ -432,6 +432,17 @@ docker compose up -d
 Go back to the old version and restore the backup taken before the update.
 The restore replaces everything written since that backup.
 
+The old version will not start on the data the new one migrated, and
+neither will its `techatctl` commands, except `restore`. Each stops with one
+sentence and exit status 1, having changed nothing:
+
+```
+This data folder was last opened by a newer techat (its database is at 20261221180000, this techat knows up to 20261130113622). Install that version or newer, or restore a backup taken before the update.
+```
+
+The numbers are the newest database migration each knows. So restore
+first, as below, or go forward again.
+
 ```bash
 git checkout "$(cat backups/before-update.commit)"   # or set the old TECHAT_IMAGE in .env
 docker compose build techat         # skip with released images: docker compose pull techat
