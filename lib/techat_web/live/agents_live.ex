@@ -25,8 +25,14 @@ defmodule TechatWeb.AgentsLive do
 
     {:ok,
      socket
-     |> assign(zone: zone, clock: clock)
-     |> assign(page_title: "Agents", new_token: nil, agent: nil, photo_error: nil)
+     |> assign(zone: zone, clock: clock, agents_listener: true)
+     |> assign(
+       page_title: "Agents",
+       new_token: nil,
+       agent: nil,
+       photo_error: nil,
+       focus_add?: false
+     )
      |> assign(add_form: to_form(Agents.change_agent(), as: :agent))
      |> allow_upload(:photo,
        accept: :any,
@@ -48,22 +54,37 @@ defmodule TechatWeb.AgentsLive do
     end
   end
 
-  def handle_params(_params, _uri, socket) do
-    {:noreply, socket |> assign(agent: nil, page_title: "Agents") |> load_list()}
+  def handle_params(params, _uri, socket) do
+    {:noreply,
+     socket
+     |> assign(agent: nil, page_title: "Agents", focus_add?: params["add"] == "1")
+     |> load_list()}
   end
 
   defp load_list(socket) do
     scope = socket.assigns.current_scope
     mine = Agents.list_agents(scope)
     others = Agents.list_other_agents(scope)
-    alert_hooks = RoomAlerts.hooks_by_agent_ids(Enum.map(mine ++ others, & &1.id))
-    assign(socket, mine: mine, others: others, alert_hooks: alert_hooks)
+    all = mine ++ others
+    alert_hooks = RoomAlerts.hooks_by_agent_ids(Enum.map(all, & &1.id))
+    states = Agents.states_for(all, scope)
+    connectors = Agents.owner_connectors_by_ids(Enum.map(all, & &1.owner_id))
+
+    assign(socket,
+      mine: mine,
+      others: others,
+      alert_hooks: alert_hooks,
+      states: states,
+      connectors: connectors
+    )
   end
 
   defp load_agent(socket, agent) do
     scope = socket.assigns.current_scope
     rooms = Agents.list_agent_rooms(scope, agent)
     in_ids = MapSet.new(rooms, & &1.id)
+    states = Agents.states_for([agent], scope)
+    connectors = Agents.owner_connectors_by_ids([agent.owner_id])
 
     assign(socket,
       tokens:
@@ -72,6 +93,8 @@ defmodule TechatWeb.AgentsLive do
           _ -> []
         end,
       agent: agent,
+      agent_state: Map.fetch!(states, agent.id),
+      owner_connector: Map.get(connectors, agent.owner_id, %{count: 0, latest: nil}),
       alert_hook: RoomAlerts.hook_for_agent(agent.id),
       page_title: agent.name,
       own?: Agents.own?(scope, agent),
@@ -101,6 +124,7 @@ defmodule TechatWeb.AgentsLive do
       sidebar={@sidebar}
       presence={@presence}
       update_ready={@update_ready?}
+      current_agent_id={@agent && @agent.id}
     >
       <:header>
         <h1 :if={!@agent} class="text-title font-semibold">Agents</h1>
@@ -135,7 +159,13 @@ defmodule TechatWeb.AgentsLive do
     <section aria-labelledby="add-heading" class="space-y-3">
       <h2 id="add-heading" class="text-author font-semibold">Add an agent</h2>
       <.form for={@add_form} id="add-agent-form" phx-submit="add" phx-change="validate_add">
-        <.input field={@add_form[:name]} type="text" label="Agent name" required />
+        <.input
+          field={@add_form[:name]}
+          type="text"
+          label="Agent name"
+          required
+          phx-mounted={@focus_add? && JS.focus()}
+        />
         <.button variant="primary" phx-disable-with="Adding…">Add agent</.button>
       </.form>
       <.one_time_token :if={@new_token} token={@new_token} />
@@ -150,8 +180,11 @@ defmodule TechatWeb.AgentsLive do
         <.agent_row
           :for={agent <- @mine}
           agent={agent}
+          state={Map.fetch!(@states, agent.id)}
+          connector={Map.get(@connectors, agent.owner_id, %{count: 0, latest: nil})}
           alert_hook={@alert_hooks[agent.id]}
           owner?={Admin.owner?(@current_scope)}
+          own?={true}
           zone={@zone}
           clock={@clock}
           revoke?={false}
@@ -168,8 +201,11 @@ defmodule TechatWeb.AgentsLive do
         <.agent_row
           :for={agent <- @others}
           agent={agent}
+          state={Map.fetch!(@states, agent.id)}
+          connector={Map.get(@connectors, agent.owner_id, %{count: 0, latest: nil})}
           alert_hook={@alert_hooks[agent.id]}
           owner?={Admin.owner?(@current_scope)}
+          own?={false}
           zone={@zone}
           clock={@clock}
           revoke?={true}
@@ -180,8 +216,11 @@ defmodule TechatWeb.AgentsLive do
   end
 
   attr :agent, :map, required: true
+  attr :state, :map, required: true
+  attr :connector, :map, required: true
   attr :alert_hook, :map, default: nil
   attr :owner?, :boolean, default: false
+  attr :own?, :boolean, default: false
   attr :zone, :string, required: true
   attr :clock, :atom, default: :h24
   attr :revoke?, :boolean, required: true
@@ -190,7 +229,7 @@ defmodule TechatWeb.AgentsLive do
     ~H"""
     <li id={"agent-#{@agent.id}"} class="flex flex-wrap items-center gap-3 py-3">
       <.avatar member={@agent} size="sidebar" decorative />
-      <div class="min-w-0 flex-1">
+      <div class="min-w-0 flex-1 space-y-0.5">
         <.member_name member={@agent} class="text-body font-semibold" />
         <p :if={@alert_hook} class="text-meta font-medium text-ink-muted">
           Room alert endpoint for #{@alert_hook.room.name}; manage on
@@ -200,13 +239,24 @@ defmodule TechatWeb.AgentsLive do
             Connections
           <% end %>
         </p>
-        <p :if={is_nil(@alert_hook)} class="text-meta font-medium text-ink-muted">
+        <div :if={is_nil(@alert_hook)} class="space-y-0.5 text-meta font-medium text-ink-muted">
           <%= if @agent.deactivated_at do %>
-            Revoked
+            <p>Revoked</p>
           <% else %>
-            <.last_active at={@agent.last_used_at} zone={@zone} clock={@clock} />
+            <p class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <.agent_state_text state={@state} zone={@zone} clock={@clock} />
+              <.link
+                :if={@state.has_work?}
+                id={"agent-work-#{@agent.id}"}
+                navigate={~p"/work?agent=#{@agent.id}"}
+                class="text-primary underline"
+              >
+                See its work
+              </.link>
+            </p>
+            <p><.connector_line connector={@connector} own?={@own?} /></p>
           <% end %>
-        </p>
+        </div>
       </div>
       <.link navigate={~p"/agents/#{@agent.id}"} class="btn btn-sm">
         Settings<span class="sr-only"> for {@agent.name}</span>
@@ -227,18 +277,41 @@ defmodule TechatWeb.AgentsLive do
 
   defp agent_page(assigns) do
     ~H"""
-    <div class="flex items-center gap-4">
+    <div class="flex items-start gap-4">
       <.avatar member={@agent} size="profile" decorative />
       <div class="min-w-0 space-y-1">
         <p class="truncate text-title font-semibold">{@agent.name}</p>
-        <.agent_badge member={@agent} />
-        <p class="text-meta font-medium text-ink-muted">
+        <span
+          id="agent-owner-badge"
+          class="agent-badge inline-flex h-5 min-w-0 max-w-full items-center gap-1 whitespace-nowrap rounded-sm bg-agent-tint px-1.5 text-meta font-semibold text-secondary"
+          title={TechatWeb.MemberComponents.label(@agent)}
+        >
+          <.icon name="hero-cpu-chip-micro" class="size-3 shrink-0" />
+          <span class="sr-only">Agent:</span>
+          <span class="min-w-0 truncate">{if @own?, do: "yours", else: @agent.owner.name}</span>
+        </span>
+        <div class="space-y-0.5 text-meta font-medium text-ink-muted">
           <%= if @agent.deactivated_at do %>
-            Revoked. Its messages stay; it can no longer read or post.
+            <p>Revoked. Its messages stay; it can no longer read or post.</p>
           <% else %>
-            <.last_active at={@agent.last_used_at} zone={@zone} clock={@clock} />
+            <%= if is_nil(@alert_hook) do %>
+              <p class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <.agent_state_text state={@agent_state} zone={@zone} clock={@clock} />
+                <.link
+                  :if={@agent_state.has_work?}
+                  id="agent-see-work"
+                  navigate={~p"/work?agent=#{@agent.id}"}
+                  class="text-primary underline"
+                >
+                  See its work
+                </.link>
+              </p>
+              <p><.connector_line connector={@owner_connector} own?={@own?} /></p>
+            <% else %>
+              <p><.last_active at={@agent.last_used_at} zone={@zone} clock={@clock} /></p>
+            <% end %>
           <% end %>
-        </p>
+        </div>
       </div>
     </div>
 
@@ -716,6 +789,98 @@ defmodule TechatWeb.AgentsLive do
 
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_info(msg, socket)
+      when msg in [:questions_changed, :agents_changed] or elem(msg, 0) == :work_changed do
+    {:noreply, if(socket.assigns.agent, do: reload(socket), else: load_list(socket))}
+  end
+
+  def handle_info(_message, socket), do: {:noreply, socket}
+
+  attr :state, :map, required: true
+  attr :zone, :string, required: true
+  attr :clock, :atom, default: :h24
+
+  defp agent_state_text(assigns) do
+    ~H"""
+    <%= case @state.kind do %>
+      <% :working -> %>
+        <span class="inline-flex items-center gap-1 text-warning">
+          <span class="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true"></span>
+          Working on {@state.started_count} {if @state.started_count == 1,
+            do: "request",
+            else: "requests"}
+        </span>
+      <% :queued -> %>
+        <span class="inline-flex items-center gap-1 text-warning">
+          <span class="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true"></span>
+          {@state.queued_count} {if @state.queued_count == 1, do: "request", else: "requests"} queued
+        </span>
+      <% :asking -> %>
+        <span class="inline-flex items-center gap-1 text-warning">
+          <span class="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true"></span>
+          Waiting on {@state.asking_name} to answer
+        </span>
+      <% :idle -> %>
+        <span>
+          Idle since
+          <time
+            datetime={Times.iso(@state.last_used_at)}
+            title={Times.full(@state.last_used_at, @zone, @clock)}
+          >
+            {Times.short(@state.last_used_at, @zone, @clock)}
+          </time>
+        </span>
+      <% :not_connected -> %>
+        <span class="inline-flex items-center gap-1 text-ink-muted">
+          <span class="size-1.5 shrink-0 rounded-full bg-ink-muted" aria-hidden="true"></span>
+          Not connected yet
+        </span>
+    <% end %>
+    """
+  end
+
+  attr :connector, :map, required: true
+  attr :own?, :boolean, required: true
+
+  defp connector_line(assigns) do
+    now = DateTime.utc_now(:second)
+    latest = assigns.connector.latest
+
+    recent =
+      if latest && latest.last_seen_at && DateTime.diff(now, latest.last_seen_at) <= 300,
+        do: {latest.name, seen_ago(latest.last_seen_at, now)},
+        else: nil
+
+    assigns = assign(assigns, recent: recent)
+
+    ~H"""
+    <%= cond do %>
+      <% @connector.count == 0 -> %>
+        No connector yet.<%= if @own? do %>
+          Make one under <.link navigate={~p"/profile"} class="text-primary underline">
+            Your connectors on your profile
+          </.link>.
+        <% end %>
+      <% @recent != nil -> %>
+        <% {name, ago} = @recent %> Connector: {name}, seen {ago}
+      <% true -> %>
+        No connector seen in the last 5 minutes
+    <% end %>
+    """
+  end
+
+  defp seen_ago(at, now) do
+    seconds = max(DateTime.diff(now, at), 0)
+
+    if seconds < 60 do
+      "just now"
+    else
+      m = div(seconds, 60)
+      "#{m} #{if m == 1, do: "minute", else: "minutes"} ago"
+    end
+  end
 
   defp alert_agent?(%{assigns: %{alert_hook: %{}}}, _id), do: true
 

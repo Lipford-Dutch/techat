@@ -1395,6 +1395,7 @@ def ask_to_start(run):
     profile.get_by_role("button", name="Make a connector token").click()
     connector = profile.locator("#new-connector-token").input_value()
     ensure(connector.startswith("tcc_"), f"the connector token is {connector!r}")
+    run.state["connector"] = connector
     page = run.owner.goto(ROOM)
     box = page.locator("#composer-body")
     start = page.locator("#composer-start")
@@ -1405,6 +1406,8 @@ def ask_to_start(run):
     expect(box).to_have_value("")
     status = message_by_text(page, "run the tests").locator("[id^=work-request-]")
     expect(status).to_have_attribute("data-status", "queued")
+    sidebar_agent = page.locator(f"#sidebar-agent-{run.state['agent_id']}")
+    expect(sidebar_agent).to_have_attribute("data-agent-state", "queued")
     _, work = api(run, "GET", "/api/connector/work?wait=0", connector)
     claim = {"claim": work["claim"]}
     # An edit open on the message keeps its form and text through the
@@ -1420,8 +1423,56 @@ def ask_to_start(run):
     expect(edit).to_have_value("@Builder run the tests again")
     edit.press("Escape")
     expect(edit).to_have_count(0)
+    expect(sidebar_agent).to_have_attribute("data-agent-state", "working")
+    expect(sidebar_agent.get_by_role("link", name="Builder, working")).to_be_visible()
     api(run, "POST", f"/api/connector/work/{work['id']}/finished", connector, {**claim, "exit_status": 0})
     expect(status).to_have_attribute("data-status", "finished")
+    expect(sidebar_agent).to_have_attribute("data-agent-state", "idle")
+
+
+@check("agents & work: Work tabs, Retry, axe clean and no 390px overflow on /work and /agents")
+def work_tabs_and_agents_page(run):
+    connector = run.state["connector"]
+    page = run.owner.goto(ROOM)
+    box = page.locator("#composer-body")
+    start = page.locator("#composer-start")
+    box.fill("")
+    box.press_sequentially("@Builder fail once")
+    expect(start).to_be_visible()
+    start.click()
+    expect(box).to_have_value("")
+    _, work = api(run, "GET", "/api/connector/work?wait=0", connector)
+    claim = {"claim": work["claim"]}
+    api(run, "POST", f"/api/connector/work/{work['id']}/started", connector, claim)
+    api(run, "POST", f"/api/connector/work/{work['id']}/finished", connector, {**claim, "exit_status": 2})
+
+    page = run.owner.goto("/work")
+    expect(page.locator("#work-tab-open")).to_have_attribute("aria-current", "page")
+    expect(page.locator("#work-tab-failed")).to_contain_text("(1)")
+    expect(page.locator("#work-tab-done")).to_contain_text("(1)")
+    page.locator("#work-tab-failed").click()
+    expect(page).to_have_url(re.compile(r"/work\?tab=failed$"))
+    expect(page.locator(f"#work-{work['id']}")).to_contain_text("failed: ended with exit status 2")
+    page.locator(f"#work-retry-{work['id']}").click()
+    expect(page.locator("#work-tab-open")).to_contain_text("(1)")
+
+    # Finish the retried request so later checks start clean.
+    _, retry_work = api(run, "GET", "/api/connector/work?wait=0", connector)
+    retry_claim = {"claim": retry_work["claim"]}
+    api(run, "POST", f"/api/connector/work/{retry_work['id']}/started", connector, retry_claim)
+    api(run, "POST", f"/api/connector/work/{retry_work['id']}/finished", connector, {**retry_claim, "exit_status": 0})
+    page.locator("#work-tab-done").click()
+    expect(page).to_have_url(re.compile(r"/work\?tab=done$"))
+    expect(page.locator(f"#work-{retry_work['id']}")).to_contain_text("ran ")
+
+    try:
+        page.set_viewport_size({"width": 390, "height": 800})
+        for path in ("/work", "/work?tab=failed", "/work?tab=done", "/agents", f"/agents/{run.state['agent_id']}"):
+            run.owner.goto(path)
+            no_sideways_overflow(page, f"{path} at 390")
+            axe(page, f"{path}, 390px")
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
 
 
 def theme(page):

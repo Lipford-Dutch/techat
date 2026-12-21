@@ -13,6 +13,8 @@ defmodule Techat.Accounts.Agents do
   alias Techat.Repo
   alias Techat.Accounts.{Admin, AgentToken, Member, MemberToken, Scope}
   alias Techat.Chat.{Access, Events, Membership, Room}
+  alias Techat.Questions.Question
+  alias Techat.Work.{Connector, Request}
 
   @list_limit 200
 
@@ -42,8 +44,12 @@ defmodule Techat.Accounts.Agents do
         end
       end)
       |> case do
-        {:ok, {agent, token}} -> {:ok, agent, token}
-        error -> error
+        {:ok, {agent, token}} ->
+          announce_changed(agent.owner_id)
+          {:ok, agent, token}
+
+        error ->
+          error
       end
     end
   end
@@ -108,6 +114,127 @@ defmodule Techat.Accounts.Agents do
   end
 
   @doc """
+  The acting person's own active agents (excluding room alert endpoints),
+  by name, with their current state for the sidebar.
+  """
+  def list_sidebar_agents(
+        %Scope{member: %Member{id: me, kind: "person", deactivated_at: nil}} = scope
+      ) do
+    agents =
+      from(a in Member,
+        as: :agent,
+        where: a.kind == "agent" and a.owner_id == ^me and is_nil(a.deactivated_at),
+        where:
+          not exists(from(h in Techat.RoomAlerts.Hook, where: h.agent_id == parent_as(:agent).id)),
+        order_by: [asc: fragment("lower(?)", a.name), asc: a.id],
+        limit: @list_limit
+      )
+      |> all_with_use()
+
+    states = states_for(agents, scope, has_work?: false)
+    Enum.map(agents, &{&1, Map.fetch!(states, &1.id)})
+  end
+
+  def list_sidebar_agents(_scope), do: []
+
+  @doc """
+  The live state of each agent in `agents`, keyed by agent id:
+  `:working` (started work request), `:queued` (queued request, none started),
+  `:asking` (question waiting on someone), `:idle` (token used before), or
+  `:not_connected` (token never used). Priority is in that order.
+  """
+  def states_for(agents, scope, opts \\ [])
+  def states_for([], _scope, _opts), do: %{}
+
+  def states_for(agents, %Scope{member: %Member{id: me}}, opts) when is_list(agents) do
+    ids = Enum.map(agents, & &1.id)
+
+    work_counts =
+      from(r in Request,
+        where: r.agent_id in ^ids and r.status in ["started", "queued"],
+        group_by: [r.agent_id, r.status],
+        select: {r.agent_id, r.status, count(r.id)}
+      )
+      |> Repo.all()
+      |> Map.new(fn {agent_id, status, count} -> {{agent_id, status}, count} end)
+
+    asking =
+      from(q in Question,
+        join: m in Member,
+        on: m.id == q.asked_id,
+        where: q.agent_id in ^ids and q.status == "waiting",
+        order_by: [asc: q.id],
+        select: {q.agent_id, m.name}
+      )
+      |> Repo.all()
+      |> Enum.reduce(%{}, fn {agent_id, name}, acc -> Map.put_new(acc, agent_id, name) end)
+
+    has_work =
+      if Keyword.get(opts, :has_work?, true) do
+        from(r in Request,
+          join: a in Member,
+          on: a.id == r.agent_id,
+          where: r.agent_id in ^ids and (r.requester_id == ^me or a.owner_id == ^me),
+          distinct: true,
+          select: r.agent_id
+        )
+        |> Repo.all()
+        |> MapSet.new()
+      else
+        MapSet.new()
+      end
+
+    Map.new(agents, fn agent ->
+      started = Map.get(work_counts, {agent.id, "started"}, 0)
+      queued = Map.get(work_counts, {agent.id, "queued"}, 0)
+      asking_name = Map.get(asking, agent.id)
+
+      kind =
+        cond do
+          started > 0 -> :working
+          queued > 0 -> :queued
+          not is_nil(asking_name) -> :asking
+          not is_nil(agent.last_used_at) -> :idle
+          true -> :not_connected
+        end
+
+      {agent.id,
+       %{
+         kind: kind,
+         started_count: started,
+         queued_count: queued,
+         asking_name: asking_name,
+         has_work?: MapSet.member?(has_work, agent.id),
+         last_used_at: agent.last_used_at
+       }}
+    end)
+  end
+
+  @doc """
+  Connector summary for each owner id: `%{count: integer, latest: Connector.t() | nil}`
+  where `latest` is the connector with the most recent `last_seen_at`.
+  """
+  def owner_connectors_by_ids([]), do: %{}
+
+  def owner_connectors_by_ids(owner_ids) when is_list(owner_ids) do
+    ids = Enum.uniq(owner_ids)
+
+    connectors =
+      from(c in Connector,
+        where: c.member_id in ^ids,
+        order_by: [desc_nulls_last: c.last_seen_at, desc: c.id]
+      )
+      |> Repo.all()
+      |> Enum.group_by(& &1.member_id)
+
+    Map.new(ids, fn id ->
+      list = Map.get(connectors, id, [])
+      latest = Enum.find(list, &(not is_nil(&1.last_seen_at)))
+      {id, %{count: length(list), latest: latest}}
+    end)
+  end
+
+  @doc """
   An agent the acting person may see on the agents page: their own, or for
   the owner of the install, anyone's. `{:ok, agent}` with its owner and
   `last_used_at`, else `{:error, :not_found}`.
@@ -130,6 +257,7 @@ defmodule Techat.Accounts.Agents do
   def rename_agent(scope, id, attrs) do
     with {:ok, agent} <- own_active(scope, id),
          {:ok, agent} <- agent |> Member.agent_changeset(attrs) |> Repo.update() do
+      announce_changed(agent.owner_id)
       {:ok, Repo.preload(agent, :owner, force: true)}
     end
   end
@@ -218,6 +346,7 @@ defmodule Techat.Accounts.Agents do
 
       Techat.Questions.announce(withdrawn)
       Techat.Work.recheck(:agent_id, agent.id)
+      announce_changed(agent.owner_id)
       get_agent(scope, agent.id)
     end
   end
@@ -331,6 +460,7 @@ defmodule Techat.Accounts.Agents do
          {%MemberToken{} = record, %Member{} = agent} <- Repo.one(AgentToken.lookup(hash)),
          true <- Access.active?(Scope.for_member(agent)) do
       AgentToken.touch(record)
+      if is_nil(record.used_at), do: announce_changed(agent.owner_id)
       {:ok, %{agent: Repo.preload(agent, :owner), token_id: record.id}}
     else
       _ -> :error
@@ -338,6 +468,12 @@ defmodule Techat.Accounts.Agents do
   end
 
   ## Helpers
+
+  defp announce_changed(owner_id) when is_integer(owner_id) do
+    Phoenix.PubSub.broadcast(Techat.PubSub, Events.member_topic(owner_id), :agents_changed)
+  end
+
+  defp announce_changed(_), do: :ok
 
   defp delete_tokens(agent_id), do: Repo.delete_all(agent_tokens(agent_id))
 

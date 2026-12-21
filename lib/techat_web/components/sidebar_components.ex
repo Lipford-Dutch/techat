@@ -207,4 +207,74 @@ defmodule TechatWeb.SidebarComponents do
     </span>
     """
   end
+
+  @doc """
+  The member's own active agents in the sidebar, by name, each with its small
+  avatar, name, and right-aligned state dot + word (`working`, `queued`,
+  `asking`, `not connected`, or nothing when idle). With no agents, shows a
+  single "Add an agent" row linking to `/agents`.
+  """
+  attr :agents, :list, required: true
+  attr :current_agent_id, :integer, default: nil
+
+  def agent_list(assigns) do
+    ~H"""
+    <ul id="sidebar-agents-list" class="mt-1 space-y-0.5">
+      <li :if={@agents == []} id="sidebar-add-agent">
+        <.link
+          navigate={~p"/agents"}
+          class="flex items-center gap-2 rounded-md px-2 py-1.5 text-body text-ink-muted hover:bg-base-300 hover:text-base-content"
+        >
+          <.icon name="hero-plus-micro" class="size-4 shrink-0" />
+          <span class="min-w-0 flex-1 truncate">Add an agent</span>
+        </.link>
+      </li>
+      <li
+        :for={{agent, state} <- @agents}
+        id={"sidebar-agent-#{agent.id}"}
+        data-agent-state={state.kind}
+      >
+        <% word = agent_state_word(state.kind) %>
+        <.link
+          navigate={~p"/agents/#{agent.id}"}
+          aria-current={if agent.id == @current_agent_id, do: "page"}
+          class={[
+            "flex items-center gap-2 rounded-md px-2 py-1.5 text-body text-ink-muted hover:bg-base-300 hover:text-base-content",
+            agent.id == @current_agent_id && "bg-base-300 font-semibold text-base-content"
+          ]}
+        >
+          <.avatar member={agent} size="small" decorative />
+          <span class="min-w-0 flex-1 truncate" aria-hidden={not is_nil(word)}>{agent.name}</span>
+          <span
+            :if={word}
+            class={[
+              "inline-flex shrink-0 items-center gap-1 text-meta font-medium",
+              agent_state_text_class(state.kind)
+            ]}
+            aria-hidden="true"
+          >
+            <span
+              class={["size-1.5 shrink-0 rounded-full", agent_state_dot_class(state.kind)]}
+              aria-hidden="true"
+            ></span>
+            <span>{word}</span>
+          </span>
+          <span :if={word} class="sr-only">{agent.name}, {word}</span>
+        </.link>
+      </li>
+    </ul>
+    """
+  end
+
+  defp agent_state_word(:working), do: "working"
+  defp agent_state_word(:queued), do: "queued"
+  defp agent_state_word(:asking), do: "asking"
+  defp agent_state_word(:not_connected), do: "not connected"
+  defp agent_state_word(:idle), do: nil
+
+  defp agent_state_text_class(kind) when kind in [:working, :queued, :asking], do: "text-warning"
+  defp agent_state_text_class(_), do: "text-ink-muted"
+
+  defp agent_state_dot_class(kind) when kind in [:working, :queued, :asking], do: "bg-warning"
+  defp agent_state_dot_class(_), do: "bg-ink-muted"
 end

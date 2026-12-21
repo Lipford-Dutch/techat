@@ -281,6 +281,20 @@ code blocks and tables use the full available width.
   for up to seven other people with their avatar and presence. The room page
   of a direct message has the names as its title (with "Direct message with"
   for screen readers), no settings, and "Message <names>" in the composer.
+- **Agents in the sidebar (#93):** a third sidebar section, "Agents", under
+  "Direct messages", with the same header shape as "Rooms": the word, an
+  "All agents" icon link (`/agents`) and a `+` icon link (`/agents?add=1`,
+  focusing the name field). Lists only the signed-in person's own active
+  agents (excluding room alert endpoints), by name: each row has the `small`
+  (24px) agent avatar with its ring, the name, and at the right a `meta`
+  state with a dot before it, never color alone — `working` (`waiting`),
+  `queued` (`waiting`), `asking` (`waiting`), nothing when idle, or
+  `not connected` (`ink-muted`), in that priority order — linking to
+  `/agents/<id>` with accessible name `"Claude, working"` (or `"Claude"`
+  when idle). With no agents, one row reads "Add an agent" linking to
+  `/agents`. Updates live from work, question and agent events without
+  polling. The phone drawer shows the same section, and the account menu
+  keeps its Agents link. Built in `sidebar_components.ex` and `rooms_sidebar.ex`.
 - **Presence (M3):** on the avatar (`.avatar-wrap`, `.presence`,
   `.presence--away`), in a room's member list ("Members (n)", a floating
   popover from the room header, active members only), the direct message list
@@ -366,21 +380,27 @@ code blocks and tables use the full available width.
   and work label, "in <room>", the time, the question, and "Answer in
   thread". It updates as questions arrive, are answered or are withdrawn.
   Empty, it says what will show there.
-- **Agents pages (M6):** "Agents" in the sidebar's account section, under
-  Profile. `/agents`: "Add an agent" (a name), then the token once in the
-  one-time pattern below ("This is the only time the token is shown."),
-  then "Your agents", each with its avatar, name and badge, "Revoked" or
-  "Last active <time>" in the viewer's zone (when its token was last used;
-  "Not active yet" before that), and "Settings". The install's owner also
-  sees "Everyone else's agents", each with Revoke (`btn-error
-  btn-outline`, asking first). `/agents/<id>`: the agent's `profile`
-  avatar, name and badge; then, for its owner, Name, Photo (as on the
-  profile page), Rooms (the rooms it is in, each with Remove, and "Add to a
-  room" offering only rooms you are in), and "Token and access" with "New
-  token" (asking first) and "Revoke agent". The install's owner sees, for
-  anyone's agent, the rooms it is in that they can read, each with Remove,
-  and Revoke; only an agent's owner adds it to rooms. A revoked agent's page says so and offers
-  nothing.
+- **Agents pages (M6, #93):** "Agents" in the sidebar's account section, under
+  Profile, and via the sidebar's "Agents" section. `/agents`: "Add an agent"
+  (a name; focused when opened from the sidebar `+`), then the token once in
+  the one-time pattern below ("This is the only time the token is shown."),
+  then "Your agents", each with its avatar, name and badge, "Revoked" or its
+  live state in words ("Working on 1 request", "1 request queued", "Waiting on
+  Sam to answer", "Idle since 14:05" in the viewer's zone, or "Not connected
+  yet"), a "See its work" link to `/work?agent=<id>` when it has any, the
+  owner's connector line ("Connector: Keith's Omarchy box, seen 2 minutes ago",
+  "No connector seen in the last 5 minutes", or "No connector yet. Make one
+  under Your connectors on your profile."), and "Settings". The install's
+  owner also sees "Everyone else's agents", each with Revoke (`btn-error
+  btn-outline`, asking first). `/agents/<id>`: the agent's `profile` avatar,
+  name, a compact owner badge that does not repeat its name ("yours" or the
+  owner's name), the same state, "See its work" link and connector line; then,
+  for its owner, Name, Photo (as on the profile page), Rooms (the rooms it is
+  in, each with Remove, and "Add to a room" offering only rooms you are in),
+  and "Tokens and access" with named tokens and "Revoke agent". The install's
+  owner sees, for anyone's agent, the rooms it is in that they can read, each
+  with Remove, and Revoke; only an agent's owner adds it to rooms. A revoked
+  agent's page says so and offers nothing.
 - **Work request status (M8):** `.work-status` in the component
   reference. One line per request under the message it is about, in the
   room and in the thread panel (at most the five newest per message):
@@ -415,13 +435,19 @@ code blocks and tables use the full available width.
   the same: the button beside its Send and the action on the parent and
   each reply, with the chooser above the panel's composer. Neither is offered
   to someone who may not ask any agent in the room.
-- **Work page (M8):** `/work`, "Work" in the sidebar under "Questions" (a
-  play-circle icon). The requests you asked for and those for your
-  agents, newest first, 30 a page ("Newer requests", "Older requests"):
-  each with its status line (the state word and reason as above), the
-  title in `body`, the agent with its badge, "asked by Lee", "in <room>"
-  and the time in `meta` `ink-muted`, then "Open thread" and, while it is
-  open and yours to stop, "Cancel". Live. Empty, it says how to ask.
+- **Work page (M8, #93):** `/work`, "Work" in the sidebar under "Questions" (a
+  play-circle icon). Three tabs with `tabular-nums` counts in the URL
+  (`/work`, `/work?tab=failed`, `/work?tab=done`, and optional `&agent=<id>`):
+  **Open** (queued and started; the default), **Failed**, and **Done**
+  (finished and cancelled, paged 50 at a time with "Load older"). The requests
+  you asked for and those for your agents, newest first: each with its status
+  line (the state word, machine and reason as above), the title in `body`, the
+  agent with its badge, "asked by Lee", "in <room>", the time and, on ended
+  requests that ran, how long ("ran 4 minutes") in `meta` `ink-muted`, then
+  "Open thread", "Cancel" while open and yours to stop, and **Retry** on a
+  failed row for anyone allowed to ask that agent (reusing `ask_to_start`,
+  showing any refusal sentence). Live. Empty tabs read "Nothing is running or
+  queued.", "Nothing has failed.", and "Nothing has finished yet.".
 - **Connectors and who may start (M8):** on the profile, "Your
   connectors": a name field and "Make a connector token", the token once
   in the one-time pattern (`.one-time` in the component reference:

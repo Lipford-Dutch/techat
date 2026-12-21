@@ -363,11 +363,27 @@ defmodule TechatWeb.AgentsUITest do
 
       {:ok, view, _} = live(conn, ~p"/agents")
       assert has_element?(view, "#agent-#{agent.id} time", want)
-      assert has_element?(view, "#agent-#{idle.id}", "Not active yet")
+      assert has_element?(view, "#agent-#{idle.id}", "Not connected yet")
 
       {:ok, view, _} = live(conn, ~p"/rooms/general")
       assert has_element?(view, "#room-members time", want)
       assert has_element?(view, "#room-members", "Not active yet")
+
+      # A 12-hour browser sees 12-hour "Idle since" on /agents and /agents/:id.
+      today_utc = DateTime.new!(Date.utc_today(), ~T[14:05:00], "Etc/UTC")
+
+      Techat.Repo.update_all(
+        from(t in Techat.Accounts.MemberToken, where: t.member_id == ^agent.id),
+        set: [used_at: today_utc]
+      )
+
+      h12_conn = put_connect_params(conn, %{"time_zone" => "Etc/UTC", "hour_cycle" => "h12"})
+      {:ok, view, _} = live(h12_conn, ~p"/agents")
+      assert has_element?(view, "#agent-#{agent.id}", "Idle since")
+      assert has_element?(view, "#agent-#{agent.id} time", "2:05 PM")
+
+      {:ok, detail, _} = live(h12_conn, ~p"/agents/#{agent.id}")
+      assert has_element?(detail, "time", "2:05 PM")
     end
 
     test "the agents page is not stored", %{sam_conn: conn} do
@@ -434,5 +450,159 @@ defmodule TechatWeb.AgentsUITest do
     refute has_element?(detail_view, "#add-token")
     refute has_element?(detail_view, "#agent-rooms")
     refute has_element?(detail_view, "#revoke-agent")
+  end
+
+  describe "agents in the sidebar" do
+    test "shows Add an agent when you have none and hides other people's agents", %{
+      lee_conn: lee_conn,
+      agent: agent
+    } do
+      {:ok, view, _} = live(lee_conn, ~p"/rooms/general")
+
+      assert has_element?(view, "#all-agents-link[href='/agents']")
+      assert has_element?(view, "#add-agent-link[href='/agents?add=1']")
+      assert has_element?(view, "#sidebar-add-agent a[href='/agents']", "Add an agent")
+      refute has_element?(view, "#sidebar-agent-#{agent.id}")
+    end
+
+    test "shows every agent state in priority order and updates live", %{
+      sam_conn: sam_conn,
+      sam: sam,
+      lee: lee,
+      agent: agent,
+      token: token,
+      general: g
+    } do
+      {:ok, view, _} = live(sam_conn, ~p"/rooms/general")
+      row = "#sidebar-agent-#{agent.id}"
+
+      # 1. Never used token -> not connected
+      assert has_element?(view, "#{row}[data-agent-state=not_connected]")
+      assert has_element?(view, "#{row} a", "Claude,")
+      assert has_element?(view, "#{row} a", "not connected")
+
+      # 2. Authenticate token for the first time -> live update to idle (no state word)
+      assert {:ok, _} = Agents.authenticate(token)
+      assert has_element?(view, "#{row}[data-agent-state=idle]")
+      assert has_element?(view, "#{row} a", "Claude")
+      refute has_element?(view, row, "not connected")
+
+      # 3. Agent asks Lee (not its owner) a question -> Sam's sidebar updates live to asking
+      {:ok, q} = Questions.ask(scope(agent), g, %{"body" => "Need input?", "to" => lee.id})
+      assert has_element?(view, "#{row}[data-agent-state=asking]")
+      assert has_element?(view, "#{row} a", "Claude,")
+      assert has_element?(view, "#{row} a", "asking")
+
+      # 4. Queued work request wins over asking
+      request = request_fixture(sam, g, agent, "Run checks")
+      assert has_element?(view, "#{row}[data-agent-state=queued]")
+      assert has_element?(view, "#{row} a", "queued")
+
+      # 5. Started work request wins over queued and asking
+      {connector, _} = connector_fixture(sam)
+      {:ok, _, claim} = Techat.Work.take(connector, 0)
+      {:ok, _} = Techat.Work.report_started(connector, request.id, claim)
+      assert has_element?(view, "#{row}[data-agent-state=working]")
+      assert has_element?(view, "#{row} a", "working")
+
+      # 6. Finishing the request falls back to asking while the question still waits
+      {:ok, _} = Techat.Work.report_finished(connector, request.id, claim, 0)
+      assert has_element?(view, "#{row}[data-agent-state=asking]")
+
+      # 7. Answering the question returns the agent to idle
+      {:ok, _} =
+        Chat.create_message(scope(lee), g, %{"body" => "Looks good", "parent_id" => q.message_id})
+
+      assert has_element?(view, "#{row}[data-agent-state=idle]")
+      assert has_element?(view, "#{row} a", "Claude")
+      refute has_element?(view, "#{row} a", "asking")
+    end
+  end
+
+  describe "agents page state, connector line, work link, and owner badge" do
+    test "shows state in words, See its work link, connector line, and non-repeating badge", %{
+      sam_conn: sam_conn,
+      owner_conn: owner_conn,
+      sam: sam,
+      lee: lee,
+      agent: agent,
+      general: g
+    } do
+      # No connectors yet, no work yet, not connected yet
+      {:ok, view, _} = live(sam_conn, ~p"/agents")
+      assert has_element?(view, "#agent-#{agent.id}", "Not connected yet")
+      assert has_element?(view, "#agent-#{agent.id}", "No connector yet.")
+
+      assert has_element?(
+               view,
+               "#agent-#{agent.id} a[href='/profile']",
+               "Your connectors on your profile"
+             )
+
+      refute has_element?(view, "#agent-work-#{agent.id}")
+
+      # Connector seen 2 minutes ago
+      {connector, _} = connector_fixture(sam, "Keith's Omarchy box")
+      two_min_ago = DateTime.add(DateTime.utc_now(:second), -125)
+
+      Techat.Repo.update_all(
+        from(c in Techat.Work.Connector, where: c.id == ^connector.id),
+        set: [last_seen_at: two_min_ago]
+      )
+
+      # Waiting question
+      {:ok, q} = Questions.ask(scope(agent), g, %{"body" => "Ready?", "to" => lee.id})
+      {:ok, view, _} = live(sam_conn, ~p"/agents")
+      assert has_element?(view, "#agent-#{agent.id}", "Waiting on Lee to answer")
+
+      assert has_element?(
+               view,
+               "#agent-#{agent.id}",
+               "Connector: Keith's Omarchy box, seen 2 minutes ago"
+             )
+
+      # Stale connector (> 5 min ago)
+      ten_min_ago = DateTime.add(DateTime.utc_now(:second), -600)
+
+      Techat.Repo.update_all(
+        from(c in Techat.Work.Connector, where: c.id == ^connector.id),
+        set: [last_seen_at: ten_min_ago]
+      )
+
+      # Queued request -> shows "1 request queued" and "See its work"
+      request = request_fixture(sam, g, agent, "Build it")
+      {:ok, view, _} = live(sam_conn, ~p"/agents")
+      assert has_element?(view, "#agent-#{agent.id}", "1 request queued")
+
+      assert has_element?(
+               view,
+               "#agent-work-#{agent.id}[href='/work?agent=#{agent.id}']",
+               "See its work"
+             )
+
+      assert has_element?(view, "#agent-#{agent.id}", "No connector seen in the last 5 minutes")
+
+      # Started request -> shows "Working on 1 request"
+      {:ok, _, claim} = Techat.Work.take(connector, 0)
+      {:ok, _} = Techat.Work.report_started(connector, request.id, claim)
+      {:ok, detail, _} = live(sam_conn, ~p"/agents/#{agent.id}")
+      assert has_element?(detail, "#agent-owner-badge", "yours")
+      refute has_element?(detail, "#agent-owner-badge", "Claude")
+      assert render(detail) =~ "Working on 1 request"
+
+      assert has_element?(
+               detail,
+               "#agent-see-work[href='/work?agent=#{agent.id}']",
+               "See its work"
+             )
+
+      # Install owner viewing Sam's agent sees owner's name, not agent's name, in badge
+      {:ok, owner_detail, _} = live(owner_conn, ~p"/agents/#{agent.id}")
+      assert has_element?(owner_detail, "#agent-owner-badge", "Sam")
+      refute has_element?(owner_detail, "#agent-owner-badge", "Claude")
+
+      # Close question so teardown is clean
+      {:ok, _} = Questions.withdraw(scope(agent), q.id)
+    end
   end
 end

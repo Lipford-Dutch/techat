@@ -32,6 +32,7 @@ defmodule TechatWeb.RoomsSidebar do
      |> load_rooms()
      |> load_counts()
      |> load_questions()
+     |> load_agents()
      |> attach_hook(:rooms_sidebar, :handle_info, &handle_info/2)
      |> attach_hook(:rooms_sidebar_title, :handle_params, &handle_params/3)}
   end
@@ -102,6 +103,11 @@ defmodule TechatWeb.RoomsSidebar do
     assign(socket, :sidebar, Map.put(socket.assigns.sidebar, :questions, count))
   end
 
+  defp load_agents(socket) do
+    agents = Techat.Accounts.Agents.list_sidebar_agents(socket.assigns.current_scope)
+    assign(socket, :sidebar, Map.put(socket.assigns.sidebar, :agents, agents))
+  end
+
   defp put_counts(socket, counts) do
     direct_ids = MapSet.new(socket.assigns.sidebar.direct, & &1.id)
     totals = Map.values(counts)
@@ -152,17 +158,29 @@ defmodule TechatWeb.RoomsSidebar do
      |> assign(:sidebar_threads_unread, Chat.unread_thread_count(socket.assigns.current_scope))
      |> load_rooms()
      |> load_counts()
-     |> load_questions()}
+     |> load_questions()
+     |> load_agents()}
   end
 
   defp handle_info(:questions_changed, socket) do
-    socket = load_questions(socket)
-    if socket.assigns[:questions_listener], do: {:cont, socket}, else: {:halt, socket}
+    socket = socket |> load_questions() |> load_agents()
+
+    if socket.assigns[:questions_listener] || socket.assigns[:agents_listener],
+      do: {:cont, socket},
+      else: {:halt, socket}
   end
 
-  # A work request changed; only the Work page listens.
   defp handle_info({:work_changed, _id}, socket) do
-    if socket.assigns[:work_listener], do: {:cont, socket}, else: {:halt, socket}
+    socket = load_agents(socket)
+
+    if socket.assigns[:work_listener] || socket.assigns[:agents_listener],
+      do: {:cont, socket},
+      else: {:halt, socket}
+  end
+
+  defp handle_info(:agents_changed, socket) do
+    socket = load_agents(socket)
+    if socket.assigns[:agents_listener], do: {:cont, socket}, else: {:halt, socket}
   end
 
   defp handle_info(:threads_changed, socket) do
