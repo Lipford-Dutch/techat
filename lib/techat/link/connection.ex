@@ -18,5 +18,8 @@ defmodule Techat.Link.Connection do
     field :retry_until, :integer
     field :retry_at, :integer
     field :cursor, :string
+    field :last_push_at, :string
+    field :last_pull_at, :string
+    field :skipped_events, :integer, default: 0
   end
 end

@@ -8,46 +8,61 @@ defmodule Techat.Link.HTTP do
     task =
       Task.Supervisor.async_nolink(Techat.Webhooks.Tasks, fn ->
         try do
-          with {:ok, t} <- Target.check(origin <> path, private),
-               {:ok, c} <-
-                 Mint.HTTP.connect(if(t.scheme == "https", do: :https, else: :http), t.ip, t.port,
-                   hostname: t.host,
-                   protocols: [:http1],
-                   mode: :passive,
-                   transport_opts: [timeout: timeout]
-                 ) do
-            try do
-              case Mint.HTTP.request(
-                     c,
-                     method,
-                     t.path,
-                     [{"content-type", "application/json"} | headers],
-                     body
+          case Target.check(origin <> path, private) do
+            {:ok, t} ->
+              case Mint.HTTP.connect(
+                     if(t.scheme == "https", do: :https, else: :http),
+                     t.ip,
+                     t.port,
+                     hostname: t.host,
+                     protocols: [:http1],
+                     mode: :passive,
+                     transport_opts: [timeout: timeout]
                    ) do
-                {:ok, c, _} -> read(c, {0, [], <<>>})
-                _ -> :error
+                {:ok, c} ->
+                  try do
+                    case Mint.HTTP.request(
+                           c,
+                           method,
+                           t.path,
+                           [{"content-type", "application/json"} | headers],
+                           body
+                         ) do
+                      {:ok, c, _} -> read(c, {0, [], <<>>})
+                      _ -> {:error, :unreachable}
+                    end
+                  after
+                    Mint.HTTP.close(c)
+                  end
+
+                _ ->
+                  {:error, :unreachable}
               end
-            after
-              Mint.HTTP.close(c)
-            end
-          else
-            _ -> :error
+
+            {:error, :private_address} ->
+              {:error, :address_not_allowed}
+
+            {:error, :invalid} ->
+              {:error, :address_not_allowed}
+
+            {:error, :unresolved} ->
+              {:error, :unreachable}
           end
         rescue
-          _ -> :error
+          _ -> {:error, :unreachable}
         end
       end)
 
     case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
       {:ok, result} -> result
-      _ -> :error
+      _ -> {:error, :unreachable}
     end
   end
 
   defp read(c, state) do
     case Mint.HTTP.recv(c, 0, 10000) do
       {:ok, c, parts} -> consume(c, parts, state)
-      _ -> :error
+      _ -> {:error, :unreachable}
     end
   end
 
@@ -68,6 +83,15 @@ defmodule Techat.Link.HTTP do
          _ -> nil
        end}
 
-  defp consume(_, [{:done, _} | _], {n, h, _}), do: {:error, n, List.keyfind(h, "retry-after", 0)}
-  defp consume(_, _, _), do: :error
+  defp consume(_, [{:done, _} | _], {n, h, b}) do
+    code =
+      case Jason.decode(b) do
+        {:ok, %{"error" => %{"code" => c}}} when is_binary(c) -> c
+        _ -> nil
+      end
+
+    {:error, n, %{retry_after: List.keyfind(h, "retry-after", 0), code: code}}
+  end
+
+  defp consume(_, _, _), do: {:error, :unreachable}
 end

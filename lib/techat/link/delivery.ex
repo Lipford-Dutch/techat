@@ -9,5 +9,6 @@ defmodule Techat.Link.Delivery do
     field :attempts, :integer
     field :due, :integer
     field :error, :string
+    field :attempted_at, :string
   end
 end

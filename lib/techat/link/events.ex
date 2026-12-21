@@ -55,11 +55,36 @@ defmodule Techat.Link.Events do
                  &1["instance_id"] in [nil, Instance.instance_id()] and
                  origins?(&1, Link.origin()))
            ),
-         {:ok, result} <- Repo.transact(fn -> record(c, e) end) do
-      if result == :changed, do: Link.changed(:ok), else: :ok
+         {:ok, room_ids} <- Repo.transact(fn -> record(c, e) end) do
+      for room_id <- Enum.uniq(room_ids), do: Link.room_changed(room_id, :ok)
+      :ok
     else
+      {:error, :paused} -> {:error, :paused}
       _ -> :invalid_request
     end
+  end
+
+  def skip(c, e) do
+    recorded =
+      case e do
+        %{"id" => id} when is_binary(id) and id != "" ->
+          {n, _} =
+            Repo.insert_all(Receipt, [%{connection_id: c.id, event_id: id}],
+              on_conflict: :nothing
+            )
+
+          n == 1
+
+        _ ->
+          true
+      end
+
+    if recorded do
+      Repo.update_all(from(x in Connection, where: x.id == ^c.id), inc: [skipped_events: 1])
+      Link.admin_changed(:ok)
+    end
+
+    :ok
   end
 
   defp origins?(map, origin) when is_map(map),
@@ -73,8 +98,7 @@ defmodule Techat.Link.Events do
           origins?(v, origin)
       end)
 
-  defp origins?(s, _) when is_binary(s),
-    do: Techat.LogRedact.redact(s) == s and not String.contains?(s, "@")
+  defp origins?(s, _) when is_binary(s), do: Techat.LogRedact.redact(s) == s
 
   defp origins?(_, _), do: true
 
@@ -87,18 +111,20 @@ defmodule Techat.Link.Events do
     if n == 0 or
          (is_binary(e["cause"]) and
             Repo.exists?(from d in Delivery, where: d.event_id == ^e["cause"])) do
-      {:ok, :ignored}
+      {:ok, []}
     else
-      for ref <- e["links"],
-          ref["type"] == "room",
-          {:ok, id} <- [Accounts.parse_id(ref["id"])],
-          %Room{} = room <- [Repo.get(Room, id)],
-          room.kind != "direct",
-          Rooms.room_url(room) == ref["url"] do
-        apply_event(c, room, e)
-      end
+      room_ids =
+        for ref <- e["links"],
+            ref["type"] == "room",
+            {:ok, id} <- [Accounts.parse_id(ref["id"])],
+            %Room{} = room <- [Repo.get(Room, id)],
+            room.kind != "direct",
+            Rooms.room_url(room) == ref["url"] do
+          apply_event(c, room, e)
+          room.id
+        end
 
-      {:ok, :changed}
+      {:ok, room_ids}
     end
   end
 
@@ -125,7 +151,7 @@ defmodule Techat.Link.Events do
         "system_entry" => true,
         "source_app" => "cairn",
         "room_id" => to_string(room.id),
-        "body" => String.slice("Cairn: " <> summary(e["type"], data), 0, 500),
+        "body" => truncate_codepoints("Cairn: " <> summary(e["type"], data), 500),
         "url" => e["subject"]["url"],
         "occurred_at" => e["occurred_at"],
         "link_event_id" => e["id"]
@@ -141,6 +167,21 @@ defmodule Techat.Link.Events do
         set: [fetched: nil, archived: p.archived or e["type"] == "project.archived"]
       )
     end
+  end
+
+  defp truncate_codepoints(str, max) do
+    str
+    |> String.graphemes()
+    |> Enum.reduce_while({[], 0}, fn grapheme, {acc, count} ->
+      len = length(String.to_charlist(grapheme))
+
+      if count + len <= max,
+        do: {:cont, {[grapheme | acc], count + len}},
+        else: {:halt, {acc, count}}
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+    |> IO.iodata_to_binary()
   end
 
   defp summary("card.moved", d),

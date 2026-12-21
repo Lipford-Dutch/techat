@@ -27,30 +27,39 @@ across restores to decrypt signing secrets and peer credentials.
 ## Work with a Cairn project
 
 In a room you belong to, choose **Link a Cairn project**, select the install
-and enter the project ID from its address. Everyone who can read the room
-can see the project preview. The Cairn team can see the room name.
+and enter the project ID or paste the project's address. Everyone who can read
+the room can see the project preview. The Cairn team can see the room name.
 Private rooms must be linked from Techat. Direct messages cannot be linked.
-Use **Unlink** beside the project to remove the link.
+Use **Unlink** beside the project (which asks first) to remove the link.
 
 Use **Send to Cairn…** on a message or **Send thread to Cairn…** in an
 open thread. Choose the linked project and a card or to-do, write a title,
 and optionally supply a column or list ID. Techat sends that title and a
 team-only backlink. It sends no chat text or files. Retrying the same kind
-of item for the same message or thread and project uses the same idempotency
-key. Only a person can submit the form.
+of item for the same message or thread, project, title and target uses the
+same idempotency key; sending to another project or with a different title
+uses a new key. Only a person can submit the form.
 
-Expand the latest activity under the room header for the last 20 summaries.
+Expand **Cairn activity (N)** under the room header for the last 20 summaries.
 List completions, card moves, hill milestones, check-in counts and archived
-projects appear quietly, without mentions, unread counts or agent work.
-Previews refresh after opening the room and on changes, normally after five
-minutes of caching. A failed refresh leaves the last preview and its time.
+projects appear quietly as plain text, without mentions, unread counts or
+agent work. Previews refresh once per room after opening the room and on
+changes, normally after five minutes of caching. A failed refresh leaves the
+last preview and its time.
 
 ## Stop or restore
 
 **Pause** stops Link traffic for that connection. **Resume** checks the
-other install's identity and status. **Disconnect** revokes locally and
-requests revocation at the peer, retrying for up to a day. **Forget** only
-removes local access. Existing project links remain ordinary URLs.
+other install's identity and status. If initial confirmation fails during
+pairing, the connection is saved as paused so you can press **Resume** once
+the other app responds. **Disconnect** revokes locally and requests
+revocation at the peer, retrying for up to a day. **Forget** only removes
+local access. Existing project links remain ordinary URLs.
+
+On **Connections → Connected apps**, each connection shows its last push,
+last pull, skipped event count (events refused for their content on pull are
+recorded as skipped so the cursor moves past them), and any delivery error
+newer than the last successful push.
 
 A [restore](DEPLOY.md) pauses each connection, clears unused pairing codes
 and cancels pending disconnects unless you pass `--keep-connections`.

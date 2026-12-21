@@ -2,12 +2,15 @@ defmodule Techat.Link do
   @moduledoc "Link v1 pairing, direction-specific grants and connection lifecycle."
   import Ecto.Query
   alias Techat.{Base58Token, Instance, Repo}
-  alias Techat.Link.{Code, Connection, Contract, HTTP}
+  alias Techat.Link.{Code, Connection, Contract, Delivery, HTTP}
   alias Techat.Webhooks.{Signature, Target}
 
   def scopes, do: ~w(previews:read events:read events:write)
   def origin, do: TechatWeb.Endpoint.url()
   def now, do: DateTime.utc_now() |> DateTime.to_iso8601()
+
+  def room_topic(room_id), do: "links:room:#{room_id}"
+  def admin_topic, do: "links:admin"
 
   def identity,
     do: %{
@@ -23,21 +26,71 @@ defmodule Techat.Link do
         "endpoints" => %{"link" => "/api/link/v1", "mcp" => "/mcp"}
       })
 
-  def errors,
-    do:
+  def errors do
+    failed =
       Repo.all(
-        from d in Techat.Link.Delivery,
+        from d in Delivery,
           where: not is_nil(d.error),
           order_by: d.id,
-          select: {d.connection_id, d.error}
+          select: {d.connection_id, d.id, d.error, d.attempted_at}
+      )
+      |> Enum.reduce(%{}, fn {cid, id, error, at}, acc ->
+        Map.put(acc, cid, %{id: id, error: error, at: at})
+      end)
+
+    succeeded =
+      Repo.all(
+        from d in Delivery,
+          where: is_nil(d.error) and is_nil(d.due) and d.attempts > 0,
+          group_by: d.connection_id,
+          select: {d.connection_id, max(d.id)}
       )
       |> Map.new()
+
+    push_times =
+      Repo.all(
+        from c in Connection,
+          where: not is_nil(c.last_push_at),
+          select: {c.id, c.last_push_at}
+      )
+      |> Map.new()
+
+    for {cid, %{id: fid, error: error, at: at}} <- failed,
+        (succeeded[cid] || 0) < fid,
+        newer_than_push?(at, push_times[cid]),
+        into: %{} do
+      {cid, %{error: error, at: at}}
+    end
+  end
+
+  defp newer_than_push?(_at, nil), do: true
+  defp newer_than_push?(nil, _push_at), do: false
+  defp newer_than_push?(at, push_at), do: at > push_at
 
   def list, do: Repo.all(from c in Connection, where: c.status != "revoked")
 
   def changed(result) do
     Phoenix.PubSub.broadcast(Techat.PubSub, "links", :links_changed)
     result
+  end
+
+  def admin_changed(result) do
+    Phoenix.PubSub.broadcast(Techat.PubSub, admin_topic(), :links_changed)
+    result
+  end
+
+  def room_changed(room_id, result) do
+    Phoenix.PubSub.broadcast(Techat.PubSub, room_topic(room_id), :links_changed)
+    result
+  end
+
+  def room_refreshed(room_id, result) do
+    Phoenix.PubSub.broadcast(Techat.PubSub, room_topic(room_id), :links_refreshed)
+    result
+  end
+
+  defp pairing_code_used(digest) do
+    Phoenix.PubSub.broadcast(Techat.PubSub, admin_topic(), {:pairing_code_used, digest})
   end
 
   def mint(private, grants) do
@@ -94,8 +147,12 @@ defmodule Techat.Link do
             end
           end)
           |> case do
-            {:ok, _} = ok -> changed(ok)
-            {:error, e} -> e
+            {:ok, _} = ok ->
+              pairing_code_used(digest)
+              changed(ok)
+
+            {:error, e} ->
+              e
           end
         else
           e ->
@@ -108,28 +165,113 @@ defmodule Techat.Link do
   def pair(_), do: :pairing_code_invalid
 
   def connect(origin, code, private, grants) do
+    origin = if is_binary(origin), do: String.trim(origin), else: origin
+    code = if is_binary(code), do: String.trim(code), else: code
     local = Map.put(offer(grants), "code", code)
 
-    with true <- Contract.valid?("pair-request", local),
-         true <- valid_origin?(origin),
-         {:ok, 200, d} <-
-           HTTP.request(origin, private, "GET", "/.well-known/lipford-dutch.json", [], nil),
-         true <- Contract.valid?("discovery", d),
-         {:ok, 201, r} <-
-           HTTP.request(origin, private, "POST", "/api/link/v1/pair", [], Jason.encode!(local)),
-         :ok <- validate(r, "pair-response", private),
-         true <-
-           r["peer"]["origin"] == origin and r["peer"]["app"] == d["app"] and
-             d["instance_id"] in [nil, r["peer"]["instance_id"]],
-         {:ok, c} <- save(local, r, private) do
+    with :ok <- check_origin(origin),
+         :ok <- check_pair_request(local),
+         {:ok, d} <- discover(origin, private),
+         :ok <- check_not_connected(d["instance_id"]),
+         {:ok, r} <- send_pair(origin, private, local),
+         :ok <- validate_pair_response(r, d, origin, private),
+         {:ok, c} <- save_connection(local, r, private) do
       if confirmed?(c) do
         changed(:ok)
       else
-        change(c, "paused", "owner")
-        :error
+        change(c, "paused", "unconfirmed")
+        {:error, :unconfirmed}
       end
+    end
+  end
+
+  defp check_origin(origin) do
+    if valid_origin?(origin), do: :ok, else: {:error, :invalid_address}
+  end
+
+  defp check_pair_request(local) do
+    if Contract.valid?("pair-request", local), do: :ok, else: {:error, :pairing_code_invalid}
+  end
+
+  defp discover(origin, private) do
+    case HTTP.request(origin, private, "GET", "/.well-known/lipford-dutch.json", [], nil) do
+      {:ok, 200, d} ->
+        if Contract.valid?("discovery", d), do: {:ok, d}, else: {:error, :invalid_address}
+
+      {:error, :address_not_allowed} ->
+        {:error, :address_not_allowed}
+
+      {:error, :unreachable} ->
+        {:error, :unreachable}
+
+      _ ->
+        {:error, :invalid_address}
+    end
+  end
+
+  defp check_not_connected(nil), do: :ok
+
+  defp check_not_connected(instance_id) do
+    if Repo.exists?(
+         from c in Connection,
+           where: c.instance_id == ^instance_id and c.status != "revoked"
+       ) do
+      {:error, :already_connected}
     else
-      _ -> :error
+      :ok
+    end
+  end
+
+  defp send_pair(origin, private, local) do
+    case HTTP.request(origin, private, "POST", "/api/link/v1/pair", [], Jason.encode!(local)) do
+      {:ok, 201, r} ->
+        {:ok, r}
+
+      {:error, :address_not_allowed} ->
+        {:error, :address_not_allowed}
+
+      {:error, :unreachable} ->
+        {:error, :unreachable}
+
+      {:error, 403, %{code: "address_not_allowed"}} ->
+        {:error, :address_not_allowed}
+
+      {:error, _, %{code: "pairing_code_invalid"}} ->
+        {:error, :pairing_code_invalid}
+
+      {:error, n, _} when n in [400, 401, 403] ->
+        {:error, :pairing_code_invalid}
+
+      _ ->
+        {:error, :unreachable}
+    end
+  end
+
+  defp validate_pair_response(r, d, origin, private) do
+    case validate(r, "pair-response", private) do
+      :ok ->
+        if r["peer"]["origin"] == origin and r["peer"]["app"] == d["app"] and
+             d["instance_id"] in [nil, r["peer"]["instance_id"]] do
+          :ok
+        else
+          {:error, :invalid_address}
+        end
+
+      :already_connected ->
+        {:error, :already_connected}
+
+      :address_not_allowed ->
+        {:error, :address_not_allowed}
+
+      _ ->
+        {:error, :invalid_request}
+    end
+  end
+
+  defp save_connection(local, r, private) do
+    case save(local, r, private) do
+      {:ok, c} -> {:ok, c}
+      {:error, _} -> {:error, :already_connected}
     end
   end
 
@@ -146,11 +288,7 @@ defmodule Techat.Link do
     with true <- Contract.valid?(schema, r),
          peer = r["peer"],
          true <- peer["instance_id"] != Instance.instance_id(),
-         false <-
-           Repo.exists?(
-             from c in Connection,
-               where: c.instance_id == ^peer["instance_id"] and c.status != "revoked"
-           ),
+         :ok <- check_not_connected(peer["instance_id"]),
          "whsec_" <> encoded <- r["credentials"]["signing_secret"],
          {:ok, key} when byte_size(key) in 24..64 <- Base.decode64(encoded),
          true <- valid_origin?(peer["origin"]) do
@@ -158,8 +296,11 @@ defmodule Techat.Link do
            Enum.all?(
              [peer["origin"], peer["server_origin"]] -- [nil],
              &match?({:ok, _}, Target.check(&1, private))
-           ), do: :ok, else: :address_not_allowed
+           ),
+         do: :ok,
+         else: :address_not_allowed
     else
+      {:error, :already_connected} -> :already_connected
       _ -> :invalid_request
     end
   end
@@ -230,6 +371,8 @@ defmodule Techat.Link do
   end
 
   def document(c) do
+    wire_reason = if c.reason == "unconfirmed", do: "delivery_failures", else: c.reason
+
     %{
       "protocol" => "link/v1",
       "local" => identity(),
@@ -237,7 +380,7 @@ defmodule Techat.Link do
       "scopes" => c.granted,
       "id" => c.key,
       "status" => c.status,
-      "status_reason" => c.reason,
+      "status_reason" => wire_reason,
       "created_at" => c.created_at,
       "updated_at" => c.updated_at
     }
