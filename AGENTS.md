@@ -11,12 +11,18 @@ connector alone is Go. "Done" for v1 is every row marked v1 in
 `docs/PLAN.md` §3 passing `scripts/accept.sh` on Linux and macOS.
 
 ## Status
-The server is at v1.1.0 (see `VERSION`). M0–M12 are complete. The
+The server is at v1.2.0 (see `VERSION`). M0–M12 are complete. The
 Tauri v2 desktop app lives in `desktop/`. The installed web app also
 works on phones. The first two-person deployment check is in
 `docs/DEPLOY.md` section 6.
 
-Issues #61 and #62 are in progress. Personal access tokens (`tcp_`)
+v1.2.0 fixed what the 2026-12-21 whole-app review found (#83 to #90); v1.3.0
+and v1.4.0 build the rest of it (#91 to #103), planned in
+`docs/features/review-2026-12-21/PLAN.md`. There can be more than one owner;
+`techatctl reset-link` gets a locked-out owner back in. First run from
+another machine asks for the setup code the server prints to its log.
+
+Personal access tokens (`tcp_`)
 support `read`, `write`, `admin` (owners only) and `start_agents` on the
 API and MCP, rotatable on the profile or with `mix techat.token`. Agent
 owners can rotate named `tca_` tokens independently on the Agents page or
@@ -39,6 +45,9 @@ mix phx.server           # http://localhost:4000
 mix test
 mix format
 mix techat.owner --name N --email E   # first owner on a headless install; password on stdin
+mix techat.reset_link --email E       # a one-time password reset link; prints only the link
+mix techat.invite                     # a one-time invite link; prints only the link
+mix techat.members list | deactivate | reactivate | owner | member --email E   # people and owners; never the last owner
 mix techat.search.rebuild             # drop and rebuild the search index from the messages
 mix techat.agent add --owner E --name N   # an agent for that person; prints only its token
 mix techat.agent list | revoke ID
@@ -46,12 +55,14 @@ mix techat.agent token add ID --owner E --name N
 mix techat.agent token list ID --owner E
 mix techat.agent token revoke ID TOKEN_ID --owner E
 mix techat.token add --owner E --name N [--scopes read,write]   # a personal access token; also list | rotate ID | revoke ID
-mix techat.outbound status | pause | resume   # outbound webhooks; a restore pauses them
+mix techat.outbound status | pause | resume   # outbound webhooks and push; a restore pauses them
 mix techat.push.keys [--rotate]       # the push public key; --rotate replaces the pair and removes every device
+mix techat.uploads.strip              # remove metadata from images stored before it was removed on upload
 mix techat.backup FILE                # a backup of the data folder, while the app runs
 mix techat.restore FILE [--force] [--keep-connections]   # restore one; stop the server first; pauses outbound webhooks
 docker compose up -d --build          # the Docker image on http://localhost:4000
 docker compose exec techat techatctl help   # the same commands in the release
+docker compose exec techat techatctl setup-code   # a new one-time code for /setup from another machine
 bash scripts/docker-check.sh          # the image, compose, techatctl, backup and restore; needs Docker
 (cd connector && go test ./...)       # the connector's tests
 bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
@@ -60,6 +71,7 @@ bash scripts/browser-check.sh   # every page in Chromium via Playwright (uvx); n
 
 ## Pointers
 - `docs/PLAN.md` — goal, feature matrix, architecture, contract, milestones, decisions.
+- `docs/features/review-2026-12-21/PLAN.md` — the three releases after v1.1 (issues #83 to #103) and how a pull request lands.
 - `docs/RESEARCH.md` — background, with a list of what was and was not checked.
 - `docs/DESIGN.md` — how techat looks and talks: principles, words, color, type, spacing and patterns. Read before any UI work.
 - `docs/AGENTS-API.md` — the HTTP API agents use, with a `curl` example for each call.

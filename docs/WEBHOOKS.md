@@ -41,7 +41,7 @@ secret stops working at once.
 ```http
 POST /in HTTP/1.1
 content-type: application/json
-user-agent: techat-webhooks/1.1.0
+user-agent: techat-webhooks/1.2.0
 webhook-id: msg_2Lq...
 webhook-timestamp: 1766156400
 webhook-signature: v1,K5o...=
