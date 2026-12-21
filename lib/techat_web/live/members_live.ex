@@ -1,8 +1,10 @@
 defmodule TechatWeb.MembersLive do
   @moduledoc """
-  The owner's members page: members and pending invites, deactivate and
-  reactivate, one-time reset links, and new invite links. Anyone but an
-  active owner gets 404 (see the `:require_owner` hook in the router).
+  The owners' members page: members and pending invites, deactivate and
+  reactivate, make owner and remove owner, one-time reset links, and new
+  invite links. Anyone but an active owner gets 404 (see the
+  `:require_owner` hook in the router), and the page closes the moment its
+  member stops being an owner.
   """
   use TechatWeb, :live_view
 
@@ -27,7 +29,12 @@ defmodule TechatWeb.MembersLive do
 
     with {:ok, members, more?} <- Admin.list_members(scope, socket.assigns.page),
          {:ok, invites} <- Invites.list_pending(scope) do
-      assign(socket, members: members, more?: more?, invites: invites)
+      assign(socket,
+        members: members,
+        more?: more?,
+        invites: invites,
+        owner_count: Admin.active_owner_count()
+      )
     else
       # No longer an active owner (deactivated a moment ago): leave the page.
       {:error, :not_found} -> push_navigate(socket, to: ~p"/")
@@ -80,32 +87,62 @@ defmodule TechatWeb.MembersLive do
                 <span :if={member.deactivated_at}>· deactivated</span>
               </p>
             </div>
-            <div :if={member.id != @current_scope.member.id} class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap gap-2">
               <.button
-                :if={is_nil(member.deactivated_at)}
-                phx-click="reset_link"
+                :if={member.id == @current_scope.member.id and @owner_count > 1}
+                id="remove-own-owner"
+                phx-click="remove_owner"
                 phx-value-id={member.id}
-                class="btn btn-sm"
-              >
-                Make reset link<span class="sr-only"> for {member.name}</span>
-              </.button>
-              <.button
-                :if={is_nil(member.deactivated_at)}
-                phx-click="deactivate"
-                phx-value-id={member.id}
-                data-confirm={"Deactivate #{member.name}? They are signed out at once."}
+                data-confirm="Stop being an owner? You stay a member, but you can no longer invite or deactivate people, manage connections or make others owners. Your tokens lose admin."
                 class="btn btn-sm btn-error btn-outline"
               >
-                Deactivate<span class="sr-only">{member.name}</span>
+                Remove owner<span class="sr-only"> from yourself</span>
               </.button>
-              <.button
-                :if={member.deactivated_at}
-                phx-click="reactivate"
-                phx-value-id={member.id}
-                class="btn btn-sm"
-              >
-                Reactivate<span class="sr-only">{member.name}</span>
-              </.button>
+              <%= if member.id != @current_scope.member.id do %>
+                <.button
+                  :if={is_nil(member.deactivated_at)}
+                  phx-click="reset_link"
+                  phx-value-id={member.id}
+                  class="btn btn-sm"
+                >
+                  Make reset link<span class="sr-only"> for {member.name}</span>
+                </.button>
+                <.button
+                  :if={is_nil(member.deactivated_at) and member.role != "owner"}
+                  phx-click="make_owner"
+                  phx-value-id={member.id}
+                  data-confirm={"Make #{member.name} an owner? #{member.name} will be able to invite and deactivate people, manage connections and make others owners."}
+                  class="btn btn-sm"
+                >
+                  Make owner<span class="sr-only">{member.name}</span>
+                </.button>
+                <.button
+                  :if={member.role == "owner" and (member.deactivated_at || @owner_count > 1)}
+                  phx-click="remove_owner"
+                  phx-value-id={member.id}
+                  data-confirm={"Take the owner role from #{member.name}? They stay a member, but can no longer invite or deactivate people, manage connections or make others owners. Their tokens lose admin."}
+                  class="btn btn-sm btn-error btn-outline"
+                >
+                  Remove owner<span class="sr-only"> from {member.name}</span>
+                </.button>
+                <.button
+                  :if={is_nil(member.deactivated_at)}
+                  phx-click="deactivate"
+                  phx-value-id={member.id}
+                  data-confirm={"Deactivate #{member.name}? They are signed out at once, and their personal access tokens and connectors are revoked."}
+                  class="btn btn-sm btn-error btn-outline"
+                >
+                  Deactivate<span class="sr-only">{member.name}</span>
+                </.button>
+                <.button
+                  :if={member.deactivated_at}
+                  phx-click="reactivate"
+                  phx-value-id={member.id}
+                  class="btn btn-sm"
+                >
+                  Reactivate<span class="sr-only">{member.name}</span>
+                </.button>
+              <% end %>
             </div>
           </li>
         </ul>
@@ -139,6 +176,7 @@ defmodule TechatWeb.MembersLive do
             <.button
               phx-click="revoke"
               phx-value-id={invite.id}
+              data-confirm="Revoke this invite? Its link stops working."
               class="btn btn-sm btn-error btn-outline"
             >
               Revoke
@@ -212,7 +250,10 @@ defmodule TechatWeb.MembersLive do
       {:ok, member} ->
         {:noreply,
          socket
-         |> put_flash(:info, "#{member.name} is deactivated and signed out.")
+         |> put_flash(
+           :info,
+           "#{member.name} is deactivated and signed out. Their personal access tokens and connectors are revoked."
+         )
          |> load()}
 
       {:error, reason} ->
@@ -223,7 +264,28 @@ defmodule TechatWeb.MembersLive do
   def handle_event("reactivate", %{"id" => id}, socket) do
     case Admin.reactivate_member(socket.assigns.current_scope, id) do
       {:ok, member} ->
-        {:noreply, socket |> put_flash(:info, "#{member.name} can sign in again.") |> load()}
+        {:noreply, socket |> put_flash(:info, reactivated(member)) |> load()}
+
+      {:error, reason} ->
+        {:noreply, socket |> put_flash(:error, error_message(reason)) |> load()}
+    end
+  end
+
+  def handle_event("make_owner", %{"id" => id}, socket) do
+    case Admin.make_owner(socket.assigns.current_scope, id) do
+      {:ok, member} ->
+        {:noreply, socket |> put_flash(:info, "#{member.name} is now an owner.") |> load()}
+
+      {:error, reason} ->
+        {:noreply, socket |> put_flash(:error, error_message(reason)) |> load()}
+    end
+  end
+
+  def handle_event("remove_owner", %{"id" => id}, socket) do
+    # Taking it from yourself closes this page (`TechatWeb.MemberAuth`).
+    case Admin.remove_owner(socket.assigns.current_scope, id) do
+      {:ok, member} ->
+        {:noreply, socket |> put_flash(:info, "#{member.name} is no longer an owner.") |> load()}
 
       {:error, reason} ->
         {:noreply, socket |> put_flash(:error, error_message(reason)) |> load()}
@@ -248,8 +310,14 @@ defmodule TechatWeb.MembersLive do
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
+  # What comes back on a reactivation, and what the person makes again.
+  defp reactivated(member) do
+    "#{member.name} can sign in again, and their agents' tokens work again. " <>
+      "Personal access tokens and connectors were revoked; #{member.name} makes new ones on their profile."
+  end
+
   defp error_message(:last_owner),
-    do: "That is the last active owner, so they stay active."
+    do: "That is the last active owner. Make someone else an owner first."
 
   defp error_message(:self), do: "You cannot deactivate yourself."
 

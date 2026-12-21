@@ -12,6 +12,7 @@ defmodule Techat.Application do
   @server_only [
     Techat.Uploads.Sweeper,
     Techat.Work.Sweeper,
+    Techat.Accounts.AccessWatch,
     Techat.Checkpointer,
     Techat.Link.Worker,
     TechatWeb.Endpoint
@@ -49,6 +50,8 @@ defmodule Techat.Application do
           Techat.Search.SearchLimiter,
           Techat.Work.ConnectorLimiter,
           Techat.Work.Sweeper,
+          # Sees deactivations and owner changes made by `techatctl`.
+          Techat.Accounts.AccessWatch,
           Techat.Push.Throttle,
           # Outbound webhook deliveries, each in its own task.
           {Task.Supervisor, name: Techat.Webhooks.Tasks, max_children: 200},

@@ -12,17 +12,21 @@ defmodule Techat.Accounts.Invites do
 
   @doc """
   Makes an invite and returns `{:ok, invite, token}`. The token is shown once
-  as a link; only its hash is stored.
+  as a link; only its hash is stored. An owner makes one on Members; the
+  operator (`:operator`, `techatctl invite`) from the terminal.
   """
   def create_invite(scope) do
-    if Admin.owner?(scope) do
+    # Never through a personal access token, whatever its scopes.
+    at_keyboard? = match?(%Techat.Accounts.Scope{token_scopes: nil}, scope)
+
+    if scope == :operator or (at_keyboard? and Admin.owner?(scope)) do
       token = :crypto.strong_rand_bytes(32)
       expires_at = DateTime.add(DateTime.utc_now(:second), Invite.validity_in_days(), :day)
 
       invite =
         Repo.insert!(%Invite{
           token_hash: MemberToken.hash(token),
-          created_by_id: scope.member.id,
+          created_by_id: if(scope == :operator, do: nil, else: scope.member.id),
           expires_at: expires_at
         })
 

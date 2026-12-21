@@ -15,7 +15,7 @@ The first time anyone opens techat, it shows **Set up techat**. Fill in:
 - **Password**: at least 12 characters.
 
 **Create the owner and sign in** makes the first account, the owner. The
-owner invites everyone else. This page is only there until the first account
+owner invites everyone else, and can make others owners too. This page is only there until the first account
 exists.
 
 On a server with no browser, `techatctl` makes the owner instead; see
@@ -25,26 +25,45 @@ On a server with no browser, `techatctl` makes the owner instead; see
 
 techat sends no email, so you send each invite yourself.
 
-1. Open your account menu at the bottom of the sidebar and choose **Members**. Only the owner sees it.
+1. Open your account menu at the bottom of the sidebar and choose **Members**. Only owners see it.
 2. Choose **Create invite link**.
 3. Copy the link and send it to one person. It is shown once, works once and
    expires after 7 days.
 
 The person opens the link, chooses their name, email and password, and
 chooses **Join and sign in**. A link that has been used, has expired or was
-revoked says so and tells them to ask the owner for a new one. **Revoke** on
-the Members page ends a link that has not been used.
+revoked says so and tells them to ask an owner for a new one. **Revoke** on
+the Members page ends a link that has not been used; it asks first.
 
 ## Sign in, and when someone forgets their password
 
 People **sign in** with their email and password and **sign out** from the
-account menu at the bottom of the sidebar. Someone who has forgotten their password asks the owner for a
-**reset link**: **Make reset link** next to their name on the Members page.
-It works once, for 24 hours.
+account menu at the bottom of the sidebar. Someone who has forgotten their
+password asks an owner for a **reset link**: **Make reset link** next to
+their name on the Members page. It works once, for 24 hours.
 
-The owner can **deactivate** a member, who is signed out at once and cannot
-sign in until they are **reactivated**. Their old messages stay. There is no
-way to delete a member.
+An owner who has forgotten their password asks another owner. If there is
+none, whoever runs the server makes the link from the terminal with
+`techatctl reset-link --email EMAIL`; see "Locked out" in
+[Deploying](../DEPLOY.md#locked-out).
+
+An owner can **deactivate** a member, who is signed out at once and cannot
+sign in until they are **reactivated**. Deactivating also revokes their
+personal access tokens and connectors; their agents stop working until they
+are reactivated. After a reactivation they can sign in and their agents work
+again, but they make new personal access tokens and connectors on their
+profile. Their old messages stay. There is no way to delete a member.
+
+## More than one owner
+
+**Make owner** next to someone on the Members page makes them an owner: they
+can invite and deactivate people, manage connections on `/admin` and make
+others owners. **Remove owner** takes the role away again, from another owner
+or from yourself, and their open Members and Connections pages close at once.
+Any personal access token of theirs with **admin** loses it (a token with
+only **admin** is revoked), and room alert endpoints they made pass to the
+owner who took the role. Both ask first.
+The last active owner always stays one: make someone else an owner first.
 
 ## Find your way around
 

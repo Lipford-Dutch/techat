@@ -26,8 +26,8 @@ Every setting is listed in [Configuration](CONFIG.md).
   (`127.0.0.1:4000`). Nothing outside the machine can reach that port; your
   team comes in through a Cloudflare Tunnel (section 2) or a reverse proxy
   (section 3), which ends HTTPS.
-- `techatctl`, inside the container, for the owner's account, agents,
-  backups and restores.
+- `techatctl`, inside the container, for the owner's account, people,
+  agents, backups and restores.
 
 The machine needs no inbound port open to the internet. It does need to
 make outbound HTTPS connections (port 443): to Cloudflare for the tunnel,
@@ -141,6 +141,11 @@ out of it):
 | Command | What it does |
 |---|---|
 | `techatctl owner --name NAME --email EMAIL` | Creates the first owner; the password on standard input |
+| `techatctl reset-link --email EMAIL` | Prints a one-time password reset link for that person (works once, for 24 hours); see [Locked out](#locked-out) |
+| `techatctl invite` | Prints a one-time invite link (works once, for 7 days), so a server with no browser can bring in its first person |
+| `techatctl members list` | Every person: id, name, email, `owner` or `member`, `active` or `deactivated` |
+| `techatctl members deactivate \| reactivate --email EMAIL` | Deactivates a person (they cannot sign in; personal access tokens and connectors revoked) or lets them sign in again. Pages they have open on the running server close within 30 seconds |
+| `techatctl members owner \| member --email EMAIL` | Makes a person an owner, or takes the role away; never from the last active owner. A former owner's open Members and Connections pages close within 30 seconds |
 | `techatctl agent add --owner EMAIL --name NAME` | Adds an agent for that person and prints its token, once |
 | `techatctl agent list` | Every agent: id, name, owner, active or revoked |
 | `techatctl agent revoke ID` | Revokes an agent |
@@ -157,6 +162,28 @@ out of it):
 Each exits 0 when it worked, 1 with one sentence on standard error when it
 failed, and 2 with the usage on standard error when the command or its
 arguments were wrong, so a script can tell them apart.
+
+### Locked out
+
+Anyone who forgets their password asks an owner for a reset link on the
+Members page. When the owner is the one locked out and there is no other
+owner, make the link from the terminal: the shell is the authority, so no
+owner is needed.
+
+```bash
+docker compose exec -T techat techatctl reset-link --email sam@example.com
+```
+
+It prints only the link, for example
+`https://chat.example.com/reset-password?token=...`. Open it and choose a new
+password. Like a link made on Members, it works once, for 24 hours, and an
+earlier unused link for that person stops working. Choosing the new
+password signs that person out everywhere else.
+
+To keep this from happening again, make a second owner: **Make owner** on
+Members, or `techatctl members owner --email EMAIL`. `techatctl members list`
+shows who is an owner. A deactivated owner is reactivated with `techatctl
+members reactivate --email EMAIL` first.
 
 ## 2. Reach it through a Cloudflare Tunnel
 

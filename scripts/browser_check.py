@@ -490,7 +490,7 @@ def quick_switcher(run):
     shown = page.locator("#quick-switcher-list [role=option]:not([hidden])")
     box = page.locator("#composer-body")
     box.click()
-    box.press("Control+k")
+    box.press("ControlOrMeta+k")
     expect(dialog).to_have_attribute("open", "")
     expect(q).to_be_focused()
     q.press("Escape")
@@ -518,7 +518,7 @@ def quick_switcher(run):
     page.wait_for_url(re.compile("/rooms/general$"))
     connected(page)
     expect(page.locator("#quick-switcher")).not_to_have_attribute("open", "")
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     page.locator("#quick-switcher-q").fill("browser")
     page.locator("#quick-switcher-q").press("Enter")
     page.wait_for_url(re.compile(ROOM + "$"))
@@ -1839,6 +1839,35 @@ def deactivate(run):
     other.get_by_role("button", name="Sign in").click()
     other.wait_for_url(re.compile(r"/sign-in$"))
     expect(other.get_by_role("alert").first).to_be_visible()
+
+
+@check("owners: an owner makes a second owner, who sees Members; taking the role closes it")
+def second_owner(run):
+    page = run.owner.goto("/members")
+    row = page.locator("#members li", has_text=run.lee.name)
+    confirm(page, row.get_by_role("button", name=re.compile("^Make owner")))
+    expect(page.locator("#flash-info")).to_contain_text(f"{run.lee.name} is now an owner.")
+    expect(row).to_contain_text("owner")
+
+    members = run.lee.goto("/members")
+    if "/sign-in" in members.url:  # signed out by an earlier check; sign-in returns to /members
+        members.get_by_label("Email").fill(run.lee.email)
+        members.get_by_label("Password").fill(PASSWORD)
+        members.get_by_role("button", name="Sign in").click()
+        members.wait_for_url(re.compile(r"/members$"))
+        connected(members)
+    expect(members.get_by_role("heading", name="Members", exact=True)).to_be_visible()
+    expect(members.locator("#sidebar a[href='/members']")).to_have_count(1)
+    connected(members)
+
+    page = run.owner.goto("/members")
+    row = page.locator("#members li", has_text=run.lee.name)
+    confirm(page, row.get_by_role("button", name=re.compile("^Remove owner")))
+    expect(page.locator("#flash-info")).to_contain_text(f"{run.lee.name} is no longer an owner.")
+    # Lee's open Members page closes at once.
+    members.wait_for_url(lambda url: not url.endswith("/members"), timeout=3000)
+    status = run.lee.context.request.get(run.base + "/members").status
+    ensure(status == 404, f"a former owner opens /members with {status}")
 
 
 # --- long names, the accessibility tree, the origin hint ------------------

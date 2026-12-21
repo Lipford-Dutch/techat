@@ -34,7 +34,18 @@ defmodule Techat.ReleaseTest do
     ["token", "list"],
     ["token", "revoke", "1"],
     ["restore", "--force", "file"],
-    ["migrate", "now"]
+    ["migrate", "now"],
+    ["reset-link"],
+    ["reset-link", "--email"],
+    ["reset-link", "a@example.com"],
+    ["reset-link", "--email", "a@example.com", "--name", "X"],
+    ["invite", "extra"],
+    ["members"],
+    ["members", "list", "extra"],
+    ["members", "deactivate"],
+    ["members", "owner", "a@example.com"],
+    ["members", "promote", "--email", "a@example.com"],
+    ["members", "member", "--email", "a@example.com", "--email", "b@example.com", "x"]
   ]
 
   for args <- @usage_cases do
@@ -96,5 +107,126 @@ defmodule Techat.ReleaseTest do
     on_exit(fn -> File.rm_rf!(dir) end)
     assert {1, :stderr, text} = Release.outcome(["backup", dir])
     refute text =~ "\n"
+  end
+
+  describe "people from the terminal" do
+    setup do
+      %{owner: owner_fixture(%{name: "Sam Owner", email: "sam@example.com"})}
+    end
+
+    test "reset-link prints only a one-time link that works once", %{owner: owner} do
+      assert {0, :stdio, link} = Release.outcome(~w(reset-link --email sam@example.com))
+      assert link =~ ~r{\Ahttps?://[^/\s]+/reset-password\?token=[A-Za-z0-9_-]+\z}
+      token = URI.decode_query(URI.parse(link).query)["token"]
+
+      assert Techat.Accounts.get_member_by_reset_token(token).id == owner.id
+
+      # A second link replaces the first.
+      assert {0, :stdio, second} = Release.outcome(~w(reset-link --email sam@example.com))
+      assert Techat.Accounts.get_member_by_reset_token(token) == nil
+      second_token = URI.decode_query(URI.parse(second).query)["token"]
+
+      assert {:ok, _} =
+               Techat.Accounts.reset_password(second_token, %{
+                 "password" => "a brand new password"
+               })
+
+      assert {:error, :invalid_link} =
+               Techat.Accounts.reset_password(second_token, %{"password" => "another password!!"})
+    end
+
+    test "reset-link refuses an unknown or deactivated person", %{owner: _owner} do
+      member = member_fixture(%{email: "kai@example.com"})
+      {:ok, _} = Techat.Accounts.Admin.deactivate_member(:operator, member.id)
+
+      for email <- ["nobody@example.com", "kai@example.com"] do
+        assert {1, :stderr, text} = Release.outcome(~w(reset-link --email #{email}))
+        refute text =~ "\n"
+        assert String.ends_with?(text, ".")
+      end
+    end
+
+    test "invite prints only a one-time invite link someone can join with" do
+      assert {0, :stdio, link} = Release.outcome(["invite"])
+      assert link =~ ~r{\Ahttps?://[^/\s]+/invite\?token=[A-Za-z0-9_-]+\z}
+      token = URI.decode_query(URI.parse(link).query)["token"]
+
+      assert {:ok, %{role: "member"}} =
+               Techat.Accounts.Invites.accept_invite(token, %{
+                 "name" => "Kai",
+                 "email" => "kai@example.com",
+                 "password" => valid_member_password()
+               })
+
+      assert Techat.Accounts.Invites.get_pending(token) == nil
+    end
+
+    test "members list prints id, name, email, role and state", %{owner: owner} do
+      member = member_fixture(%{name: "Kai Moss", email: "kai@example.com"})
+      {agent, _} = agent_fixture(owner)
+      {:ok, _} = Techat.Accounts.Admin.deactivate_member(:operator, member.id)
+
+      assert {0, :stdio, text} = Release.outcome(~w(members list))
+
+      assert String.split(text, "\n") == [
+               "#{member.id}\tKai Moss\tkai@example.com\tmember\tdeactivated",
+               "#{owner.id}\tSam Owner\tsam@example.com\towner\tactive"
+             ]
+
+      refute text =~ agent.name
+    end
+
+    test "members deactivate, reactivate, owner and member", %{owner: owner} do
+      member = member_fixture(%{email: "kai@example.com"})
+      {_record, pat} = pat_fixture(member)
+
+      assert {0, :stdio, text} = Release.outcome(~w(members deactivate --email kai@example.com))
+      assert text =~ "Deactivated"
+      assert text =~ "close within 30 seconds"
+      refute text =~ "signed out"
+      assert Repo.get!(Techat.Accounts.Member, member.id).deactivated_at
+      assert :error = Techat.Accounts.PersonalTokens.authenticate(pat)
+
+      # Already deactivated is fine.
+      assert {0, :stdio, _} = Release.outcome(~w(members deactivate --email kai@example.com))
+
+      assert {0, :stdio, text} = Release.outcome(~w(members reactivate --email kai@example.com))
+      assert text =~ "make new ones"
+      refute Repo.get!(Techat.Accounts.Member, member.id).deactivated_at
+
+      assert {0, :stdio, _} = Release.outcome(~w(members owner --email kai@example.com))
+      assert Repo.get!(Techat.Accounts.Member, member.id).role == "owner"
+
+      assert {0, :stdio, _} = Release.outcome(~w(members member --email sam@example.com))
+      assert Repo.get!(Techat.Accounts.Member, owner.id).role == "member"
+    end
+
+    test "the last active owner is never deactivated or made a member", %{owner: owner} do
+      for action <- ["deactivate", "member"] do
+        assert {1, :stderr, text} = Release.outcome(~w(members #{action} --email sam@example.com))
+        assert text =~ "last active owner"
+        refute text =~ "\n"
+        assert String.ends_with?(text, ".")
+      end
+
+      owner = Repo.get!(Techat.Accounts.Member, owner.id)
+      assert owner.role == "owner" and is_nil(owner.deactivated_at)
+    end
+
+    test "a deactivated person is not made an owner, and an unknown email changes nothing" do
+      member_fixture(%{email: "kai@example.com"})
+      {0, :stdio, _} = Release.outcome(~w(members deactivate --email kai@example.com))
+
+      assert {1, :stderr, text} = Release.outcome(~w(members owner --email kai@example.com))
+      assert text =~ "deactivated"
+
+      assert {1, :stderr, text} = Release.outcome(~w(members owner --email nobody@example.com))
+      assert text =~ "No person"
+    end
+  end
+
+  test "invite needs an owner first" do
+    assert {1, :stderr, text} = Release.outcome(["invite"])
+    assert text =~ "no active owner"
   end
 end

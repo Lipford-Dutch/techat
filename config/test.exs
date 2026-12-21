@@ -60,6 +60,8 @@ config :techat, Techat.Search.SearchLimiter, per_member: 1_000_000
 
 # Tests run the work sweep themselves (`Techat.Work.sweep/1`).
 config :techat, Techat.Work.Sweeper, every: :timer.hours(24)
+# Tests start their own access watch, with a short interval and the sandbox.
+config :techat, Techat.Accounts.AccessWatch, every: :timer.hours(24)
 
 # Tests ask agents to start work far faster than a person.
 config :techat, Techat.Chat.ActionLimiter,

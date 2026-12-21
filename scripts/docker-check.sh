@@ -164,6 +164,19 @@ push_key="$(ctl push-keys)"
   fail "the push keys are not 0600 and the app's own"
 compose exec -T techat grep -q "$push_key" /data/push_keys.json || fail "techatctl push-keys printed another key"
 
+step "techatctl: reset links, invites and owners from the terminal"
+reset_link="$(ctl reset-link --email owner@example.com)"
+case "$reset_link" in */reset-password\?token=*) ;; *) fail "techatctl reset-link did not print a reset link: $reset_link" ;; esac
+curl -sS "$base/reset-password?token=${reset_link##*token=}" | grep -q 'Choose a new password' ||
+  fail "the reset link from techatctl does not open the reset page"
+invite_link="$(ctl invite)"
+case "$invite_link" in */invite\?token=*) ;; *) fail "techatctl invite did not print an invite link: $invite_link" ;; esac
+ctl members list | grep -q "	Check Owner	owner@example.com	owner	active$" ||
+  fail "techatctl members list did not list the owner"
+[ "$(status members member --email owner@example.com)" = "1" ] ||
+  fail "techatctl took the owner role from the last owner"
+grep -q 'last active owner' "$scratch/ctl.err" || fail "techatctl members member said: $(cat "$scratch/ctl.err")"
+
 step "the installed web app's files are served from the root"
 [ "$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' "$base/sw.js")" = "200 text/javascript; charset=utf-8" ] ||
   fail "/sw.js is not served as JavaScript"

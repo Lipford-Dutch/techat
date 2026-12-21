@@ -21,8 +21,8 @@ defmodule Techat.AccountsFixtures do
   def member_fixture(attrs \\ %{}), do: insert_member("member", attrs)
 
   @doc """
-  A person with the `owner` role. Tests use it to have several owners, which
-  the app itself never makes in v1.
+  A person with the `owner` role, inserted directly. Tests use it to have
+  several owners without going through `Techat.Accounts.Admin.make_owner/2`.
   """
   def owner_fixture(attrs \\ %{}), do: insert_member("owner", attrs)
 

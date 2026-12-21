@@ -130,5 +130,90 @@ defmodule TechatWeb.MembersLiveTest do
       owners = Repo.all(from m in Member, where: m.role == "owner" and is_nil(m.deactivated_at))
       assert length(owners) == 1
     end
+
+    test "Revoke on an invite asks first", %{conn: conn, owner: owner} do
+      {invite, _token} = invite_fixture(owner)
+      {:ok, view, _} = live(conn, ~p"/members")
+
+      assert has_element?(
+               view,
+               ~s(#invite-#{invite.id} button[data-confirm="Revoke this invite? Its link stops working."])
+             )
+    end
+
+    test "makes a member an owner, who then sees Members", %{conn: conn} do
+      member = member_fixture(%{"name" => "Sam Lee"})
+      {:ok, view, _} = live(conn, ~p"/members")
+
+      button = element(view, "#member-#{member.id} button", "Make owner")
+
+      assert render(button) =~
+               "Sam Lee will be able to invite and deactivate people, manage connections and make others owners."
+
+      assert render_click(button) =~ "Sam Lee is now an owner."
+      assert has_element?(view, "#member-#{member.id}", "owner")
+      assert Repo.get!(Member, member.id).role == "owner"
+
+      assert {:ok, _view, _} = live(sign_in_member(build_conn(), member), ~p"/members")
+    end
+
+    test "takes the role from another owner, whose owner pages close at once", %{conn: conn} do
+      second = owner_fixture(%{"name" => "Pat Second"})
+      second_conn = sign_in_member(build_conn(), second)
+      {:ok, second_members, _} = live(second_conn, ~p"/members")
+      {:ok, second_admin, _} = live(second_conn, ~p"/admin")
+
+      {:ok, view, _} = live(conn, ~p"/members")
+      button = element(view, "#member-#{second.id} button", "Remove owner")
+      assert render(button) =~ "data-confirm"
+      assert render_click(button) =~ "Pat Second is no longer an owner."
+
+      assert_redirect(second_members, "/")
+      assert_redirect(second_admin, "/")
+      assert Repo.get!(Member, second.id).role == "member"
+      assert_raise TechatWeb.NotFoundError, fn -> live(second_conn, ~p"/members") end
+    end
+
+    test "can take the role from themself only while another owner is active", %{
+      conn: conn,
+      owner: owner
+    } do
+      {:ok, view, _} = live(conn, ~p"/members")
+      refute has_element?(view, "#remove-own-owner")
+      # A hand-sent event is refused by the context.
+      assert render_hook(view, "remove_owner", %{"id" => "#{owner.id}"}) =~
+               "That is the last active owner."
+
+      _second = owner_fixture()
+      {:ok, view, _} = live(conn, ~p"/members")
+      view |> element("#remove-own-owner") |> render_click()
+      assert_redirect(view, "/")
+      assert Repo.get!(Member, owner.id).role == "member"
+    end
+
+    test "reactivating says what comes back and what is made again", %{conn: conn} do
+      member = member_fixture(%{"name" => "Rae Member"})
+      {:ok, view, _} = live(conn, ~p"/members")
+
+      deactivate = element(view, "#member-#{member.id} button", "Deactivate")
+      assert render(deactivate) =~ "personal access tokens and connectors are revoked"
+      render_click(deactivate)
+
+      html = view |> element("#member-#{member.id} button", "Reactivate") |> render_click()
+      assert html =~ "agents&#39; tokens work again"
+      assert html =~ "makes new ones on their profile"
+    end
+
+    test "hand-made owner events with a wrong shape leave the page alive", %{conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/members")
+
+      for event <- ["make_owner", "remove_owner"] do
+        render_hook(view, event, %{})
+        render_hook(view, event, %{"id" => %{"x" => "1"}})
+        render_hook(view, event, %{"id" => "999999"})
+      end
+
+      assert Process.alive?(view.pid)
+    end
   end
 end

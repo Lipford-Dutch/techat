@@ -86,6 +86,10 @@ defmodule Techat.RoomAlerts do
 
       :not_in_room ->
         "This endpoint's agent is no longer in the room. Remove this endpoint and make a new one."
+
+      {:owner_not_in_room, name} ->
+        "This endpoint's agent is no longer in the room, because its owner, #{name}, is not in it. " <>
+          "Remove this endpoint and make a new one."
     end
   end
 
@@ -96,6 +100,7 @@ defmodule Techat.RoomAlerts do
       :room_archived -> "This room is archived, so alerts cannot be posted."
       :owner_deactivated -> "The owner who made this endpoint was deactivated."
       :not_in_room -> "This endpoint's agent is no longer in the room."
+      {:owner_not_in_room, _} -> "This endpoint's agent is no longer in the room."
     end
   end
 
@@ -110,11 +115,20 @@ defmodule Techat.RoomAlerts do
       is_nil(agent.owner) or not is_nil(agent.owner.deactivated_at) ->
         :owner_deactivated
 
-      Techat.Chat.Access.check_post(Scope.for_member(agent), room) != :ok ->
-        :not_in_room
+      Techat.Chat.Access.check_post(Scope.for_member(agent), room) == :ok ->
+        nil
+
+      # Its owner is not in the room: they left it, or the endpoint passed
+      # to them with the owner role (`Techat.Accounts.Admin`).
+      not Repo.exists?(
+        from(m in Techat.Chat.Membership,
+          where: m.room_id == ^room.id and m.member_id == ^agent.owner.id
+        )
+      ) ->
+        {:owner_not_in_room, agent.owner.name}
 
       true ->
-        nil
+        :not_in_room
     end
   end
 

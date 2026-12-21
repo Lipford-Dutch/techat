@@ -148,8 +148,11 @@ defmodule Techat.Accounts.Agents do
 
   def add_token(_, _, _), do: {:error, :invalid_name}
 
+  # A room alert endpoint's agent posts only through its endpoint
+  # (`Techat.RoomAlerts`), so it is never given a token of its own.
   defp issue_token(scope, id, name, mode) do
     with {:ok, agent} <- own_active(scope, id),
+         true <- not alert_agent?(agent.id) || {:error, :not_found},
          :ok <- Techat.Chat.ActionLimiter.hit(:agent, scope.member.id) do
       Repo.transact(fn ->
         if mode == :replace do
@@ -337,6 +340,9 @@ defmodule Techat.Accounts.Agents do
   ## Helpers
 
   defp delete_tokens(agent_id), do: Repo.delete_all(agent_tokens(agent_id))
+
+  defp alert_agent?(agent_id),
+    do: Repo.exists?(from(h in Techat.RoomAlerts.Hook, where: h.agent_id == ^agent_id))
 
   defp agent_tokens(agent_id) do
     from(t in MemberToken, where: t.member_id == ^agent_id and t.context == "agent")

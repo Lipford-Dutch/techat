@@ -47,7 +47,7 @@ defmodule TechatWeb.InviteLive do
     </Layouts.signed_out>
     <Layouts.signed_out :if={!@valid?} flash={@flash} title="This invite link no longer works">
       <p id="invite-invalid" class="text-body">
-        It has been used, has expired or was revoked. Ask the owner for a new link.
+        It has been used, has expired or was revoked. Ask an owner for a new link.
       </p>
       <.link navigate={~p"/sign-in"} class="link link-primary">Sign in</.link>
     </Layouts.signed_out>

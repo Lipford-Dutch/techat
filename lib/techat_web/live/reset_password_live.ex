@@ -1,6 +1,6 @@
 defmodule TechatWeb.ResetPasswordLive do
   @moduledoc """
-  Setting a new password with a one-time link from the owner. Using the link
+  Setting a new password with a one-time link from an owner or the terminal. Using the link
   ends the member's other sessions and signs them in.
   """
   use TechatWeb, :live_view
@@ -49,7 +49,7 @@ defmodule TechatWeb.ResetPasswordLive do
     </Layouts.signed_out>
     <Layouts.signed_out :if={!@member} flash={@flash} title="This reset link no longer works">
       <p id="reset-invalid" class="text-body">
-        It has been used or is more than 24 hours old. Ask the owner for a new one.
+        It has been used or is more than 24 hours old. Ask an owner for a new one.
       </p>
       <.link navigate={~p"/sign-in"} class="link link-primary">Sign in</.link>
     </Layouts.signed_out>
