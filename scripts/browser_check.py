@@ -839,6 +839,12 @@ def fast_mention(run):
     # Ada's page offers the members it was drawn with: draw it again with Kai in.
     page = run.owner.goto("/rooms/fast-mention")
     turns = [(page, "@Kai", "@Kai Moss "), (kai, "@Ada", "@Ada Owner ")]
+    # The posting limit (30 in any 10 seconds) counts the current and the
+    # previous 10-second window, so it looks back up to 20 seconds. Ada's
+    # posts in the checks just before this one could share that span with
+    # her 20 here, and the 31st is refused: its text stays in the box, the
+    # "@Kai" typed after it follows a digit and opens no list. Let them pass.
+    page.wait_for_timeout(21_000)
     for i in range(40):
         page, typed, picked = turns[i % 2]
         box = page.locator("#composer-body")
@@ -848,6 +854,8 @@ def fast_mention(run):
         box.press("Enter")
         # The box is read-only while the send is on its way; type the moment it is not.
         expect(box).to_be_editable()
+        refused = page.locator("#composer-error").inner_text()
+        ensure(refused.strip() == "", f"round {i}: the send was refused: {refused.strip()}")
         box.press_sequentially(typed)
         options.first.wait_for()
         box.press("Enter")
