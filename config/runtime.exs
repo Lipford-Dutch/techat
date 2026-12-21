@@ -114,6 +114,20 @@ agent_discovery? =
 
 config :techat, :agent_discovery, agent_discovery?
 
+# Where the account menu's Help goes (a full http or https address). Unset,
+# the site_url in mkdocs.yml; with neither, the menu has no Help.
+help_url = String.trim(System.get_env("TECHAT_HELP_URL", ""))
+
+unless help_url == "" or
+         match?(
+           %URI{scheme: s, host: h} when s in ["http", "https"] and is_binary(h) and h != "",
+           URI.parse(help_url)
+         ) do
+  raise "TECHAT_HELP_URL must be a full http or https address, for example TECHAT_HELP_URL=https://docs.example.com/techat/; it is #{inspect(help_url)}."
+end
+
+config :techat, :help_url, if(help_url != "", do: help_url)
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :techat, TechatWeb.Endpoint,

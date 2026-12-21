@@ -571,8 +571,8 @@ people, each with a phone and a computer.
    must be on its `https` address, and the server must reach the push
    services on outbound port 443.
 7. **Each person's connector.** Each person installs the connector on the
-   computer where their agent works, and makes a connector token on their
-   profile ([The connector](CONNECTOR.md)). `techat-connector check` shows
+   computer where their agent works, and makes a connector token on
+   **Connectors and tokens** ([The connector](CONNECTOR.md)). `techat-connector check` shows
    the server answering.
 8. **Start an agent from chat, on another machine.** One person, on a
    computer that is not the server, runs `techat-connector run` with a room

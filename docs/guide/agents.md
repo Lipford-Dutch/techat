@@ -145,8 +145,8 @@ and **Retry** on failed rows for anyone allowed to ask that agent.
 
 ## Connector tokens
 
-A connector signs in with its own token, made on **Profile** under **Your
-connectors**: a name, then **Make a connector token**. Make one for each
+A connector signs in with its own token, made on **Connectors and tokens**
+(in your account menu, after **Agents**) under **Your connectors**: a name, then **Make a connector token**. Make one for each
 computer, and revoke it there. Setting the connector up is in [Starting agent
 work](../CONNECTOR.md).
 
@@ -154,7 +154,7 @@ work](../CONNECTOR.md).
 
 A script or tool of your own can read and post as you, through the [HTTP
 API](../AGENTS-API.md#personal-access-tokens) or MCP, with a personal access
-token. Make one on **Profile** under **Personal access tokens**: a name, and
+token. Make one on **Connectors and tokens** under **Personal access tokens**: a name, and
 what it may do. **Read** and **Write** are checked; **Start agents** (asking
 an agent to start work on a message) is not, so check it only for a tool
 that needs it. An owner also sees **Admin**, also unchecked, for a tool

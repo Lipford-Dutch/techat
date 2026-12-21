@@ -470,9 +470,9 @@ defmodule TechatWeb.WorkUITest do
     end
   end
 
-  describe "connectors on the profile" do
+  describe "connectors on Connectors and tokens" do
     test "make one (shown once), see when it checked in, revoke it", %{sam_conn: conn} do
-      {:ok, view, html} = live(conn, ~p"/profile")
+      {:ok, view, html} = live(conn, ~p"/settings/tokens")
       assert html =~ "You have no connectors yet."
 
       html = view |> form("#connector-form", connector: %{name: "Laptop"}) |> render_submit()
@@ -481,7 +481,7 @@ defmodule TechatWeb.WorkUITest do
       assert has_element?(view, "#new-connector-box.one-time .one-time__row #new-connector-token")
       assert {:ok, _} = Work.authenticate_connector(token)
 
-      {:ok, view, html} = live(conn, ~p"/profile")
+      {:ok, view, html} = live(conn, ~p"/settings/tokens")
       refute html =~ token
       assert html =~ "Last checked in"
       [c] = Work.list_connectors(scope(Repo.get_by!(Techat.Accounts.Member, name: "Sam")))

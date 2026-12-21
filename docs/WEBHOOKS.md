@@ -23,12 +23,16 @@ webhook.
 
 ## Outbound webhooks
 
-On **Connections**, under **Outbound webhooks**, give:
+On **Connections**, under **Outbound webhooks**, the webhooks you have come
+first. Choose **Add a webhook** to open the form, and give:
 
 - a name, and the URL to send to;
 - the room: **Every open room**, or one room you are in. Direct messages are
   never sent;
-- the events: `message.created`, `mention.created`, `work.updated`;
+- the events, each with what it means beside it: `message.created` (a
+  message is posted in the room), `mention.created` (a message mentions
+  someone), `work.updated` (an agent's work is queued, starts, finishes,
+  fails or is cancelled);
 - **Allow private addresses**, only for a receiver on the same machine, the
   LAN or a Tailscale network.
 
@@ -123,7 +127,9 @@ docker compose exec techat techatctl outbound resume
 ```
 
 `techatctl outbound status` prints the instance id and whether outbound
-webhooks and push notifications are paused. `techatctl outbound pause` pauses them by hand. Restoring
+webhooks and push notifications are paused. `techatctl outbound pause` pauses them by hand,
+as does **Pause sending** at the bottom of **Connections** while nothing is paused
+(connected apps have their own **Pause**, each). Restoring
 onto the machine that will replace the original? Pass `--keep-connections`
 to `restore` to leave webhooks as they were in the backup. An owner's token
 with the `admin` scope can do the same over the API, with
@@ -132,8 +138,8 @@ with the `admin` scope can do the same over the API, with
 
 ## Room alerts
 
-On **Connections**, under **Room alerts**, give an agent name (such as
-"onq alerts") and choose a room. techat makes:
+On **Connections**, under **Room alerts**, choose **Add an alert endpoint**,
+give an agent name (such as "onq alerts") and choose a room. techat makes:
 
 - an **endpoint**, `https://chat.example.com/hooks/alerts/ID`;
 - a **signing secret** (`whsec_...`);

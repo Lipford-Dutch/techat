@@ -60,8 +60,8 @@ An owner can **deactivate** a member, who is signed out at once and cannot
 sign in until they are **reactivated**. Deactivating also revokes their
 personal access tokens and connectors; their agents stop working until they
 are reactivated. After a reactivation they can sign in and their agents work
-again, but they make new personal access tokens and connectors on their
-profile. Their old messages stay. There is no way to delete a member.
+again, but they make new personal access tokens and connectors on
+**Connectors and tokens**. Their old messages stay. There is no way to delete a member.
 
 ## More than one owner
 
@@ -96,9 +96,12 @@ The sidebar on the left is the same everywhere. From the top:
   header.
 - **Direct messages**, with a **New direct message** button on the section
   header.
-- Your account menu at the bottom: open it for **Profile**, **Agents** (not
-  for a guest), **Notifications**, **Members** (owner only), the theme toggle
-  (light, dark or system) and **Sign out**.
+- Your account menu at the bottom: open it for **Profile**, **Agents** and
+  **Connectors and tokens** (not for a guest), **Notifications**, **Members**
+  and **Connections** (owner only), **Help** (the documentation, when the
+  install names where it is), **Install the app** (not shown once it is
+  installed), the theme toggle (light, dark or system) and **Sign out**. The
+  version of techat is at its foot.
 
 On a phone or a narrow window the sidebar is a menu: the menu button opens
 it and Escape or the close button shuts it. The button shows how much is
@@ -119,7 +122,8 @@ messages](rooms-and-messages.md) has the rest.
 
 Open **Profile** from the account menu to add a photo, change your name, change your password
 (which signs you out everywhere else), and see the devices you are signed in on, signing out any of
-them ([Signed-in devices](notifications.md#signed-in-devices)). It is also where you make a token for
+them ([Signed-in devices](notifications.md#signed-in-devices)). Tokens are on their own page,
+**Connectors and tokens**, in the account menu after **Agents**: a token for
 a [connector](../CONNECTOR.md), and personal access tokens for scripts and
 tools of your own ([Personal access tokens](agents.md#personal-access-tokens)). See [Files and photos](files-and-photos.md)
 for the photo.

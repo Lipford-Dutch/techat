@@ -128,6 +128,36 @@ defmodule TechatWeb.CoreComponents do
   end
 
   @doc """
+  The class of every field's label and of the legend over a group of
+  checkboxes: `meta` in `ink-muted`, the sidebar's section-label style
+  (docs/DESIGN.md §6, "Field labels and empty states"). `<.input>` and
+  `<.field_label>` use it; a `<legend>` takes it with `class=`.
+  """
+  def field_label_class, do: "field-label mb-1 block text-meta font-medium text-ink-muted"
+
+  @doc """
+  The class of a sentence that says a list is empty ("You have no agents
+  yet."): `body` in `ink-muted`, everywhere.
+  """
+  def empty_state_class, do: "empty-state text-body text-ink-muted"
+
+  @doc """
+  A field's label, for an input that `<.input>` does not draw (a file
+  picker, a select in a small inline form, a one-time token).
+
+      <.field_label for="new-pat-token">The token</.field_label>
+  """
+  attr :for, :string, default: nil
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  def field_label(assigns) do
+    ~H"""
+    <label for={@for} class={field_label_class()} {@rest}>{render_slot(@inner_block)}</label>
+    """
+  end
+
+  @doc """
   Renders an input with label and error messages.
 
   A `Phoenix.HTML.FormField` may be passed as argument,
@@ -225,14 +255,14 @@ defmodule TechatWeb.CoreComponents do
           disabled={@rest[:disabled]}
           form={@rest[:form]}
         />
-        <span class="label">
+        <span class="flex items-start gap-3 py-1 text-body">
           <input
             type="checkbox"
             id={@id}
             name={@name}
             value="true"
             checked={@checked}
-            class={@class || "checkbox checkbox-sm"}
+            class={@class || "checkbox checkbox-sm mt-0.5"}
             {@rest}
           />{@label}
         </span>
@@ -246,7 +276,7 @@ defmodule TechatWeb.CoreComponents do
     ~H"""
     <div class="fieldset mb-2">
       <label for={@id}>
-        <span :if={@label} class="label mb-1">{@label}</span>
+        <span :if={@label} class={field_label_class()}>{@label}</span>
         <select
           id={@id}
           name={@name}
@@ -267,7 +297,7 @@ defmodule TechatWeb.CoreComponents do
     ~H"""
     <div class="fieldset mb-2">
       <label for={@id}>
-        <span :if={@label} class="label mb-1">{@label}</span>
+        <span :if={@label} class={field_label_class()}>{@label}</span>
         <textarea
           id={@id}
           name={@name}
@@ -288,7 +318,7 @@ defmodule TechatWeb.CoreComponents do
     ~H"""
     <div class="fieldset mb-2">
       <label for={@id}>
-        <span :if={@label} class="label mb-1">{@label}</span>
+        <span :if={@label} class={field_label_class()}>{@label}</span>
         <input
           type={@type}
           name={@name}

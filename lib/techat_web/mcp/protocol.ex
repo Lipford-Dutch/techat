@@ -253,7 +253,7 @@ defmodule TechatWeb.Mcp.Protocol do
               "type" => "text",
               "text" =>
                 "This token does not have the #{Tools.token_scope(name)} scope. " <>
-                  "Make one that does on your profile."
+                  "Make one that does under Connectors and tokens."
             }
           ],
           "isError" => true

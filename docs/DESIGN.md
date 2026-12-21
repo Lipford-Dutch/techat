@@ -291,8 +291,15 @@ code blocks and tables use the full available width.
   with the author, "in" the room, the time, the message (where the inline
   `@mention` chip carries the `brand` highlight) and "Open in <room>", which
   opens the room at that message, or for a reply its thread at that reply,
-  marked for a moment. "Load older mentions" pages back. Empty, it
-  says how a mention happens.
+  marked for a moment. Live: a new mention arrives at the top. A mention you
+  have not read (past your read mark in its room, or for a reply only in a
+  direct message's thread, past your mark in that thread) starts its row with
+  "New" in `meta` `brand`, the New line's words. "Mark all read" (`btn-sm`,
+  right-aligned above the list, only while something is new) reads each room
+  up to its newest unread mention and each such thread, so the sidebar's
+  count goes to zero; opening one reads it the same way. A long body
+  collapses with "Show more" as in a room. "Load older mentions" pages back.
+  Empty, it says how a mention happens.
 - **Direct messages (M3):** a sidebar section, "Direct messages", under the
   rooms: each conversation with the `small` (24px) avatar of the first other
   member (with presence), the other members' names (sorted, joined by commas)
@@ -424,7 +431,7 @@ code blocks and tables use the full available width.
   yet"), a "See its work" link to `/work?agent=<id>` when it has any, the
   owner's connector line ("Connector: Keith's Omarchy box, seen 2 minutes ago",
   "No connector seen in the last 5 minutes", or "No connector yet. Make one
-  under Your connectors on your profile."), and "Settings". The install's
+  under Connectors and tokens." with a link there), and "Settings". The install's
   owner also sees "Everyone else's agents", each with Revoke (`btn-error
   btn-outline`, asking first). `/agents/<id>`: the agent's `profile` avatar,
   name, a compact owner badge that does not repeat its name ("yours" or the
@@ -482,7 +489,9 @@ code blocks and tables use the full available width.
   failed row for anyone allowed to ask that agent (reusing `ask_to_start`,
   showing any refusal sentence). Live. Empty tabs read "Nothing is running or
   queued.", "Nothing has failed.", and "Nothing has finished yet.".
-- **Connectors and who may start (M8):** on the profile, "Your
+- **Connectors and who may start (M8):** on Connectors and tokens
+  (`/settings/tokens`, "Connectors and tokens" (a key) in the account menu
+  after Agents; never for a guest, who gets 404 there), "Your
   connectors": a name field and "Make a connector token", the token once
   in the one-time pattern (`.one-time` in the component reference:
   `surface-200`, `radius-md`, `space-4` padding, at most 520px, the token
@@ -493,7 +502,7 @@ code blocks and tables use the full available width.
   an agent's page, for its owner, "Who may ask it to start": "Only you."
   or the allowed members, each with Remove (asking first; their queued
   requests are cancelled), and "Allow a member" (a `select` and Allow).
-- **Personal access tokens (v1.1):** on the profile, under the connectors,
+- **Personal access tokens (v1.1):** on Connectors and tokens, under the connectors,
   "Personal access tokens": a name field, "What it may do" (a `fieldset`
   of checkboxes, each with its label in `body` and a `meta` `ink-muted`
   hint: Read and Write checked, Start agents not), and "Make a token";
@@ -507,19 +516,26 @@ code blocks and tables use the full available width.
   notifications are paused (one switch pauses both), a
   calm `base-200` note leads the page (a pause icon in `ink-muted`, one
   `body` sentence saying why, and a `btn-primary` Resume); never `error` or
-  `warning` colors, since a paused copy is working as intended. Then "This
-  install" with the instance id in `code` and "Pause webhooks and push"
-  (`btn-sm`); "Outbound webhooks" (name, URL, room `select` with "Every open
-  room", event checkboxes in `code`, "Allow private addresses" checkbox) with
-  the signing secret once in the one-time pattern, then each webhook with
-  its room, events and last result, New secret (`btn-sm`) and Remove
-  (`btn-error btn-outline`), both asking first; "Room alerts" (agent name,
-  room) with the endpoint, secret and token once, then each endpoint with
-  Remove. Alerts post as calm messages: "**Warning · Title**", the body, the
+  `warning` colors, since a paused copy is working as intended. Then, top
+  to bottom: "This install" with the instance id in `code`; "Connected
+  apps"; "Outbound webhooks": each webhook with its room, events and last
+  result, New secret (`btn-sm`) and Remove (`btn-error btn-outline`), both
+  asking first, then "Add a webhook" (`btn-sm`, a disclosure with
+  `aria-expanded`, closed by default, staying open while the form has an
+  error) opening the form in place (name, URL, room `select` with "Every
+  open room", the events as a checkbox group, each name in `code` with what
+  it means in `meta` `ink-muted` under it ("A message is posted in the
+  room."), "Allow private addresses" checkbox), and the signing secret once
+  in the one-time pattern; "Room alerts": each endpoint with Remove, then
+  "Add an alert endpoint" (the same disclosure: agent name, room) with the
+  endpoint, secret and token once; last, while nothing is paused, "Pause
+  sending": "Stops outbound webhooks and push notifications until you
+  resume." (connected apps pause one by one, above) and "Pause webhooks and
+  push" (`btn-sm`). Alerts post as calm messages: "**Warning · Title**", the body, the
   fields as a list, `[Open in onq](url)`; nothing a sender writes is
   rendered as markup.
 - **Notifications page (M10):** `/settings/notifications`, "Notifications"
-  (a bell) in the sidebar's account section under Agents. Three sections
+  (a bell) in the sidebar's account section under Agents. Four sections
   with `title` headings and `line` rules between, like the profile: "This
   device" says in one `body` line what this browser can do, announced
   politely: "Checking what this browser can do…", "Notifications are off on
@@ -534,16 +550,18 @@ code blocks and tables use the full available width.
   browser cannot show notifications from a website. Try another browser."
   (in the desktop app: "The desktop app does not show notifications yet.
   Turn them on in your browser or on your phone.")
-  A refusal shows under it in `meta` `danger`. "Your devices" lists each on
+  A refusal shows under it in `meta` `danger`. "Install the app"
+  (`#install`, where the account menu's item goes) says in `body` what
+  installing gives and how, per system, as a short list; running installed it
+  says only "techat is running as an installed app here." "Your devices" lists each on
   `surface-100` with a `line` border and `radius-md`: the name in `body`
   semibold, a `badge-primary` "This device" for this one, "Added …" and
   "Last used …" (or "Not used yet") in `meta` `ink-muted`, then "Rename"
   (`btn btn-sm`, opening a name field with Save and Cancel) and "Remove"
   (`btn-error btn-outline btn-sm`, asking first). "What to send" opens with
   one `body` line, "Each room has its own level: open the bell at the top
-  of a room.", then is four
-  checkboxes, Mentions, Direct messages, Questions, Work requests, and
-  "Show message text", each with what it means under it in `meta`
+  of a room.", then "Tell me about", a checkbox group of Mentions, Direct
+  messages, Questions and Work requests, then "Show message text", each with what it means under it in `meta`
   `ink-muted`, and "Save choices".
 - **A notification (M10):** title "Sam in #general", "Sam in a direct
   message", "Claude · Sam is waiting on you" or "Work request for Claude ·
@@ -558,6 +576,14 @@ code blocks and tables use the full available width.
   Its icon's badge is the unread total the sidebar counts, set by the page
   whenever it changes and by the service worker from each push, cleared at
   zero; nothing where the system has no badge.
+- **Field labels and empty states (v1.3):** every field's label, and the
+  `legend` of every group of checkboxes (always a `fieldset`), is `meta` in
+  `ink-muted`, the sidebar's section-label style: `field_label_class/0` in
+  `core_components.ex`, drawn by `<.input>` and `<.field_label>`; never a
+  bare `label` class or `body` grey. Each checkbox among options keeps its
+  own words in `body` with a `meta` `ink-muted` hint under it. A sentence
+  that says a list is empty ("You have no agents yet.") is `body` in
+  `ink-muted` (`empty_state_class/0`), on every page.
 - **Signed-in devices (v1.3):** on the profile, after Password, "Signed-in
   devices": one row per session, this device first and then the rest by
   newest activity, divided by `line`
@@ -717,9 +743,14 @@ code blocks and tables use the full available width.
   a compact account footer bar (`#signed-in-member`, avatar + name + chevron)
   that opens an upward popover menu (`surface-100`, `line` border,
   `radius-lg`, `shadow-lg`, closing on outside click or `Escape`) holding
-  Profile, Agents (not for a guest), Notifications, Members (owner only), the compact segmented
-  theme toggle (3 centered icon buttons over a `surface-200` track with a
-  `surface-100` thumb), and Sign out. The main area is on `surface-100`.
+  Profile, Agents and Connectors and tokens (not for a guest), Notifications,
+  Members and Connections (owner only), Help (a question mark; the
+  documentation in a new tab, from `TECHAT_HELP_URL` or `mkdocs.yml`'s
+  `site_url`; not shown with neither) and Install the app (a tray arrow, to
+  Notifications' install section; not shown when running installed), the
+  compact segmented theme toggle (3 centered icon buttons over a
+  `surface-200` track with a `surface-100` thumb), Sign out, and at the foot
+  "techat 1.3.0" (the running version) in `meta` `ink-muted`. The main area is on `surface-100`.
   Non-room pages pass a `:header` slot to `Layouts.app` so every secondary
   page opens with the same single-line 56px (`min-h-14`) horizontal bar
   (`border-b border-line bg-base-100 px-4 sm:px-6`) holding the page's `<h1>`
@@ -789,8 +820,8 @@ code blocks and tables use the full available width.
   whose rooms were all archived or closed to its maker is titled "This
   invitation no longer has a room": "The rooms it was for were archived or
   closed. Ask an owner for a new link." A guest's sidebar has no Work link, no Browse
-  rooms or New room buttons, no Agents section and no Agents in the account menu; their
-  profile has no connectors or personal access tokens; with no room their
+  rooms or New room buttons, no Agents section and no Agents or Connectors and
+  tokens in the account menu (both 404 for them); with no room their
   home page says "Ask the person who invited you to add you to one."
 - **Touch:** every button and link outside running text is at least 24px
   tall and wide, also with a mouse (`btn-xs` included). On a touch screen
@@ -861,8 +892,8 @@ logo and app icon are chosen (see §6, "Logo and app icon").
 - Built in M10: the Notifications page, what a notification says, and the
   installed app's colors (§6).
 - Built in M8: the work request status line, "Ask to start" in the
-  composer and on a message, the Work page, "Your connectors" on the
-  profile and the allow-list on an agent's page (§6).
+  composer and on a message, the Work page, "Your connectors" (now on
+  Connectors and tokens) and the allow-list on an agent's page (§6).
 
 ## Connected apps
 

@@ -70,7 +70,8 @@ cd .\techat
 ```
 
 Edit `%APPDATA%\techat-connector\config.toml`. Create a connector token under
-**Your connectors** in your techat profile. Save just the token as UTF-8
+**Your connectors** on techat's **Connectors and tokens** page (in the
+account menu). Save just the token as UTF-8
 without a BOM in `techat.token` next to the config. In **Properties > Security**,
 keep access to the token limited to your account, SYSTEM and Administrators.
 Keep the folder private too. Use `--config "C:\My folder\config.toml"` on
@@ -108,7 +109,8 @@ another machine, set `GOOS` (`linux`, `darwin` or `windows`) and `GOARCH` (`amd6
 
 ## Set it up on Linux or macOS
 
-1. On your techat profile, make a connector token (**Your connectors**). It
+1. On techat's **Connectors and tokens** page (in the account menu), make a
+   connector token (**Your connectors**). It
    is shown once. Save it in a file only you can read:
 
    ```bash
@@ -330,7 +332,7 @@ agent of that server has a free place; other requests wait in the queue.
 
 **Which machine.** Every request names this machine to the server in
 `X-Connector-Machine`, from its host name (trimmed to 64 printable
-characters). techat shows it on your profile under **Your connectors** and
+characters). techat shows it on **Connectors and tokens** under **Your connectors** and
 in the status line of the work this connector runs ("started on omarchy"),
 so with connectors on several machines you can see which one has what. The
 connector's log names it on start.
@@ -433,7 +435,7 @@ Only one connector runs per state folder; a second one exits with a message.
   set environment variables only after a strict check, and pick a folder
   only by matching one in your config exactly.
 - **Your connector token can see work only for your own agents.** Keep it in
-  a file only you can read. Revoke it on your profile if it leaks. It is not
+  a file only you can read. Revoke it on **Connectors and tokens** if it leaks. It is not
   an agent token and cannot post.
 - **Allowing someone else to start your agent** (on the agent's page in
   techat) means: that person can make your computer run the command you

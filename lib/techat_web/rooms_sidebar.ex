@@ -14,7 +14,10 @@ defmodule TechatWeb.RoomsSidebar do
   also needs `:threads_changed` (`/threads`) assigns `threads_listener:
   true` and gets it too. `@sidebar` also holds `questions`, the count of
   questions waiting on the member, kept live from `:questions_changed`
-  (a page that also needs it assigns `questions_listener: true`).
+  (a page that also needs it assigns `questions_listener: true`). A page
+  that assigns `mentions_listener: true` (`/mentions`) also gets each new
+  message that mentions the member, the member's reads and
+  `:threads_changed`.
   """
   import Phoenix.Component, only: [assign: 3, assign: 2]
   import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1]
@@ -195,10 +198,39 @@ defmodule TechatWeb.RoomsSidebar do
     threads? = Enum.any?(socket.assigns.sidebar.counts, fn {_id, c} -> c[:threads] end)
     socket = if threads?, do: load_counts(socket), else: socket
 
-    if socket.assigns[:threads_listener], do: {:cont, socket}, else: {:halt, socket}
+    if socket.assigns[:threads_listener] || socket.assigns[:mentions_listener],
+      do: {:cont, socket},
+      else: {:halt, socket}
   end
 
   defp handle_info({:room_activity, :created, signal}, socket) do
+    {:halt, socket} = created(signal, socket)
+
+    if socket.assigns[:mentions_listener] &&
+         socket.assigns.current_scope.member.id in signal.mention_ids,
+       do: {:cont, socket},
+       else: {:halt, socket}
+  end
+
+  # An edit or a removal changes the counts only where something is unread
+  # or the edit mentions this member.
+  defp handle_info({:room_activity, :changed, signal}, socket) do
+    me = socket.assigns.current_scope.member.id
+
+    if Map.has_key?(socket.assigns.sidebar.counts, signal.room_id) or me in signal.mention_ids,
+      do: {:halt, load_counts(socket)},
+      else: {:halt, socket}
+  end
+
+  # This member read a room, on this page or another of theirs.
+  defp handle_info({:read, room_id, message_id}, socket) do
+    {:halt, socket} = read(room_id, message_id, socket)
+    if socket.assigns[:mentions_listener], do: {:cont, socket}, else: {:halt, socket}
+  end
+
+  defp handle_info(_message, socket), do: {:cont, socket}
+
+  defp created(signal, socket) do
     me = socket.assigns.current_scope.member.id
     mentioned? = me in signal.mention_ids
     in_room? = Map.get(signal, :in_room, true)
@@ -244,18 +276,7 @@ defmodule TechatWeb.RoomsSidebar do
     end
   end
 
-  # An edit or a removal changes the counts only where something is unread
-  # or the edit mentions this member.
-  defp handle_info({:room_activity, :changed, signal}, socket) do
-    me = socket.assigns.current_scope.member.id
-
-    if Map.has_key?(socket.assigns.sidebar.counts, signal.room_id) or me in signal.mention_ids,
-      do: {:halt, load_counts(socket)},
-      else: {:halt, socket}
-  end
-
-  # This member read a room, on this page or another of theirs.
-  defp handle_info({:read, room_id, message_id}, socket) do
+  defp read(room_id, message_id, socket) do
     latest = socket.assigns.latest[room_id]
 
     cond do
@@ -264,8 +285,6 @@ defmodule TechatWeb.RoomsSidebar do
       true -> {:halt, load_counts(socket)}
     end
   end
-
-  defp handle_info(_message, socket), do: {:cont, socket}
 
   defp direct?(socket, room_id), do: Enum.any?(socket.assigns.sidebar.direct, &(&1.id == room_id))
 end

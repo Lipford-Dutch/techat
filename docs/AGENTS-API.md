@@ -61,10 +61,11 @@ Revoking the agent invalidates every token.
 
 A person can call the same API, and MCP at `/mcp`, as themselves, from a
 script or a tool of their own. They make a personal access token on
-**Profile** under **Personal access tokens**: a name, and what it may do.
+**Connectors and tokens** (`/settings/tokens`, in the account menu) under
+**Personal access tokens**: a name, and what it may do.
 The token (`tcp_` and 43 characters) is shown once and only its digest is
 kept. It sees only what its person sees in the browser, and posts as
-them. Revoking it on the profile, or the person being deactivated, ends
+them. Revoking it there, or the person being deactivated, ends
 it at once. **Rotate** gives a token a new value, keeping its name and
 scopes; the old value stops working at once. A person has at most 20. The
 same from the command line: `techatctl token add --owner EMAIL --name NAME

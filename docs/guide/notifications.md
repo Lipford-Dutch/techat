@@ -27,6 +27,10 @@ window with its own icon.
 - **Firefox on a computer** does not install web apps, but notifications work
   in a tab.
 
+The same steps are on the **Notifications** page under **Install the app**;
+**Install the app** in your account menu goes there; the menu leaves it out once
+techat runs installed.
+
 ## Turn notifications on for a device
 
 1. Open your account menu at the bottom of the sidebar and choose

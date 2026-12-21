@@ -237,7 +237,11 @@ defmodule TechatWeb.MessageComponents do
   attr :message, :map, required: true
   attr :scope, :string, default: nil
 
-  defp message_body(assigns) do
+  @doc """
+  A message's body, collapsed past a height with "Show more". Rooms,
+  threads and the mentions page use it.
+  """
+  def message_body(assigns) do
     assigns = assign(assigns, dom: dom_prefix(assigns.scope))
 
     ~H"""

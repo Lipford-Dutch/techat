@@ -60,7 +60,7 @@ Every request carries `Authorization: Bearer <connector token>`. The scheme
 is `Bearer` in any case; no other scheme is accepted.
 
 - A connector token belongs to a person. They make and revoke their own on
-  their profile (**Your connectors**), each with a name. It is `tcc_` and 43
+  **Connectors and tokens** (**Your connectors**), each with a name. It is `tcc_` and 43
   base58 characters, shown once and stored only as a SHA-256 digest.
 - It sees work only for the agents that person owns. Work for anyone
   else's agents is `404`.
@@ -84,7 +84,7 @@ is `Bearer` in any case; no other scheme is accepted.
   `X-Connector-Machine` wins when both are sent. The name is trimmed and
   cut to 64 characters; one that is empty, not UTF-8 or holds control
   characters is ignored, never refused. It is recorded on the connector
-  (shown on the profile under **Your connectors**: "Last checked in …
+  (shown on **Connectors and tokens** under **Your connectors**: "Last checked in …
   from omarchy") whenever it changes, and on each request the connector
   takes (`machine`, below; the status line reads "started on omarchy").
   Without the header nothing changes, so a v1.0 connector is served as

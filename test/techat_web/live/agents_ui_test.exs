@@ -535,8 +535,8 @@ defmodule TechatWeb.AgentsUITest do
 
       assert has_element?(
                view,
-               "#agent-#{agent.id} a[href='/profile']",
-               "Your connectors on your profile"
+               "#agent-#{agent.id} a[href='/settings/tokens']",
+               "Connectors and tokens"
              )
 
       refute has_element?(view, "#agent-work-#{agent.id}")

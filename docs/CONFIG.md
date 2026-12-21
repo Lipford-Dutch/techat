@@ -82,6 +82,7 @@ container on that network is trusted with
 | Variable | Default | What it does |
 |---|---|---|
 | `TECHAT_AGENT_DISCOVERY` | `true` | Serves the public, zero-PII discovery endpoints `GET /llms.txt` and `GET /.well-known/techat.json`. Neither endpoint queries the database or exposes members, rooms, or messages. Set to `false` (or `0`) to have both return 404. The authenticated `GET /api/openapi.json` and `GET /api/skill.md` endpoints remain available to valid bearer tokens either way. |
+| `TECHAT_HELP_URL` | the `site_url` in `mkdocs.yml` (none today) | Where the account menu's **Help** goes: the documentation, opened in a new tab. A full `http` or `https` address, for example `https://docs.example.com/techat/`; anything else stops the start with a message. With neither this nor a `site_url`, the menu has no Help. |
 
 The upload limits must each be a whole number from 1 to 10000. A member
 may also store at most 100 files in any 10 minutes.

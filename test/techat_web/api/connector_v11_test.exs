@@ -113,11 +113,11 @@ defmodule TechatWeb.Api.ConnectorV11Test do
       assert get_resp_header(take("tcc_nope", "wait=0"), "x-connector-features") == []
     end
 
-    test "the profile shows where a connector checked in from",
+    test "Connectors and tokens shows where a connector checked in from",
          %{sam: sam, ctoken: ct} do
       take(ct, "wait=0", [{"x-connector-machine", "omarchy"}])
       conn = sign_in_member(Phoenix.ConnTest.build_conn(), sam)
-      {:ok, _view, html} = live(conn, ~p"/profile")
+      {:ok, _view, html} = live(conn, ~p"/settings/tokens")
       assert html =~ "from omarchy"
     end
   end
