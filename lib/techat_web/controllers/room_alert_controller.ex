@@ -24,6 +24,7 @@ defmodule TechatWeb.RoomAlertController do
           {:ok, message} -> answer(conn, 201, %{"message_id" => message.id})
           {:error, :unauthorized} -> error(conn, 401, "unauthorized", unauthorized())
           {:error, {:invalid, sentence}} -> error(conn, 422, "invalid", sentence)
+          {:error, {:broken, sentence}} -> error(conn, 409, "endpoint_broken", sentence)
           {:error, :too_fast} -> error(conn, 429, "rate_limited", "Too many alerts. Slow down.")
           {:error, _} -> error(conn, 422, "refused", "The room did not take the alert.")
         end

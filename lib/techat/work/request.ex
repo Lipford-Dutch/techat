@@ -29,6 +29,7 @@ defmodule Techat.Work.Request do
     field :progress, :string
     field :progress_kind, :string
     field :progress_at, :utc_datetime
+    field :silent_warned_at, :utc_datetime
     # Set when shown: none of the agent owner's connectors checked in lately.
     field :connector_quiet?, :boolean, virtual: true, default: false
     belongs_to :agent, Techat.Accounts.Member

@@ -337,4 +337,109 @@ defmodule Techat.WorkTest do
       assert Enum.map(all, fn {_, m} -> m.id end) == [m1.id]
     end
   end
+
+  describe "queued expiry and silence detection" do
+    test "a queued request nobody took within the limit fails with a reason",
+         %{sam: sam, general: g, agent: agent} do
+      request = request_fixture(sam, g, agent)
+      # Still queued at 23 hours
+      Work.sweep(DateTime.add(request.inserted_at, 23 * 3600))
+      assert Repo.get!(Request, request.id).status == "queued"
+
+      # Fails at 24 hours
+      Work.sweep(DateTime.add(request.inserted_at, 24 * 3600))
+
+      assert %{status: "failed", reason: "no connector took it within 24 hours"} =
+               Repo.get!(Request, request.id)
+    end
+
+    test "queued age shows on the status line", %{sam: sam, general: g, agent: agent} do
+      now = ~U[2026-12-21 15:00:00Z]
+      request = request_fixture(sam, g, agent)
+      three_hours_ago = DateTime.add(now, -3 * 3600)
+
+      r = %{request | agent: agent, inserted_at: three_hours_ago, connector_quiet?: true}
+
+      assert TechatWeb.WorkComponents.state_text(r, now, "Etc/UTC") ==
+               "queued 3 hours, waiting for Sam's connector"
+
+      assert TechatWeb.WorkComponents.state_text(%{r | connector_quiet?: false}, now, "Etc/UTC") ==
+               "queued 3 hours"
+    end
+
+    test "a started request with progress shows silence after 3 intervals and fails after 30 minutes",
+         %{sam: sam, general: g, agent: agent} do
+      {connector, _} = connector_fixture(sam)
+      connector = %{connector | machine: "omarchy"}
+      request = request_fixture(sam, g, agent)
+      {:ok, _, claim} = Work.take(connector, 0)
+      {:ok, started} = Work.report_started(connector, request.id, claim)
+
+      # Connector without progress gets no silence rule after 30 minutes.
+      Work.sweep(DateTime.add(started.started_at, 40 * 60))
+      assert Repo.get!(Request, request.id).status == "started"
+
+      # Connector reports progress.
+      {:ok, with_progress} =
+        Work.report_progress(connector, request.id, claim, "info", "running for 2 minutes")
+
+      # Set progress_at to 14:05 UTC for deterministic formatting check.
+      at = ~U[2026-12-21 14:05:00Z]
+      silent_3m = ~U[2026-12-21 14:08:00Z]
+
+      assert TechatWeb.WorkComponents.state_text(
+               %{with_progress | progress_at: at},
+               silent_3m,
+               "Etc/UTC"
+             ) == "started on omarchy; no word since 14:05"
+
+      # Still running at 29 minutes of silence.
+      Work.sweep(DateTime.add(with_progress.progress_at, 29 * 60))
+      assert Repo.get!(Request, request.id).status == "started"
+
+      # Fails at 30 minutes of silence.
+      Work.sweep(DateTime.add(with_progress.progress_at, 30 * 60))
+
+      assert %{status: "failed", reason: "no word from the connector on omarchy for 30 minutes"} =
+               Repo.get!(Request, request.id)
+    end
+  end
+
+  describe "multi-connector declines" do
+    test "no_mapping or agent_not_configured requeues for another recent connector and fails when all decline",
+         %{sam: sam, general: g, agent: agent} do
+      {_c1, token1} = connector_fixture(sam, "laptop")
+      {_c2, token2} = connector_fixture(sam, "desktop")
+      {:ok, c1} = Work.authenticate_connector(token1, "laptop")
+      {:ok, c2} = Work.authenticate_connector(token2, "desktop")
+
+      request = request_fixture(sam, g, agent)
+
+      # Laptop takes and declines no_mapping -> requeued, not failed.
+      {:ok, taken, claim1} = Work.take(c1, 0)
+      assert taken.id == request.id
+      {:ok, after_decline1} = Work.report_declined(c1, request.id, claim1, "no_mapping")
+      assert after_decline1.status == "queued"
+      assert is_nil(after_decline1.handed_out_at)
+
+      # Laptop does not receive the same request again.
+      assert :none = Work.take(c1, 0)
+
+      # Desktop takes it and can run it.
+      {:ok, taken2, claim2} = Work.take(c2, 0)
+      assert taken2.id == request.id
+      assert {:ok, %{status: "started"}} = Work.report_started(c2, request.id, claim2)
+
+      # Second request: both decline -> fails on the second decline.
+      req2 = request_fixture(sam, g, agent)
+      {:ok, _, cl1} = Work.take(c1, 0)
+      {:ok, %{status: "queued"}} = Work.report_declined(c1, req2.id, cl1, "agent_not_configured")
+      {:ok, _, cl2} = Work.take(c2, 0)
+
+      {:ok, %{status: "failed", reason: reason}} =
+        Work.report_declined(c2, req2.id, cl2, "no_mapping")
+
+      assert reason =~ "no folder"
+    end
+  end
 end

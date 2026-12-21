@@ -90,6 +90,11 @@ config :techat, Techat.Uploads,
 config :techat, Techat.Backup,
   max_restore_gb: whole_number.("TECHAT_MAX_RESTORE_GB", 100, 1, 100_000, 100)
 
+# How long a queued work request waits for a connector to take it before
+# failing, in hours (Techat.Work.Timeouts).
+config :techat, Techat.Work,
+  queue_timeout_hours: whole_number.("TECHAT_WORK_QUEUE_TIMEOUT_HOURS", 24, 1, 720, 24)
+
 # Public agent discovery (/llms.txt and /.well-known/techat.json): enabled by
 # default, zero PII, toggleable with TECHAT_AGENT_DISCOVERY=false.
 agent_discovery? =

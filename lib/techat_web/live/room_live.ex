@@ -500,7 +500,7 @@ defmodule TechatWeb.RoomLive do
                       viewer_id={@current_scope.member.id}
                       can_react={@can_post?}
                     />
-                    <.work_status message={message} viewer_id={@current_scope.member.id} />
+                    <.work_status message={message} viewer_id={@current_scope.member.id} zone={@zone} />
                     <.thread_footer room={@room} message={message} zone={@zone} />
                   </:footer>
                 </.message>

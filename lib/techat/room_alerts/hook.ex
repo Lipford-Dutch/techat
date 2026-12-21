@@ -15,6 +15,7 @@ defmodule Techat.RoomAlerts.Hook do
     field :token_hash, :binary, redact: true
     field :secret, :string, redact: true
     field :last_used_at, :utc_datetime
+    field :broken_reason, :string, virtual: true
     belongs_to :room, Techat.Chat.Room
     belongs_to :agent, Techat.Accounts.Member
     belongs_to :created_by, Techat.Accounts.Member

@@ -339,4 +339,88 @@ defmodule TechatWeb.WorkUITest do
       assert {:error, :not_found} = Work.allow_starter(scope(lee), agent.id, lee.id)
     end
   end
+
+  describe "silence status in viewer zone and live redraw on sweep" do
+    test "shows silence time in viewer's zone (Asia/Kolkata) in room and on Work page",
+         %{sam_conn: conn, sam: sam, general: g, agent: agent} do
+      {connector, _} = connector_fixture(sam)
+      connector = %{connector | machine: "omarchy"}
+      request = request_fixture(sam, g, agent)
+      {:ok, _, claim} = Work.take(connector, 0)
+      {:ok, _} = Work.report_started(connector, request.id, claim)
+      {:ok, with_progress} = Work.report_progress(connector, request.id, claim, "info", "working")
+
+      # Backdate progress_at by 5 minutes so it is silent on initial render.
+      silent_at = DateTime.add(with_progress.progress_at, -300)
+      Repo.update!(Ecto.Changeset.change(with_progress, progress_at: silent_at))
+
+      expected_time = TechatWeb.Times.short(silent_at, "Asia/Kolkata")
+      utc_time = TechatWeb.Times.short(silent_at, "Etc/UTC")
+      assert expected_time != utc_time
+
+      {:ok, room_view, _} =
+        conn
+        |> put_connect_params(%{"time_zone" => "Asia/Kolkata"})
+        |> live(~p"/rooms/general")
+
+      assert has_element?(
+               room_view,
+               "#work-request-#{request.id}",
+               "started on omarchy; no word since #{expected_time}"
+             )
+
+      {:ok, work_view, _} =
+        conn
+        |> put_connect_params(%{"time_zone" => "Asia/Kolkata"})
+        |> live(~p"/work")
+
+      assert has_element?(
+               work_view,
+               "#work-#{request.id}",
+               "started on omarchy; no word since #{expected_time}"
+             )
+    end
+
+    test "open page redraws with 'no word since' on sweep without reload, and second sweep does not re-announce",
+         %{sam_conn: conn, sam: sam, general: g, agent: agent} do
+      {connector, _} = connector_fixture(sam)
+      connector = %{connector | machine: "omarchy"}
+      request = request_fixture(sam, g, agent)
+      {:ok, _, claim} = Work.take(connector, 0)
+      {:ok, _} = Work.report_started(connector, request.id, claim)
+
+      {:ok, with_progress} =
+        Work.report_progress(connector, request.id, claim, "info", "running tests")
+
+      {:ok, view, _} =
+        conn
+        |> put_connect_params(%{"time_zone" => "Asia/Kolkata"})
+        |> live(~p"/rooms/general")
+
+      assert has_element?(
+               view,
+               "#work-request-#{request.id}",
+               "started on omarchy: running tests"
+             )
+
+      Work.subscribe_mine(scope(sam))
+
+      # First sweep past 3 minutes re-announces and updates the open LiveView live.
+      Techat.Work.Timeouts.sweep(DateTime.add(with_progress.progress_at, 200))
+      id = request.id
+      assert_receive {:work_changed, ^id}
+
+      expected_time = TechatWeb.Times.short(with_progress.progress_at, "Asia/Kolkata")
+
+      assert has_element?(
+               view,
+               "#work-request-#{request.id}",
+               "started on omarchy; no word since #{expected_time}"
+             )
+
+      # Second sweep does not announce again.
+      Techat.Work.Timeouts.sweep(DateTime.add(with_progress.progress_at, 215))
+      refute_receive {:work_changed, ^id}, 50
+    end
+  end
 end

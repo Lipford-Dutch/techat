@@ -643,8 +643,8 @@ grep -q '"protocolVersion":"2025-11-25"' "$scratch/mcp.json" || fail "initialize
   fail "tools/list did not answer 200"
 tools="$(python3 -c 'import json, sys
 print(" ".join(t["name"] for t in json.load(open(sys.argv[1]))["result"]["tools"]))' "$scratch/mcp.json")"
-[ "$tools" = "list_rooms read_room read_thread post_message edit_message ask_question check_answer search check_mentions" ] ||
-  fail "tools/list did not name the nine tools: $tools"
+[ "$tools" = "list_rooms read_room read_thread post_message edit_message ask_question check_answer withdraw_question search check_mentions" ] ||
+  fail "tools/list did not name the ten tools: $tools"
 [ "$(mcp '{"jsonrpc": "2.0", "id": 3, "method": "tools/list"}' -H 'MCP-Protocol-Version: 2025-11-25')" = "401" ] &&
   grep -q '"code":"unauthorized"' "$scratch/mcp.json" || fail "tools/list without a token was not a JSON 401"
 [ "$(mcp '{"jsonrpc": "2.0", "id": 4, "method": "tools/list"}' -H "$auth" -H 'Origin: https://evil.example')" = "403" ] ||

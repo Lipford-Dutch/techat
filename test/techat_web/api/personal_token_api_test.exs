@@ -105,6 +105,30 @@ defmodule TechatWeb.Api.PersonalTokenApiTest do
                post_json(token, "/api/messages/#{message.id}/work", %{agent_id: agent.id}),
                422
              ) == "already_asked"
+
+      already = post_json(token, "/api/messages/#{message.id}/work", %{agent_id: agent.id})
+      assert json!(already, 422)["error"]["message"] =~ "already has an open request"
+    end
+
+    test "work refusals carry specific sentences", %{sam: sam, general: general, message: message} do
+      {_, token} = pat_fixture(sam, ["write", "start_agents"])
+      {other_agent, _} = agent_fixture(sam, %{name: "Other", rooms: []})
+
+      conn = post_json(token, "/api/messages/#{message.id}/work", %{agent_id: other_agent.id})
+      body = json!(conn, 422)
+      assert body["error"]["code"] == "agent_not_in_room"
+      assert body["error"]["message"] == "That agent is not in this room."
+
+      assert TechatWeb.Api.Errors.refusal(:not_joined) == "Join the room first."
+      assert TechatWeb.Api.Errors.refusal(:one_agent) =~ "one agent"
+
+      # A person's token asking a question gets 403 agents_only.
+      q_conn =
+        post_json(token, "/api/rooms/#{general.slug}/questions", %{body: "Can a person ask?"})
+
+      q_body = json!(q_conn, 403)
+      assert q_body["error"]["code"] == "agents_only"
+      assert q_body["error"]["message"] =~ "agent"
     end
 
     test "start_agents alone is not enough to post", %{sam: sam, agent: agent, message: message} do

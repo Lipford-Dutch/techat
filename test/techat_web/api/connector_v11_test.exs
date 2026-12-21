@@ -55,7 +55,13 @@ defmodule TechatWeb.Api.ConnectorV11Test do
       read = json!(get_api(ct, "/api/connector/work/#{request.id}"), 200)
       assert read["machine"] == "omarchy"
 
-      text = TechatWeb.WorkComponents.state_text(Work.Queue.load(request.id))
+      text =
+        TechatWeb.WorkComponents.state_text(
+          Work.Queue.load(request.id),
+          DateTime.utc_now(:second),
+          "Etc/UTC"
+        )
+
       assert text == "started on omarchy"
     end
 
@@ -145,7 +151,13 @@ defmodule TechatWeb.Api.ConnectorV11Test do
       assert read["progress"]["message"] == "Running tests"
       assert read["status"] == "started"
 
-      text = TechatWeb.WorkComponents.state_text(Work.Queue.load(request.id))
+      text =
+        TechatWeb.WorkComponents.state_text(
+          Work.Queue.load(request.id),
+          DateTime.utc_now(:second),
+          "Etc/UTC"
+        )
+
       assert text == "started on omarchy: Running tests"
     end
 
@@ -324,10 +336,11 @@ defmodule TechatWeb.Api.ConnectorV11Test do
       assert done["progress"] == nil
       assert machine_of(c) == nil
 
-      assert TechatWeb.WorkComponents.state_text(%{
-               Work.Queue.load(request.id)
-               | status: "started"
-             }) ==
+      assert TechatWeb.WorkComponents.state_text(
+               %{Work.Queue.load(request.id) | status: "started"},
+               DateTime.utc_now(:second),
+               "Etc/UTC"
+             ) ==
                "started"
     end
 

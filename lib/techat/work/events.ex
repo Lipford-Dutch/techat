@@ -30,8 +30,15 @@ defmodule Techat.Work.Events do
   def connectors_changed(owner_id),
     do: Phoenix.PubSub.broadcast(@pubsub, queue_topic(owner_id), :connectors_changed)
 
-  @doc "Tells everyone concerned that these requests were made or changed."
-  def announce(requests) do
+  @doc """
+  Tells everyone concerned that these requests were made or changed. Pass
+  `webhook?: false` when `status` did not change (hand-out, requeue,
+  progress heartbeat) so `work.updated` webhooks only fire on real status
+  changes.
+  """
+  def announce(requests, opts \\ []) do
+    webhook? = Keyword.get(opts, :webhook?, true)
+
     for %Request{} = r <- List.wrap(requests) do
       owner_id = owner_id(r)
 
@@ -48,7 +55,7 @@ defmodule Techat.Work.Events do
       end
 
       Techat.Chat.Messages.reannounce(r.message_id)
-      Techat.Webhooks.work_changed(r)
+      if webhook?, do: Techat.Webhooks.work_changed(r)
     end
 
     :ok

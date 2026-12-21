@@ -21,6 +21,7 @@ defmodule TechatWeb.Api.DiscoveryTest do
       assert llms.resp_body =~ "/api/openapi.json"
       assert llms.resp_body =~ "/api/skill.md"
       assert llms.resp_body =~ "/mcp"
+      assert llms.resp_body =~ "10 tools"
       assert llms.resp_body =~ "tca_"
       assert llms.resp_body =~ "tcp_"
 

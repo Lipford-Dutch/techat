@@ -54,5 +54,9 @@ defmodule TechatWeb.Api.Errors do
   def refusal(:too_long), do: "q is too long. Use 200 characters or fewer."
   def refusal(:closed), do: "This question is already answered or withdrawn."
   def refusal(:key_reused), do: "This Idempotency-Key was used for another kind of request."
+  def refusal(:already_asked), do: "This agent already has an open request for that message."
+  def refusal(:agent_not_in_room), do: "That agent is not in this room."
+  def refusal(:not_joined), do: "Join the room first."
+  def refusal(:one_agent), do: "Mention exactly one agent in the room."
   def refusal(_), do: "The request was refused."
 end

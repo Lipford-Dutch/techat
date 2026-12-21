@@ -21,6 +21,8 @@ defmodule Techat.Work.Queue do
   @max_wait_seconds 25
   @progress_kinds ~w(info tool error)
   @progress_max 200
+  @requeue_decline_codes ~w(no_mapping agent_not_configured)
+  @seen_recently_seconds 300
   @decline_reasons %{
     "no_mapping" => "This room has no folder in your connector config, so nothing was started.",
     "agent_not_configured" =>
@@ -119,10 +121,19 @@ defmodule Techat.Work.Queue do
     if connector_valid?(connector) do
       candidates =
         from(r in Request,
+          as: :request,
           join: a in Member,
           on: a.id == r.agent_id,
           where: a.owner_id == ^owner_id,
           where: r.status == "queued" and is_nil(r.handed_out_at),
+          where:
+            not exists(
+              from(d in "work_request_declines",
+                where:
+                  d.work_request_id == parent_as(:request).id and d.connector_id == ^connector.id,
+                select: 1
+              )
+            ),
           order_by: [asc: r.id],
           limit: 10
         )
@@ -173,6 +184,7 @@ defmodule Techat.Work.Queue do
               progress: nil,
               progress_kind: nil,
               progress_at: nil,
+              silent_warned_at: nil,
               updated_at: now
             ],
             inc: [hand_outs: 1]
@@ -181,7 +193,7 @@ defmodule Techat.Work.Queue do
         cond do
           count == 1 ->
             request = load(request.id)
-            Events.announce(request)
+            Events.announce(request, webhook?: false)
             {:ok, request, claim}
 
           connector_valid?(connector) ->
@@ -254,13 +266,113 @@ defmodule Techat.Work.Queue do
 
   @doc """
   The connector will not start the request (`code`, one of
-  `decline_codes/0`): it fails with the reason in words. The same
-  conflicts as `started/3`.
+  `decline_codes/0`). For `no_mapping` or `agent_not_configured`, the
+  request goes back in the queue (not to be handed to this connector
+  again) while another connector of the owner seen in the last few minutes
+  has not declined it; otherwise it fails with the reason in words. The
+  same conflicts as `started/3`.
   """
   def declined(%Connector{} = connector, id, claim, code)
       when is_binary(claim) and is_map_key(@decline_reasons, code) do
     with {:ok, request} <- get(connector, id) do
-      end_with(request, claim, "queued", "failed", Map.fetch!(@decline_reasons, code))
+      if code in @requeue_decline_codes do
+        decline_or_requeue(connector, request, claim, code)
+      else
+        end_with(request, claim, "queued", "failed", Map.fetch!(@decline_reasons, code))
+      end
+    end
+  end
+
+  defp decline_or_requeue(connector, request, claim, code) do
+    digest = ConnectorToken.digest(claim)
+    now = DateTime.utc_now(:second)
+    cutoff = DateTime.add(now, -@seen_recently_seconds)
+
+    result =
+      Repo.transact(fn ->
+        held_query =
+          from(r in Request,
+            where: r.id == ^request.id and r.status == "queued" and not is_nil(r.handed_out_at),
+            where: r.claim_hash == ^digest
+          )
+
+        if Repo.exists?(held_query) do
+          Repo.insert_all(
+            "work_request_declines",
+            [
+              %{
+                work_request_id: request.id,
+                connector_id: connector.id,
+                reason: code,
+                inserted_at: now
+              }
+            ],
+            on_conflict: :nothing
+          )
+
+          other_connector? =
+            Repo.exists?(
+              from(c in Connector,
+                as: :connector,
+                where: c.member_id == ^connector.member_id and c.id != ^connector.id,
+                where: c.last_seen_at >= ^cutoff,
+                where:
+                  not exists(
+                    from(d in "work_request_declines",
+                      where:
+                        d.work_request_id == ^request.id and
+                          d.connector_id == parent_as(:connector).id,
+                      select: 1
+                    )
+                  )
+              )
+            )
+
+          if other_connector? do
+            case Repo.update_all(held_query,
+                   set: [
+                     handed_out_at: nil,
+                     claim_hash: nil,
+                     machine: nil,
+                     hand_outs: 0,
+                     updated_at: now
+                   ]
+                 ) do
+              {1, _} -> {:ok, :requeued}
+              {0, _} -> {:error, :conflict}
+            end
+          else
+            case Repo.update_all(held_query,
+                   set: [
+                     status: "failed",
+                     reason: Map.fetch!(@decline_reasons, code),
+                     ended_at: now,
+                     updated_at: now
+                   ]
+                 ) do
+              {1, _} -> {:ok, :failed}
+              {0, _} -> {:error, :conflict}
+            end
+          end
+        else
+          {:error, :conflict}
+        end
+      end)
+
+    case result do
+      {:ok, :requeued} ->
+        request = load(request.id)
+        Events.announce(request, webhook?: false)
+        {:ok, request}
+
+      {:ok, :failed} ->
+        request = load(request.id)
+        Events.announce(request)
+        Techat.Push.work_ended(request)
+        {:ok, request}
+
+      {:error, :conflict} ->
+        conflict(request, claim, "queued")
     end
   end
 
@@ -283,7 +395,13 @@ defmodule Techat.Work.Queue do
           where: r.claim_hash == ^ConnectorToken.digest(claim)
         )
 
-      set = [progress: message, progress_kind: kind, progress_at: now, updated_at: now]
+      set = [
+        progress: message,
+        progress_kind: kind,
+        progress_at: now,
+        silent_warned_at: nil,
+        updated_at: now
+      ]
 
       set =
         if connector.machine, do: Keyword.put(set, :machine, connector.machine), else: set
@@ -291,7 +409,7 @@ defmodule Techat.Work.Queue do
       case Repo.update_all(update, set: set) do
         {1, _} ->
           request = load(request.id)
-          Events.announce(request)
+          Events.announce(request, webhook?: false)
           {:ok, request}
 
         {0, _} ->

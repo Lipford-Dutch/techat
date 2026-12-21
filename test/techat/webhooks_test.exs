@@ -259,5 +259,62 @@ defmodule Techat.WebhooksTest do
                  req.body
                )
     end
+
+    test "work.updated fires only when status changes, not on hand-out, requeue or progress",
+         ctx do
+      add(ctx.scope, ctx.service, %{"events" => ["work.updated"]})
+      {agent, _} = agent_fixture(ctx.owner, %{name: "Claude", rooms: [ctx.general]})
+      {:ok, connector, _} = Techat.Work.add_connector(ctx.scope, %{"name" => "laptop"})
+      msg = message_fixture(ctx.owner, ctx.general, "Run tests")
+
+      # 1. Queued -> fires once
+      {:ok, req} = Techat.Work.ask_to_start(ctx.scope, msg.id, agent.id)
+      assert_receive {:push_request, r1}
+      assert Jason.decode!(r1.body)["data"]["work"]["status"] == "queued"
+      refute_receive {:push_request, _}, 50
+
+      # 2. Hand-out -> no webhook
+      {:ok, _req, _claim1} = Techat.Work.take(connector, 0)
+      refute_receive {:push_request, _}, 50
+
+      # 3. Hand-out expires and requeues -> no webhook
+      Techat.Work.sweep(DateTime.add(DateTime.utc_now(:second), 180))
+      refute_receive {:push_request, _}, 50
+
+      # 4. Second hand-out -> no webhook
+      {:ok, _req, claim2} = Techat.Work.take(connector, 0)
+      refute_receive {:push_request, _}, 50
+
+      # 5. Started -> fires once
+      {:ok, _} = Techat.Work.report_started(connector, req.id, claim2)
+      assert_receive {:push_request, r2}
+      assert Jason.decode!(r2.body)["data"]["work"]["status"] == "started"
+      refute_receive {:push_request, _}, 50
+
+      # 6. Progress heartbeats -> no webhooks
+      {:ok, _} = Techat.Work.report_progress(connector, req.id, claim2, "info", "running 1m")
+      {:ok, _} = Techat.Work.report_progress(connector, req.id, claim2, "info", "running 2m")
+      refute_receive {:push_request, _}, 50
+
+      # 7. Finished -> fires once
+      {:ok, _} = Techat.Work.report_finished(connector, req.id, claim2, 0)
+      assert_receive {:push_request, r3}
+      assert Jason.decode!(r3.body)["data"]["work"]["status"] == "finished"
+      refute_receive {:push_request, _}, 50
+    end
+
+    test "a webhook for a private room stops sending after its creator leaves the room", ctx do
+      sam = member_fixture(%{name: "Sam"})
+      room = room_fixture(ctx.owner, %{"name" => "hiring", "kind" => "private"})
+      {:ok, _} = Techat.Chat.add_member(ctx.scope, room.id, sam.id)
+      add(ctx.scope, ctx.service, %{"room_id" => room.id, "events" => ["message.created"]})
+
+      {:ok, _} = Techat.Chat.create_message(Scope.for_member(sam), room, %{"body" => "Before"})
+      assert_receive {:push_request, _}
+
+      {:ok, _} = Techat.Chat.leave_room(ctx.scope, room.id)
+      {:ok, _} = Techat.Chat.create_message(Scope.for_member(sam), room, %{"body" => "After"})
+      refute_receive {:push_request, _}, 50
+    end
   end
 end

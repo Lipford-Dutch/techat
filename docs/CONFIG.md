@@ -69,6 +69,7 @@ container on that network is trusted with
 | `TECHAT_MAX_PHOTO_MB` | `5` | A member's photo (PNG, JPEG or WebP). |
 | `TECHAT_MAX_UPLOAD_MB_PER_HOUR` | `500` | Everything one member uploads in any hour, counted when each upload starts. |
 | `TECHAT_MAX_RESTORE_GB` | `100` | The most a restore may unpack, in gigabytes, a whole number from 1 to 100000. |
+| `TECHAT_WORK_QUEUE_TIMEOUT_HOURS` | `24` | How many hours a queued work request waits for a connector to take it before failing, a whole number from 1 to 720. |
 
 ## Agent discovery
 

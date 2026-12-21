@@ -103,5 +103,33 @@ defmodule TechatWeb.AdminLiveTest do
       view |> element("#hook-#{hook.id} button", "Remove") |> render_click()
       assert RoomAlerts.list_hooks(scope) == []
     end
+
+    test "marks a broken room alert endpoint and a private webhook whose creator left",
+         %{conn: conn, scope: scope, owner: owner} do
+      sam = member_fixture(%{"name" => "Sam"})
+      room = room_fixture(owner, %{"name" => "ops", "kind" => "private"})
+      {:ok, _} = Techat.Chat.add_member(scope, room.id, sam.id)
+
+      {:ok, hook, _} =
+        RoomAlerts.add_hook(scope, %{"name" => "onq alerts", "room_id" => "#{room.id}"})
+
+      {:ok, webhook, _} =
+        Webhooks.add_webhook(scope, %{
+          "name" => "private-hook",
+          "url" => "http://127.0.0.1:9/in",
+          "room_id" => room.id,
+          "allow_private" => true,
+          "events" => ["message.created"]
+        })
+
+      # Owner leaves the private room.
+      {:ok, _} = Techat.Chat.leave_room(scope, room.id)
+
+      {:ok, view, _} = live(conn, ~p"/admin")
+      assert has_element?(view, "#hook-#{hook.id}", "Broken")
+      assert has_element?(view, "#hook-#{hook.id}", "no longer in the room")
+      assert has_element?(view, "#webhook-#{webhook.id}", "Skipped")
+      assert has_element?(view, "#webhook-#{webhook.id}", "no longer read this private room")
+    end
   end
 end

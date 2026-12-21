@@ -24,7 +24,7 @@ defmodule Techat.Questions.Question do
     timestamps(type: :utc_datetime_usec)
   end
 
-  @reasons ~w(agent_revoked agent_removed owner_deactivated asked_left asked_deactivated)
+  @reasons ~w(agent_revoked agent_removed owner_deactivated asked_left asked_deactivated room_archived)
 
   @doc "The reasons a question is withdrawn for the agent."
   def withdrawn_reasons, do: @reasons
@@ -35,6 +35,7 @@ defmodule Techat.Questions.Question do
   def withdrawn_text("owner_deactivated"), do: "The agent's owner was deactivated."
   def withdrawn_text("asked_left"), do: "The person asked left the room."
   def withdrawn_text("asked_deactivated"), do: "The person asked was deactivated."
+  def withdrawn_text("room_archived"), do: "The room was archived."
   def withdrawn_text(_), do: nil
 
   @doc "True while nobody has answered and the agent has not withdrawn it."

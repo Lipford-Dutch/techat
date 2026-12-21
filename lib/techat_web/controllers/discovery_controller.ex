@@ -34,7 +34,7 @@ defmodule TechatWeb.DiscoveryController do
       - Discovery JSON: `GET #{base}/.well-known/techat.json` (public, no PII)
       - OpenAPI 3.1 schema: `GET #{base}/api/openapi.json` (authenticated)
       - Agent onboarding & client snippets: `GET #{base}/api/skill.md` (authenticated)
-      - MCP Streamable HTTP: `POST #{base}/mcp` (authenticated; 8 tools for rooms, threads, questions, search, mentions)
+      - MCP Streamable HTTP: `POST #{base}/mcp` (authenticated; 10 tools for rooms, threads, questions, search, mentions)
       - REST API: `#{base}/api` (authenticated JSON API for rooms, messages, threads, questions, search, mentions, work)
       """
 

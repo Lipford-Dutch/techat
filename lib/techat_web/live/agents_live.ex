@@ -10,8 +10,8 @@ defmodule TechatWeb.AgentsLive do
   """
   use TechatWeb, :live_view
 
-  alias Techat.{Chat, Uploads}
-  alias Techat.Accounts.Agents
+  alias Techat.{Chat, RoomAlerts, Uploads}
+  alias Techat.Accounts.{Admin, Agents}
   alias TechatWeb.{FormParams, Times}
 
   @impl true
@@ -51,7 +51,10 @@ defmodule TechatWeb.AgentsLive do
 
   defp load_list(socket) do
     scope = socket.assigns.current_scope
-    assign(socket, mine: Agents.list_agents(scope), others: Agents.list_other_agents(scope))
+    mine = Agents.list_agents(scope)
+    others = Agents.list_other_agents(scope)
+    alert_hooks = RoomAlerts.hooks_by_agent_ids(Enum.map(mine ++ others, & &1.id))
+    assign(socket, mine: mine, others: others, alert_hooks: alert_hooks)
   end
 
   defp load_agent(socket, agent) do
@@ -66,6 +69,7 @@ defmodule TechatWeb.AgentsLive do
           _ -> []
         end,
       agent: agent,
+      alert_hook: RoomAlerts.hook_for_agent(agent.id),
       page_title: agent.name,
       own?: Agents.own?(scope, agent),
       agent_rooms: rooms,
@@ -140,7 +144,14 @@ defmodule TechatWeb.AgentsLive do
         You have no agents yet.
       </p>
       <ul id="my-agents" class="divide-y divide-line">
-        <.agent_row :for={agent <- @mine} agent={agent} zone={@zone} revoke?={false} />
+        <.agent_row
+          :for={agent <- @mine}
+          agent={agent}
+          alert_hook={@alert_hooks[agent.id]}
+          owner?={Admin.owner?(@current_scope)}
+          zone={@zone}
+          revoke?={false}
+        />
       </ul>
     </section>
 
@@ -150,13 +161,22 @@ defmodule TechatWeb.AgentsLive do
         As the owner of this install you can revoke any agent.
       </p>
       <ul id="other-agents" class="divide-y divide-line">
-        <.agent_row :for={agent <- @others} agent={agent} zone={@zone} revoke?={true} />
+        <.agent_row
+          :for={agent <- @others}
+          agent={agent}
+          alert_hook={@alert_hooks[agent.id]}
+          owner?={Admin.owner?(@current_scope)}
+          zone={@zone}
+          revoke?={true}
+        />
       </ul>
     </section>
     """
   end
 
   attr :agent, :map, required: true
+  attr :alert_hook, :map, default: nil
+  attr :owner?, :boolean, default: false
   attr :zone, :string, required: true
   attr :revoke?, :boolean, required: true
 
@@ -166,7 +186,15 @@ defmodule TechatWeb.AgentsLive do
       <.avatar member={@agent} size="sidebar" decorative />
       <div class="min-w-0 flex-1">
         <.member_name member={@agent} class="text-body font-semibold" />
-        <p class="text-meta font-medium text-ink-muted">
+        <p :if={@alert_hook} class="text-meta font-medium text-ink-muted">
+          Room alert endpoint for #{@alert_hook.room.name}; manage on
+          <%= if @owner? do %>
+            <.link navigate={~p"/admin"} class="text-primary underline">Connections</.link>
+          <% else %>
+            Connections
+          <% end %>
+        </p>
+        <p :if={is_nil(@alert_hook)} class="text-meta font-medium text-ink-muted">
           <%= if @agent.deactivated_at do %>
             Revoked
           <% else %>
@@ -178,7 +206,7 @@ defmodule TechatWeb.AgentsLive do
         Settings<span class="sr-only"> for {@agent.name}</span>
       </.link>
       <button
-        :if={@revoke? and is_nil(@agent.deactivated_at)}
+        :if={@revoke? and is_nil(@alert_hook) and is_nil(@agent.deactivated_at)}
         type="button"
         class="btn btn-sm btn-error btn-outline"
         phx-click="revoke"
@@ -209,6 +237,19 @@ defmodule TechatWeb.AgentsLive do
     </div>
 
     <%= if is_nil(@agent.deactivated_at) do %>
+      <p
+        :if={@alert_hook}
+        id="alert-agent-note"
+        class="rounded-md bg-base-200 p-4 text-body text-ink-muted"
+      >
+        Room alert endpoint for #{@alert_hook.room.name}; manage on
+        <%= if Admin.owner?(@current_scope) do %>
+          <.link navigate={~p"/admin"} class="text-primary underline">Connections</.link>
+        <% else %>
+          Connections
+        <% end %>.
+      </p>
+
       <section
         :if={@own?}
         aria-labelledby="agent-name-heading"
@@ -262,7 +303,11 @@ defmodule TechatWeb.AgentsLive do
         </.form>
       </section>
 
-      <section aria-labelledby="agent-rooms-heading" class="space-y-3 border-t border-line pt-6">
+      <section
+        :if={is_nil(@alert_hook)}
+        aria-labelledby="agent-rooms-heading"
+        class="space-y-3 border-t border-line pt-6"
+      >
         <h2 id="agent-rooms-heading" class="text-author font-semibold">Rooms</h2>
         <p class="text-meta font-medium text-ink-muted">
           <%= if @own? do %>
@@ -309,7 +354,7 @@ defmodule TechatWeb.AgentsLive do
       </section>
 
       <section
-        :if={@own?}
+        :if={@own? and is_nil(@alert_hook)}
         aria-labelledby="starters-heading"
         class="space-y-3 border-t border-line pt-6"
       >
@@ -351,7 +396,11 @@ defmodule TechatWeb.AgentsLive do
         </form>
       </section>
 
-      <section aria-labelledby="token-heading" class="space-y-3 border-t border-line pt-6">
+      <section
+        :if={is_nil(@alert_hook)}
+        aria-labelledby="token-heading"
+        class="space-y-3 border-t border-line pt-6"
+      >
         <h2 id="token-heading" class="text-author font-semibold">Tokens and access</h2>
         <div :if={@own?} class="space-y-3">
           <div
@@ -476,19 +525,23 @@ defmodule TechatWeb.AgentsLive do
   end
 
   def handle_event("revoke", %{"id" => id}, socket) do
-    case Agents.revoke_agent(socket.assigns.current_scope, id) do
-      {:ok, agent} ->
-        socket =
-          put_flash(
-            socket,
-            :info,
-            "#{agent.name} is revoked. All its tokens have stopped working."
-          )
+    if alert_agent?(socket, id) do
+      {:noreply, socket}
+    else
+      case Agents.revoke_agent(socket.assigns.current_scope, id) do
+        {:ok, agent} ->
+          socket =
+            put_flash(
+              socket,
+              :info,
+              "#{agent.name} is revoked. All its tokens have stopped working."
+            )
 
-        {:noreply, if(socket.assigns.agent, do: reload(socket), else: load_list(socket))}
+          {:noreply, if(socket.assigns.agent, do: reload(socket), else: load_list(socket))}
 
-      {:error, _} ->
-        {:noreply, socket}
+        {:error, _} ->
+          {:noreply, socket}
+      end
     end
   end
 
@@ -507,6 +560,9 @@ defmodule TechatWeb.AgentsLive do
     end
   end
 
+  def handle_event("revoke_token", _params, %{assigns: %{alert_hook: %{}}} = socket),
+    do: {:noreply, socket}
+
   def handle_event("revoke_token", %{"id" => id}, %{assigns: %{agent: %{} = agent}} = socket) do
     case Agents.revoke_token(socket.assigns.current_scope, agent.id, id) do
       :ok ->
@@ -517,6 +573,10 @@ defmodule TechatWeb.AgentsLive do
         {:noreply, reload(socket)}
     end
   end
+
+  def handle_event(event, _params, %{assigns: %{alert_hook: %{}}} = socket)
+      when event in ["new_token", "add_token", "add_room", "remove_room"],
+      do: {:noreply, socket}
 
   def handle_event(event, params, %{assigns: %{agent: %{} = agent}} = socket)
       when event in ["new_token", "add_token"] do
@@ -638,6 +698,17 @@ defmodule TechatWeb.AgentsLive do
 
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp alert_agent?(%{assigns: %{alert_hook: %{}}}, _id), do: true
+
+  defp alert_agent?(%{assigns: %{alert_hooks: hooks}}, id) when is_map(hooks) do
+    case Techat.Accounts.parse_id(id) do
+      {:ok, int_id} -> Map.has_key?(hooks, int_id)
+      _ -> false
+    end
+  end
+
+  defp alert_agent?(_socket, _id), do: false
 
   defp photo_refusal(:photo_too_large),
     do: "Photo is over #{Uploads.max_photo_mb()} MB. Try a smaller image."

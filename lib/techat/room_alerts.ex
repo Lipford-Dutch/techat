@@ -45,9 +45,77 @@ defmodule Techat.RoomAlerts do
 
   @doc "Every endpoint, newest first, for an active owner; else `[]`."
   def list_hooks(scope) do
-    if Admin.owner?(scope),
-      do: Repo.all(from(h in Hook, order_by: [desc: h.id], preload: [:room, :agent])),
-      else: []
+    if Admin.owner?(scope) do
+      from(h in Hook, order_by: [desc: h.id], preload: [:room, agent: :owner])
+      |> Repo.all()
+      |> Enum.map(&%{&1 | broken_reason: broken_reason(&1)})
+    else
+      []
+    end
+  end
+
+  @doc "Map of `agent_id => hook` (with `:room` preloaded) for the given agent ids."
+  def hooks_by_agent_ids([]), do: %{}
+
+  def hooks_by_agent_ids(agent_ids) when is_list(agent_ids) do
+    from(h in Hook, where: h.agent_id in ^agent_ids, preload: [:room])
+    |> Repo.all()
+    |> Map.new(&{&1.agent_id, &1})
+  end
+
+  @doc "The room alert hook owned by `agent_id` (with `:room` preloaded), or nil."
+  def hook_for_agent(agent_id) do
+    from(h in Hook, where: h.agent_id == ^agent_id, preload: [:room])
+    |> Repo.one()
+  end
+
+  @doc "Why this endpoint cannot post alerts right now (for `/admin`), or nil when healthy."
+  def broken_reason(%Hook{} = hook) do
+    case health_error(hook) do
+      nil ->
+        nil
+
+      :agent_revoked ->
+        "This endpoint's agent was revoked. Remove this endpoint and make a new one."
+
+      :room_archived ->
+        "This room is archived, so alerts cannot be posted."
+
+      :owner_deactivated ->
+        "The owner who made this endpoint was deactivated. Remove it and make a new one."
+
+      :not_in_room ->
+        "This endpoint's agent is no longer in the room. Remove this endpoint and make a new one."
+    end
+  end
+
+  defp api_broken_reason(%Hook{} = hook) do
+    case health_error(hook) do
+      nil -> nil
+      :agent_revoked -> "This endpoint's agent was revoked."
+      :room_archived -> "This room is archived, so alerts cannot be posted."
+      :owner_deactivated -> "The owner who made this endpoint was deactivated."
+      :not_in_room -> "This endpoint's agent is no longer in the room."
+    end
+  end
+
+  defp health_error(%Hook{agent: agent, room: room}) do
+    cond do
+      is_nil(agent) or not is_nil(agent.deactivated_at) ->
+        :agent_revoked
+
+      is_nil(room) or not is_nil(room.archived_at) ->
+        :room_archived
+
+      is_nil(agent.owner) or not is_nil(agent.owner.deactivated_at) ->
+        :owner_deactivated
+
+      Techat.Chat.Access.check_post(Scope.for_member(agent), room) != :ok ->
+        :not_in_room
+
+      true ->
+        nil
+    end
   end
 
   @doc """
@@ -120,26 +188,46 @@ defmodule Techat.RoomAlerts do
       receive_authenticated(hook, headers["webhook-id"], raw_body)
     else
       {:error, {:invalid, _}} = error -> error
+      {:error, {:broken, _}} = error -> error
       _ -> {:error, :unauthorized}
     end
   end
 
   defp receive_authenticated(hook, webhook_id, raw_body) do
-    with {:ok, alert} <- parse(raw_body),
-         true <- not seen?(hook, webhook_id) || {:ok, :duplicate},
+    with :ok <- validate_webhook_id(webhook_id),
+         {:ok, alert} <- parse(raw_body),
+         :ok <- check_healthy(hook),
          %Member{} = agent <- hook.agent,
-         :ok <- rate_limit(agent) do
+         :ok <- rate_limit(agent),
+         :ok <- claim_receipt(hook, webhook_id) do
       scope = Scope.for_member(agent)
 
       case Techat.Chat.create_message(scope, hook.room, %{"body" => format(alert)}) do
         {:ok, message} ->
-          remember(hook, webhook_id)
           touch(hook)
           {:ok, message}
 
         error ->
+          release_receipt(hook, webhook_id)
           error
       end
+    end
+  end
+
+  defp validate_webhook_id(nil), do: :ok
+
+  defp validate_webhook_id(id) when is_binary(id) do
+    if String.length(id) <= 200,
+      do: :ok,
+      else: invalid("Keep webhook-id to 200 characters or fewer.")
+  end
+
+  defp validate_webhook_id(_), do: invalid("Keep webhook-id to 200 characters or fewer.")
+
+  defp check_healthy(hook) do
+    case api_broken_reason(hook) do
+      nil -> :ok
+      sentence -> {:error, {:broken, sentence}}
     end
   end
 
@@ -153,8 +241,10 @@ defmodule Techat.RoomAlerts do
   # The bearer token when one is sent; else the signature.
   defp authenticate(hook, headers, body) do
     case headers["authorization"] do
-      "Bearer " <> token ->
-        with {:ok, digest} <- Hook.hash_token(token),
+      header when is_binary(header) ->
+        with [scheme, token] <- String.split(header, " ", parts: 2),
+             "bearer" <- String.downcase(scheme),
+             {:ok, digest} <- Hook.hash_token(token),
              true <- Plug.Crypto.secure_compare(digest, hook.token_hash) do
           :ok
         else
@@ -175,30 +265,34 @@ defmodule Techat.RoomAlerts do
     end
   end
 
-  defp seen?(_hook, nil), do: false
+  # Receipts are inserted before posting so concurrent retries post once,
+  # and kept a day: far past the five minutes a signature lasts.
+  defp claim_receipt(_hook, nil), do: :ok
 
-  defp seen?(hook, webhook_id) do
-    Repo.exists?(
-      from(r in "room_alert_receipts",
-        where: r.hook_id == ^hook.id and r.webhook_id == ^webhook_id
-      )
-    )
-  end
-
-  # Receipts are kept a day: far past the five minutes a signature lasts.
-  defp remember(_hook, nil), do: :ok
-
-  defp remember(hook, webhook_id) do
+  defp claim_receipt(hook, webhook_id) do
     now = DateTime.utc_now(:second)
 
-    Repo.insert_all(
-      "room_alert_receipts",
-      [%{hook_id: hook.id, webhook_id: String.slice(webhook_id, 0, 200), inserted_at: now}],
-      on_conflict: :nothing
-    )
+    {inserted, _} =
+      Repo.insert_all(
+        "room_alert_receipts",
+        [%{hook_id: hook.id, webhook_id: webhook_id, inserted_at: now}],
+        on_conflict: :nothing
+      )
 
     Repo.delete_all(
       from(r in "room_alert_receipts", where: r.inserted_at < ^DateTime.add(now, -86_400))
+    )
+
+    if inserted == 1, do: :ok, else: {:ok, :duplicate}
+  end
+
+  defp release_receipt(_hook, nil), do: :ok
+
+  defp release_receipt(hook, webhook_id) do
+    Repo.delete_all(
+      from(r in "room_alert_receipts",
+        where: r.hook_id == ^hook.id and r.webhook_id == ^webhook_id
+      )
     )
 
     :ok
