@@ -45,7 +45,12 @@ From a trusted proxy, and only from one, techat reads two headers:
 - `X-Forwarded-Proto: https`: the request is treated as HTTPS.
 
 From any other address both headers are ignored, since anyone could send
-them. Left empty, every client appears to come from the proxy's address,
+them. First run (**Set up techat**) asks no setup code only of a request
+from this machine itself: one whose address, after these headers, is
+loopback, and that carries no `X-Forwarded-For`, `Forwarded`, `X-Real-IP`,
+`CF-Connecting-IP` or `True-Client-IP` header. So a tunnel or proxy on the
+same machine, trusted or not, never makes the internet look local (see
+[Deploying](DEPLOY.md#create-the-owner)). Left empty, every client appears to come from the proxy's address,
 and the sign-in limits then count everyone together. An entry that is not an
 address or a range stops techat at start.
 

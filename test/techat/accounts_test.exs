@@ -10,7 +10,7 @@ defmodule Techat.AccountsTest do
       assert Accounts.setup_needed?()
 
       assert {:ok, %Member{role: "owner", kind: "person"} = owner} =
-               Accounts.create_first_owner(valid_member_attributes(%{"name" => " Sam "}))
+               Accounts.create_first_owner(valid_member_attributes(%{"name" => " Sam "}), :local)
 
       assert owner.name == "Sam"
       refute Accounts.setup_needed?()
@@ -18,16 +18,21 @@ defmodule Techat.AccountsTest do
 
     test "once any member exists, no second owner is made" do
       member_fixture()
-      assert {:error, :already_set_up} = Accounts.create_first_owner(valid_member_attributes())
+
+      assert {:error, :already_set_up} =
+               Accounts.create_first_owner(valid_member_attributes(), :local)
     end
 
     test "checks name, email and a password of at least 12 characters" do
       assert {:error, changeset} =
-               Accounts.create_first_owner(%{
-                 "name" => "",
-                 "email" => "nope",
-                 "password" => "short"
-               })
+               Accounts.create_first_owner(
+                 %{
+                   "name" => "",
+                   "email" => "nope",
+                   "password" => "short"
+                 },
+                 :local
+               )
 
       assert %{
                name: ["Enter a name."],
@@ -40,7 +45,7 @@ defmodule Techat.AccountsTest do
 
     test "refuses control characters such as a null byte" do
       assert {:error, changeset} =
-               Accounts.create_first_owner(valid_member_attributes(%{"name" => "Sam\0"}))
+               Accounts.create_first_owner(valid_member_attributes(%{"name" => "Sam\0"}), :local)
 
       assert "Remove the control characters." in errors_on(changeset).name
     end

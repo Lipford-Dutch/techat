@@ -126,7 +126,9 @@ defmodule TechatWeb.Router do
   scope "/", TechatWeb do
     pipe_through [:browser]
 
-    live_session :setup, on_mount: [{TechatWeb.MemberAuth, :require_setup}] do
+    live_session :setup,
+      on_mount: [{TechatWeb.MemberAuth, :require_setup}],
+      session: {TechatWeb.MemberAuth, :setup_session, []} do
       live "/setup", SetupLive
     end
 

@@ -23,6 +23,7 @@ defmodule Techat.Release do
   Usage: techatctl COMMAND
 
     owner --name NAME --email EMAIL     create the first owner; password on standard input
+    setup-code                          a new one-time code for /setup from another machine
     reset-link --email EMAIL            a one-time password reset link for that person (24 hours)
     invite                              a one-time invite link (7 days)
     members list                        id, name, email, role and state of every person
@@ -97,6 +98,7 @@ defmodule Techat.Release do
     with {:ok, %{email: email}} <- options(args, [:email]), do: reset_link(email)
   end
 
+  defp command(["setup-code"]), do: setup_code()
   defp command(["invite"]), do: invite()
   defp command(["members", "list"]), do: list_members()
 
@@ -288,16 +290,32 @@ defmodule Techat.Release do
     :ok
   end
 
-  @doc "Creates the first owner, as the `/setup` page does."
+  @doc """
+  Creates the first owner, as the `/setup` page does. The shell is this
+  machine, so no setup code is needed.
+  """
   def create_owner(name, email, password) do
     start()
     attrs = %{"name" => name, "email" => email, "password" => password}
 
-    case Techat.Accounts.create_first_owner(attrs) do
+    case Techat.Accounts.create_first_owner(attrs, :local) do
       {:ok, owner} -> {:ok, "Created the owner #{owner.name} <#{owner.email}>."}
       {:error, :already_set_up} -> {:error, "An owner already exists, so nothing was changed."}
       {:error, changeset} -> {:error, "The owner was not created: #{errors(changeset)}"}
     end
+  end
+
+  @doc """
+  A new one-time setup code, for `/setup` opened from anywhere but this
+  machine while there is no owner. It replaces the code the server printed
+  at start. The text is only the code.
+  """
+  def setup_code do
+    start()
+
+    if Techat.Accounts.setup_needed?(),
+      do: {:ok, Techat.Accounts.SetupCode.new!()},
+      else: {:error, "This install already has an owner, so no setup code is needed."}
   end
 
   @doc """

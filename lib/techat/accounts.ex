@@ -7,7 +7,7 @@ defmodule Techat.Accounts do
 
   import Ecto.Query, warn: false
   alias Techat.Repo
-  alias Techat.Accounts.{Member, MemberToken, Scope, SignInLimiter}
+  alias Techat.Accounts.{Member, MemberToken, Scope, SetupCode, SignInLimiter}
 
   ## First run
 
@@ -22,25 +22,59 @@ defmodule Techat.Accounts do
   @doc """
   Creates the owner on an install with no members. Two calls at once create
   one owner: the check and the insert run in one write transaction.
+
+  `access` says where the request came from: `:local` for this machine
+  (`techatctl owner`, or a browser on loopback, `TechatWeb.RemoteIp.local?/1`),
+  or `{:code, typed, address}` for anywhere else, which must give the
+  current setup code (`Techat.Accounts.SetupCode`). A wrong code is
+  `{:error, :setup_code}`; guesses count against the address in
+  `Techat.Accounts.SignInLimiter` (ten per 15 minutes), past which every
+  try is `{:error, :rate_limited}`. The code is gone once the owner exists.
   """
-  def create_first_owner(attrs) do
+  def create_first_owner(attrs, access) do
     changeset = Member.registration_changeset(%Member{role: "owner"}, attrs)
 
-    if changeset.valid? do
-      Repo.transact(fn ->
-        if setup_needed?() do
-          with {:ok, owner} <- Repo.insert(changeset) do
-            Techat.Chat.Memberships.join_default_rooms(owner)
-            {:ok, owner}
-          end
-        else
-          {:error, :already_set_up}
+    cond do
+      not changeset.valid? ->
+        {:error, Map.put(changeset, :action, :insert)}
+
+      not setup_needed?() ->
+        {:error, :already_set_up}
+
+      true ->
+        with :ok <- check_setup_access(access) do
+          Repo.transact(fn ->
+            if setup_needed?() do
+              with {:ok, owner} <- Repo.insert(changeset) do
+                SetupCode.clear()
+                Techat.Chat.Memberships.join_default_rooms(owner)
+                {:ok, owner}
+              end
+            else
+              {:error, :already_set_up}
+            end
+          end)
         end
-      end)
-    else
-      {:error, Map.put(changeset, :action, :insert)}
     end
   end
+
+  defp check_setup_access(:local), do: :ok
+
+  defp check_setup_access({:code, typed, address}) when is_binary(address) do
+    pair_key = SignInLimiter.pair_key("setup-code", address)
+    address_key = SignInLimiter.address_key(address)
+
+    with :ok <- SignInLimiter.attempt([pair_key, address_key]) do
+      if SetupCode.valid?(typed) do
+        SignInLimiter.succeeded(pair_key, address_key)
+        :ok
+      else
+        {:error, :setup_code}
+      end
+    end
+  end
+
+  defp check_setup_access(_access), do: {:error, :setup_code}
 
   ## Sign-in
 

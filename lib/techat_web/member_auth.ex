@@ -89,6 +89,19 @@ defmodule TechatWeb.MemberAuth do
     end
   end
 
+  @doc """
+  The session `/setup` mounts with: whether the request came from this
+  machine (`TechatWeb.RemoteIp.local?/1`), so no setup code is asked, and
+  the client address, which counts guesses at the code. Read from the
+  first HTTP request and signed into the page, so the socket cannot change it.
+  """
+  def setup_session(conn) do
+    %{
+      "setup_local" => TechatWeb.RemoteIp.local?(conn),
+      "setup_address" => conn.remote_ip |> :inet.ntoa() |> to_string()
+    }
+  end
+
   @doc "Plug: pages for signed-in members are never stored by the browser or a proxy."
   def no_store(conn, _opts), do: put_resp_header(conn, "cache-control", "no-store")
 

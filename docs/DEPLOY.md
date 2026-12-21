@@ -110,7 +110,20 @@ unset PASSWORD
 ```
 
 It prints `Created the owner Sam <sam@example.com>.` You can also skip
-this step and create the owner on the first page techat shows in a browser.
+this step and create the owner on the first page techat shows in a browser,
+**Set up techat**. Opened from anywhere but the machine techat runs on (and
+through Docker, a browser is never on that machine as techat sees it), that
+page asks for a one-time **setup code**, so whoever finds a fresh install
+first cannot make themselves its owner. techat prints the code to its log
+each time it starts while there is no owner:
+
+```bash
+docker compose logs techat | grep "setup code"
+```
+
+`docker compose exec techat techatctl setup-code` prints a new code, which
+replaces the one in the log. The code stops working once the owner exists.
+Ten wrong codes from one address in 15 minutes and that address waits.
 
 To try it from your own computer before setting up the tunnel, forward the
 port over `ssh` and open `http://localhost:4000`:
@@ -141,6 +154,7 @@ out of it):
 | Command | What it does |
 |---|---|
 | `techatctl owner --name NAME --email EMAIL` | Creates the first owner; the password on standard input |
+| `techatctl setup-code` | Prints a new one-time code for **Set up techat** opened from another machine, while there is no owner; it replaces the code in the log |
 | `techatctl reset-link --email EMAIL` | Prints a one-time password reset link for that person (works once, for 24 hours); see [Locked out](#locked-out) |
 | `techatctl invite` | Prints a one-time invite link (works once, for 7 days), so a server with no browser can bring in its first person |
 | `techatctl members list` | Every person: id, name, email, `owner` or `member`, `active` or `deactivated` |
