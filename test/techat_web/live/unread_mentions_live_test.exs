@@ -232,8 +232,10 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
     test "loading older messages brings the New line with its message",
          %{rae_conn: rae_conn, sam: sam, general: general} do
       first = message_fixture(sam, general, "first unread")
-      many_messages(sam, general, 60)
-      {:ok, view, _} = live(rae_conn, ~p"/rooms/general")
+      many_messages(sam, general, 59)
+      newest = message_fixture(sam, general, "newest")
+      # Opened at the newest (a plain open would start at the New line).
+      {:ok, view, _} = live(rae_conn, ~p"/rooms/general?at=#{newest.id}")
       refute has_element?(view, "#new-line")
       view |> element("button[phx-click=load_older]") |> render_click()
       assert has_element?(view, "#message-#{first.id} #new-line")
