@@ -38,9 +38,17 @@ The **local workspace** is a techat server the app runs on your computer:
   remote server.
 - **After a crash or a force-quit** the server can be left running. The app
   writes the server's process id to `server.pid` in the app data folder and,
-  on the next launch, ends that process (only if it is still the bundled
-  server) before it starts a new one, so the data folder and the port are
-  free again.
+  on the next launch, ends that process before it starts a new one, so the
+  data folder and the port are free again. It is ended only if it is still
+  the bundled server: on macOS and Linux, a program whose executable lies
+  inside the app's bundled release folder; on Windows, the `cmd.exe` running
+  that folder's `bin\techat.bat start`, or a program inside the folder. A
+  process that only shares the number, or names the folder in its
+  arguments, is left alone. Only one local start runs at a time, so two
+  quick **Restart** clicks never end each other's server.
+- **Only techat becomes the workspace.** The app waits for its own server to
+  answer `/healthz` with `200` and `ok`, while that server is still running.
+  Another program that took the port in the meantime is never shown.
 - **If the server stops** while you use it (out of memory, a crash), the
   app notices within a few seconds and shows "The techat server stopped",
   with the log's path, **Restart**, **Switch server…** and **Open logs
@@ -60,8 +68,12 @@ The app data folder is
   use (an `?at=` link to another message, for example) opens in the app's
   window instead. The app never opens a second window.
 - An attachment's **Download** saves the file in your Downloads folder and
-  shows it there (in Finder on a Mac). Downloads are taken only from the
-  server in use.
+  shows it there (in Finder on a Mac), and a file is shown only if it landed
+  in that folder. Downloads are taken only from the server in use. The
+  check is on the address the download starts from: if a server redirected
+  a download to another site, the webview does not tell the app, so the
+  file would still be saved (techat serves uploads from its own address,
+  with no redirect).
 
 ## Notifications
 

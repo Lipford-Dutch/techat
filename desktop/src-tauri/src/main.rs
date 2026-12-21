@@ -63,6 +63,10 @@ struct AppState {
     child_slot: ChildSlot,
     config_path: PathBuf,
     app_data_dir: PathBuf,
+    /// Held for the whole of a local start, so an older start has finished or
+    /// given up before a newer one ends stale servers, picks the port or
+    /// writes the pid file.
+    local_start: Arc<Mutex<()>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -280,7 +284,10 @@ fn spawn_backend(
     Ok(child)
 }
 
-/// True when the local server answers `/healthz` with 200 (or a 302 redirect).
+/// True when techat answers `/healthz` on the port: status 200 and the body
+/// `ok`, exactly what `TechatWeb.HealthController` sends. A redirect or any
+/// other answer is some other program that took the port, and the app never
+/// shows it as the local workspace.
 fn check_http_ready(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) else {
@@ -295,23 +302,27 @@ fn check_http_ready(port: u16) -> bool {
         return false;
     }
 
-    let mut buf = [0u8; 256];
-    let Ok(n) = stream.read(&mut buf) else {
-        return false;
-    };
-    if n == 0 {
-        return false;
-    }
-
-    let header = String::from_utf8_lossy(&buf[..n]);
-    if let Some(status_line) = header.lines().next() {
-        let mut parts = status_line.split_whitespace();
-        let _proto = parts.next();
-        if let Some(code) = parts.next() {
-            return code == "200" || code == "302";
+    // Read to the end (Connection: close), at most 4 KB.
+    let mut response = Vec::new();
+    let mut buf = [0u8; 1024];
+    while response.len() < 4096 {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => response.extend_from_slice(&buf[..n]),
+            Err(_) => break,
         }
     }
-    false
+    is_techat_health_answer(&response)
+}
+
+fn is_techat_health_answer(response: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(response);
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let mut status = head.lines().next().unwrap_or("").split_whitespace();
+    let proto_ok = status.next().is_some_and(|p| p.starts_with("HTTP/1."));
+    proto_ok && status.next() == Some("200") && body == "ok"
 }
 
 /// Ends a bundled server process. On Windows `techat.bat` starts the BEAM as a
@@ -341,9 +352,45 @@ fn stop_backend(state: &AppState) {
         .ok()
         .and_then(|mut guard| guard.take());
     if let Some(child) = child {
-        let pid = child.id();
-        kill_child(child);
-        local::clear_pid(&state.pid_path(), pid);
+        stop_child(state, child);
+    }
+}
+
+fn stop_child(state: &AppState, child: Child) {
+    let pid = child.id();
+    kill_child(child);
+    local::clear_pid(&state.pid_path(), pid);
+}
+
+/// Takes the server with `pid` out of the slot, only while `generation` is
+/// still current and the slot still holds that server: a newer switch's
+/// server is never touched. `on_taken` updates the runtime state under the
+/// same lock.
+fn take_child_if_current(
+    state: &AppState,
+    generation: u64,
+    pid: u32,
+    on_taken: impl FnOnce(&mut RuntimeState),
+) -> Option<Child> {
+    let mut rt = state.runtime.lock().ok()?;
+    if rt.generation != generation {
+        return None;
+    }
+    let mut slot = state.child_slot.lock().ok()?;
+    if slot.as_ref().map(Child::id) != Some(pid) {
+        return None;
+    }
+    on_taken(&mut rt);
+    slot.take()
+}
+
+/// Whether the slot's server is `pid`, and its exit status if it has exited.
+/// None when the slot holds another server or none (it was stopped on purpose).
+fn slot_child_status(state: &AppState, pid: u32) -> Option<Option<std::process::ExitStatus>> {
+    let mut slot = state.child_slot.lock().ok()?;
+    match slot.as_mut() {
+        Some(child) if child.id() == pid => Some(child.try_wait().ok().flatten()),
+        _ => None,
     }
 }
 
@@ -631,6 +678,12 @@ fn activate_profile(handle: AppHandle, state: AppState, target: ServerProfile) {
 /// Starts the bundled techat release and navigates to it once `/healthz`
 /// answers. Every step checks the generation so a newer switch wins.
 fn start_local(handle: AppHandle, state: AppState, generation: u64) {
+    // One local start at a time (see AppState::local_start).
+    let start_lock = Arc::clone(&state.local_start);
+    let _one_at_a_time = start_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if !state.is_current_generation(generation) {
+        return;
+    }
     let data_dir = state.app_data_dir.join("data");
     let release_tmp = state.app_data_dir.join("release_tmp");
     if let Err(e) = fs::create_dir_all(&data_dir).and_then(|_| fs::create_dir_all(&release_tmp)) {
@@ -652,8 +705,13 @@ fn start_local(handle: AppHandle, state: AppState, generation: u64) {
         Err(e) => return show_error_if_current(&handle, &state, generation, &e),
     };
 
+    if !state.is_current_generation(generation) {
+        return;
+    }
+
     // A server left running by a crash or a force-quit still holds the data
-    // folder and the port: end it first.
+    // folder and the port: end it first. A start that was superseded never
+    // gets here, so this never ends a newer start's server.
     local::end_stale_server(&state.pid_path(), &release_dir);
 
     // The same port as last time, unless something else has taken it.
@@ -678,24 +736,29 @@ fn start_local(handle: AppHandle, state: AppState, generation: u64) {
         Ok(c) => c,
         Err(e) => return show_error_if_current(&handle, &state, generation, &e),
     };
-    local::write_pid(&state.pid_path(), child.id());
+    let pid = child.id();
 
     // Hand the child over while holding the runtime lock, so a switch that
     // bumps the generation afterwards always finds it in the slot to stop.
-    let stale = {
+    // The pid file names only the server that is in the slot.
+    let (installed, leftover) = {
         let rt = state.runtime.lock().expect("runtime mutex poisoned");
         if rt.generation != generation {
-            Some(child)
+            (false, Some(child))
         } else {
             let mut slot = state.child_slot.lock().expect("child mutex poisoned");
-            slot.replace(child)
+            local::write_pid(&state.pid_path(), pid);
+            (true, slot.replace(child))
         }
     };
-    let superseded = !state.is_current_generation(generation);
-    if let Some(old) = stale {
+    if let Some(old) = leftover {
+        let old_pid = old.id();
         kill_child(old);
+        if old_pid != pid {
+            local::clear_pid(&state.pid_path(), old_pid);
+        }
     }
-    if superseded {
+    if !installed {
         return;
     }
 
@@ -706,6 +769,27 @@ fn start_local(handle: AppHandle, state: AppState, generation: u64) {
             return;
         }
 
+        // Give up if the server exited (or was stopped by a switch).
+        match slot_child_status(&state, pid) {
+            None => return,
+            Some(Some(status)) => {
+                if let Some(child) = take_child_if_current(&state, generation, pid, |_| {}) {
+                    stop_child(&state, child);
+                    show_error_if_current(
+                        &handle,
+                        &state,
+                        generation,
+                        &format!(
+                            "The techat server stopped while starting ({status}). Its log is {}. Retry, or quit and open the app again.",
+                            state.log_path().display()
+                        ),
+                    );
+                }
+                return;
+            }
+            Some(None) => {}
+        }
+
         if check_http_ready(port) {
             {
                 let Ok(mut rt) = state.runtime.lock() else {
@@ -713,6 +797,10 @@ fn start_local(handle: AppHandle, state: AppState, generation: u64) {
                 };
                 if rt.generation != generation {
                     return;
+                }
+                // Only our own server, still running, becomes the workspace.
+                if slot_child_status(&state, pid) != Some(None) {
+                    continue;
                 }
                 rt.local_port = Some(port);
                 rt.allowed_origin = Some(local_origin.clone());
@@ -723,39 +811,19 @@ fn start_local(handle: AppHandle, state: AppState, generation: u64) {
             if let Ok(url) = Url::parse(&format!("{local_origin}/")) {
                 navigate_webview(&handle, &url);
             }
-            thread::spawn(move || watch_local(handle, state, generation));
-            return;
-        }
-
-        // Give up early if the server exited.
-        let exited = state
-            .child_slot
-            .lock()
-            .ok()
-            .and_then(|mut slot| slot.as_mut().and_then(|c| c.try_wait().ok().flatten()));
-        if let Some(status) = exited {
-            if state.is_current_generation(generation) {
-                stop_backend(&state);
-                show_ui_error(
-                    &handle,
-                    &state,
-                    &format!(
-                        "The techat server stopped while starting ({status}). Its log is {}. Retry, or quit and open the app again.",
-                        state.log_path().display()
-                    ),
-                );
-            }
+            thread::spawn(move || watch_local(handle, state, generation, pid));
             return;
         }
 
         thread::sleep(Duration::from_millis(250));
     }
 
-    if state.is_current_generation(generation) {
-        stop_backend(&state);
-        show_ui_error(
+    if let Some(child) = take_child_if_current(&state, generation, pid, |_| {}) {
+        stop_child(&state, child);
+        show_error_if_current(
             &handle,
             &state,
+            generation,
             &format!(
                 "The techat server did not start within 60 seconds. Its log is {}. Retry, or quit and open the app again.",
                 state.log_path().display()
@@ -790,43 +858,34 @@ fn start_server_log(state: &AppState, port: u16) -> Option<Arc<Mutex<RotatingLog
     Some(Arc::new(Mutex::new(log)))
 }
 
-/// Watches the local server while it is the one in use. When it exits, the
-/// launcher says so, names the log and offers Restart.
-fn watch_local(handle: AppHandle, state: AppState, generation: u64) {
+/// Watches the local server `pid` while it is the one in use. When it exits,
+/// the launcher says so, names the log and offers Restart. A switch, or a
+/// newer server in the slot, ends the watch without touching anything.
+fn watch_local(handle: AppHandle, state: AppState, generation: u64, pid: u32) {
     loop {
         thread::sleep(LOCAL_WATCH_INTERVAL);
         if !state.is_current_generation(generation) {
             return;
         }
-        let exited = {
-            let Ok(mut slot) = state.child_slot.lock() else {
-                return;
-            };
-            match slot.as_mut() {
-                Some(child) => child.try_wait().ok().flatten(),
-                // Stopped on purpose (a switch or quitting).
-                None => return,
-            }
+        let status = match slot_child_status(&state, pid) {
+            None => return,
+            Some(None) => continue,
+            Some(Some(status)) => status,
         };
-        let Some(status) = exited else {
-            continue;
-        };
-        {
-            let Ok(mut rt) = state.runtime.lock() else {
-                return;
-            };
-            if rt.generation != generation {
-                return;
-            }
+        let taken = take_child_if_current(&state, generation, pid, |rt| {
             rt.local_port = None;
             rt.allowed_origin = None;
             rt.active_origin = None;
             rt.server_exited = true;
-        }
-        stop_backend(&state);
-        show_ui_error(
+        });
+        let Some(child) = taken else {
+            return;
+        };
+        stop_child(&state, child);
+        show_error_if_current(
             &handle,
             &state,
+            generation,
             &format!(
                 "The techat server stopped ({status}). Its log is {}. Restart it, or switch servers.",
                 state.log_path().display()
@@ -1077,6 +1136,7 @@ fn main() {
                 child_slot: Arc::clone(&child_for_setup),
                 config_path,
                 app_data_dir,
+                local_start: Arc::new(Mutex::new(())),
             };
 
             app.set_menu(build_menu(&handle)?)?;
@@ -1097,6 +1157,7 @@ fn main() {
             let runtime_for_new_window = Arc::clone(&runtime);
             let runtime_for_download = Arc::clone(&runtime);
             let handle_for_new_window = handle.clone();
+            let handle_for_download = handle.clone();
             let downloads: Arc<Mutex<HashMap<String, PathBuf>>> =
                 Arc::new(Mutex::new(HashMap::new()));
             let window = WebviewWindowBuilder::from_config(&handle, &win_cfg)?
@@ -1153,9 +1214,13 @@ fn main() {
                             .lock()
                             .ok()
                             .and_then(|mut map| map.remove(url.as_str()));
+                        // Shown only when it landed in the Downloads folder.
+                        let downloads_dir = handle_for_download.path().download_dir().ok();
                         if success {
-                            if let Some(file) = path.or(saved) {
-                                local::reveal_file(&file);
+                            if let (Some(file), Some(dir)) = (path.or(saved), downloads_dir) {
+                                if local::path_is_inside(&file, &dir) {
+                                    local::reveal_file(&file);
+                                }
                             }
                         }
                         true
@@ -1257,11 +1322,17 @@ mod tests {
     }
 
     #[test]
-    fn local_health_check_accepts_only_ok_or_redirect() {
+    fn local_health_check_accepts_only_techats_own_answer() {
+        let ok = b"HTTP/1.1 200 OK\r\ncache-control: max-age=0, private, must-revalidate\r\ncontent-length: 2\r\n\r\nok";
         for (reply, expected) in [
-            (&b"HTTP/1.1 200 OK\r\n\r\n"[..], true),
-            (&b"HTTP/1.1 302 Found\r\n\r\n"[..], true),
-            (&b"HTTP/1.1 503 Service Unavailable\r\n\r\n"[..], false),
+            // What TechatWeb.HealthController sends.
+            (&ok[..], true),
+            // Anything else on the port: a redirect, another body, an error.
+            (&b"HTTP/1.1 302 Found\r\nlocation: /setup\r\ncontent-length: 0\r\n\r\n"[..], false),
+            (&b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\nhello sam"[..], false),
+            (&b"HTTP/1.1 200 OK\r\n\r\n"[..], false),
+            (&b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 20\r\n\r\ndatabase unavailable"[..], false),
+            (&b"SSH-2.0-OpenSSH\r\n"[..], false),
         ] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let port = listener.local_addr().unwrap().port();
@@ -1270,10 +1341,20 @@ mod tests {
                 if let Ok((mut stream, _)) = listener.accept() {
                     let mut req = [0u8; 256];
                     let _ = stream.read(&mut req);
-                    let _ = stream.write_all(&body);
+                    // Headers and body in separate writes, as a server may.
+                    let split = body.len().min(17);
+                    let _ = stream.write_all(&body[..split]);
+                    let _ = stream.flush();
+                    thread::sleep(Duration::from_millis(30));
+                    let _ = stream.write_all(&body[split..]);
                 }
             });
-            assert_eq!(check_http_ready(port), expected);
+            assert_eq!(
+                check_http_ready(port),
+                expected,
+                "{}",
+                String::from_utf8_lossy(reply)
+            );
             let _ = server.join();
         }
         assert!(!check_http_ready(local::find_free_port().unwrap()));

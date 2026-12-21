@@ -123,29 +123,96 @@ pub fn end_stale_server(pid_path: &Path, release_dir: &Path) -> Option<u32> {
     Some(pid)
 }
 
-/// True when `command` (a process's command line) runs from `release_dir`.
-pub fn command_runs_from(command: &str, release_dir: &Path) -> bool {
-    let mut dirs = vec![release_dir.to_path_buf()];
-    if let Ok(real) = fs::canonicalize(release_dir) {
-        dirs.push(real);
-    }
-    dirs.iter().any(|dir| {
-        let dir = dir.to_string_lossy();
-        !dir.is_empty() && command.contains(dir.as_ref())
-    })
-}
-
 #[cfg(unix)]
 fn is_our_server(pid: u32, release_dir: &Path) -> bool {
-    let Ok(out) = Command::new("ps")
-        .args(["-o", "command=", "-p", &pid.to_string()])
+    process_executable(pid)
+        .map(|exe| executable_is_under(&exe, release_dir))
+        .unwrap_or(false)
+}
+
+/// The file a running process executes. Linux: `/proc/<pid>/exe`. macOS:
+/// `ps -o comm=`, which gives the full path the process was started from.
+#[cfg(target_os = "linux")]
+fn process_executable(pid: u32) -> Option<PathBuf> {
+    fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn process_executable(pid: u32) -> Option<PathBuf> {
+    let out = Command::new("ps")
+        .args(["-o", "comm=", "-p", &pid.to_string()])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-    else {
+        .ok()?;
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && path.starts_with('/')).then(|| PathBuf::from(path))
+}
+
+/// True when the executable `exe` lies inside `release_dir`, compared by
+/// whole path components (so `release-other/` is not inside `release/`),
+/// after resolving links. A path that cannot be resolved and climbs with
+/// `..` is never inside.
+pub fn executable_is_under(exe: &Path, release_dir: &Path) -> bool {
+    path_is_inside(exe, release_dir)
+}
+
+/// True when `path` lies inside the folder `dir` (the same rules as
+/// `executable_is_under`). Used for downloads, which are shown only when the
+/// file landed in the Downloads folder.
+pub fn path_is_inside(path: &Path, dir: &Path) -> bool {
+    use std::path::Component;
+    if path.as_os_str().is_empty() || dir.as_os_str().is_empty() {
         return false;
+    }
+    // Resolve links; a file not there (yet) is resolved through its folder.
+    let resolve = |p: &Path| {
+        fs::canonicalize(p)
+            .ok()
+            .or_else(|| {
+                let parent = fs::canonicalize(p.parent()?).ok()?;
+                Some(parent.join(p.file_name()?))
+            })
+            .unwrap_or_else(|| p.to_path_buf())
     };
-    out.status.success() && command_runs_from(&String::from_utf8_lossy(&out.stdout), release_dir)
+    let exe = resolve(path);
+    let dir = resolve(dir);
+    let climbs = |p: &Path| {
+        p.components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    };
+    if climbs(&exe) || climbs(&dir) || !exe.is_absolute() {
+        return false;
+    }
+    exe != dir && exe.starts_with(&dir)
+}
+
+/// Windows: the pid the app records is the `cmd.exe` that runs the
+/// release's `bin\techat.bat start` (which then starts `erl.exe`). A process
+/// is ours when its executable lies inside the release folder, or when it is
+/// `cmd.exe` and its command line runs exactly `<release>\bin\techat.bat`
+/// (quoted, so a sibling folder cannot match) with `start`. `exe` and
+/// `command_line` come from `Win32_Process`; case does not matter.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn windows_process_is_ours(exe: &str, command_line: &str, release_dir: &str) -> bool {
+    let norm = |s: &str| s.trim().replace('/', "\\").to_ascii_lowercase();
+    let exe = norm(exe);
+    let line = norm(command_line);
+    let dir = norm(release_dir).trim_end_matches('\\').to_string();
+    if exe.is_empty() || dir.is_empty() {
+        return false;
+    }
+    if exe.starts_with(&format!("{dir}\\")) && !exe[dir.len()..].contains("\\..\\") {
+        return true;
+    }
+    if !exe.ends_with("\\cmd.exe") {
+        return false;
+    }
+    let script = format!("\"{dir}\\bin\\techat.bat\"");
+    match line.find(&script) {
+        Some(at) => line[at + script.len()..].trim_start().starts_with("start"),
+        None => false,
+    }
 }
 
 #[cfg(unix)]
@@ -187,13 +254,16 @@ fn end_process(pid: u32) {
     }
 }
 
-/// On Windows the pid is the `cmd.exe` running `techat.bat`, which starts
-/// the BEAM as its child, so the tree is ended. Only a `cmd.exe`, `erl.exe`
-/// or `beam*` process is touched.
+/// Windows: reads the process's executable and command line from
+/// `Win32_Process` (PowerShell, the pid as a number only) and matches them
+/// with `windows_process_is_ours`.
 #[cfg(target_os = "windows")]
-fn is_our_server(pid: u32, _release_dir: &Path) -> bool {
-    let Ok(out) = Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+fn is_our_server(pid: u32, release_dir: &Path) -> bool {
+    let script = format!(
+        "$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; if ($p) {{ $p.ExecutablePath; $p.CommandLine }}"
+    );
+    let Ok(out) = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -201,9 +271,11 @@ fn is_our_server(pid: u32, _release_dir: &Path) -> bool {
     else {
         return false;
     };
-    let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
-    text.contains(&format!("\"{pid}\""))
-        && (text.contains("cmd.exe") || text.contains("erl.exe") || text.contains("beam"))
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines = text.lines();
+    let exe = lines.next().unwrap_or("");
+    let command_line = lines.next().unwrap_or("");
+    windows_process_is_ours(exe, command_line, &release_dir.to_string_lossy())
 }
 
 #[cfg(target_os = "windows")]
@@ -380,31 +452,31 @@ mod tests {
         let path = dir.join(PORT_FILE);
 
         // First launch: no file, a fresh port is chosen and saved.
-        let first = choose_local_port(&path).unwrap();
-        assert_eq!(read_saved_port(&path), Some(first));
+        let first = choose_port_with(&path, |_| true, || Ok(53_817)).unwrap();
+        assert_eq!(first, 53_817);
+        assert_eq!(read_saved_port(&path), Some(53_817));
 
-        // Next launch: the same port.
-        assert_eq!(choose_local_port(&path).unwrap(), first);
-        assert_eq!(choose_local_port(&path).unwrap(), first);
+        // Next launches, while it is free: the same port, no fresh one asked for.
+        for _ in 0..3 {
+            let again = choose_port_with(&path, |p| p == 53_817, || panic!("not needed"));
+            assert_eq!(again.unwrap(), 53_817);
+        }
+
+        // Taken: a fresh one, which is saved and kept from then on.
+        let moved = choose_port_with(&path, |p| p != 53_817, || Ok(53_900)).unwrap();
+        assert_eq!(moved, 53_900);
+        assert_eq!(read_saved_port(&path), Some(53_900));
+        let kept = choose_port_with(&path, |_| true, || panic!("not needed")).unwrap();
+        assert_eq!(kept, 53_900);
         let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn a_taken_port_is_replaced_and_the_new_one_saved() {
-        let dir = temp_dir("port-taken");
-        let path = dir.join(PORT_FILE);
-
-        // Something else listens on the saved port.
+    fn a_port_something_listens_on_is_not_free() {
         let busy = TcpListener::bind("127.0.0.1:0").unwrap();
         let busy_port = busy.local_addr().unwrap().port();
-        save_port(&path, busy_port).unwrap();
         assert!(!port_is_free(busy_port));
-
-        let chosen = choose_local_port(&path).unwrap();
-        assert_ne!(chosen, busy_port);
-        assert_eq!(read_saved_port(&path), Some(chosen));
-        drop(busy);
-        let _ = fs::remove_dir_all(dir);
+        assert!(!port_is_free(0));
     }
 
     #[test]
@@ -432,33 +504,148 @@ mod tests {
     }
 
     #[test]
-    fn command_lines_are_matched_to_the_release_folder() {
+    fn only_an_executable_inside_the_release_folder_is_ours() {
         let rel = Path::new("/Applications/techat.app/Contents/Resources/resources/release");
-        assert!(command_runs_from(
-            "/Applications/techat.app/Contents/Resources/resources/release/erts-16.1/bin/beam.smp -- -root /Applications/techat.app/Contents/Resources/resources/release",
-            rel
+        let ours = |exe: &str| executable_is_under(Path::new(exe), rel);
+        assert!(ours(
+            "/Applications/techat.app/Contents/Resources/resources/release/erts-17.1.2/bin/beam.smp"
         ));
-        assert!(!command_runs_from("/usr/bin/vim notes.txt", rel));
-        assert!(!command_runs_from("", rel));
-        assert!(!command_runs_from("anything", Path::new("")));
+        // A sibling folder whose name starts the same is another folder.
+        assert!(!ours(
+            "/Applications/techat.app/Contents/Resources/resources/release-other/bin/beam.smp"
+        ));
+        assert!(!ours(
+            "/Applications/techat.app/Contents/Resources/resources/releasebin"
+        ));
+        // A path that climbs out with .. is not trusted.
+        assert!(!ours(
+            "/Applications/techat.app/Contents/Resources/resources/release/../release-other/beam.smp"
+        ));
+        assert!(!ours("/bin/sh"));
+        assert!(!ours(""));
+        assert!(!executable_is_under(Path::new("/bin/sh"), Path::new("")));
     }
 
-    /// Starts a stand-in server, a shell script under `bin_dir`, detached
-    /// (its parent shell exits at once), as a server left by an app that was
-    /// killed is. Its command line names the script's path.
+    #[test]
+    fn a_download_is_shown_only_inside_the_downloads_folder() {
+        let dir = temp_dir("downloads");
+        let downloads = dir.join("Downloads");
+        fs::create_dir_all(&downloads).unwrap();
+        fs::write(downloads.join("report.pdf"), "x").unwrap();
+        assert!(path_is_inside(&downloads.join("report.pdf"), &downloads));
+        assert!(path_is_inside(
+            &downloads.join("not yet there.pdf"),
+            &downloads
+        ));
+        assert!(!path_is_inside(
+            &dir.join("Downloads-other/report.pdf"),
+            &downloads
+        ));
+        assert!(!path_is_inside(
+            &downloads.join("../secret.txt"),
+            &downloads
+        ));
+        assert!(!path_is_inside(&downloads, &downloads));
+        assert!(!path_is_inside(Path::new("/etc/passwd"), &downloads));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn on_windows_only_cmd_running_the_release_script_is_ours() {
+        let rel = r"C:\Users\Sam\AppData\Local\techat\resources\release";
+        let cmd = r"C:\WINDOWS\system32\cmd.exe";
+        let ours = |exe: &str, line: &str| windows_process_is_ours(exe, line, rel);
+
+        // What Rust's Command starts for a .bat (std's make_bat_command_line),
+        // and the BEAM itself.
+        assert!(ours(
+            cmd,
+            r#"cmd.exe /e:ON /v:OFF /d /c ""C:\Users\Sam\AppData\Local\techat\resources\release\bin\techat.bat" start""#
+        ));
+        assert!(ours(
+            r"c:\users\sam\appdata\local\techat\resources\release\erts-17.1.2\bin\erl.exe",
+            r#""c:\users\sam\appdata\local\techat\resources\release\erts-17.1.2\bin\erl.exe" -boot start"#
+        ));
+        // A cmd.exe running something else, or another folder's script.
+        assert!(!ours(
+            cmd,
+            r#"C:\WINDOWS\system32\cmd.exe /c "C:\build\make.bat""#
+        ));
+        assert!(!ours(
+            cmd,
+            r#"C:\WINDOWS\system32\cmd.exe /d /c ""C:\Users\Sam\AppData\Local\techat\resources\release-other\bin\techat.bat" start""#
+        ));
+        // The script named only as an argument of another program.
+        assert!(!ours(
+            r"C:\Windows\notepad.exe",
+            r#"notepad.exe "C:\Users\Sam\AppData\Local\techat\resources\release\bin\techat.bat""#
+        ));
+        // Another erl.exe, and one in a sibling folder.
+        assert!(!ours(r"C:\Program Files\Erlang\bin\erl.exe", "erl.exe"));
+        assert!(!ours(
+            r"C:\Users\Sam\AppData\Local\techat\resources\release-other\bin\erl.exe",
+            "erl.exe"
+        ));
+        assert!(!ours("", ""));
+    }
+
+    /// Not a test: the stand-in server the stale-server tests start, as a
+    /// copy of this test binary. It sleeps only when they ask it to.
+    #[test]
+    #[ignore]
+    fn stand_in_server() {
+        if env::var_os("TECHAT_TEST_STAND_IN").is_some() {
+            thread::sleep(Duration::from_secs(60));
+        }
+    }
+
+    /// Starts a copy of this test binary at `exe` as a stand-in server,
+    /// detached (its parent shell exits at once), as a server left by an app
+    /// that was killed is. Returns once the process runs `exe`.
     #[cfg(unix)]
-    fn spawn_orphan_server(bin_dir: &Path) -> u32 {
-        fs::create_dir_all(bin_dir).unwrap();
-        let script = bin_dir.join("fake-server");
-        fs::write(&script, "while :; do sleep 1; done\n").unwrap();
+    fn spawn_orphan_server(exe: &Path) -> u32 {
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::copy(env::current_exe().unwrap(), exe).unwrap();
         let out = Command::new("/bin/sh")
             .arg("-c")
-            .arg("/bin/sh \"$1\" >/dev/null 2>&1 & echo $!")
+            .arg("\"$1\" local::tests::stand_in_server --exact --ignored >/dev/null 2>&1 & echo $!")
             .arg("sh")
-            .arg(&script)
+            .arg(exe)
+            .env("TECHAT_TEST_STAND_IN", "1")
+            .output()
+            .unwrap();
+        let pid: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        let want = fs::canonicalize(exe).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if process_executable(pid).and_then(|p| fs::canonicalize(p).ok()) == Some(want.clone())
+            {
+                return pid;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the stand-in server did not start");
+    }
+
+    /// A detached process that is not ours but names `arg` on its command line.
+    #[cfg(unix)]
+    fn spawn_orphan_mentioning(arg: &Path) -> u32 {
+        let out = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("/bin/sh -c 'while :; do sleep 1; done' sh \"$1\" >/dev/null 2>&1 & echo $!")
+            .arg("sh")
+            .arg(arg)
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+    }
+
+    #[cfg(unix)]
+    fn end_test_process(pid: u32) {
+        let _ = Command::new("kill")
+            .arg("-KILL")
+            .arg(pid.to_string())
+            .status();
     }
 
     #[cfg(unix)]
@@ -466,7 +653,7 @@ mod tests {
     fn a_stale_server_from_the_release_is_ended() {
         let dir = temp_dir("stale");
         let release = dir.join("release");
-        let pid = spawn_orphan_server(&release.join("bin"));
+        let pid = spawn_orphan_server(&release.join("erts-17.1.2/bin/beam.smp"));
         assert!(process_alive(pid));
         let pid_path = dir.join(PID_FILE);
         write_pid(&pid_path, pid);
@@ -486,14 +673,22 @@ mod tests {
         let dir = temp_dir("not-ours");
         let release = dir.join("release");
         fs::create_dir_all(&release).unwrap();
-        let other = spawn_orphan_server(&dir.join("elsewhere"));
         let pid_path = dir.join(PID_FILE);
-        write_pid(&pid_path, other);
 
-        assert_eq!(end_stale_server(&pid_path, &release), None);
-        assert!(!pid_path.exists());
-        assert!(process_alive(other), "still running");
-        let _ = Command::new("kill").arg(other.to_string()).status();
+        // A program in a sibling folder whose name starts the same.
+        let sibling = spawn_orphan_server(&dir.join("release-other/bin/beam.smp"));
+        // A program that only names a file of the release as an argument.
+        let mentions = spawn_orphan_mentioning(&release.join("README.md"));
+        // Anything else.
+        let elsewhere = spawn_orphan_server(&dir.join("elsewhere/bin/beam.smp"));
+
+        for pid in [sibling, mentions, elsewhere] {
+            write_pid(&pid_path, pid);
+            assert_eq!(end_stale_server(&pid_path, &release), None, "pid {pid}");
+            assert!(!pid_path.exists());
+            assert!(process_alive(pid), "pid {pid} still running");
+            end_test_process(pid);
+        }
 
         // No file, or a damaged one: nothing to do.
         assert_eq!(end_stale_server(&pid_path, &release), None);
