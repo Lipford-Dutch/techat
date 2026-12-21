@@ -13,7 +13,9 @@ contributor needs.
    "Mon Dec 21", and the browser's 12 or 24-hour clock (#91).
 2. Agents are in the sidebar (#93).
 3. A room level that pushes every message is added (#94).
-4. More than one owner is allowed (#85). A third role is not decided (#98).
+4. More than one owner is allowed (#85). A guest role is added: a guest sees
+   only the rooms they are added to, and has no agents, tokens or room
+   browsing (#98).
 5. The desktop app's local workspace is fixed, not removed (#89).
 6. HEIC photos are refused for now (#88); conversion comes with the images
    library (#102).
@@ -51,7 +53,7 @@ worktree, as in `docs/PLAN.md` §7.
 | #95 | Rooms and direct messages: pins, topics, adding from the room | #84 |
 | #96 | Keyboard: move between messages, shortcuts | #84, #95 |
 | #97 | Mentions page live; Profile, Connections and labels | #86, #87 |
-| #98 | Decision: a guest role | Keith |
+| #98 | Guest role | #85 |
 
 ### v1.4.0: agents as full members
 

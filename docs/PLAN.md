@@ -1566,10 +1566,10 @@ Decided in M12 (2026-11-30):
     signing secret that reaches a log line by any route.
 158. **The 2026-12-21 review and what Keith decided (#83 to #103).** Dates
     and times follow how people say them and the browser's clock, replacing
-    the ISO rule of decision-era DESIGN §2 (#91). Agents get a place in the
+    the ISO rule in DESIGN §2 (#91). Agents get a place in the
     sidebar (#93). Rooms gain a level that pushes every message (#94). More
-    than one owner is allowed; any role beyond owner and member waits for a
-    decision (#85, #98). The desktop local workspace is kept and hardened
+    than one owner is allowed, and a guest role is added for people who
+    should see only the rooms they are added to (#85, #98). The desktop local workspace is kept and hardened
     (#89). HEIC is refused until one image library handles conversion,
     thumbnails and orientation together (#88, #102). First-run setup asks
     for a code when reached from another machine (#88). Agents get
