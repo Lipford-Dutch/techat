@@ -475,7 +475,8 @@ defmodule Techat.WebhooksTest do
       assert delivery.result_text == "201"
       assert delivery.attempts == 1
       assert delivery.is_test == true
-      assert is_nil(delivery.payload)
+      assert is_nil(delivery.subject_type)
+      assert is_nil(delivery.subject_id)
 
       # Failing test event is never retried and does not update webhook.last_error.
       FakePush.respond(ctx.service, 500)
@@ -485,7 +486,6 @@ defmodule Techat.WebhooksTest do
       assert failed_test.status == "failed"
       assert failed_test.result_text == "answered 500"
       assert failed_test.attempts == 1
-      assert is_nil(failed_test.payload)
       assert is_nil(Repo.get!(Webhooks.Webhook, webhook.id).last_error)
 
       # Test delivery cannot be retried.
@@ -512,20 +512,22 @@ defmodule Techat.WebhooksTest do
       assert {:error, :too_fast} = Webhooks.send_test_event(ctx.scope, webhook.id)
     end
 
-    test "retry_delivery reuses the same event_id, clears payload on success, and is owner-only",
+    test "retry_delivery reuses the same event_id, rebuilds current payload, and is owner-only",
          ctx do
       sam = member_fixture(%{name: "Sam"})
       {_webhook, _} = add(ctx.scope, ctx.service, %{"events" => ["message.created"]})
       FakePush.respond(ctx.service, 500)
 
-      {:ok, _} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Flaky"})
+      {:ok, msg} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Flaky"})
       for _ <- 1..3, do: assert_receive({:push_request, _})
 
       [%{deliveries: [delivery]}] = Webhooks.list_webhooks(ctx.scope)
       assert delivery.status == "failed"
       assert delivery.attempts == 3
       assert delivery.result_text == "answered 500"
-      assert is_binary(delivery.payload)
+      assert delivery.subject_type == "message"
+      assert delivery.subject_id == msg.id
+      assert delivery.retryable == true
 
       # Owner-only, never via token, refused while paused.
       assert {:error, :not_found} = Webhooks.retry_delivery(Scope.for_member(sam), delivery.id)
@@ -536,21 +538,155 @@ defmodule Techat.WebhooksTest do
       assert {:error, :paused} = Webhooks.retry_delivery(ctx.scope, delivery.id)
       Instance.resume_outbound()
 
-      # Receiver recovers: retry reuses the exact same webhook-id and clears payload.
+      # Edit the message before Retry: Retry rebuilds current state under the original event_id.
+      {:ok, _} = Techat.Chat.update_message(ctx.scope, msg.id, %{"body" => "Current text"})
+
       FakePush.respond(ctx.service, 200)
       assert :ok = Webhooks.retry_delivery(ctx.scope, delivery.id)
       assert_receive {:push_request, req}
       assert req.headers["webhook-id"] == delivery.event_id
+      assert Jason.decode!(req.body)["data"]["message"]["body"] == "Current text"
 
       [%{deliveries: [updated]}] = Webhooks.list_webhooks(ctx.scope)
       assert updated.id == delivery.id
       assert updated.status == "delivered"
       assert updated.result_text == "200"
       assert updated.attempts == 4
-      assert is_nil(updated.payload)
+      assert updated.retryable == false
 
       # Already delivered row cannot be retried again.
       assert {:error, :not_found} = Webhooks.retry_delivery(ctx.scope, delivery.id)
+    end
+
+    test "removed message cannot be retried as created or updated; message.deleted still retries",
+         ctx do
+      {_webhook, _} =
+        add(ctx.scope, ctx.service, %{
+          "events" => ["message.created", "message.updated", "message.deleted"]
+        })
+
+      FakePush.respond(ctx.service, 500)
+      {:ok, msg} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Secret body"})
+      for _ <- 1..3, do: assert_receive({:push_request, _})
+
+      {:ok, _} = Techat.Chat.update_message(ctx.scope, msg.id, %{"body" => "Edited secret"})
+      for _ <- 1..3, do: assert_receive({:push_request, _})
+
+      # Remove the message (its message.deleted delivery also fails 3 times while receiver is 500).
+      {:ok, _} = Techat.Chat.delete_message(ctx.scope, msg.id)
+      for _ <- 1..3, do: assert_receive({:push_request, _})
+
+      [%{deliveries: deliveries}] = Webhooks.list_webhooks(ctx.scope)
+      created = Enum.find(deliveries, &(&1.event_type == "message.created"))
+      updated = Enum.find(deliveries, &(&1.event_type == "message.updated"))
+      deleted = Enum.find(deliveries, &(&1.event_type == "message.deleted"))
+
+      assert created.retryable == false
+      assert created.retry_note == "Its message was removed."
+      assert updated.retryable == false
+      assert updated.retry_note == "Its message was removed."
+      assert deleted.retryable == true
+
+      FakePush.respond(ctx.service, 200)
+      assert {:error, :message_removed} = Webhooks.retry_delivery(ctx.scope, created.id)
+      assert {:error, :message_removed} = Webhooks.retry_delivery(ctx.scope, updated.id)
+      refute_receive {:push_request, _}, 50
+
+      # message.deleted rebuilds from the id alone and never carries body text.
+      assert :ok = Webhooks.retry_delivery(ctx.scope, deleted.id)
+      assert_receive {:push_request, req}
+      assert req.headers["webhook-id"] == deleted.event_id
+      refute req.body =~ "Secret"
+      assert Jason.decode!(req.body)["type"] == "message.deleted"
+    end
+
+    test "failed delivery for a private room cannot be retried after creator leaves the room",
+         ctx do
+      sam = member_fixture(%{name: "Sam"})
+      room = room_fixture(ctx.owner, %{"name" => "hiring", "kind" => "private"})
+      {:ok, _} = Techat.Chat.add_member(ctx.scope, room.id, sam.id)
+      add(ctx.scope, ctx.service, %{"room_id" => room.id, "events" => ["message.created"]})
+
+      FakePush.respond(ctx.service, 500)
+      {:ok, _} = Techat.Chat.create_message(Scope.for_member(sam), room, %{"body" => "Private"})
+      for _ <- 1..3, do: assert_receive({:push_request, _})
+
+      # Creator leaves the private room.
+      {:ok, _} = Techat.Chat.leave_room(ctx.scope, room.id)
+
+      [%{deliveries: [failed]}] = Webhooks.list_webhooks(ctx.scope)
+      assert failed.retryable == false
+
+      FakePush.respond(ctx.service, 200)
+      assert {:error, :room_inaccessible} = Webhooks.retry_delivery(ctx.scope, failed.id)
+      refute_receive {:push_request, _}, 50
+    end
+
+    test "automatic retries re-check deletion before the next try and stop with skipped", ctx do
+      add(ctx.scope, ctx.service, %{"events" => ["message.updated"]})
+      {:ok, msg} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Start"})
+
+      prev = Application.get_env(:techat, Techat.Webhooks, [])
+      parent = self()
+
+      # Between try 1 (500) and try 2, remove the message so try 2 must skip instead of sending.
+      Application.put_env(
+        :techat,
+        Techat.Webhooks,
+        Keyword.put(prev, :wait_fn, fn _delay ->
+          {:ok, _} = Techat.Chat.delete_message(ctx.scope, msg.id)
+          send(parent, :deleted_between_tries)
+        end)
+      )
+
+      on_exit(fn -> Application.put_env(:techat, Techat.Webhooks, prev) end)
+
+      FakePush.respond(ctx.service, 500)
+      {:ok, _} = Techat.Chat.update_message(ctx.scope, msg.id, %{"body" => "Should not retry"})
+
+      # Only try 1 was sent; try 2 saw the message was removed and stopped.
+      assert_receive {:push_request, _}
+      assert_receive :deleted_between_tries
+      refute_receive {:push_request, _}, 50
+
+      [%{deliveries: [delivery]}] = Webhooks.list_webhooks(ctx.scope)
+      assert delivery.status == "failed"
+      assert delivery.result_text == "skipped"
+      assert delivery.attempts == 1
+      assert delivery.retryable == false
+      assert delivery.retry_note == "Its message was removed."
+    end
+
+    test "fail_interrupted_deliveries marks pending rows as failed so they can be retried", ctx do
+      {webhook, _} = add(ctx.scope, ctx.service, %{"events" => ["message.created"]})
+      {:ok, msg} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Restart test"})
+      assert_receive {:push_request, _}
+
+      now = DateTime.utc_now(:second)
+
+      pending =
+        Repo.insert!(%Webhooks.Delivery{
+          webhook_id: webhook.id,
+          event_id: "msg_interrupted_test_1",
+          event_type: "message.created",
+          subject_type: "message",
+          subject_id: msg.id,
+          status: "pending",
+          attempts: 0,
+          is_test: false,
+          inserted_at: now
+        })
+
+      assert Webhooks.fail_interrupted_deliveries() == 1
+
+      reloaded = Repo.get!(Webhooks.Delivery, pending.id)
+      assert reloaded.status == "failed"
+      assert reloaded.result_text == "interrupted by a restart"
+
+      assert :ok = Webhooks.retry_delivery(ctx.scope, pending.id)
+      assert_receive {:push_request, req}
+      assert req.headers["webhook-id"] == "msg_interrupted_test_1"
+      assert Jason.decode!(req.body)["data"]["message"]["body"] == "Restart test"
     end
   end
 end

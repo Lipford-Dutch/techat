@@ -72,8 +72,9 @@ container on that network is trusted with
 Webhook delivery logs and Link tables are pruned automatically on an hourly
 schedule using fixed retention windows (7 days for delivered webhook rows
 beyond each webhook's newest five and for delivered Link outbox rows, 30
-days for failed webhook rows and Link receipts, 90 days for Link activities
-beyond each room's newest 20; see [Webhooks and room
+days for failed webhook rows, and 90 days for Link activities beyond each
+room's newest 20; Link receipts are kept permanently so pull recovery never
+re-applies old events; see [Webhooks and room
 alerts](WEBHOOKS.md#retention)).
 
 ## Limits

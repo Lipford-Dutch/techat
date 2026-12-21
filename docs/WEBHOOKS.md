@@ -115,9 +115,14 @@ ends it. Nothing is queued across a restart.
 disclosure with its newest five deliveries (time, event name, status code or
 failure in words, and tries), updated live as deliveries land. A failed
 non-test delivery has **Retry**, which queues that same delivery again with
-the same `webhook-id` so receivers de-duplicate on it. Delivered and test
-rows store no payload body; failed non-test rows keep only the body needed
-for Retry until they succeed or are pruned.
+the same `webhook-id` so receivers de-duplicate on it. No message text is
+stored in the delivery log: every try (automatic or manual **Retry**)
+rebuilds the payload from current state under the original `webhook-id`,
+with a fresh timestamp and signature, and re-checks that the subject still
+exists and the webhook may still export the room. A removed message cannot
+be retried as `message.created` or `message.updated` (the row says "Its
+message was removed."). Any delivery left pending by a server restart is
+marked failed ("interrupted by a restart") at startup so it can be retried.
 
 ### Retention
 
@@ -129,10 +134,13 @@ windows are built-in constants, not settings:
   each webhook's newest five deliveries.
 - **Failed webhook deliveries:** removed after **30 days**.
 - **Link outbox rows:** delivered rows removed after **7 days**.
-- **Link receipts:** removed after **30 days** (safely longer than the
-  5-minute signature replay window and the 7-day outbox retention).
 - **Link activities:** removed after **90 days**, always keeping the newest
   20 per room (what each room's Cairn strip shows).
+- **Link receipts:** kept permanently. Signed pushes have a 5-minute window,
+  but pull recovery after a `410` resets the cursor and pulls the peer's
+  entire retained outbox again. Because techat does not know how long a peer
+  keeps events, no receipt age is safe to prune; keeping each small receipt
+  row prevents re-applying old links, archives or activities.
 
 ### Which addresses
 

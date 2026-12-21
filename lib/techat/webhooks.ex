@@ -12,10 +12,10 @@ defmodule Techat.Webhooks do
   sent while outbound deliveries are paused
   (`Techat.Instance.outbound_paused?/0`), which a restore turns on.
 
-  Every request carries `webhook-id`, `webhook-timestamp` and
-  `webhook-signature`, and a JSON body `{type, timestamp, instance_id,
-  data}`. Only events from the webhook's room (or any open room) are sent;
-  never a direct message.
+  Delivery rows store only the event id, event type, and subject reference
+  (`subject_type`, `subject_id`) — never message text at rest. Every try
+  (initial, automatic retry, or manual Retry) rebuilds the JSON body from
+  the current database state and re-checks room access and deletion rules.
   """
 
   import Ecto.Query, warn: false
@@ -24,11 +24,13 @@ defmodule Techat.Webhooks do
   alias Techat.Accounts.{Admin, Member, Scope}
   alias Techat.Chat.{Access, ActionLimiter, Message, Room}
   alias Techat.Webhooks.{Delivery, Sender, Signature, Target, Webhook}
+  alias Techat.Work.Request, as: WorkRequest
 
   @max_webhooks 20
   @default_delays [2_000, 10_000]
   @recent_limit 5
   @topic "webhooks:admin"
+  @message_body_events ~w(message.created message.updated mention.created)
 
   @doc "PubSub topic for admin delivery updates."
   def topic, do: @topic
@@ -44,11 +46,18 @@ defmodule Techat.Webhooks do
       webhooks =
         from(w in Webhook, order_by: [desc: w.id], preload: [:room, :created_by])
         |> Repo.all()
+        |> Enum.map(&%{&1 | broken_reason: broken_reason(&1)})
 
       by_webhook = recent_deliveries(Enum.map(webhooks, & &1.id))
+      subject_state = load_subject_state(by_webhook)
 
       Enum.map(webhooks, fn w ->
-        %{w | broken_reason: broken_reason(w), deliveries: Map.get(by_webhook, w.id, [])}
+        deliveries =
+          by_webhook
+          |> Map.get(w.id, [])
+          |> Enum.map(&decorate_delivery(&1, w, subject_state))
+
+        %{w | deliveries: deliveries}
       end)
     else
       []
@@ -76,6 +85,87 @@ defmodule Techat.Webhooks do
     |> Repo.all()
     |> Enum.group_by(& &1.webhook_id)
   end
+
+  defp load_subject_state(by_webhook) do
+    deliveries = by_webhook |> Map.values() |> List.flatten()
+
+    msg_ids =
+      for d <- deliveries,
+          d.status == "failed" and not d.is_test and d.subject_type == "message" and
+            is_integer(d.subject_id),
+          uniq: true,
+          do: d.subject_id
+
+    work_ids =
+      for d <- deliveries,
+          d.status == "failed" and not d.is_test and d.subject_type == "work_request" and
+            is_integer(d.subject_id),
+          uniq: true,
+          do: d.subject_id
+
+    messages =
+      if msg_ids == [] do
+        %{}
+      else
+        from(m in Message,
+          join: r in Room,
+          on: r.id == m.room_id,
+          where: m.id in ^msg_ids,
+          select: {m.id, %{deleted?: not is_nil(m.deleted_at), room: r}}
+        )
+        |> Repo.all()
+        |> Map.new()
+      end
+
+    works =
+      if work_ids == [] do
+        %{}
+      else
+        from(w in WorkRequest,
+          join: r in Room,
+          on: r.id == w.room_id,
+          where: w.id in ^work_ids,
+          select: {w.id, %{room: r}}
+        )
+        |> Repo.all()
+        |> Map.new()
+      end
+
+    %{messages: messages, works: works}
+  end
+
+  defp decorate_delivery(%Delivery{status: "failed", is_test: false} = d, webhook, state) do
+    cond do
+      is_nil(d.subject_type) or is_nil(d.subject_id) ->
+        %{d | retryable: false, retry_note: nil}
+
+      d.subject_type == "message" ->
+        case Map.get(state.messages, d.subject_id) do
+          nil ->
+            if d.event_type in @message_body_events,
+              do: %{d | retryable: false, retry_note: "Its message was removed."},
+              else: %{d | retryable: false, retry_note: nil}
+
+          %{deleted?: true} when d.event_type in @message_body_events ->
+            %{d | retryable: false, retry_note: "Its message was removed."}
+
+          %{room: room} ->
+            %{d | retryable: exportable?(webhook, room), retry_note: nil}
+        end
+
+      d.subject_type == "work_request" ->
+        case Map.get(state.works, d.subject_id) do
+          %{room: room} -> %{d | retryable: exportable?(webhook, room), retry_note: nil}
+          nil -> %{d | retryable: false, retry_note: nil}
+        end
+
+      true ->
+        %{d | retryable: false, retry_note: nil}
+    end
+  end
+
+  defp decorate_delivery(%Delivery{} = d, _webhook, _state),
+    do: %{d | retryable: false, retry_note: nil}
 
   @doc "Why this webhook is skipped right now (for `/admin`), or nil when healthy."
   def broken_reason(%Webhook{room: %Room{kind: "private"} = room} = webhook) do
@@ -211,12 +301,13 @@ defmodule Techat.Webhooks do
           webhook_id: webhook.id,
           event_id: event_id,
           event_type: "webhook.test",
+          subject_type: nil,
+          subject_id: nil,
           status: if(ok_2xx?(result), do: "delivered", else: "failed"),
           http_status: http_status(result),
           result_text: delivery_result_text(result),
           attempts: 1,
           is_test: true,
-          payload: nil,
           attempted_at: finished_at,
           inserted_at: now
         })
@@ -228,24 +319,35 @@ defmodule Techat.Webhooks do
 
   @doc """
   Queues a failed non-test delivery again with the same `event_id` so
-  receivers de-duplicate on it. Owner-only (never via a token), refused
-  while paused (`{:error, :paused}`) or rate-limited (`{:error, :too_fast}`).
+  receivers de-duplicate on it. Rebuilds the payload from current database
+  state and re-checks every access and deletion rule before queuing.
+  Owner-only (never via a token), refused while paused (`{:error, :paused}`),
+  rate-limited (`{:error, :too_fast}`), or when its subject is gone or the
+  room may no longer be exported (`{:error, :message_removed}`,
+  `{:error, :room_inaccessible}`, `{:error, :not_found}`).
   """
   def retry_delivery(scope, id) do
     with true <- owner_session?(scope) || {:error, :not_found},
          true <- not Techat.Instance.outbound_paused?() || {:error, :paused},
          {:ok, id} <- Techat.Accounts.parse_id(id),
-         %Delivery{payload: body} = delivery <-
+         %Delivery{} = delivery <-
            Repo.one(
              from(d in Delivery,
                where:
                  d.id == ^id and d.status == "failed" and d.is_test == false and
-                   not is_nil(d.payload)
+                   not is_nil(d.subject_type) and not is_nil(d.subject_id)
              )
            ) || {:error, :not_found},
-         true <-
-           Repo.exists?(from(w in Webhook, where: w.id == ^delivery.webhook_id)) ||
+         %Webhook{} = webhook <-
+           Repo.get(Webhook, delivery.webhook_id) |> Repo.preload(:created_by) ||
              {:error, :not_found},
+         {:ok, _body} <-
+           build_payload(
+             webhook,
+             delivery.event_type,
+             delivery.subject_type,
+             delivery.subject_id
+           ),
          :ok <- ActionLimiter.hit(:webhook_retry, scope.member.id),
          {1, _} <-
            Repo.update_all(
@@ -253,12 +355,32 @@ defmodule Techat.Webhooks do
              set: [status: "pending"]
            ) do
       broadcast_changed()
-      run_delivery(delivery.webhook_id, delivery.id, delivery.event_id, body)
+      run_delivery(delivery.webhook_id, delivery.id, delivery.event_id)
       :ok
     else
       {0, _} -> {:error, :not_found}
       error -> error
     end
+  end
+
+  @doc """
+  Marks any deliveries left `pending` by a server restart as failed so an
+  owner can see and retry them. Called once at server startup.
+  """
+  def fail_interrupted_deliveries do
+    now = DateTime.utc_now(:second)
+
+    {count, _} =
+      Repo.update_all(
+        from(d in Delivery, where: d.status == "pending"),
+        set: [
+          status: "failed",
+          result_text: "interrupted by a restart",
+          attempted_at: now
+        ]
+      )
+
+    count
   end
 
   defp owner_session?(%Scope{} = scope), do: Admin.owner?(scope) and is_nil(scope.token_scopes)
@@ -269,11 +391,10 @@ defmodule Techat.Webhooks do
   @doc "A message was saved: `message.created`, and `mention.created` when it mentions anyone."
   def message_created(%Room{} = room, %Message{} = message) do
     if room.kind != "direct" and webhooks?() do
-      base = message_data(room, message)
-      emit("message.created", room, base)
+      emit("message.created", room, "message", message.id)
 
       if (message.mention_ids || []) != [] do
-        emit("mention.created", room, Map.put(base, "mentioned", mentioned(message.mention_ids)))
+        emit("mention.created", room, "message", message.id)
       end
     end
 
@@ -283,7 +404,7 @@ defmodule Techat.Webhooks do
   @doc "A message was edited: `message.updated`."
   def message_updated(%Room{} = room, %Message{} = message) do
     if room.kind != "direct" and webhooks?() do
-      emit("message.updated", room, message_updated_data(room, message))
+      emit("message.updated", room, "message", message.id)
     end
 
     :ok
@@ -292,7 +413,7 @@ defmodule Techat.Webhooks do
   @doc "A message was removed: `message.deleted` (never includes the removed body)."
   def message_deleted(%Room{} = room, %Message{} = message) do
     if room.kind != "direct" and webhooks?() do
-      emit("message.deleted", room, message_deleted_data(room, message))
+      emit("message.deleted", room, "message", message.id)
     end
 
     :ok
@@ -301,21 +422,11 @@ defmodule Techat.Webhooks do
   @doc "A work request was made or changed: `work.updated`."
   def work_changed(request) do
     if webhooks?() do
-      request = Repo.preload(request, [:agent, :room, :message])
+      request = Repo.preload(request, [:room])
       room = request.room
 
       if room && room.kind != "direct" do
-        emit("work.updated", room, %{
-          "work" => %{
-            "id" => request.id,
-            "status" => request.status,
-            "title" => request.title,
-            "agent" => member(request.agent),
-            "message_id" => request.message_id
-          },
-          "room" => room_data(room),
-          "url" => url(room, request.message)
-        })
+        emit("work.updated", room, "work_request", request.id)
       end
     end
 
@@ -324,13 +435,12 @@ defmodule Techat.Webhooks do
 
   defp webhooks?, do: Repo.exists?(Webhook)
 
-  defp emit(type, %Room{} = room, data) do
+  defp emit(type, %Room{} = room, subject_type, subject_id) do
     if Techat.Instance.outbound_paused?() do
       :paused
     else
       for webhook <- matching(type, room) do
-        body = encode(type, data)
-        deliver(webhook.id, type, body)
+        deliver(webhook.id, type, subject_type, subject_id)
       end
 
       :ok
@@ -347,6 +457,16 @@ defmodule Techat.Webhooks do
     |> Repo.all()
     |> Enum.filter(&(type in &1.events and creator_can_read?(&1, room)))
   end
+
+  defp exportable?(_webhook, %Room{kind: "direct"}), do: false
+
+  defp exportable?(%Webhook{room_id: nil} = webhook, %Room{kind: "open"} = room),
+    do: creator_can_read?(webhook, room)
+
+  defp exportable?(%Webhook{room_id: rid} = webhook, %Room{id: rid} = room),
+    do: creator_can_read?(webhook, room)
+
+  defp exportable?(_webhook, _room), do: false
 
   defp creator_can_read?(_webhook, %Room{kind: "open"}), do: true
 
@@ -366,7 +486,7 @@ defmodule Techat.Webhooks do
     })
   end
 
-  defp deliver(webhook_id, event_type, body) do
+  defp deliver(webhook_id, event_type, subject_type, subject_id) do
     id = Signature.new_id()
     now = DateTime.utc_now(:second)
 
@@ -375,18 +495,19 @@ defmodule Techat.Webhooks do
         webhook_id: webhook_id,
         event_id: id,
         event_type: event_type,
+        subject_type: subject_type,
+        subject_id: subject_id,
         status: "pending",
         attempts: 0,
         is_test: false,
-        payload: body,
         inserted_at: now
       })
 
-    run_delivery(webhook_id, delivery.id, id, body)
+    run_delivery(webhook_id, delivery.id, id)
   end
 
-  defp run_delivery(webhook_id, delivery_id, id, body) do
-    run = fn -> attempt_delivery(webhook_id, delivery_id, id, body, delays()) end
+  defp run_delivery(webhook_id, delivery_id, id) do
+    run = fn -> attempt_delivery(webhook_id, delivery_id, id, delays()) end
 
     if config()[:inline],
       do: run.(),
@@ -394,11 +515,39 @@ defmodule Techat.Webhooks do
   end
 
   @doc false
-  # One try, then the next after its delay while tries are left. Paused, or
-  # the webhook removed, stops it.
-  def attempt_delivery(webhook_id, delivery_id, id, body, delays) do
-    cond do
-      Techat.Instance.outbound_paused?() ->
+  # Rebuilds the payload from current DB state before every try so a removed
+  # message or a room the webhook may no longer export is never sent on a
+  # retry. Paused, removed webhook, or failed re-check stops it.
+  def attempt_delivery(webhook_id, delivery_id, id, delays) do
+    with false <- Techat.Instance.outbound_paused?(),
+         %Delivery{} = delivery <- Repo.get(Delivery, delivery_id),
+         %Webhook{} = webhook <-
+           Repo.get(Webhook, webhook_id) |> Repo.preload(:created_by) do
+      case build_payload(webhook, delivery.event_type, delivery.subject_type, delivery.subject_id) do
+        {:ok, body} ->
+          result = send_one(webhook, id, body)
+          record(webhook, result)
+
+          retrying? = retry?(result) and delays != []
+          record_delivery(delivery_id, result, retrying?)
+          broadcast_changed()
+
+          case {retrying?, delays} do
+            {true, [delay | rest]} ->
+              wait(delay)
+              attempt_delivery(webhook_id, delivery_id, id, rest)
+
+            _ ->
+              result
+          end
+
+        {:error, reason} ->
+          mark_skipped(delivery_id, reason)
+          broadcast_changed()
+          :skipped
+      end
+    else
+      true ->
         Repo.update_all(
           from(d in Delivery, where: d.id == ^delivery_id),
           set: [status: "failed", result_text: "paused", attempted_at: DateTime.utc_now(:second)]
@@ -407,25 +556,110 @@ defmodule Techat.Webhooks do
         broadcast_changed()
         :skipped
 
-      webhook = Repo.get(Webhook, webhook_id) ->
-        result = send_one(webhook, id, body)
-        record(webhook, result)
-
-        retrying? = retry?(result) and delays != []
-        record_delivery(delivery_id, result, retrying?, body)
-        broadcast_changed()
-
-        case {retrying?, delays} do
-          {true, [delay | rest]} ->
-            if delay > 0, do: Process.sleep(delay)
-            attempt_delivery(webhook_id, delivery_id, id, body, rest)
-
-          _ ->
-            result
-        end
-
-      true ->
+      _ ->
         :skipped
+    end
+  end
+
+  defp mark_skipped(delivery_id, reason) do
+    Repo.update_all(
+      from(d in Delivery, where: d.id == ^delivery_id),
+      set: [
+        status: "failed",
+        result_text: skip_text(reason),
+        attempted_at: DateTime.utc_now(:second)
+      ]
+    )
+  end
+
+  defp skip_text(:message_removed), do: "skipped"
+  defp skip_text(:room_inaccessible), do: "skipped"
+  defp skip_text(:no_mentions), do: "skipped"
+  defp skip_text(_), do: "skipped"
+
+  defp build_payload(webhook, "message.created", "message", message_id) do
+    with %Message{} = message <- fetch_message(message_id),
+         true <- not Message.deleted?(message) || {:error, :message_removed},
+         true <- exportable?(webhook, message.room) || {:error, :room_inaccessible} do
+      {:ok, encode("message.created", message_data(message.room, message))}
+    else
+      nil -> {:error, :message_removed}
+      error -> error
+    end
+  end
+
+  defp build_payload(webhook, "mention.created", "message", message_id) do
+    with %Message{} = message <- fetch_message(message_id, [:room, :author, :mentions]),
+         true <- not Message.deleted?(message) || {:error, :message_removed},
+         true <- exportable?(webhook, message.room) || {:error, :room_inaccessible},
+         ids when ids != [] <- Enum.map(message.mentions, & &1.member_id) do
+      base = message_data(message.room, message)
+      {:ok, encode("mention.created", Map.put(base, "mentioned", mentioned(ids)))}
+    else
+      nil -> {:error, :message_removed}
+      [] -> {:error, :no_mentions}
+      error -> error
+    end
+  end
+
+  defp build_payload(webhook, "message.updated", "message", message_id) do
+    with %Message{} = message <- fetch_message(message_id),
+         true <- not Message.deleted?(message) || {:error, :message_removed},
+         true <- exportable?(webhook, message.room) || {:error, :room_inaccessible} do
+      {:ok, encode("message.updated", message_updated_data(message.room, message))}
+    else
+      nil -> {:error, :message_removed}
+      error -> error
+    end
+  end
+
+  defp build_payload(webhook, "message.deleted", "message", message_id) do
+    with %Message{} = message <- fetch_message(message_id, [:room]),
+         true <- exportable?(webhook, message.room) || {:error, :room_inaccessible} do
+      {:ok, encode("message.deleted", message_deleted_data(message.room, message))}
+    else
+      nil -> {:error, :message_removed}
+      error -> error
+    end
+  end
+
+  defp build_payload(webhook, "work.updated", "work_request", request_id) do
+    with %WorkRequest{room: %Room{} = room} = request <-
+           Repo.get(WorkRequest, request_id) |> Repo.preload([:agent, :room, :message]),
+         true <- exportable?(webhook, room) || {:error, :room_inaccessible} do
+      {:ok,
+       encode("work.updated", %{
+         "work" => %{
+           "id" => request.id,
+           "status" => request.status,
+           "title" => request.title,
+           "agent" => member(request.agent),
+           "message_id" => request.message_id
+         },
+         "room" => room_data(room),
+         "url" => url(room, request.message)
+       })}
+    else
+      nil -> {:error, :subject_missing}
+      %WorkRequest{room: nil} -> {:error, :subject_missing}
+      error -> error
+    end
+  end
+
+  defp build_payload(_webhook, _event_type, _subject_type, _subject_id),
+    do: {:error, :subject_missing}
+
+  defp fetch_message(id, preloads \\ [:room, :author]) do
+    case Repo.get(Message, id) do
+      %Message{} = m -> Repo.preload(m, preloads)
+      nil -> nil
+    end
+  end
+
+  defp wait(delay) do
+    case Keyword.get(config(), :wait_fn) do
+      fun when is_function(fun, 1) -> fun.(delay)
+      _ -> if delay > 0, do: Process.sleep(delay)
     end
   end
 
@@ -474,7 +708,7 @@ defmodule Techat.Webhooks do
     Repo.update_all(from(w in Webhook, where: w.id == ^webhook.id), set: changes)
   end
 
-  defp record_delivery(delivery_id, result, retrying?, body) do
+  defp record_delivery(delivery_id, result, retrying?) do
     now = DateTime.utc_now(:second)
 
     status =
@@ -484,15 +718,12 @@ defmodule Techat.Webhooks do
         true -> "failed"
       end
 
-    payload = if ok_2xx?(result), do: nil, else: body
-
     Repo.update_all(
       from(d in Delivery, where: d.id == ^delivery_id),
       set: [
         status: status,
         http_status: http_status(result),
         result_text: delivery_result_text(result),
-        payload: payload,
         attempted_at: now
       ],
       inc: [attempts: 1]

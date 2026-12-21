@@ -6,8 +6,10 @@ defmodule Techat.Webhooks.Pruning do
     deliveries (what Connections displays).
   - Failed (and stale pending) rows older than 30 days.
 
-  Deletes run in batches of 500 rows so an initial sweep on an old install
-  never holds SQLite's write lock for long.
+  Each webhook's 5th-newest delivery id boundary is computed once per sweep
+  via the `(webhook_id, id)` index, then older rows are deleted in batches
+  of 500 so a large backlog runs in linear time without holding SQLite's
+  write lock for long.
   """
 
   import Ecto.Query, warn: false
@@ -31,24 +33,39 @@ defmodule Techat.Webhooks.Pruning do
     cutoff = DateTime.add(now, -@delivered_days * 86_400, :second)
     keep = Webhooks.recent_limit()
 
-    delete_in_batches(batch_size, fn limit ->
-      ranked =
-        from(d in Delivery,
-          select: %{
-            id: d.id,
-            rn: over(row_number(), partition_by: d.webhook_id, order_by: [desc: d.id])
-          }
-        )
+    webhook_ids = Repo.all(from(d in Delivery, select: d.webhook_id, distinct: true))
 
-      from(d in Delivery,
-        join: r in subquery(ranked),
-        on: r.id == d.id,
-        where: d.status == "delivered" and d.inserted_at < ^cutoff and r.rn > ^keep,
-        select: d.id,
-        limit: ^limit
-      )
-      |> Repo.all()
+    Enum.reduce(webhook_ids, 0, fn webhook_id, acc ->
+      case boundary_id(webhook_id, keep) do
+        nil ->
+          acc
+
+        boundary ->
+          acc +
+            delete_in_batches(batch_size, fn limit ->
+              from(d in Delivery,
+                where:
+                  d.webhook_id == ^webhook_id and d.id < ^boundary and
+                    d.status == "delivered" and d.inserted_at < ^cutoff,
+                select: d.id,
+                limit: ^limit
+              )
+              |> Repo.all()
+            end)
+      end
     end)
+  end
+
+  defp boundary_id(webhook_id, keep) do
+    Repo.one(
+      from(d in Delivery,
+        where: d.webhook_id == ^webhook_id,
+        order_by: [desc: d.id],
+        offset: ^(keep - 1),
+        limit: 1,
+        select: d.id
+      )
+    )
   end
 
   defp prune_failed(now, batch_size) do
@@ -56,7 +73,7 @@ defmodule Techat.Webhooks.Pruning do
 
     delete_in_batches(batch_size, fn limit ->
       from(d in Delivery,
-        where: d.status != "delivered" and d.inserted_at < ^cutoff,
+        where: d.status in ["failed", "pending"] and d.inserted_at < ^cutoff,
         select: d.id,
         limit: ^limit
       )

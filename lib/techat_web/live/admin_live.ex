@@ -406,8 +406,9 @@ defmodule TechatWeb.AdminLive do
                     <span class="tabular-nums text-ink-muted">
                       {d.attempts} {if d.attempts == 1, do: "try", else: "tries"}
                     </span>
+                    <span :if={d.retry_note} class="text-ink-muted">{d.retry_note}</span>
                     <button
-                      :if={d.status == "failed" and not d.is_test and is_binary(d.payload)}
+                      :if={d.retryable}
                       id={"retry-delivery-#{d.id}"}
                       type="button"
                       class="btn btn-xs ml-auto"
@@ -836,6 +837,18 @@ defmodule TechatWeb.AdminLive do
            :error,
            "You are retrying deliveries too fast. Wait a minute and try again."
          )}
+
+      {:error, :message_removed} ->
+        {:noreply,
+         socket
+         |> load()
+         |> put_flash(:error, "Its message was removed, so it cannot be retried.")}
+
+      {:error, :room_inaccessible} ->
+        {:noreply,
+         socket
+         |> load()
+         |> put_flash(:error, "This webhook can no longer read that room, so nothing was sent.")}
 
       {:error, _} ->
         {:noreply, load(socket)}

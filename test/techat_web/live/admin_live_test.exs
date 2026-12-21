@@ -262,6 +262,25 @@ defmodule TechatWeb.AdminLiveTest do
       assert has_element?(view, "#webhook-delivery-#{failed.id}", "4 tries")
       refute has_element?(view, "#retry-delivery-#{failed.id}")
 
+      # A failed delivery whose message is then removed shows "Its message was removed." with no Retry.
+      Techat.FakePush.respond(service, 500)
+      {:ok, doomed} = Techat.Chat.create_message(scope, general, %{"body" => "Doomed"})
+      for _ <- 1..3, do: assert_receive({:push_request, _})
+      [%{deliveries: [doomed_delivery | _]}] = Webhooks.list_webhooks(scope)
+      assert has_element?(view, "#retry-delivery-#{doomed_delivery.id}", "Retry")
+
+      {:ok, _} = Techat.Chat.delete_message(scope, doomed.id)
+      {:ok, view, _} = live(conn, ~p"/admin")
+      view |> element("#deliveries-toggle-#{webhook.id}") |> render_click()
+
+      assert has_element?(
+               view,
+               "#webhook-delivery-#{doomed_delivery.id}",
+               "Its message was removed."
+             )
+
+      refute has_element?(view, "#retry-delivery-#{doomed_delivery.id}")
+
       # Paused refusal on Send test event.
       Instance.pause_outbound("manual")
       html = view |> element("#send-test-webhook-#{webhook.id}") |> render_click()

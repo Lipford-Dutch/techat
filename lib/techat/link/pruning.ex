@@ -4,33 +4,34 @@ defmodule Techat.Link.Pruning do
 
   - `link_outbox_events`: rows delivered more than 7 days ago (`due IS NULL`,
     `error IS NULL`, `attempts > 0`, `attempted_at < now - 7d`).
-  - `link_received_events` (receipts): rows older than 30 days. Signed pushes
-    are rejected after 5 minutes (`Techat.Webhooks.Signature`) and outbox
-    retries/retention stay within 7 days, so 30 days is safely longer than
-    every replay window.
   - `link_activities`: rows older than 90 days, always keeping the newest 20
     per room (what a room's Cairn strip displays).
 
-  Deletes run in batches of 500 rows so an initial sweep on an old install
-  never holds SQLite's write lock for long.
+  `link_received_events` (receipts) are never pruned: pull recovery on `410`
+  resets the cursor and pulls the peer's entire retained outbox again, and
+  techat does not know how long a peer retains events. Keeping every small
+  receipt row prevents re-applying old links, archives or activities.
+
+  Each room's 20th-newest activity id boundary is computed once per sweep
+  via the `(room_id, id)` index, then older rows are deleted in batches of
+  500 so a large backlog runs in linear time without holding SQLite's write
+  lock for long.
   """
 
   import Ecto.Query, warn: false
 
   alias Techat.Repo
-  alias Techat.Link.{Activity, Delivery, Receipt}
+  alias Techat.Link.{Activity, Delivery}
 
   @outbox_days 7
-  @receipt_days 30
   @activity_days 90
   @activity_keep_per_room 20
   @batch_size 500
 
-  @doc "Prunes expired Link outbox, receipt and activity rows as of `now`."
+  @doc "Prunes expired Link outbox and activity rows as of `now`."
   def prune(now \\ DateTime.utc_now(:second), batch_size \\ @batch_size) do
     %{
       outbox: prune_outbox(now, batch_size),
-      receipts: prune_receipts(now, batch_size),
       activities: prune_activities(now, batch_size)
     }
   end
@@ -55,42 +56,41 @@ defmodule Techat.Link.Pruning do
     end)
   end
 
-  defp prune_receipts(now, batch_size) do
-    cutoff = DateTime.add(now, -@receipt_days * 86_400, :second)
+  defp prune_activities(now, batch_size) do
+    cutoff = DateTime.add(now, -@activity_days * 86_400, :second)
+    room_ids = Repo.all(from(a in Activity, select: a.room_id, distinct: true))
 
-    delete_in_batches(Receipt, batch_size, fn limit ->
-      from(r in Receipt,
-        where: not is_nil(r.inserted_at) and r.inserted_at < ^cutoff,
-        select: r.id,
-        limit: ^limit
-      )
-      |> Repo.all()
+    Enum.reduce(room_ids, 0, fn room_id, acc ->
+      case activity_boundary_id(room_id) do
+        nil ->
+          acc
+
+        boundary ->
+          acc +
+            delete_in_batches(Activity, batch_size, fn limit ->
+              from(a in Activity,
+                where:
+                  a.room_id == ^room_id and a.id < ^boundary and
+                    not is_nil(a.inserted_at) and a.inserted_at < ^cutoff,
+                select: a.id,
+                limit: ^limit
+              )
+              |> Repo.all()
+            end)
+      end
     end)
   end
 
-  defp prune_activities(now, batch_size) do
-    cutoff = DateTime.add(now, -@activity_days * 86_400, :second)
-
-    delete_in_batches(Activity, batch_size, fn limit ->
-      ranked =
-        from(a in Activity,
-          select: %{
-            id: a.id,
-            rn: over(row_number(), partition_by: a.room_id, order_by: [desc: a.id])
-          }
-        )
-
+  defp activity_boundary_id(room_id) do
+    Repo.one(
       from(a in Activity,
-        join: r in subquery(ranked),
-        on: r.id == a.id,
-        where:
-          not is_nil(a.inserted_at) and a.inserted_at < ^cutoff and
-            r.rn > ^@activity_keep_per_room,
-        select: a.id,
-        limit: ^limit
+        where: a.room_id == ^room_id,
+        order_by: [desc: a.id],
+        offset: ^(@activity_keep_per_room - 1),
+        limit: 1,
+        select: a.id
       )
-      |> Repo.all()
-    end)
+    )
   end
 
   defp delete_in_batches(schema, batch_size, fetch_ids),

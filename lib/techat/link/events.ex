@@ -69,9 +69,7 @@ defmodule Techat.Link.Events do
       case e do
         %{"id" => id} when is_binary(id) and id != "" ->
           {n, _} =
-            Repo.insert_all(
-              Receipt,
-              [%{connection_id: c.id, event_id: id, inserted_at: DateTime.utc_now(:second)}],
+            Repo.insert_all(Receipt, [%{connection_id: c.id, event_id: id}],
               on_conflict: :nothing
             )
 
@@ -108,11 +106,7 @@ defmodule Techat.Link.Events do
     unless Repo.get!(Connection, c.id).status == "active", do: Repo.rollback(:paused)
 
     {n, _} =
-      Repo.insert_all(
-        Receipt,
-        [%{connection_id: c.id, event_id: e["id"], inserted_at: DateTime.utc_now(:second)}],
-        on_conflict: :nothing
-      )
+      Repo.insert_all(Receipt, [%{connection_id: c.id, event_id: e["id"]}], on_conflict: :nothing)
 
     if n == 0 or
          (is_binary(e["cause"]) and

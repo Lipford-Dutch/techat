@@ -45,12 +45,13 @@ defmodule Techat.RetentionTest do
       webhook_id: webhook.id,
       event_id: "msg_" <> Techat.Base58Token.random(16),
       event_type: "message.created",
+      subject_type: "message",
+      subject_id: 1,
       status: "delivered",
       http_status: 200,
       result_text: "200",
       attempts: 1,
       is_test: false,
-      payload: nil,
       attempted_at: ~U[2026-12-21 12:00:00Z],
       inserted_at: ~U[2026-12-21 12:00:00Z]
     }
@@ -99,7 +100,6 @@ defmodule Techat.RetentionTest do
           status: "failed",
           http_status: 500,
           result_text: "answered 500",
-          payload: ~s({"type":"message.created"}),
           inserted_at: over_30d,
           attempted_at: over_30d
         })
@@ -109,7 +109,6 @@ defmodule Techat.RetentionTest do
           status: "failed",
           http_status: 500,
           result_text: "answered 500",
-          payload: ~s({"type":"message.created"}),
           inserted_at: under_30d,
           attempted_at: under_30d
         })
@@ -119,20 +118,25 @@ defmodule Techat.RetentionTest do
       assert Repo.get(WebhookDelivery, kept.id)
     end
 
-    test "deletes in batches when more than batch_size rows qualify",
-         %{webhook: webhook, now: now} do
-      over_30d = DateTime.add(now, -31 * 86_400, :second)
-
-      for _ <- 1..5 do
-        insert_webhook_delivery!(webhook, %{
-          status: "failed",
-          inserted_at: over_30d,
-          attempted_at: over_30d
+    test "deletes in batches across multiple webhooks using one boundary per group",
+         %{scope: scope, webhook: webhook1, now: now} do
+      {:ok, webhook2, _} =
+        Webhooks.add_webhook(scope, %{
+          "name" => "second",
+          "url" => "http://127.0.0.1:9/in2",
+          "allow_private" => true,
+          "events" => ["message.created"]
         })
+
+      over_7d = DateTime.add(now, -8 * 86_400, :second)
+
+      # 12 old delivered rows per webhook -> 7 pruned, 5 kept per webhook (14 pruned total).
+      for w <- [webhook1, webhook2], _ <- 1..12 do
+        insert_webhook_delivery!(w, %{inserted_at: over_7d, attempted_at: over_7d})
       end
 
-      assert %{delivered: 0, failed: 5} = Webhooks.Pruning.prune(now, 2)
-      assert Repo.aggregate(WebhookDelivery, :count) == 0
+      assert %{delivered: 14, failed: 0} = Webhooks.Pruning.prune(now, 3)
+      assert Repo.aggregate(WebhookDelivery, :count) == 10
     end
   end
 
@@ -175,32 +179,14 @@ defmodule Techat.RetentionTest do
           attempted_at: over_7d
         })
 
-      assert %{link: %{outbox: 1, receipts: 0, activities: 0}} = Sweeper.sweep(now)
+      assert %{link: %{outbox: 1, activities: 0}} = Sweeper.sweep(now)
       refute Repo.get(Delivery, expired.id)
       assert Repo.get(Delivery, recent.id)
       assert Repo.get(Delivery, failed_old.id)
     end
 
-    test "prunes receipts older than 30 days and preserves receipts inside the replay window",
+    test "never prunes Link receipts, so replaying an event whose activity was pruned posts nothing",
          %{conn: conn, general: general, now: now} do
-      over_30d = DateTime.add(now, -30 * 86_400 - 1, :second)
-      under_30d = DateTime.add(now, -30 * 86_400 + 60, :second)
-
-      expired =
-        Repo.insert!(%Receipt{
-          connection_id: conn.id,
-          event_id: "evt_expired_receipt",
-          inserted_at: over_30d
-        })
-
-      kept =
-        Repo.insert!(%Receipt{
-          connection_id: conn.id,
-          event_id: "evt_recent_receipt",
-          inserted_at: under_30d
-        })
-
-      # Also test an active receipt inside the 5-minute replay window: survives sweep and blocks replay.
       Repo.insert!(%Project{
         connection_id: conn.id,
         room_id: general.id,
@@ -230,24 +216,43 @@ defmodule Techat.RetentionTest do
 
       assert :ok = Events.accept(conn, event)
       assert Repo.aggregate(Activity, :count) == 1
-
-      # Sweep at `now`: expired receipt is pruned, recent & active replay-guard receipts survive.
-      assert %{link: %{receipts: 1}} = Sweeper.sweep(now)
-      refute Repo.get(Receipt, expired.id)
-      assert Repo.get(Receipt, kept.id)
       assert Repo.get_by(Receipt, connection_id: conn.id, event_id: event["id"])
 
-      # Replaying the same event after the sweep is still ignored (no second activity row).
+      # Age the original activity past 90 days and add 20 newer ones so the original activity is pruned.
+      over_90d = DateTime.add(now, -91 * 86_400, :second)
+
+      Repo.update_all(
+        from(a in Activity, where: a.event_id == ^event["id"]),
+        set: [inserted_at: over_90d]
+      )
+
+      for i <- 1..20 do
+        Repo.insert!(%Activity{
+          room_id: general.id,
+          event_id: "evt_newer_#{i}",
+          entry: %{"body" => "newer #{i}"},
+          inserted_at: now
+        })
+      end
+
+      assert %{link: %{activities: 1}} = Sweeper.sweep(now)
+      refute Repo.get_by(Activity, event_id: event["id"])
+      # The receipt survived even though its activity was pruned.
+      assert Repo.get_by(Receipt, connection_id: conn.id, event_id: event["id"])
+
+      # Replaying the same event after its activity was pruned posts nothing.
       assert :ok = Events.accept(conn, event)
-      assert Repo.aggregate(Activity, :count) == 1
+      refute Repo.get_by(Activity, event_id: event["id"])
+      assert Repo.aggregate(Activity, :count) == 20
     end
 
-    test "prunes activities older than 90 days beyond each room's newest 20",
-         %{general: general, now: now} do
+    test "prunes activities older than 90 days beyond each room's newest 20 in batches",
+         %{owner: owner, general: general, now: now} do
+      other_room = room_fixture(owner, %{"name" => "ops"})
       over_90d = DateTime.add(now, -90 * 86_400 - 1, :second)
       under_90d = DateTime.add(now, -90 * 86_400 + 60, :second)
 
-      # Two old activities beyond newest 20 -> pruned.
+      # Two old activities beyond newest 20 in general -> pruned.
       old_1 =
         Repo.insert!(%Activity{
           room_id: general.id,
@@ -273,7 +278,7 @@ defmodule Techat.RetentionTest do
           inserted_at: under_90d
         })
 
-      # Newest 20 (what the room's Cairn strip shows): even if older than 90 days, all 20 survive.
+      # Newest 20 in general: even if older than 90 days, all 20 survive.
       newest_20 =
         for i <- 1..20 do
           Repo.insert!(%Activity{
@@ -284,7 +289,17 @@ defmodule Techat.RetentionTest do
           })
         end
 
-      assert %{link: %{outbox: 0, receipts: 0, activities: 2}} = Sweeper.sweep(now)
+      # 25 old activities in other_room -> 5 pruned, 20 survive.
+      for i <- 1..25 do
+        Repo.insert!(%Activity{
+          room_id: other_room.id,
+          event_id: "evt_ops_#{i}",
+          entry: %{"body" => "ops #{i}"},
+          inserted_at: over_90d
+        })
+      end
+
+      assert %{outbox: 0, activities: 7} = Techat.Link.Pruning.prune(now, 3)
       refute Repo.get(Activity, old_1.id)
       refute Repo.get(Activity, old_2.id)
       assert Repo.get(Activity, inside_90d.id)
@@ -292,6 +307,8 @@ defmodule Techat.RetentionTest do
       for a <- newest_20 do
         assert Repo.get(Activity, a.id)
       end
+
+      assert Repo.aggregate(from(a in Activity, where: a.room_id == ^other_room.id), :count) == 20
     end
   end
 end
