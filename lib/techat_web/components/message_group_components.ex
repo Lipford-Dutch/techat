@@ -81,13 +81,13 @@ defmodule TechatWeb.MessageGroupComponents do
           )
         ]}
       >
-        <div class="w-9 shrink-0">
+        <div class="flex w-9 shrink-0 justify-end">
           <.avatar :if={@entry.head?} member={@message.author} size="message" decorative />
           <time
             :if={not @entry.head?}
             datetime={@iso}
             title={@full}
-            class="invisible block pt-1 text-meta font-medium text-ink-muted group-hover/message:visible"
+            class="invisible block whitespace-nowrap pt-1 text-meta font-medium text-ink-muted group-hover/message:visible"
           >
             {Times.time(@message.inserted_at, @zone, @clock)}
           </time>
