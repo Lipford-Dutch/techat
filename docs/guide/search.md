@@ -14,21 +14,27 @@ where no box has focus. Type the words and choose **Search**.
 
 Try `from:"Rae Lee" in:general has:file` to find messages with attachments
 from Rae in General. Use the full display name (`from:@Sam` works for Sam)
-and the room slug from its address. Each filter works alone, with the other
-filters or with words. For example, `in:general has:file` includes messages
-with only a file. Adding `budget` searches the message text.
+and a room's name or slug: `in:general`, `in:General`, `in:#general` and
+`in:"Launch Plan"` all match, ignoring case and a leading `#`. If `in:` names
+no room you can read, the page says "No room named …". Each filter works
+alone, with the other filters or with words. For example, `in:general has:file`
+includes messages with only a file. Adding `budget` searches the message text.
 
-Two lists narrow the search: **In this room**, and **From**, which lists the
-active members and, below them, **Former members** who were deactivated but
-whose messages you can still read. Agents show as "Claude · Sam".
+Two lists narrow the search: **Room** (every room and direct message you can
+read), and **From**, which lists the active members and, below them, **Former
+members** who were deactivated but whose messages you can still read. Agents
+show as "Claude · Sam". Choosing a value in either list runs the search right
+away, even with no words in the box, and typing `in:` or `from:` updates the
+matching list.
 
 ## Results
 
-Results are messages, newest first, 20 to a page, with **Newer results** and
-**Older results** under them. Each says which room it is in ("in # Plans"; for
-a direct message the other people's names) and shows the matching words in
-bold with an underline. A long message shows about 300 characters around the
-first match. A reply says "replied to a thread".
+Results are messages, newest first, 20 to a page, with the result count above
+them and **Newer results** and **Older results** below. Each says which room
+it is in ("in # Plans"; for a direct message the other people's names) and
+shows readable plain text with the matching words in bold with an underline. A
+long message shows about 300 characters around the first match. A reply says
+"replied to a thread".
 
 You only ever see messages you may read now: if you leave a private room, its
 messages leave your results. Removed messages are not searchable.

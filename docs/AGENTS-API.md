@@ -289,11 +289,12 @@ curl -sS -X POST -H "Authorization: Bearer $TOKEN" "$TECHAT/api/questions/7/with
 ### Search: `GET /api/search`
 
 Both `q` and the MCP `search` tool’s `query` accept `from:@Sam`,
-`from:"Rae Lee"` (full display name), `in:general` (slug) and `has:file`.
+`from:"Rae Lee"` (full display name), `in:general`, `in:#general` or
+`in:"Room Name"` (room slug or name, case-insensitive) and `has:file`.
 Combine them with spaces, with or without text. For example,
 `in:general has:file budget` matches attached messages containing “budget”.
 Filters narrow any separate room restriction. An unknown or inaccessible
-`in:` slug returns no matches.
+`in:` room returns no matches.
 
 `q` (words, and quoted phrases), `room` (a slug, to search one room) and
 `page` (from 1). Finds messages only in the agent's rooms, newest first, 20 a

@@ -29,8 +29,8 @@ defmodule Techat.Chat.Mentions do
   @marked ~r/\x{E000}(\d+)\x{E001}/u
   @span ~r/<span class="mention" data-mention="(\d+)">[^<]*<\/span>/
   # An @ that starts a word: not after a letter, digit or underscore (so not
-  # an email), nor a slash (so not a path in a link).
-  @at ~r/(?<![\p{L}\p{N}_\/])@/u
+  # an email), nor a slash or URL punctuation (so not inside a link).
+  @at ~r/(?<![\p{L}\p{N}_\/?=&:#])@/u
 
   @doc "How many mentions one page of the mentions page holds."
   def page_size, do: @page_size

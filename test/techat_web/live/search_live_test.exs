@@ -453,4 +453,72 @@ defmodule TechatWeb.SearchLiveTest do
     assert html =~ "Visible plan"
     refute html =~ "Hidden plan"
   end
+
+  describe "readable results, synced filters and count" do
+    test "results show plain text with highlighted words, no raw Markdown or template indent", %{
+      conn: conn,
+      sam: sam,
+      room: room
+    } do
+      body = "**Bold** launch\n\n| Col A | Col B |\n|---|---|\n| alpha | beta |"
+      message = message_fixture(sam, room, body)
+
+      {:ok, view, _} = live(conn, ~p"/search?q=bold")
+      result_html = view |> element("#result-#{message.id} .message-body") |> render()
+
+      assert result_html =~ "<mark>Bold</mark>"
+      assert result_html =~ "Col A"
+      refute result_html =~ "**"
+      refute result_html =~ "|---|"
+      refute result_html =~ "whitespace-pre-wrap"
+    end
+
+    test "room box is labelled Room, typing in:/from: syncs boxes, choosing a box searches without words, and shows count",
+         %{conn: conn, sam: sam, rae: rae, room: room} do
+      other = room_fixture(rae, %{name: "Other Room"})
+      m1 = message_fixture(sam, room, "budget in plans")
+      m2 = message_fixture(rae, other, "budget in other")
+
+      {:ok, view, html} = live(conn, ~p"/search")
+      assert html =~ ">Room<"
+      refute html =~ "In this room"
+
+      # Choosing a room with no words runs the search immediately.
+      view |> form("#search-form", %{room: room.slug}) |> render_change()
+      assert_patch(view, ~p"/search?#{[room: room.slug]}")
+      assert has_element?(view, "#result-#{m1.id}")
+      refute has_element?(view, "#result-#{m2.id}")
+      assert has_element?(view, "#search-count", "1 result")
+
+      # Choosing From with no words runs the search immediately.
+      view |> form("#search-form", %{room: "", from: rae.id}) |> render_change()
+      assert_patch(view, ~p"/search?#{[from: rae.id]}")
+      assert has_element?(view, "#result-#{m2.id}")
+      refute has_element?(view, "#result-#{m1.id}")
+      assert has_element?(view, "#search-count", "1 result")
+
+      # Typing in: and from: sets the matching select boxes.
+      {:ok, view, _} = live(conn, ~p"/search?#{[q: ~s(in:"Other Room" from:"Rae Lee")]}")
+      assert has_element?(view, "#search-room option[value='#{other.slug}'][selected]")
+      assert has_element?(view, "#search-from option[value='#{rae.id}'][selected]")
+      assert has_element?(view, "#result-#{m2.id}")
+      assert has_element?(view, "#search-count", "1 result")
+
+      # Multiple results show plural count.
+      {:ok, view, _} = live(conn, ~p"/search?q=budget")
+      assert has_element?(view, "#search-count", "2 results")
+    end
+
+    test "an in: filter naming no readable room says No room named …", %{conn: conn, sam: sam} do
+      secret = room_fixture(sam, %{kind: "private", name: "Secret Vault"})
+      message_fixture(sam, secret, "hidden note")
+
+      {:ok, view, _} = live(conn, ~p"/search?#{[q: ~s(in:"No Such Room")]}")
+      assert has_element?(view, "#search-empty", ~s(No room named "No Such Room"))
+
+      {:ok, view, _} = live(conn, ~p"/search?#{[q: ~s(in:"Secret Vault")]}")
+      assert has_element?(view, "#search-empty", ~s(No room named "Secret Vault"))
+      refute has_element?(view, "#results")
+    end
+  end
 end

@@ -50,6 +50,56 @@ defmodule Techat.SearchTest do
     end
   end
 
+  test "in: matches quoted names, ignores case and leading #, and matches slug or name", %{
+    sam: sam,
+    rae: rae
+  } do
+    launch = room_fixture(sam, %{name: "Launch Plan"})
+    msg = message_fixture(sam, launch, "roadmap notes")
+
+    for q <- [
+          ~s(in:"Launch Plan" roadmap),
+          ~s(in:"launch plan" roadmap),
+          ~s(in:"#Launch Plan" roadmap),
+          ~s(in:#"Launch Plan" roadmap),
+          "in:launch-plan roadmap",
+          "in:Launch-Plan roadmap",
+          "in:#launch-plan roadmap"
+        ] do
+      assert ids(scope(rae), q) == [msg.id], "failed for #{inspect(q)}"
+    end
+
+    # After a rename, both the old slug and the new name match.
+    {:ok, _renamed} = Chat.rename_room(scope(sam), launch.id, %{"name" => "Lobby"})
+    assert ids(scope(rae), "in:launch-plan roadmap") == [msg.id]
+    assert ids(scope(rae), "in:Lobby roadmap") == [msg.id]
+    assert ids(scope(rae), "in:#lobby roadmap") == [msg.id]
+
+    # A private room the reader cannot see still matches nothing.
+    secret = private_room(sam)
+    message_fixture(sam, secret, "roadmap secret")
+    assert ids(scope(rae), ~s(in:"#{secret.name}" roadmap)) == []
+  end
+
+  test "filter-only searches work via room and author options and return total count", %{
+    sam: sam,
+    rae: rae,
+    room: room
+  } do
+    other = room_fixture(rae, %{name: "Other"})
+    m1 = message_fixture(sam, room, "first")
+    m2 = message_fixture(sam, room, "second")
+    m3 = message_fixture(rae, other, "third")
+
+    assert {:ok, %{results: results, total: 2}} = Search.search(scope(rae), "", room: room)
+    assert Enum.map(results, & &1.id) == [m2.id, m1.id]
+
+    assert {:ok, %{results: results, total: 1}} = Search.search(scope(rae), "", author: rae)
+    assert Enum.map(results, & &1.id) == [m3.id]
+
+    assert Search.search(scope(rae), "") == {:error, :blank}
+  end
+
   describe "finding messages" do
     test "words match in any order, case and accent are ignored, newest first",
          %{sam: sam, rae: rae, room: room} do
@@ -540,7 +590,7 @@ defmodule Techat.SearchTest do
       message_fixture(sam, secret, "budget in secret")
       open = message_fixture(sam, room, "budget in plans")
 
-      nothing = {:ok, %{results: [], page: 1, more?: false, words: ["budget"]}}
+      nothing = {:ok, %{results: [], page: 1, more?: false, words: ["budget"], total: 0}}
 
       for filter <- [secret, secret.id, to_string(secret.id), "no-such-room", 999_999] do
         assert Search.search(scope(rae), "budget", room: filter) == nothing
@@ -600,7 +650,7 @@ defmodule Techat.SearchTest do
           ] do
         assert Search.search(scope(sam), text) in [
                  {:error, :blank},
-                 {:ok, %{results: [], page: 1, more?: false, words: []}}
+                 {:ok, %{results: [], page: 1, more?: false, words: [], total: 0}}
                ] or
                  match?({:ok, %{results: []}}, Search.search(scope(sam), text)),
                "unexpected answer for #{inspect(text)}"

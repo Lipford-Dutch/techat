@@ -546,12 +546,15 @@ code blocks and tables use the full available width.
   message) or reply in it; your own replies never count as unread, and
   replying marks the thread read up to your reply.
 - **Search (M11):** the page `/search` in the main area: a heading in
-  `title`, one `search` input with a `btn-primary` "Search" button, then "In
-  this room" and "From" as two selects (`select`, 12px `meta` labels), side
-  by side where there is room and stacked at 360px. Results are message groups
+  `title`, one `search` input with a `btn-primary` "Search" button, then
+  "Room" and "From" as two selects (`select`, 12px `meta` labels), side
+  by side where there is room and stacked at 360px. Choosing a list value
+  runs the search (even with no words); typing `in:` or `from:` selects the
+  matching value. Above the list, the result count sits in `meta` `ink-muted`
+  `tabular-nums` ("1 result", "25 results"). Results are message groups
   (the same component as a room, one group each, no day separator because
   each shows its own date and time) with a `meta` line "in # Plans" and the
-  message as typed in `body`, `whitespace-pre-wrap`. A match is a `<mark>`:
+  message's plain text in `body` (no raw Markdown). A match is a `<mark>`:
   semibold with a 2px `brand` underline, no background, never color alone. A
   long message shows about 300 characters around its first match between
   ellipses. A reply shows "in # Plans · replied to a thread" (the thread wording from M4).

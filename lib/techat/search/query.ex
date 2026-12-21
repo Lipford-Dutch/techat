@@ -21,7 +21,7 @@ defmodule Techat.Search.Query do
 
   # A quoted phrase, or else a run of anything but spaces and quotes. A lone
   # quote matches neither and is skipped.
-  @term ~r/(?<!\S)(?:from:"[^"]+"|from:[^\s"]+|in:[^\s"]+|has:file)(?=\s|$)|"[^"]*"|[^\s"]+/u
+  @term ~r/(?<!\S)(?:from:"[^"]+"|from:[^\s"]+|in:#?"[^"]+"|in:[^\s"]+|has:file)(?=\s|$)|"[^"]*"|[^\s"]+/u
   @word ~r/[\p{L}\p{N}\p{M}]+/u
 
   @doc "The most characters a search may have."
@@ -66,9 +66,40 @@ defmodule Techat.Search.Query do
   end
 
   defp filter?("has:file"), do: true
-  defp filter?("from:" <> value), do: value not in ["", ~s("")]
-  defp filter?("in:" <> value), do: value != ""
+  defp filter?("from:" <> _ = token), do: from_filter(token) != ""
+  defp filter?("in:" <> _ = token), do: room_filter(token) != ""
   defp filter?(_), do: false
+
+  @doc "The room slug or name carried by an `in:` filter token, without quotes or a leading `#`."
+  def room_filter("in:" <> value) do
+    value
+    |> String.trim_leading("#")
+    |> String.trim(~s("))
+    |> String.trim_leading("#")
+    |> String.trim()
+  end
+
+  @doc "The member name carried by a `from:` filter token, without quotes or a leading `@`."
+  def from_filter("from:" <> value) do
+    value
+    |> String.trim(~s("))
+    |> String.trim_leading("@")
+    |> String.trim()
+  end
+
+  @doc "Removes filter tokens with the given prefix (`\"in\"` or `\"from\"`) from a query string."
+  def strip_filter(text, prefix) when is_binary(text) and prefix in ["in", "from"] do
+    pattern =
+      case prefix do
+        "in" -> ~r/(?<!\S)in:(?:#?"[^"]+"|[^\s"]+)(?=\s|$)/u
+        "from" -> ~r/(?<!\S)from:(?:"[^"]+"|[^\s"]+)(?=\s|$)/u
+      end
+
+    text
+    |> String.replace(pattern, "")
+    |> String.replace(~r/\s+/u, " ")
+    |> String.trim()
+  end
 
   # The words of one term: letters, digits and their marks only. Marks alone
   # are not a word.
