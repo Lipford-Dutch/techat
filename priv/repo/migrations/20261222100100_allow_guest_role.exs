@@ -9,12 +9,37 @@ defmodule Techat.Repo.Migrations.AllowGuestRole do
   # one given its name, with ordinary statements in the migration's
   # transaction. Every row keeps its role. No index, trigger or view names
   # the column (checked first, so an unexpected schema stops the migration
-  # before it changes anything). Going back turns guests into members.
+  # before it changes anything).
+  #
+  # Going back must never widen what someone can read: the narrower column
+  # has no guest, and a guest stored as a member would read every open
+  # room. So, before the column narrows, every guest is deactivated as a
+  # deactivation from Members does it (their sessions, password reset links
+  # and push devices are deleted, so no browser stays signed in), and every
+  # pending guest invite is deleted, so no link makes a member of someone
+  # invited as a guest. Only then do the guests' rows become `member`: a
+  # deactivated member who cannot sign in, whom an owner may reactivate.
   def up do
     swap(~w(owner member guest), "role")
   end
 
   def down do
+    flush()
+    now = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
+    guests = "SELECT id FROM members WHERE role = 'guest'"
+
+    execute """
+    UPDATE members SET deactivated_at = #{now}, updated_at = #{now}
+    WHERE role = 'guest' AND deactivated_at IS NULL
+    """
+
+    execute """
+    DELETE FROM members_tokens
+    WHERE context IN ('session', 'reset_password') AND member_id IN (#{guests})
+    """
+
+    execute "DELETE FROM push_subscriptions WHERE member_id IN (#{guests})"
+    execute "DELETE FROM invites WHERE role = 'guest' AND used_at IS NULL"
     swap(~w(owner member), "CASE role WHEN 'guest' THEN 'member' ELSE role END")
   end
 
