@@ -250,6 +250,17 @@ defmodule TechatWeb.UnreadComposerTest do
   end
 
   describe "typing in a thread" do
+    test "typing in the room's composer still reaches another member's room page", %{
+      sam_conn: sam_conn,
+      rae_conn: rae_conn
+    } do
+      {:ok, sam_room, _} = live(sam_conn, ~p"/rooms/general")
+      {:ok, rae_room, _} = live(rae_conn, ~p"/rooms/general")
+      render_hook(sam_room, "typing", %{})
+      assert has_element?(rae_room, "#typing", "Sam Taylor is typing")
+      refute has_element?(rae_room, "#thread-typing")
+    end
+
     test "shows in that thread's panel only", %{
       sam_conn: sam_conn,
       rae_conn: rae_conn,

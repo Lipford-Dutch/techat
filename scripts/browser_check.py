@@ -780,12 +780,13 @@ def mentions(run):
     expect(run.kai.page.locator("#mentions-count")).to_contain_text("1")
 
 
-@check("mentions: '@Kai' and Enter straight after a send picks the name, 40 rounds running")
+@check("mentions: '@Kai' or '@Lee' and Enter straight after a send picks the name, 40 rounds running")
 def fast_mention(run):
-    # Two people take turns, so neither posts fast enough to be refused.
-    pages = [run.owner.goto(ROOM), run.lee.goto(ROOM)]
+    # Two people take turns, so neither posts fast enough to be refused, and
+    # not Lee, whose typing signals the typing check counts on.
+    turns = [(run.owner.goto(ROOM), "@Kai", "@Kai Moss "), (run.kai.goto(ROOM), "@Lee", "@Lee Park ")]
     for i in range(40):
-        page = pages[i % 2]
+        page, typed, picked = turns[i % 2]
         box = page.locator("#composer-body")
         options = page.locator("#mention-box-list [role=option]")
         box.click()
@@ -793,14 +794,14 @@ def fast_mention(run):
         box.press("Enter")
         # The box is read-only while the send is on its way; type the moment it is not.
         expect(box).to_be_editable()
-        box.press_sequentially("@Kai")
+        box.press_sequentially(typed)
         options.first.wait_for()
         box.press("Enter")
-        expect(box).to_have_value("@Kai Moss ")
+        expect(box).to_have_value(picked)
         expect(message_by_text(page, f"fast round {i}")).to_have_count(1)
         box.fill("")
-    for page in pages:
-        half = page.locator("#messages > li .message-body", has_text=re.compile(r"^\s*@Kai\s*$"))
+    for page, _, _ in turns:
+        half = page.locator("#messages > li .message-body", has_text=re.compile(r"^\s*@(Kai|Lee)\s*$"))
         ensure(half.count() == 0, "a half-typed mention was posted")
 
 
