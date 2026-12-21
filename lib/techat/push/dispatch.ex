@@ -128,37 +128,61 @@ defmodule Techat.Push.Dispatch do
   defp decide(target) do
     member = Repo.get(Member, target.member_id)
 
-    cond do
-      not match?(%Member{kind: "person", deactivated_at: nil}, member) ->
-        :inactive
+    with :ok <- reader(member, target),
+         :ok <- not_viewing(member, target) do
+      settings = Subscriptions.settings_for(member.id)
 
-      not Access.can_read?(Scope.for_member(member), target.room) ->
-        :no_access
+      with :ok <- wanted(settings, target),
+           true <- Subscriptions.any?(member.id) || :no_devices,
+           {:send, count} <- Throttle.take(member.id, target.conversation) do
+        Outbox.enqueue(member.id, %{
+          conversation: target.conversation,
+          count: count,
+          target: target,
+          show_text: settings.show_text
+        })
 
-      TechatWeb.Presence.viewing?(member.id, target.room.id, target.thread_id) ->
-        :viewing
-
-      true ->
-        settings = Subscriptions.settings_for(member.id)
-        level = level_of(target)
-
-        with true <- room_enabled?(target, level) || :switched_off,
-             true <- kind_enabled?(settings, target, level) || :switched_off,
-             true <- Subscriptions.any?(member.id) || :no_devices,
-             {:send, count} <- Throttle.take(member.id, target.conversation) do
-          Outbox.enqueue(member.id, %{
-            conversation: target.conversation,
-            count: count,
-            target: target,
-            show_text: settings.show_text
-          })
-
-          {:queued, target.conversation}
-        else
-          :hold -> :held
-          reason -> reason
-        end
+        {:queued, target.conversation}
+      else
+        :hold -> :held
+        reason -> reason
+      end
     end
+  end
+
+  defp not_viewing(member, target) do
+    if TechatWeb.Presence.viewing?(member.id, target.room.id, target.thread_id),
+      do: :viewing,
+      else: :ok
+  end
+
+  @doc """
+  The first rules, whatever carries the notification: `:ok` for an active
+  person who may read the target's room now, otherwise `:inactive` or
+  `:no_access`. `member` is the target's member as loaded (nil when gone).
+  """
+  def reader(member, target) do
+    cond do
+      not match?(%Member{kind: "person", deactivated_at: nil}, member) -> :inactive
+      not Access.can_read?(Scope.for_member(member), target.room) -> :no_access
+      true -> :ok
+    end
+  end
+
+  @doc """
+  The person's own choices, whatever carries the notification: `:ok` when
+  the room's notification level and the kind's switch in `settings`
+  (`Techat.Push.Subscriptions.settings_for/1`) let the target through,
+  otherwise `:switched_off`. Web Push (`decide/1` here) and the desktop
+  app's feed (`Techat.Push.DesktopFeed`) both ask this, so the two never
+  disagree.
+  """
+  def wanted(settings, target) do
+    level = level_of(target)
+
+    if room_enabled?(target, level) and kind_enabled?(settings, target, level),
+      do: :ok,
+      else: :switched_off
   end
 
   # Tests name a process to be told what each event came to.
