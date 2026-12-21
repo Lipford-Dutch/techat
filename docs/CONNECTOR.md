@@ -30,10 +30,10 @@ Intel (`amd64`) and ARM (`arm64`, which includes Apple silicon), and a
 | Windows, ARM | `techat-connector-windows-arm64.zip` |
 
 Download it and the checksums, check it, and install it (this example is a
-Mac with Apple silicon and version `v1.0.0`; change both to yours):
+Mac with Apple silicon and version `v1.2.0`; change both to yours):
 
 ```bash
-version=v1.0.0
+version=v1.2.0
 file=techat-connector-darwin-arm64
 base=https://github.com/Lipford-Dutch/techat/releases/download/$version
 curl -fLO "$base/$file" -fLO "$base/SHA256SUMS"
@@ -44,7 +44,7 @@ sha256sum --ignore-missing -c SHA256SUMS
 grep " $file\$" SHA256SUMS | shasum -a 256 -c
 
 install -m 755 "$file" ~/.local/bin/techat-connector   # any folder on your PATH
-techat-connector version                                # techat-connector v1.0.0
+techat-connector version                                # techat-connector v1.2.0
 ```
 
 The check must print `OK` for your file. If it does not, the download is
@@ -99,10 +99,11 @@ To build from this repository instead, use the Go version pinned in
 mise install
 cd connector
 CGO_ENABLED=0 go build -trimpath -o ~/.local/bin/techat-connector .
-techat-connector version
+techat-connector version   # techat-connector dev
 ```
 
-The result is one static file with no runtime to install. To build for
+A build from source says `dev`: only the release builds set a version, with
+`-ldflags "-X main.version=v1.2.0"`. The result is one static file with no runtime to install. To build for
 another machine, set `GOOS` (`linux`, `darwin` or `windows`) and `GOARCH` (`amd64` or
 `arm64`).
 
@@ -327,6 +328,8 @@ busy it waits at most 5 seconds per ask, so an agent that frees up is asked
 for again soon. With an agent given by `name`, or a server that does not
 take work per agent (Cairn, techat 1.0), it asks for work only while every
 agent of that server has a free place; other requests wait in the queue.
+The log says which: "the server takes work per agent" when every agent has
+an `id`, and "agents given by name share one queue" otherwise.
 
 **Which machine.** Every request names this machine to the server in
 `X-Connector-Machine`, from its host name (trimmed to 64 printable

@@ -104,6 +104,12 @@ it covered WebP) are stripped by `techatctl uploads strip`, which says how many
 it changed. A deactivated member's photo and files stay
 available to the members who could already see them.
 
+## Started by another program
+
+| Variable | Default | What it does |
+|---|---|---|
+| `TECHAT_STOP_ON_STDIN_CLOSE` | `false` | Set to `true` (or `1`) and techat stops, cleanly, when its standard input closes. The desktop app sets it and holds the server's standard input open, so its local workspace stops when the app ends, however it ends. Leave it unset for Docker and a server you start yourself: their standard input is not read. |
+
 ## Docker only
 
 These are read by `compose.yml`, not by techat itself, so Docker Compose,
