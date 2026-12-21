@@ -333,6 +333,44 @@ defmodule Techat.Uploads.MetadataTest do
       end
     end
 
+    @tag :tmp_dir
+    test "keeps the turn only when the VP8X EXIF flag showed it", %{tmp_dir: dir} do
+      image = <<0x2F, 1, 2, 3, 4, 5, 6>>
+
+      # {VP8X flags, chunks after stripping, EXIF flag after, size shown before and after}
+      for {flags, kept, exif_flag, size} <- [
+            {0x10 ||| 0x08 ||| 0x04, ["VP8X", "VP8L", "EXIF"], 0x08, {200, 300}},
+            {0x10 ||| 0x04, ["VP8X", "VP8L"], 0, {300, 200}}
+          ] do
+        original =
+          riff([
+            vp8x(flags, 300, 200),
+            webp_chunk("VP8L", image),
+            webp_chunk("EXIF", webp_exif(6)),
+            webp_chunk("XMP ", "<x:xmpmeta>GPS</x:xmpmeta>")
+          ])
+
+        before = Path.join(dir, "before-#{flags}.webp")
+        File.write!(before, original)
+        assert {"image/webp", w, h} = FileType.detect(before)
+        assert {w, h} == size
+
+        assert {:stripped, out} = Metadata.strip(original, "image/webp")
+        out = IO.iodata_to_binary(out)
+        chunks = parse_webp(out)
+        assert Enum.map(chunks, &elem(&1, 0)) == kept
+        {"VP8X", <<after_flags, _::binary>>} = hd(chunks)
+        assert Bitwise.band(after_flags, 0x08) == exif_flag
+        refute out =~ "GPS"
+
+        stripped = Path.join(dir, "after-#{flags}.webp")
+        File.write!(stripped, out)
+        assert {"image/webp", w, h} = FileType.detect(stripped)
+        assert {w, h} == size
+        assert Metadata.strip(out, "image/webp") == :unchanged
+      end
+    end
+
     test "drops EXIF whole when its orientation is 1, or there is no VP8X to declare it" do
       image = <<0x2F, 1, 2, 3, 4, 5, 6>>
 

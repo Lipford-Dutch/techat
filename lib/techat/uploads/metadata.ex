@@ -416,19 +416,26 @@ defmodule Techat.Uploads.Metadata do
 
     case webp_loop(body, %{chunks: [], stripped?: false, orientation: nil, kept: nil}) do
       {:ok, %{stripped?: stripped?} = found} when stripped? or trailing? ->
-        chunks = Enum.reverse(found.chunks)
-        extended? = Enum.any?(chunks, &match?(<<"VP8X", _::binary>>, &1))
+        # A viewer reads the EXIF chunk only when the VP8X EXIF flag says it
+        # is there. With the flag set, orientation 2..8 survives as a
+        # minimal chunk (one already in the file is kept). With it clear the
+        # picture was shown unturned, so no EXIF chunk is left and the flag
+        # stays clear: turning it on would rotate the picture.
+        shown? = Enum.any?(found.chunks, &webp_exif_flag?/1)
 
-        # Orientation 2..8 survives as a minimal chunk, which needs VP8X to
-        # say it is there; a minimal chunk already in the file is kept.
+        chunks =
+          found.chunks
+          |> Enum.reverse()
+          |> Enum.reject(&(not shown? and &1 == found.kept))
+
         exif =
           cond do
             found.kept -> []
-            extended? and found.orientation in 2..8 -> [minimal_webp_exif(found.orientation)]
+            shown? and found.orientation in 2..8 -> [minimal_webp_exif(found.orientation)]
             true -> []
           end
 
-        exif? = found.kept != nil or exif != []
+        exif? = shown? and (found.kept != nil or exif != [])
         chunks = Enum.map(chunks, &set_vp8x_flags(&1, exif?)) ++ exif
         new_size = 4 + IO.iodata_length(chunks)
         {:stripped, [<<"RIFF", new_size::little-32, "WEBP">> | chunks]}
@@ -484,4 +491,9 @@ defmodule Techat.Uploads.Metadata do
   end
 
   defp set_vp8x_flags(chunk, _exif?), do: chunk
+
+  defp webp_exif_flag?(<<"VP8X", _len::little-32, flags, _::binary>>),
+    do: Bitwise.band(flags, @webp_exif_flag) != 0
+
+  defp webp_exif_flag?(_chunk), do: false
 end
