@@ -94,7 +94,7 @@ jobs:
           fi
           LABEL="${TAG:-dryrun}"
 
-          APP_PATH="desktop/src-tauri/target/release/bundle/macos/Techat.app"
+          APP_PATH="desktop/src-tauri/target/release/bundle/macos/techat.app"
           mkdir -p dist "$RUNNER_TEMP/dmg_root"
 
           if [ -n "$APPLE_CERT_P12" ]; then
@@ -158,10 +158,10 @@ jobs:
             xcrun stapler validate "$APP_PATH"
             rm -f "$RUNNER_TEMP/Techat-app.zip"
 
-            cp -R "$APP_PATH" "$RUNNER_TEMP/dmg_root/Techat.app"
+            cp -R "$APP_PATH" "$RUNNER_TEMP/dmg_root/techat.app"
             ln -s /Applications "$RUNNER_TEMP/dmg_root/Applications"
             OUT_DMG="dist/Techat-${LABEL}-macOS-arm64-signed.dmg"
-            hdiutil create -volname "Techat" -srcfolder "$RUNNER_TEMP/dmg_root" -ov -format UDZO "$OUT_DMG"
+            hdiutil create -volname "techat" -srcfolder "$RUNNER_TEMP/dmg_root" -ov -format UDZO "$OUT_DMG"
             codesign --force --timestamp --sign "$APPLE_SIGN_IDENTITY" "$OUT_DMG"
             codesign --verify --verbose=2 "$OUT_DMG"
 
@@ -177,16 +177,16 @@ jobs:
             rm -f "$CERT_PATH"
             security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
           else
-            cp -R "$APP_PATH" "$RUNNER_TEMP/dmg_root/Techat.app"
+            cp -R "$APP_PATH" "$RUNNER_TEMP/dmg_root/techat.app"
             ln -s /Applications "$RUNNER_TEMP/dmg_root/Applications"
-            hdiutil create -volname "Techat" -srcfolder "$RUNNER_TEMP/dmg_root" -ov -format UDZO "dist/Techat-${LABEL}-macOS-arm64.dmg"
+            hdiutil create -volname "techat" -srcfolder "$RUNNER_TEMP/dmg_root" -ov -format UDZO "dist/Techat-${LABEL}-macOS-arm64.dmg"
           fi
 
           if [ -n "$TAG" ]; then
             if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
             else
-              gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "Techat $TAG" --generate-notes ||
+              gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "techat $TAG" --generate-notes ||
                 gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
             fi
           fi
@@ -318,7 +318,7 @@ jobs:
             if ($LASTEXITCODE -eq 0) {
               gh release upload $tag dist\* -R $env:GITHUB_REPOSITORY --clobber
             } else {
-              gh release create $tag dist\* -R $env:GITHUB_REPOSITORY --title "Techat $tag" --generate-notes
+              gh release create $tag dist\* -R $env:GITHUB_REPOSITORY --title "techat $tag" --generate-notes
               if ($LASTEXITCODE -ne 0) {
                 gh release upload $tag dist\* -R $env:GITHUB_REPOSITORY --clobber
               }
@@ -416,7 +416,7 @@ jobs:
             if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
             else
-              gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "Techat $TAG" --generate-notes ||
+              gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "techat $TAG" --generate-notes ||
                 gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
             fi
           fi
