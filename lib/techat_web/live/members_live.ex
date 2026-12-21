@@ -82,9 +82,7 @@ defmodule TechatWeb.MembersLive do
         <form id="invite-form" phx-change="invite_role" phx-submit="create_invite" class="space-y-3">
           <div class="flex flex-wrap items-start gap-x-6 gap-y-3">
             <div class="w-full max-w-xs space-y-1">
-              <label for="invite-for" class="text-meta font-medium">
-                Who is it for <span class="text-ink-muted">(optional)</span>
-              </label>
+              <.field_label for="invite-for">Who is it for (optional)</.field_label>
               <input
                 id="invite-for"
                 type="text"

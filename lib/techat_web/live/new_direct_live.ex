@@ -36,7 +36,7 @@ defmodule TechatWeb.NewDirectLive do
       <:header>
         <h1 class="text-title font-semibold">New direct message</h1>
       </:header>
-      <p :if={@choices == []} id="no-choices" class="text-body text-ink-muted">
+      <p :if={@choices == []} id="no-choices" class={empty_state_class()}>
         Nobody else is here yet.
         <%= if @owner? do %>
           <.link navigate={~p"/members"} class="text-primary underline">Invite someone</.link>.

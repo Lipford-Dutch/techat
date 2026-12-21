@@ -66,7 +66,7 @@ defmodule TechatWeb.QuestionsLive do
       <:header>
         <h1 class="text-title font-semibold">Questions</h1>
       </:header>
-      <p :if={@questions == [] and @page == 1} id="no-questions" class="text-body text-ink-muted">
+      <p :if={@questions == [] and @page == 1} id="no-questions" class={empty_state_class()}>
         Nothing is waiting on you. When an agent asks you a question, it shows here until you
         answer it in its thread.
         <%= if @sidebar.agents == [] and @current_scope.member.role != "guest" do %>

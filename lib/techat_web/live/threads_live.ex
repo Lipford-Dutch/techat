@@ -51,7 +51,7 @@ defmodule TechatWeb.ThreadsLive do
       <:header>
         <h1 class="text-title font-semibold">Threads</h1>
       </:header>
-      <p :if={@threads == [] and @page == 1} id="threads-empty" class="text-body text-ink-muted">
+      <p :if={@threads == [] and @page == 1} id="threads-empty" class={empty_state_class()}>
         You follow no threads yet. You follow a thread when you start it or reply in it.
         <%= if @current_scope.member.role != "guest" do %>
           <.link id="threads-browse" navigate={~p"/rooms"} class="text-primary underline">Browse rooms</.link>

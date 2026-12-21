@@ -615,12 +615,12 @@ defmodule TechatWeb.AgentsLive do
         <p class="text-meta font-medium text-ink-muted">
           It reads and posts only in the rooms you tick. You can add it to rooms you are in.
         </p>
-        <p :if={@rooms == []} id="connect-no-rooms" class="text-body text-ink-muted">
+        <p :if={@rooms == []} id="no-connect-rooms" class={empty_state_class()}>
           You are in no room yet.
           <.link navigate={~p"/rooms"} class="text-primary underline">Browse rooms</.link>
         </p>
         <fieldset :if={@rooms != []} id="connect-rooms" class="min-w-0 space-y-1">
-          <legend class="sr-only">Rooms {@agent.name} is in</legend>
+          <legend class={["sr-only", field_label_class()]}>Rooms {@agent.name} is in</legend>
           <label
             :for={{room, in?} <- @rooms}
             id={"connect-room-#{room.id}"}
@@ -658,9 +658,7 @@ defmodule TechatWeb.AgentsLive do
           </button>
         </div>
         <div :for={{key, label, snippet} <- @tabs} :if={@tab == key} class="space-y-2">
-          <label for={"connect-snippet-#{key}"} class="text-meta font-medium">
-            {snippet_hint(key)}
-          </label>
+          <.field_label for={"connect-snippet-#{key}"}>{snippet_hint(key)}</.field_label>
           <textarea
             id={"connect-snippet-#{key}"}
             readonly

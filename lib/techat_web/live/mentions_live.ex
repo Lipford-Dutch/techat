@@ -90,7 +90,7 @@ defmodule TechatWeb.MentionsLive do
           Mark all read
         </button>
       </div>
-      <p :if={@empty?} id="no-mentions" class="text-body text-ink-muted">
+      <p :if={@empty?} id="no-mentions" class={empty_state_class()}>
         Nobody has mentioned you yet. When someone writes @ and your name, it shows here.
         <%= if @current_scope.member.role != "guest" do %>
           <.link id="mentions-browse" navigate={~p"/rooms"} class="text-primary underline">Browse rooms</.link>
