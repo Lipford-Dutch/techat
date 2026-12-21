@@ -1779,7 +1779,8 @@ def work_tabs_and_agents_page(run):
     page = run.owner.goto("/work")
     expect(page.locator("#work-tab-open")).to_have_attribute("aria-current", "page")
     expect(page.locator("#work-tab-failed")).to_contain_text("(1)")
-    expect(page.locator("#work-tab-done")).to_contain_text("(1)")
+    # Done: "run the tests" (ask_to_start) and "lint the docs" (edit_through_work).
+    expect(page.locator("#work-tab-done")).to_contain_text("(2)")
     page.locator("#work-tab-failed").click()
     expect(page).to_have_url(re.compile(r"/work\?tab=failed$"))
     expect(page.locator(f"#work-{work['id']}")).to_contain_text("failed: ended with exit status 2")
