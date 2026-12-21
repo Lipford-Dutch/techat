@@ -256,12 +256,12 @@ defmodule TechatWeb.AgentsUITest do
       assert has_element?(view, "#new-token-box")
       assert Agents.authenticate(token) == :error
 
-      view |> form("#add-room-form", %{room_id: room.id}) |> render_submit()
-      assert has_element?(view, "#agent-room-#{room.id}")
+      view |> element("#connect-room-#{room.id} input") |> render_click()
+      assert has_element?(view, "#connect-room-#{room.id} input[checked]")
       assert {:ok, _} = Chat.get_room(scope(agent), room.slug)
 
-      view |> element("#agent-room-#{room.id} button") |> render_click()
-      refute has_element?(view, "#agent-room-#{room.id}")
+      view |> element("#connect-room-#{room.id} input") |> render_click()
+      refute has_element?(view, "#connect-room-#{room.id} input[checked]")
       assert {:error, :not_found} = Chat.get_room(scope(agent), room.slug)
 
       view |> element("#revoke-agent") |> render_click()

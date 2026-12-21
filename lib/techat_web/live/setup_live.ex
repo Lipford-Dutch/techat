@@ -24,7 +24,8 @@ defmodule TechatWeb.SetupLive do
        local?: session["setup_local"] == true,
        address: session["setup_address"],
        code: "",
-       code_error: nil
+       code_error: nil,
+       refusal: nil
      )
      |> assign_form(Accounts.change_registration())}
   end
@@ -63,6 +64,7 @@ defmodule TechatWeb.SetupLive do
           </p>
         </div>
         <.registration_fields form={@form} />
+        <.form_refusal id="setup-refusal" message={@refusal} />
         <.button variant="primary" class="btn btn-primary w-full" phx-disable-with="Creating…">
           Create the owner and sign in
         </.button>
@@ -84,7 +86,7 @@ defmodule TechatWeb.SetupLive do
 
   def handle_event("save", params, socket) do
     member = FormParams.fields(params, "member")
-    socket = assign(socket, code: code(params), code_error: nil)
+    socket = assign(socket, code: code(params), code_error: nil, refusal: nil)
 
     case Accounts.create_first_owner(member, access(socket)) do
       {:ok, _owner} ->
@@ -94,7 +96,7 @@ defmodule TechatWeb.SetupLive do
         {:noreply,
          socket
          |> put_flash(
-           :error,
+           :refusal,
            "The owner was already created. Sign in, or ask the owner for an invite."
          )
          |> redirect(to: ~p"/sign-in")}
@@ -103,7 +105,8 @@ defmodule TechatWeb.SetupLive do
         {:noreply,
          socket
          |> assign(
-           code_error:
+           code_error: "Check the code.",
+           refusal:
              "That setup code is not right. Check the log, or run techatctl setup-code for a new one."
          )
          |> assign_form(Accounts.change_registration(member))}
@@ -111,11 +114,14 @@ defmodule TechatWeb.SetupLive do
       {:error, :rate_limited} ->
         {:noreply,
          socket
-         |> assign(code_error: "Too many tries. Wait 15 minutes and try again.")
+         |> assign(refusal: "Too many tries. Wait 15 minutes and try again.")
          |> assign_form(Accounts.change_registration(member))}
 
       {:error, changeset} ->
-        {:noreply, assign_form(socket, changeset)}
+        {:noreply,
+         socket
+         |> assign(refusal: "The owner was not created. Fix what is marked above and try again.")
+         |> assign_form(changeset)}
     end
   end
 

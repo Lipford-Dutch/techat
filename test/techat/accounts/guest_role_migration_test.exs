@@ -50,6 +50,9 @@ defmodule Techat.Accounts.GuestRoleMigrationTest do
     n
   end
 
+  defp invite_exists?(id),
+    do: count("SELECT count(*) FROM invites WHERE id = ?", [id]) == 1
+
   defp sessions(id),
     do: count("SELECT count(*) FROM members_tokens WHERE member_id = ?", [id])
 
@@ -114,16 +117,18 @@ defmodule Techat.Accounts.GuestRoleMigrationTest do
         assert others == Enum.reject(before_rows, fn [id | _] -> id == guest.id end)
         [_, "Kept Guest", _, "person", _, deactivated_at | _] = guest_row
         assert is_binary(deactivated_at)
-        assert Repo.get!(Member, guest.id).deactivated_at
+        # Fields only, not the schema: later migrations add columns the
+        # schema reads.
+        assert Repo.one!(from(m in Member, where: m.id == ^guest.id, select: m.deactivated_at))
 
         # No browser of the guest's stays signed in; the member's does.
         assert sessions(guest.id) == 0 and devices(guest.id) == 0
         assert sessions(member.id) == 1 and devices(member.id) == 1
 
         # A pending guest invite is gone, so no link makes them a member.
-        refute Repo.get(Techat.Accounts.Invite, guest_invite.id)
-        assert Repo.get(Techat.Accounts.Invite, used_guest_invite.id)
-        assert Repo.get(Techat.Accounts.Invite, member_invite.id)
+        refute invite_exists?(guest_invite.id)
+        assert invite_exists?(used_guest_invite.id)
+        assert invite_exists?(member_invite.id)
 
         assert roles() ==
                  Enum.map(before_roles, fn {id, r} ->

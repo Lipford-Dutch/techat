@@ -22,6 +22,9 @@ defmodule Techat.Accounts.Member do
     field :password, :string, virtual: true, redact: true
     field :hashed_password, :string, redact: true
     field :deactivated_at, :utc_datetime
+    # When the person finished or dismissed the getting-started strip
+    # (`Techat.Accounts.GettingStarted`); never cast from a form.
+    field :getting_started_done_at, :utc_datetime
     # Set through Techat.Uploads, never cast from a form.
     belongs_to :photo, Techat.Uploads.Upload
     # The person who added an agent; nil for a person.

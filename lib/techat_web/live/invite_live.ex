@@ -12,11 +12,14 @@ defmodule TechatWeb.InviteLive do
   alias Techat.Accounts
   alias Techat.Accounts.Invites
 
+  @not_joined "You have not joined yet. Fix what is marked above and try again."
+
   @impl true
   def mount(params, _session, socket) do
     token = params["token"]
     invite = Invites.get_pending(token)
     guest_rooms = if(invite && invite.role == "guest", do: Invites.invite_rooms(invite))
+    for_name = invite && invite.for_name
 
     {:ok,
      socket
@@ -26,9 +29,13 @@ defmodule TechatWeb.InviteLive do
        valid?: invite != nil and guest_rooms != [],
        no_rooms?: invite != nil and guest_rooms == [],
        guest_rooms: guest_rooms,
+       greeting: invite && greeting(Invites.maker_name(invite), for_name),
+       refusal: nil,
        trigger_submit: false
      )
-     |> assign_form(Accounts.change_registration())}
+     |> assign_form(
+       Accounts.change_registration(if(for_name, do: %{"name" => for_name}, else: %{}))
+     )}
   end
 
   @impl true
@@ -36,6 +43,9 @@ defmodule TechatWeb.InviteLive do
     ~H"""
     <Layouts.signed_out :if={@valid?} flash={@flash} title="Join techat">
       <:subtitle>Choose the name others see, and how you sign in.</:subtitle>
+      <p :if={@greeting} id="invite-greeting" class="text-body font-semibold break-words">
+        {@greeting}
+      </p>
       <p :if={@guest_rooms} id="invite-guest" class="text-body">
         You are invited as a guest of {Enum.map_join(@guest_rooms, ", ", & &1.name)}. You will see only {if length(
                                                                                                               @guest_rooms
@@ -56,6 +66,7 @@ defmodule TechatWeb.InviteLive do
         phx-trigger-action={@trigger_submit}
       >
         <.registration_fields form={@form} />
+        <.form_refusal id="invite-refusal" message={@refusal} />
         <.button variant="primary" class="btn btn-primary w-full" phx-disable-with="Joining…">
           Join and sign in
         </.button>
@@ -95,10 +106,17 @@ defmodule TechatWeb.InviteLive do
     params = FormParams.fields(params, "member")
 
     case Invites.accept_invite(socket.assigns.token, params) do
-      {:ok, _member} -> {:noreply, assign(socket, trigger_submit: true)}
-      {:error, :invalid_invite} -> {:noreply, assign(socket, valid?: false)}
-      {:error, :no_rooms} -> {:noreply, assign(socket, valid?: false, no_rooms?: true)}
-      {:error, changeset} -> {:noreply, assign_form(socket, changeset)}
+      {:ok, _member} ->
+        {:noreply, assign(socket, trigger_submit: true)}
+
+      {:error, :invalid_invite} ->
+        {:noreply, assign(socket, valid?: false)}
+
+      {:error, :no_rooms} ->
+        {:noreply, assign(socket, valid?: false, no_rooms?: true)}
+
+      {:error, changeset} ->
+        {:noreply, socket |> assign(refusal: @not_joined) |> assign_form(changeset)}
     end
   end
 
@@ -106,4 +124,11 @@ defmodule TechatWeb.InviteLive do
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   defp assign_form(socket, changeset), do: assign(socket, form: to_form(changeset, as: "member"))
+
+  # "Keith invited you, Sam.": the maker's name and who the link is for, as
+  # far as each is known.
+  defp greeting(nil, nil), do: nil
+  defp greeting(nil, for_name), do: "You are invited, #{for_name}."
+  defp greeting(maker, nil), do: "#{maker} invited you."
+  defp greeting(maker, for_name), do: "#{maker} invited you, #{for_name}."
 end

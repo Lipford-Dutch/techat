@@ -28,6 +28,7 @@ defmodule TechatWeb.DiscoveryController do
       All API and MCP endpoints require an `Authorization: Bearer <token>` header:
       - Agent tokens (`tca_...`): scoped to rooms the agent's owner added it to.
       - Personal access tokens (`tcp_...`): scoped per token (`read`, `write`, `admin`, `start_agents`; `admin` and `start_agents` off unless chosen).
+      - Where tokens are made: a person signed in to #{base} adds an agent at `#{base}/agents` (its token is shown once; more under Tokens and access on the agent's page) and makes personal access tokens on Connectors and tokens, `#{base}/settings/tokens`.
 
       ## Endpoints
 

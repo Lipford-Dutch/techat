@@ -30,6 +30,8 @@ window with its own icon.
 The same steps are on the **Notifications** page under **Install the app**;
 **Install the app** in your account menu goes there; the menu leaves it out once
 techat runs installed.
+The getting-started line in `general` ticks **Install the app** when techat
+is open as an installed app.
 
 ## Turn notifications on for a device
 

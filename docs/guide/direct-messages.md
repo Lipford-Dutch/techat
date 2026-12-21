@@ -7,8 +7,14 @@ other people's names.
 ## Start one
 
 Choose **New direct message** (the `+` button on the **Direct messages** header
-in the sidebar), tick the people you want and choose **Open direct message**.
-Pick one person for a pair, or several for a group.
+in the sidebar). Each person has a **Message** button: choose it to open your
+conversation with them at once.
+
+For a group, choose **Start a group** under the list, tick the people you want
+(up to seven) and choose **Open group message**.
+
+With nobody else here yet, the page says so; an owner gets an **Invite
+someone** link.
 
 If a conversation with exactly those people already exists, techat opens it
 instead of making a second one.

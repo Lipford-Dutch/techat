@@ -304,8 +304,12 @@ code blocks and tables use the full available width.
   rooms: each conversation with the `small` (24px) avatar of the first other
   member (with presence), the other members' names (sorted, joined by commas)
   and an unread badge; "New direct message" sits as a compact `+` icon trigger
-  on the "Direct messages" section header row, opening a page of checkboxes
-  for up to seven other people with their avatar and presence. The room page
+  on the "Direct messages" section header row, opening a page with one row
+  per person (avatar and presence, name, guest badge, and a `btn-sm`
+  **Message** that opens or makes the one-to-one conversation at once).
+  Under the list, **Start a group** (`btn-sm`, user-group icon) swaps in
+  checkboxes for up to seven other people and **Open group message**
+  (`btn-primary`) with **Cancel** (#92). The room page
   of a direct message has the names as its title (with "Direct message with"
   for screen readers), no settings, and "Message <names>" in the composer.
 - **Agents in the sidebar (#93):** a third sidebar section (never for a guest), "Agents", under
@@ -436,12 +440,52 @@ code blocks and tables use the full available width.
   btn-outline`, asking first). `/agents/<id>`: the agent's `profile` avatar,
   name, a compact owner badge that does not repeat its name ("yours" or the
   owner's name), the same state, "See its work" link and connector line; then,
-  for its owner, Name, Photo (as on the profile page), Rooms (the rooms it is
-  in, each with Remove, and "Add to a room" offering only rooms you are in),
+  for its owner, the "Connect <name>" panel below (its rooms and the commands),
+  Name, Photo (as on the profile page),
   and "Tokens and access" with named tokens and "Revoke agent". The install's
   owner sees, for anyone's agent, the rooms it is in that they can read, each
   with Remove, and Revoke; only an agent's owner adds it to rooms. A revoked
   agent's page says so and offers nothing.
+- **Connect an agent (#92):** under the one-time token right after an agent
+  is added, and at the top of the agent's own page for its owner (in place
+  of the Rooms list), a panel "Connect <name>" (`surface-200`, `line`
+  border, `radius-md`, `space-4` padding) with two numbered steps. "1.
+  Rooms": the owner's rooms (and any other room the agent is still in) as
+  checkboxes; ticking adds the agent at once, unticking asks first ("Take
+  Claude out of Builds? It can no longer read or post there."). "2.
+  Connect": a group of three `btn-sm` toggles (`aria-pressed`; the chosen
+  one `btn-primary`, the others `btn-ghost`), **Claude Code**, **Codex** and
+  **Anything else**, then the command in a read-only `code` text area (no
+  wrapping; it scrolls sideways) with this install's address, and **Copy**
+  with "Copied." after it, as the one-time pattern. While the one-time token
+  is on screen the command holds it ("The command holds the token. Keep it
+  out of files you commit."); afterwards it holds `YOUR_TOKEN` and the line
+  says to add a token under "Tokens and access" (a link) if the first one is
+  lost. The commands come from `TechatWeb.ConnectSnippets`, which
+  `/api/skill.md` uses too.
+- **Getting started (#92):** in `general` only, under the room header, for
+  an owner or member until every step is done or they dismiss it; never in
+  a guest's page. One `meta` line on `surface-200` with a `line` border
+  below: "**Getting started:** 1 of 4 done" (the count announced politely),
+  then **Show**/**Hide** (`btn-ghost btn-xs`, `aria-expanded`) and
+  **Dismiss** (asks first: "Dismiss getting started? It will not come
+  back."). Open, an ordered list of the steps, each a `brand` link to where
+  it is done, a `success` check-circle icon or an empty `line-strong` ring
+  before it, and "Done" or "Not done yet" in `meta` after it (never the icon
+  alone). An owner's steps: Invite someone (`/members`), Add an agent
+  (`/agents?add=1`), Turn on notifications on this device, and Install the
+  app (both on Notifications, at "This device" and "Install the app"); a
+  member's, the last three. Ticks follow the server live; "Install the app"
+  is what the browser says (`display-mode: standalone`). It is in the first
+  paint and changes height only when the person chooses Show, Hide or
+  Dismiss: all done, it stays until they leave the page, then never shows
+  again.
+- **Empty states link to their action (#92):** an empty page names the next
+  step as a `brand` underlined link where the viewer can take it: "Add an
+  agent" on Questions and Work (for anyone with no agent of their own),
+  "Browse rooms" on Threads and Mentions, "Invite someone" on New direct
+  message for an owner ("An owner can invite someone." for anyone else). A
+  guest gets the sentence without a link they could not follow.
 - **Work request status (M8):** `.work-status` in the component
   reference. One line per request under the message it is about, in the
   room and in the thread panel (at most the five newest per message):
@@ -787,7 +831,11 @@ code blocks and tables use the full available width.
   joining by invite and password reset: no sidebar, full-height `surface-200`
   canvas with a clean top bar (logo and compact theme toggle) and one
   vertically centred auth card (`max-w-sm`, `rounded-xl border border-line
-  bg-base-100 p-6 shadow-xs`) with the heading in `display`. A link that no
+  bg-base-100 p-6 shadow-xs`) with the heading in `display`. A refusal (a
+  wrong email or password, a wrong setup code, too many tries, fields that
+  need fixing) is one `body` sentence in `danger` directly above the submit
+  button (`role="alert"`), never a toast (#92); the email and the other
+  fields stay filled, a password never. A field's own error stays under it. A link that no
   longer works (used, expired, revoked) is a plain page saying so and what to
   do, never an error page. Set up techat opened from another machine leads
   with a **Setup code** field and one `meta` line in `ink-muted` saying where
@@ -805,6 +853,12 @@ code blocks and tables use the full available width.
   asks first, like Deactivate beside it. Reactivating says what comes back
   (signing in, the agents' tokens) and what the person makes again
   (personal access tokens, connectors).
+- **Named invites (#92):** "Invite someone" has an optional "Who is it
+  for" text field (up to 80 characters, a placeholder "Sam") beside "They
+  join as". A pending invite reads "**For Sam** · Member · works until Dec
+  28" (the name only when given), the one-time link is labelled "Invite
+  link for Sam", and the invite page greets in `body` semibold above the
+  form, "Keith invited you, Sam.", with the name field filled in.
 - **Guests (#98):** On Members, **Make guest** (`btn-sm`) opens a panel on
   the person's row on `surface-200`: what a guest can no longer do, then
   "Take them out of" with a checkbox per room they are in (none ticked),
@@ -813,9 +867,9 @@ code blocks and tables use the full available width.
   owner**. "Invite someone" asks "They join as": **Member** (the default)
   or **Guest**, which shows "Rooms they land in" with a checkbox per room;
   the link is labelled "Guest invite link", and a pending invite says
-  "Member." or "Guest of Client, Ops." before its dates, naming only the
-  rooms the viewing owner may read and counting the rest ("Guest of Client
-  and 1 private room."). The invite page says "You are invited as a guest
+  "Member" or "Guest of Client, Ops", naming only the rooms the viewing
+  owner may read and counting the rest ("Guest of Client and 1 private
+  room"). The invite page says "You are invited as a guest
   of Client. You will see only that room and your direct messages." One
   whose rooms were all archived or closed to its maker is titled "This
   invitation no longer has a room": "The rooms it was for were archived or

@@ -267,6 +267,42 @@ def setup_owner(run):
     self_tests(page)
 
 
+@check("getting started: a new owner sees 0 of 4 in general; an invite ticks it to 1 of 4, live")
+def getting_started(run):
+    page = run.owner.goto("/rooms/general")
+    expect(page.locator("#getting-started-count")).to_have_text("0 of 4 done")
+    expect(page.locator("#getting-started-steps")).to_be_hidden()
+    page.locator("#getting-started-toggle").click()
+    steps = page.locator("#getting-started-steps")
+    expect(steps).to_be_visible()
+    expect(steps.get_by_role("link", name="Invite someone")).to_have_attribute("href", "/members")
+    expect(steps.get_by_role("link", name="Add an agent")).to_have_attribute("href", "/agents?add=1")
+    axe(page, "/rooms/general with getting started open")
+    page.set_viewport_size({"width": 390, "height": 844})
+    no_sideways_overflow(page, "/rooms/general with getting started open, 390px")
+    page.set_viewport_size({"width": 1280, "height": 800})
+    # A named invite made in another tab ticks the step on this one.
+    other = run.owner.goto("/members", run.owner.new_page())
+    other.locator("#invite-for").fill("Sam")
+    other.locator("#create-invite").click()
+    expect(other.locator("#new-link")).to_contain_text("Invite link for Sam")
+    expect(other.locator("#invites li", has_text="For Sam")).to_contain_text("Member")
+    link = other.locator("#new-link-url").input_value()
+    other.close()
+    expect(page.locator("#getting-started-count")).to_have_text("1 of 4 done")
+    expect(page.locator('#getting-started-invite[data-done="true"]')).to_have_count(1)
+    # The link greets whoever it was made for.
+    stranger = run.browser.new_context(base_url=run.base)
+    run.watch_context(stranger)
+    joining = stranger.new_page()
+    run.watch(joining, "stranger")
+    joining.goto(link)
+    connected(joining)
+    expect(joining.locator("#invite-greeting")).to_have_text(f"{run.owner.name} invited you, Sam.")
+    expect(joining.locator("#member_name")).to_have_value("Sam")
+    stranger.close()
+
+
 def self_tests(page):
     """What every page is checked for, proved by doing it on purpose: each
     environment variable makes this first room page do one thing no page may
@@ -293,8 +329,17 @@ def sign_out_in(run):
     page.get_by_label("Password").fill("not the password")
     page.get_by_role("button", name="Sign in").click()
     page.wait_for_url(re.compile(r"/sign-in$"))
-    expect(page.get_by_role("alert").first).to_be_visible()
     connected(page)
+    # The refusal is at the form, right above the button, not a toast.
+    refusal = page.locator("#sign-in-refusal")
+    expect(refusal).to_have_text("That email and password do not match. Check both and try again.")
+    expect(refusal).to_have_attribute("role", "alert")
+    expect(page.locator("#flash-error")).to_have_count(0)
+    expect(page.get_by_label("Email")).to_have_value(run.owner.email)
+    above, button = box(refusal), box(page.get_by_role("button", name="Sign in"))
+    ensure(0 <= button["y"] - (above["y"] + above["height"]) <= 16,
+           f"the refusal is not right above the button: {above} then {button}")
+    axe(page, "/sign-in with a refusal")
     page.get_by_label("Email").fill(run.owner.email)
     page.get_by_label("Password").fill(PASSWORD)
     page.get_by_role("button", name="Sign in").click()
@@ -364,7 +409,7 @@ def guest_one_room(run):
     page.locator("#create-invite").click()
     expect(page.locator("#new-link")).to_contain_text("Guest invite link")
     link = page.locator("#new-link-url").input_value()
-    expect(page.locator("#invites li", has_text="Guest of Guest check.")).to_have_count(1)
+    expect(page.locator("#invites li", has_text="Guest of Guest check ·")).to_have_count(1)
 
     gail = Person(run, "gail", "Gail Guest", "gail@example.com")
     joined = gail.goto(link)
@@ -970,8 +1015,8 @@ def fast_mention(run):
 @check("direct message: start one; it appears for the other person")
 def direct_message(run):
     page = run.owner.goto("/direct/new")
-    page.locator("label", has_text="Lee Park").locator("input").check()
-    page.get_by_role("button", name="Open direct message").click()
+    # One click on a person's row opens the conversation.
+    page.locator("#direct-people li", has_text="Lee Park").get_by_role("button").click()
     page.wait_for_url(re.compile(r"/rooms/(?!browser-check)[^/]+$"))
     connected(page)
     post(page, "a direct hello")
@@ -1405,12 +1450,31 @@ def add_agent(run):
     run.state["token"] = token
     agent = page.locator("#my-agents li", has_text="Builder")
     run.state["agent_id"] = agent.get_attribute("id").removeprefix("agent-")
+    # Connect it: tick a room, then copy the Claude Code command, token and all.
+    panel = page.locator("#connect-panel")
+    expect(panel.get_by_role("heading", name="Connect Builder")).to_be_visible()
+    room = panel.locator("#connect-rooms label", has_text="Browser check").locator("input")
+    room.check()
+    expect(room).to_be_checked()
+    expect(page.locator("#flash-info")).to_contain_text("Builder was added to Browser check.")
+    run.owner.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    snippet = page.locator("#connect-snippet-claude").input_value()
+    ensure(token in snippet and "/mcp" in snippet, f"the command is {snippet!r}")
+    panel.get_by_role("button", name="Copy").click()
+    expect(panel.locator("#connect-copied")).to_be_visible()
+    copied = page.evaluate("() => navigator.clipboard.readText()")
+    ensure(copied == snippet, f"the clipboard holds {copied!r}")
+    panel.get_by_role("button", name="Codex").click()
+    expect(page.locator("#connect-snippet-codex")).to_have_value(re.compile("codex mcp add techat"))
+    axe(page, "/agents with the connect panel")
+    page.set_viewport_size({"width": 390, "height": 844})
+    no_sideways_overflow(page, "/agents with the connect panel, 390px")
+    page.set_viewport_size({"width": 1280, "height": 800})
     page = run.owner.goto("/agents")
     expect(page.locator("#new-token-box")).to_have_count(0)
     page = run.owner.goto(f"/agents/{run.state['agent_id']}")
-    page.locator("#add-room-form select").select_option(label="Browser check")
-    page.locator("#add-room-form").get_by_role("button", name="Add").click()
-    expect(page.locator("#agent-rooms li", has_text="Browser check")).to_have_count(1)
+    expect(page.locator("#connect-rooms label", has_text="Browser check").locator("input")).to_be_checked()
+    expect(page.locator("#connect-snippet-claude")).to_have_value(re.compile("YOUR_TOKEN"))
 
 
 @check("agents: a post through the API shows live with the badge, work label and ring")
@@ -2456,6 +2520,12 @@ def axe(page, where):
     browser's debugger, which the Content-Security-Policy does not stop."""
     if not page.evaluate("() => !!window.axe"):
         page.evaluate(AXE.read_text())
+    # The page-loading bar (a fixed canvas outside every landmark) is still
+    # fading out on a busy machine: let it finish, as a person would see it.
+    page.wait_for_function(
+        """() => [...document.querySelectorAll("body > canvas")]
+                   .every(c => c.style.display === "none")"""
+    )
     # What is still fading in would be read at half its contrast.
     page.evaluate(
         """() => Promise.race([new Promise(done => setTimeout(done, 1000)),

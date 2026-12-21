@@ -17,7 +17,7 @@ defmodule TechatWeb.ResetPasswordLive do
     {:ok,
      socket
      |> assign(page_title: "Choose a new password", token: token, member: member)
-     |> assign(trigger_submit: false, form: to_form(%{}, as: "member"))}
+     |> assign(trigger_submit: false, refusal: nil, form: to_form(%{}, as: "member"))}
   end
 
   @impl true
@@ -42,6 +42,7 @@ defmodule TechatWeb.ResetPasswordLive do
           autocomplete="new-password"
           required
         />
+        <.form_refusal id="reset-refusal" message={@refusal} />
         <.button variant="primary" class="btn btn-primary w-full" phx-disable-with="Saving…">
           Save and sign in
         </.button>
@@ -80,7 +81,11 @@ defmodule TechatWeb.ResetPasswordLive do
         {:noreply, assign(socket, member: nil)}
 
       {:error, changeset} ->
-        {:noreply, assign(socket, form: to_form(changeset, as: "member"))}
+        {:noreply,
+         assign(socket,
+           form: to_form(changeset, as: "member"),
+           refusal: "Your password was not changed. Fix what is marked above and try again."
+         )}
     end
   end
 

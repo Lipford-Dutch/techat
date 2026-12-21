@@ -25,6 +25,8 @@ defmodule TechatWeb.MembersLive do
        zone: zone,
        clock: clock,
        invite_role: "member",
+       invite_for: "",
+       invite_for_error: nil,
        guest_form: nil
      )}
   end
@@ -78,27 +80,52 @@ defmodule TechatWeb.MembersLive do
           A link works once and for 7 days. Send it to one person yourself; techat sends no email.
         </p>
         <form id="invite-form" phx-change="invite_role" phx-submit="create_invite" class="space-y-3">
-          <fieldset class="space-y-1">
-            <legend class="text-meta font-medium">They join as</legend>
-            <label class="flex items-center gap-2 text-body">
+          <div class="flex flex-wrap items-start gap-x-6 gap-y-3">
+            <div class="w-full max-w-xs space-y-1">
+              <.field_label for="invite-for">Who is it for (optional)</.field_label>
               <input
-                type="radio"
-                name="role"
-                value="member"
-                class="radio radio-sm"
-                checked={@invite_role == "member"}
-              /> Member
-            </label>
-            <label class="flex items-center gap-2 text-body">
-              <input
-                type="radio"
-                name="role"
-                value="guest"
-                class="radio radio-sm"
-                checked={@invite_role == "guest"}
-              /> Guest: sees only the rooms you choose
-            </label>
-          </fieldset>
+                id="invite-for"
+                type="text"
+                name="for_name"
+                value={@invite_for}
+                maxlength={Invites.for_name_max()}
+                autocomplete="off"
+                placeholder="Sam"
+                aria-describedby={@invite_for_error && "invite-for-error"}
+                aria-invalid={@invite_for_error && "true"}
+                class="input w-full"
+              />
+              <p
+                :if={@invite_for_error}
+                id="invite-for-error"
+                class="text-meta font-medium text-error"
+                role="alert"
+              >
+                {@invite_for_error}
+              </p>
+            </div>
+            <fieldset class="space-y-1">
+              <legend class="text-meta font-medium">They join as</legend>
+              <label class="flex items-center gap-2 text-body">
+                <input
+                  type="radio"
+                  name="role"
+                  value="member"
+                  class="radio radio-sm"
+                  checked={@invite_role == "member"}
+                /> Member
+              </label>
+              <label class="flex items-center gap-2 text-body">
+                <input
+                  type="radio"
+                  name="role"
+                  value="guest"
+                  class="radio radio-sm"
+                  checked={@invite_role == "guest"}
+                /> Guest: sees only the rooms you choose
+              </label>
+            </fieldset>
+          </div>
           <fieldset :if={@invite_role == "guest"} id="invite-rooms" class="space-y-1">
             <legend class="text-meta font-medium">Rooms they land in</legend>
             <p :if={@guest_choices == []} class="text-meta font-medium text-ink-muted">
@@ -260,15 +287,12 @@ defmodule TechatWeb.MembersLive do
             id={"invite-#{invite.id}"}
             class="flex items-center justify-between gap-3 py-3"
           >
-            <span class="text-body">
+            <span class="min-w-0 text-body break-words">
+              <span :if={invite.for_name} class="font-semibold">For {invite.for_name} ·</span>
               <span :if={invite.role == "guest"}>
-                {guest_of(@invite_rooms[invite.id])}
+                {guest_of(@invite_rooms[invite.id])} ·
               </span>
-              <span :if={invite.role != "guest"}>Member.</span>
-              Made <time
-                datetime={Times.iso(invite.inserted_at)}
-                title={Times.full(invite.inserted_at, @zone, @clock)}
-              >{Times.short(invite.inserted_at, @zone, @clock)}</time>,
+              <span :if={invite.role != "guest"}>Member ·</span>
               works until
               <time
                 datetime={Times.iso(invite.expires_at)}
@@ -296,7 +320,7 @@ defmodule TechatWeb.MembersLive do
   defp one_time_link(assigns) do
     ~H"""
     <div id={@id} class="space-y-2 rounded-md bg-base-200 p-3">
-      <label for={"#{@id}-url"} class="text-meta font-medium">{@link.label}</label>
+      <label for={"#{@id}-url"} class="block text-meta font-medium break-words">{@link.label}</label>
       <div class="flex gap-2">
         <input
           id={"#{@id}-url"}
@@ -324,18 +348,33 @@ defmodule TechatWeb.MembersLive do
   end
 
   @impl true
-  def handle_event("invite_role", %{"role" => role}, socket) when role in ~w(member guest),
-    do: {:noreply, assign(socket, invite_role: role)}
+  def handle_event("invite_role", %{"role" => role} = params, socket)
+      when role in ~w(member guest) do
+    {:noreply, assign(socket, invite_role: role, invite_for: for_name_param(params))}
+  end
 
   def handle_event("create_invite", params, socket) do
     role = if params["role"] == "guest", do: "guest", else: "member"
     room_ids = if is_list(params["room_ids"]), do: params["room_ids"], else: []
+    for_name = if is_binary(params["for_name"]), do: params["for_name"]
 
-    case Invites.create_invite(socket.assigns.current_scope, role: role, room_ids: room_ids) do
+    case Invites.create_invite(socket.assigns.current_scope,
+           role: role,
+           room_ids: room_ids,
+           for_name: for_name
+         ) do
       {:ok, invite, token} ->
         label = if invite.role == "guest", do: "Guest invite link", else: "Invite link"
+        label = if invite.for_name, do: "#{label} for #{invite.for_name}", else: label
         link = %{label: label, url: url(~p"/invite?token=#{token}")}
-        {:noreply, socket |> assign(new_link: link, invite_role: "member") |> load()}
+
+        {:noreply,
+         socket
+         |> assign(new_link: link, invite_role: "member", invite_for: "", invite_for_error: nil)
+         |> load()}
+
+      {:error, {:for_name, message}} ->
+        {:noreply, assign(socket, invite_for: for_name_param(params), invite_for_error: message)}
 
       {:error, :no_rooms} ->
         {:noreply, put_flash(socket, :error, "Choose at least one room for the guest.")}
@@ -473,7 +512,12 @@ defmodule TechatWeb.MembersLive do
         do: {invite.id, Invites.invite_rooms_for(scope, invite)}
   end
 
-  defp guest_of({[], 0}), do: "Guest, with no room left."
+  defp for_name_param(%{"for_name" => name}) when is_binary(name),
+    do: String.slice(name, 0, Invites.for_name_max())
+
+  defp for_name_param(_params), do: ""
+
+  defp guest_of({[], 0}), do: "Guest, with no room left"
 
   defp guest_of({rooms, hidden}) do
     names = Enum.map(rooms, & &1.name)
@@ -483,7 +527,7 @@ defmodule TechatWeb.MembersLive do
         do: ["#{hidden} private #{if hidden == 1, do: "room", else: "rooms"}"],
         else: []
 
-    "Guest of " <> join_and(names ++ rest) <> "."
+    "Guest of " <> join_and(names ++ rest)
   end
 
   defp guest_of(nil), do: guest_of({[], 0})

@@ -45,7 +45,7 @@ gives a private room only while that owner is still in it. If every room it
 names has been archived or closed to its maker, the page says the invitation
 no longer has a room and to ask for a new link. On **Members**, a pending
 guest invite names the rooms you can read and counts the others ("Guest of
-Client and 1 private room."). A link made with `techatctl invite` keeps the
+Client and 1 private room"). A link made with `techatctl invite` keeps the
 rooms it names.
 
 To add a guest to another room later, anyone in it who is not a guest opens

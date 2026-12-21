@@ -19,6 +19,9 @@ The first time anyone opens techat, it shows **Set up techat**. Fill in:
   delivered to it.
 - **Password**: at least 12 characters.
 
+If something is wrong (the setup code, or a field), the reason shows in red
+just above the button, and what you typed stays.
+
 **Create the owner and sign in** makes the first account, the owner. The
 owner invites everyone else, and can make others owners too. This page is only there until the first account
 exists.
@@ -31,15 +34,21 @@ On a server with no browser, `techatctl` makes the owner instead; see
 techat sends no email, so you send each invite yourself.
 
 1. Open your account menu at the bottom of the sidebar and choose **Members**. Only owners see it.
-2. Under **They join as**, keep **Member**, or choose **Guest** and tick the
+2. Optionally, write who it is for under **Who is it for** (up to 80
+   characters), so you can tell your invites apart.
+3. Under **They join as**, keep **Member**, or choose **Guest** and tick the
    rooms they land in (see [Guests](guests.md)).
-3. Choose **Create invite link**.
-4. Copy the link and send it to one person. It is shown once, works once and
+4. Choose **Create invite link**.
+5. Copy the link and send it to one person. It is shown once, works once and
    expires after 7 days.
 
+**Pending invites** lists the links not used yet, such as "For Sam · Member ·
+works until Dec 28".
+
 The person opens the link, chooses their name, email and password, and
-chooses **Join and sign in**. A guest's link says so first: "You are invited
-as a guest of Client." A link that has been used, has expired or was
+chooses **Join and sign in**. A named link greets them, "Keith invited you,
+Sam.", with the name already filled in. A guest's link says so first: "You
+are invited as a guest of Client." A link that has been used, has expired or was
 revoked, or whose maker is no longer an owner, says so and tells them to
 ask an owner for a new one. **Revoke** on
 the Members page ends a link that has not been used; it asks first.
@@ -47,7 +56,8 @@ the Members page ends a link that has not been used; it asks first.
 ## Sign in, and when someone forgets their password
 
 People **sign in** with their email and password and **sign out** from the
-account menu at the bottom of the sidebar. Someone who has forgotten their
+account menu at the bottom of the sidebar. A wrong email or password shows
+just above **Sign in**, with the email kept. Someone who has forgotten their
 password asks an owner for a **reset link**: **Make reset link** next to
 their name on the Members page. It works once, for 24 hours.
 
@@ -109,6 +119,22 @@ unread.
 
 After an update, a bar at the top says "techat was updated. Reload when it
 suits you." Choose **Reload** when you are ready; nothing reloads by itself.
+
+## Getting started in general
+
+Until you finish it or dismiss it, `general` has a **Getting started** line
+under the room's name: "Getting started: 1 of 4 done", with **Show** and
+**Dismiss**. **Show** lists the steps, each a link to where it is done and
+ticked as soon as it is true:
+
+- **Invite someone** (owners only): someone else has joined, or an invite is
+  waiting to be used.
+- **Add an agent**: you have an agent of your own.
+- **Turn on notifications on this device**: this browser gets notifications.
+- **Install the app**: techat is open as an installed app, not in a tab.
+
+A member sees the last three; a guest sees none. When every step is done, or
+you choose **Dismiss** (it asks first), it does not come back.
 
 ## Post a first message
 
