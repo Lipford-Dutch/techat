@@ -812,6 +812,10 @@ def fast_mention(run):
     for page, _, _ in turns:
         half = page.locator("#messages > li .message-body", has_text=re.compile(r"^\s*@(Kai|Ada)\s*$"))
         ensure(half.count() == 0, "a half-typed mention was posted")
+    # Twenty posts each count against Ada's and Kai's posting and typing
+    # limits for two of their 10-second windows: let those pass, so the
+    # checks after this one are not refused as too fast.
+    page.wait_for_timeout(21_000)
 
 
 @check("direct message: start one; it appears for the other person")
