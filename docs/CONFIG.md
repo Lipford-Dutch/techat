@@ -18,6 +18,7 @@ Docker image runs. A development checkout (`mix phx.server`) uses
 | `PHX_HOST` | `localhost` | The bare host name people type to reach techat, for example `chat.example.com`: no `https://`, no port and no path (any of those stops the start). Every link techat writes (invites, reset links, the links in the API and for connectors) is built from it, never from the request, and the live connection and `/mcp` accept pages from this address only: the same scheme, host and port. When it is this machine (`localhost`, `127.0.0.1` or `::1`), the other two spellings on the same port are accepted too, so `http://127.0.0.1:4000` works on an install at `http://localhost:4000`. |
 | `PHX_SCHEME` | `https`, or `http` when `PHX_HOST` is `localhost`, `127.0.0.1` or `::1` | Whether the public address is `https` or `http`. Leave it unset unless you serve plain `http` on a name other than this machine's own, which is not recommended. |
 | `PORT` | `4000` | The port techat listens on, from 1 to 65535. In Docker it is also the port published on the host's loopback (`TECHAT_PORT` in `.env` sets both). |
+| `TECHAT_LOCAL_SETUP` | unset (off) | `true` lets **Set up techat** opened in a browser on this machine create the owner with no setup code; unset or any other value, everyone gives the code the server prints to its log. Whoever starts the server opts in: the desktop app sets it for its local workspace, and development (`mix phx.server`) and the tests act as if it were set. Leave it unset on a server: a forwarder on the host that adds no header (`ssh -R`, `socat`, `kubectl port-forward`, a proxy without `X-Forwarded-For`) connects from loopback too, and would otherwise hand first run to whoever arrives first. |
 | `TECHAT_BIND` | `::` (every interface, IPv6 and IPv4) | The IP address techat listens on, with no port: `127.0.0.1` or `::1` for this machine only, `0.0.0.0` for every IPv4 interface. The default suits Docker, where the port is published on the host's loopback only. The desktop app sets `127.0.0.1` for its local workspace. Anything that is not an IP address stops the start. |
 | `TECHAT_ALLOWED_ORIGINS` | empty | More origins whose pages may open the live connection and use `/mcp`, comma-separated, each written in full: `https://chat2.example.com`. Only needed when the same install answers on a second name. |
 
@@ -45,9 +46,10 @@ From a trusted proxy, and only from one, techat reads two headers:
 - `X-Forwarded-Proto: https`: the request is treated as HTTPS.
 
 From any other address both headers are ignored, since anyone could send
-them. First run (**Set up techat**) asks no setup code only of a request
-from this machine itself: one whose address, after these headers, is
-loopback, and that carries no `X-Forwarded-For`, `Forwarded`, `X-Real-IP`,
+them. First run (**Set up techat**) asks everyone for the setup code. Only
+with `TECHAT_LOCAL_SETUP=true` does it ask none of a request from this
+machine itself: one whose address, after these headers, is loopback, and
+that carries no `X-Forwarded-For`, `Forwarded`, `X-Real-IP`,
 `CF-Connecting-IP` or `True-Client-IP` header. So a tunnel or proxy on the
 same machine, trusted or not, never makes the internet look local (see
 [Deploying](DEPLOY.md#create-the-owner)). Left empty, every client appears to come from the proxy's address,

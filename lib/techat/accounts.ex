@@ -24,7 +24,8 @@ defmodule Techat.Accounts do
   one owner: the check and the insert run in one write transaction.
 
   `access` says where the request came from: `:local` for this machine
-  (`techatctl owner`, or a browser on loopback, `TechatWeb.RemoteIp.local?/1`),
+  (`techatctl owner`, or a browser on loopback, `TechatWeb.RemoteIp.local?/1`,
+  when the server was started with `TECHAT_LOCAL_SETUP=true`),
   or `{:code, typed, address}` for anywhere else, which must give the
   current setup code (`Techat.Accounts.SetupCode`). A wrong code is
   `{:error, :setup_code}`; guesses count against the address in

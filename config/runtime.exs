@@ -75,6 +75,22 @@ end
 
 config :techat, :trusted_proxies, trusted_proxies
 
+# First run (/setup) asks everyone for the setup code the server prints to
+# its log. TECHAT_LOCAL_SETUP=true lets a browser on this machine
+# (TechatWeb.RemoteIp.local?/1) set up with no code: whoever starts the
+# server opts into it, as the desktop app does for its own local server.
+# A forwarder on the host (ssh -R, socat, a proxy that adds no header)
+# connects from loopback too, so a server that may sit behind one never
+# sets it. Unset or any other value: everyone gives the code. Development
+# and the tests opt in (config/dev.exs, config/test.exs) unless it is set.
+case System.get_env("TECHAT_LOCAL_SETUP") do
+  nil ->
+    if config_env() == :prod, do: config(:techat, :local_setup, false)
+
+  value ->
+    config :techat, :local_setup, String.trim(value) == "true"
+end
+
 # Upload limits, in MB (decimal): a file attached to a message, a member's
 # photo, and everything one member uploads in an hour. A value that is not
 # a positive whole number stops the boot.

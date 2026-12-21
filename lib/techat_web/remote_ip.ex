@@ -61,8 +61,10 @@ defmodule TechatWeb.RemoteIp do
   it forwards), is loopback, and it carries no header that a proxy or a
   tunnel adds. A tunnel or proxy on this machine that is not trusted
   connects from loopback too; its forwarding header is what tells it apart,
-  so it never makes the internet look local. Used by first run
-  (`Techat.Accounts.SetupCode`).
+  so it never makes the internet look local. A forwarder that adds no
+  header (`ssh -R`, `socat`) cannot be told apart, which is why first run
+  (`Techat.Accounts.SetupCode`) uses this only on a server whose starter
+  opted in with `TECHAT_LOCAL_SETUP=true`.
   """
   def local?(%Plug.Conn{} = conn) do
     loopback?(conn.remote_ip) and

@@ -14,6 +14,10 @@ config :techat,
       "techat-test-#{checkout_id}#{System.get_env("MIX_TEST_PARTITION")}"
     )
 
+# /setup from this machine asks for no setup code, as in development; the
+# tests of a production server turn it off.
+config :techat, :local_setup, true
+
 # "Is typing" clears this soon after the last keypress, so tests need not wait seconds.
 config :techat, typing_ms: 150, typing_every_ms: 600_000
 

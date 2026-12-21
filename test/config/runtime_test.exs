@@ -7,7 +7,7 @@ defmodule Techat.RuntimeConfigTest do
   @vars ~w(TECHAT_DATA SECRET_KEY_BASE PHX_HOST PHX_SCHEME PORT PHX_SERVER POOL_SIZE
            TECHAT_TRUSTED_PROXIES TECHAT_ALLOWED_ORIGINS TECHAT_MAX_UPLOAD_MB
            TECHAT_MAX_PHOTO_MB TECHAT_MAX_UPLOAD_MB_PER_HOUR TECHAT_MAX_RESTORE_GB
-           TECHAT_BIND TECHAT_STOP_ON_STDIN_CLOSE)
+           TECHAT_BIND TECHAT_STOP_ON_STDIN_CLOSE TECHAT_LOCAL_SETUP)
   @secret String.duplicate("s", 64)
 
   setup do
@@ -90,6 +90,17 @@ defmodule Techat.RuntimeConfigTest do
       end
 
     assert error.message =~ "TECHAT_STOP_ON_STDIN_CLOSE must be true or false"
+  end
+
+  test "setup from this machine with no code only when TECHAT_LOCAL_SETUP is true", ctx do
+    assert read(base(ctx))[:techat][:local_setup] == false
+    assert read(Map.put(base(ctx), "TECHAT_LOCAL_SETUP", "true"))[:techat][:local_setup] == true
+
+    for value <- ["", "1", "yes", "TRUE", "false"] do
+      assert read(Map.put(base(ctx), "TECHAT_LOCAL_SETUP", value))[:techat][:local_setup] ==
+               false,
+             value
+    end
   end
 
   defmodule Ok do
