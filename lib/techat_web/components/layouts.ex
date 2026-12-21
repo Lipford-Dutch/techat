@@ -5,6 +5,34 @@ defmodule TechatWeb.Layouts do
   # root.html.heex is the HTML skeleton around every page.
   embed_templates "layouts/*"
 
+  # The documentation's address in mkdocs.yml (`site_url`), if it has one:
+  # the account menu's Help when TECHAT_HELP_URL is not set.
+  @external_resource "mkdocs.yml"
+  @docs_site_url (case File.read("mkdocs.yml") do
+                    {:ok, text} ->
+                      case Regex.run(~r/^site_url:\s*["']?([^"'\s#]+)/m, text) do
+                        [_, url] -> url
+                        _ -> nil
+                      end
+
+                    _ ->
+                      nil
+                  end)
+
+  @doc """
+  Where the account menu's Help goes: TECHAT_HELP_URL, else the `site_url`
+  in mkdocs.yml, else nil (no Help item).
+  """
+  def help_url do
+    case Application.get_env(:techat, :help_url) || @docs_site_url do
+      url when is_binary(url) and url != "" -> url
+      _ -> nil
+    end
+  end
+
+  @doc "The version the account menu shows: techat's, from VERSION."
+  def version, do: Techat.Release.version()
+
   @doc """
   The layout for signed-in pages: a sidebar on `surface-200` (search, the
   quick switcher's "Jump to…" (`TechatWeb.QuickSwitcherComponents`), mentions,
@@ -49,7 +77,7 @@ defmodule TechatWeb.Layouts do
   attr :current_page, :atom,
     default: nil,
     doc:
-      "a sidebar page on screen (`:mentions`, `:questions`, `:work`, `:threads`, `:search`, `:notifications`)"
+      "a sidebar page on screen (`:mentions`, `:questions`, `:work`, `:threads`, `:search`, `:notifications`, `:tokens`)"
 
   attr :fill, :boolean, default: false, doc: "the page fills the main area itself (a room)"
   slot :header, doc: "an optional 56px page header bar for non-`fill` pages"
@@ -301,6 +329,19 @@ defmodule TechatWeb.Layouts do
                     <.icon name="hero-cpu-chip" class="size-4 shrink-0" /> Agents
                   </.link>
                 </li>
+                <li :if={not Techat.Accounts.Member.guest?(@current_scope.member)}>
+                  <.link
+                    id="tokens-link"
+                    navigate={~p"/settings/tokens"}
+                    class={[
+                      "sidebar-link",
+                      @current_page == :tokens && "bg-base-300 font-semibold text-base-content"
+                    ]}
+                    aria-current={if @current_page == :tokens, do: "page"}
+                  >
+                    <.icon name="hero-key" class="size-4 shrink-0" /> Connectors and tokens
+                  </.link>
+                </li>
                 <li>
                   <.link
                     id="notifications-link"
@@ -324,6 +365,28 @@ defmodule TechatWeb.Layouts do
                     <.icon name="hero-arrows-right-left" class="size-4 shrink-0" /> Connections
                   </.link>
                 </li>
+                <li :if={help_url()}>
+                  <a
+                    id="help-link"
+                    href={help_url()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="sidebar-link"
+                  >
+                    <.icon name="hero-question-mark-circle" class="size-4 shrink-0" /> Help
+                    <span class="sr-only">(opens in a new tab)</span>
+                  </a>
+                </li>
+                <%!-- Not shown when techat already runs as an installed app. --%>
+                <li id="install-item" class="[@media(display-mode:standalone)]:hidden">
+                  <.link
+                    id="install-link"
+                    navigate={~p"/settings/notifications#install"}
+                    class="sidebar-link"
+                  >
+                    <.icon name="hero-arrow-down-tray" class="size-4 shrink-0" /> Install the app
+                  </.link>
+                </li>
               </ul>
               <div class="my-2 border-t border-line" />
               <div class="flex items-center justify-between gap-2 px-2 py-1">
@@ -339,6 +402,9 @@ defmodule TechatWeb.Layouts do
               >
                 <.icon name="hero-arrow-right-start-on-rectangle" class="size-4 shrink-0" /> Sign out
               </.link>
+              <p id="techat-version" class="px-2 pt-2 text-meta font-medium text-ink-muted">
+                techat {version()}
+              </p>
             </div>
           </details>
         </section>

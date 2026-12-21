@@ -31,7 +31,8 @@ defmodule TechatWeb.GuestLiveTest do
     test "gets 404 on the pages a guest may not open, by typed address too", ctx do
       %{guest_conn: conn, ops: ops} = ctx
 
-      for path <- ["/agents", "/agents/1", "/work", "/rooms", "/rooms/new", "/members", "/admin"] do
+      for path <-
+            ~w(/agents /agents/1 /work /rooms /rooms/new /members /admin /settings/tokens) do
         assert_error_sent 404, fn -> get(conn, path) end
       end
 
@@ -42,6 +43,7 @@ defmodule TechatWeb.GuestLiveTest do
 
       assert_raise TechatWeb.NotFoundError, fn -> live(conn, ~p"/rooms") end
       assert_raise TechatWeb.NotFoundError, fn -> live(conn, ~p"/agents") end
+      assert_raise TechatWeb.NotFoundError, fn -> live(conn, ~p"/settings/tokens") end
     end
 
     test "sees one room and no Agents, Work, Browse rooms, Members or Connections", ctx do
@@ -56,7 +58,7 @@ defmodule TechatWeb.GuestLiveTest do
         refute has_element?(view, selector)
       end
 
-      for href <- ~w(/agents /members /admin /work /rooms /rooms/new) do
+      for href <- ~w(/agents /members /admin /work /rooms /rooms/new /settings/tokens) do
         refute has_element?(view, ~s(a[href="#{href}"])), href
       end
     end
@@ -94,10 +96,12 @@ defmodule TechatWeb.GuestLiveTest do
              )
     end
 
-    test "has no tokens or connectors on their profile", %{guest_conn: conn} do
+    test "has no tokens or connectors on their profile, nor a menu item for them",
+         %{guest_conn: conn} do
       {:ok, view, _} = live(conn, ~p"/profile")
       refute has_element?(view, "#pats-heading")
       refute has_element?(view, "#connectors-heading")
+      refute has_element?(view, "#tokens-link")
     end
 
     test "carries a guest badge beside their name", ctx do

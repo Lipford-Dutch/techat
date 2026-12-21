@@ -173,7 +173,7 @@ defmodule TechatWeb.AgentsLive do
 
     <section aria-labelledby="mine-heading" class="space-y-2">
       <h2 id="mine-heading" class="text-author font-semibold">Your agents</h2>
-      <p :if={@mine == []} id="no-agents" class="text-meta font-medium text-ink-muted">
+      <p :if={@mine == []} id="no-agents" class={empty_state_class()}>
         You have no agents yet.
       </p>
       <ul id="my-agents" class="divide-y divide-line">
@@ -358,7 +358,7 @@ defmodule TechatWeb.AgentsLive do
           phx-submit="save_photo"
           class="space-y-3"
         >
-          <label for={@uploads.photo.ref} class="label">Choose a photo</label>
+          <.field_label for={@uploads.photo.ref}>Choose a photo</.field_label>
           <.live_file_input
             upload={@uploads.photo}
             accept="image/png,image/jpeg,image/webp"
@@ -403,7 +403,7 @@ defmodule TechatWeb.AgentsLive do
             owner adds it to rooms.
           <% end %>
         </p>
-        <p :if={@agent_rooms == []} id="no-agent-rooms" class="text-body text-ink-muted">
+        <p :if={@agent_rooms == []} id="no-agent-rooms" class={empty_state_class()}>
           It is in no room yet.
         </p>
         <ul id="agent-rooms" class="divide-y divide-line">
@@ -429,12 +429,12 @@ defmodule TechatWeb.AgentsLive do
           phx-submit="add_room"
           class="flex flex-wrap items-end gap-2"
         >
-          <label class="min-w-0 flex-1">
-            <span class="label mb-1">Add to a room</span>
-            <select name="room_id" class="select w-full">
+          <div class="min-w-0 flex-1">
+            <.field_label for="add-room-select">Add to a room</.field_label>
+            <select id="add-room-select" name="room_id" class="select w-full">
               <option :for={room <- @addable_rooms} value={room.id}>{room.name}</option>
             </select>
-          </label>
+          </div>
           <button type="submit" class="btn btn-sm">Add</button>
         </form>
       </section>
@@ -449,7 +449,7 @@ defmodule TechatWeb.AgentsLive do
           You can always ask your agent to start work from a room; your connector starts it on
           your computer. Allow others by name, and they can ask too.
         </p>
-        <p :if={@starters == []} id="no-starters" class="text-body text-ink-muted">
+        <p :if={@starters == []} id="no-starters" class={empty_state_class()}>
           Only you.
         </p>
         <ul id="starters" class="divide-y divide-line">
@@ -472,12 +472,12 @@ defmodule TechatWeb.AgentsLive do
           phx-submit="allow_starter"
           class="flex flex-wrap items-end gap-2"
         >
-          <label class="min-w-0 flex-1">
-            <span class="label mb-1">Allow a member</span>
-            <select name="member_id" class="select w-full">
+          <div class="min-w-0 flex-1">
+            <.field_label for="add-starter-select">Allow a member</.field_label>
+            <select id="add-starter-select" name="member_id" class="select w-full">
               <option :for={m <- @starter_choices} value={m.id}>{m.name}</option>
             </select>
-          </label>
+          </div>
           <button type="submit" class="btn btn-sm">Allow</button>
         </form>
       </section>
@@ -511,9 +511,17 @@ defmodule TechatWeb.AgentsLive do
             </button>
           </div>
           <form id="add-token" phx-submit="add_token" class="flex flex-wrap items-end gap-2">
-            <label class="grid gap-1 text-meta font-medium">
-              Token name <input type="text" name="name" class="input" maxlength="64" required />
-            </label>
+            <div>
+              <.field_label for="add-token-name">Token name</.field_label>
+              <input
+                id="add-token-name"
+                type="text"
+                name="name"
+                class="input"
+                maxlength="64"
+                required
+              />
+            </div>
             <button type="submit" class="btn btn-sm">Add token</button>
           </form>
           <.one_time_token :if={@new_token} token={@new_token} />
@@ -551,7 +559,7 @@ defmodule TechatWeb.AgentsLive do
   defp one_time_token(assigns) do
     ~H"""
     <div id="new-token-box" class="space-y-2 rounded-md bg-base-200 p-3">
-      <label for="new-token-value" class="text-meta font-medium">The agent's token</label>
+      <.field_label for="new-token-value">The agent's token</.field_label>
       <div class="flex gap-2">
         <input
           id="new-token-value"
@@ -859,9 +867,10 @@ defmodule TechatWeb.AgentsLive do
     <%= cond do %>
       <% @connector.count == 0 -> %>
         No connector yet.<%= if @own? do %>
-          Make one under <.link navigate={~p"/profile"} class="text-primary underline">
-            Your connectors on your profile
-          </.link>.
+          Make one under <.link
+            navigate={~p"/settings/tokens"}
+            class="text-primary underline"
+          >Connectors and tokens</.link>.
         <% end %>
       <% @recent != nil -> %>
         <% {name, ago} = @recent %> Connector: {name}, seen {ago}

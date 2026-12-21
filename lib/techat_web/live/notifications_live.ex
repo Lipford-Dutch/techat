@@ -109,9 +109,35 @@ defmodule TechatWeb.NotificationsLive do
         </div>
       </section>
 
+      <section
+        id="install"
+        aria-labelledby="install-heading"
+        class="scroll-mt-16 space-y-3 border-t border-line pt-6"
+      >
+        <h2 id="install-heading" class="text-title font-semibold">Install the app</h2>
+        <p class="hidden text-body [@media(display-mode:standalone)]:block">
+          techat is running as an installed app here.
+        </p>
+        <div class="space-y-2 [@media(display-mode:standalone)]:hidden">
+          <p class="text-body">
+            Installed, techat opens in its own window and shows your unread count on its icon.
+            On an iPhone or iPad, notifications need it.
+          </p>
+          <ul class="list-disc space-y-1 pl-5 text-body">
+            <li>iPhone or iPad: open techat in Safari, tap Share, then Add to Home Screen.</li>
+            <li>Android: the browser menu, then Install app or Add to Home screen.</li>
+            <li>Chrome or Edge on a computer: the install icon in the address bar.</li>
+            <li>Safari on a Mac: File, then Add to Dock.</li>
+          </ul>
+          <p class="text-meta font-medium text-ink-muted">
+            Firefox on a computer does not install apps; notifications work in the tab.
+          </p>
+        </div>
+      </section>
+
       <section aria-labelledby="devices-heading" class="space-y-3 border-t border-line pt-6">
         <h2 id="devices-heading" class="text-title font-semibold">Your devices</h2>
-        <p :if={@devices == []} id="no-devices" class="text-body text-ink-muted">
+        <p :if={@devices == []} id="no-devices" class={empty_state_class()}>
           No device gets notifications yet. Turn them on above, in each browser you use.
         </p>
         <ul :if={@devices != []} id="devices" class="space-y-2">
@@ -190,18 +216,21 @@ defmodule TechatWeb.NotificationsLive do
           Each room has its own level: open the bell at the top of a room.
         </p>
         <.form for={@settings_form} id="settings-form" phx-submit="save_settings" class="space-y-1">
-          <.kind field={@settings_form[:mentions]} label="Mentions">
-            Someone mentions you with @.
-          </.kind>
-          <.kind field={@settings_form[:direct_messages]} label="Direct messages">
-            A new message in one of your direct messages.
-          </.kind>
-          <.kind field={@settings_form[:questions]} label="Questions">
-            An agent asks you a question and is waiting on you.
-          </.kind>
-          <.kind field={@settings_form[:work]} label="Work requests">
-            Work you asked for finished or failed, and work for your agents that failed.
-          </.kind>
+          <fieldset id="kinds" class="space-y-1">
+            <legend class={field_label_class()}>Tell me about</legend>
+            <.kind field={@settings_form[:mentions]} label="Mentions">
+              Someone mentions you with @.
+            </.kind>
+            <.kind field={@settings_form[:direct_messages]} label="Direct messages">
+              A new message in one of your direct messages.
+            </.kind>
+            <.kind field={@settings_form[:questions]} label="Questions">
+              An agent asks you a question and is waiting on you.
+            </.kind>
+            <.kind field={@settings_form[:work]} label="Work requests">
+              Work you asked for finished or failed, and work for your agents that failed.
+            </.kind>
+          </fieldset>
           <.kind field={@settings_form[:show_text]} label="Show message text">
             Show the start of a direct message or a private room's message in the
             notification. Turn it off to show only who wrote and where, for anyone who can see
@@ -332,7 +361,7 @@ defmodule TechatWeb.NotificationsLive do
   attr :label, :string, required: true
   slot :inner_block, required: true
 
-  # One switch with what it means under it, matching Profile's token scopes
+  # One switch with what it means under it, matching the token scopes
   # (label in `body`, description in `meta`).
   defp kind(assigns) do
     assigns =

@@ -1,4 +1,4 @@
-defmodule TechatWeb.ProfilePatsTest do
+defmodule TechatWeb.TokensLiveTest do
   use TechatWeb.ConnCase
 
   import Phoenix.LiveViewTest
@@ -11,7 +11,7 @@ defmodule TechatWeb.ProfilePatsTest do
     conn: conn,
     member: member
   } do
-    {:ok, view, html} = live(conn, ~p"/profile")
+    {:ok, view, html} = live(conn, ~p"/settings/tokens")
     assert html =~ "Personal access tokens"
     assert has_element?(view, "#no-pats")
     assert has_element?(view, "#pat-scope-read[checked]")
@@ -39,7 +39,7 @@ defmodule TechatWeb.ProfilePatsTest do
     assert has_element?(view, "#pat-#{record.id}", "Read, Write")
 
     # Shown once: a fresh page has no token on it.
-    {:ok, fresh, _} = live(conn, ~p"/profile")
+    {:ok, fresh, _} = live(conn, ~p"/settings/tokens")
     refute has_element?(fresh, "#new-pat-token")
     refute render(fresh) =~ token
 
@@ -50,7 +50,7 @@ defmodule TechatWeb.ProfilePatsTest do
   end
 
   test "no scope chosen says so and makes nothing", %{conn: conn, member: member} do
-    {:ok, view, _} = live(conn, ~p"/profile")
+    {:ok, view, _} = live(conn, ~p"/settings/tokens")
 
     html = render_submit(view, "add_pat", %{"pat" => %{"name" => "Nothing"}})
     assert html =~ "Choose at least one."
@@ -58,7 +58,7 @@ defmodule TechatWeb.ProfilePatsTest do
   end
 
   test "hand-made events with a wrong shape leave the page alive", %{conn: conn} do
-    {:ok, view, _} = live(conn, ~p"/profile")
+    {:ok, view, _} = live(conn, ~p"/settings/tokens")
 
     render_hook(view, "add_pat", %{"pat" => ["x"]})
     render_hook(view, "add_pat", %{"pat" => %{"name" => "X", "scopes" => "read"}})
@@ -70,7 +70,7 @@ defmodule TechatWeb.ProfilePatsTest do
   end
 
   test "a person who is not an owner is never offered admin", %{conn: conn} do
-    {:ok, view, _} = live(conn, ~p"/profile")
+    {:ok, view, _} = live(conn, ~p"/settings/tokens")
     refute has_element?(view, "#pat-scope-admin")
     assert has_element?(view, "#pat-scope-start_agents")
   end
@@ -82,7 +82,7 @@ defmodule TechatWeb.ProfilePatsTest do
     end
 
     test "may choose admin, off by default; Rotate gives a new value", %{conn: conn, owner: owner} do
-      {:ok, view, _} = live(conn, ~p"/profile")
+      {:ok, view, _} = live(conn, ~p"/settings/tokens")
       assert has_element?(view, "#pat-scope-admin")
       refute has_element?(view, "#pat-scope-admin[checked]")
       refute has_element?(view, "#pat-scope-start_agents[checked]")

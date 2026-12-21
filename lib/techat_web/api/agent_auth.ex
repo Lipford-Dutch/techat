@@ -77,7 +77,7 @@ defmodule TechatWeb.Api.AgentAuth do
       |> Errors.send_error(
         403,
         "insufficient_scope",
-        "This token does not have the #{needed} scope. Make one that does on your profile."
+        "This token does not have the #{needed} scope. Make one that does under Connectors and tokens."
       )
     end
   end

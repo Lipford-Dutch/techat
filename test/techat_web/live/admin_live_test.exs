@@ -49,6 +49,7 @@ defmodule TechatWeb.AdminLiveTest do
     test "adds a webhook, shows its secret once, and removes it", %{conn: conn, scope: scope} do
       {:ok, view, _} = live(conn, ~p"/admin")
       assert has_element?(view, "#no-webhooks")
+      view |> element("#add-webhook-toggle") |> render_click()
 
       view
       |> form("#webhook-form",
@@ -75,6 +76,7 @@ defmodule TechatWeb.AdminLiveTest do
 
     test "a private address without the box checked is refused", %{conn: conn, scope: scope} do
       {:ok, view, _} = live(conn, ~p"/admin")
+      view |> element("#add-webhook-toggle") |> render_click()
 
       html =
         view
@@ -89,12 +91,74 @@ defmodule TechatWeb.AdminLiveTest do
 
       assert html =~ "Use an https address"
       assert Webhooks.list_webhooks(scope) == []
+      # The form stays open with its error.
+      assert has_element?(view, "#webhook-form")
+      assert has_element?(view, "#add-webhook-toggle[aria-expanded=true]")
+    end
+
+    test "reads top to bottom: install, apps, webhooks, alerts, then Pause sending",
+         %{conn: conn} do
+      {:ok, view, html} = live(conn, ~p"/admin")
+
+      positions =
+        for marker <-
+              ~w(instance-heading connected-apps webhooks-heading alerts-heading pause-heading),
+            do: elem(:binary.match(html, marker), 0)
+
+      assert positions == Enum.sort(positions)
+
+      # Each list comes before its button; the forms are closed until asked for.
+      for {list, toggle, form} <- [
+            {"no-webhooks", "add-webhook-toggle", "#webhook-form"},
+            {"no-hooks", "add-hook-toggle", "#hook-form"}
+          ] do
+        assert elem(:binary.match(html, list), 0) < elem(:binary.match(html, toggle), 0)
+        assert has_element?(view, "##{toggle}[aria-expanded=false]")
+        refute has_element?(view, form)
+      end
+
+      view |> element("#add-hook-toggle") |> render_click()
+      assert has_element?(view, "#hook-form")
+      assert has_element?(view, "#add-hook-toggle[aria-expanded=true]")
+      view |> element("#add-hook-toggle") |> render_click()
+      refute has_element?(view, "#hook-form")
+
+      # Each event says what it means.
+      view |> element("#add-webhook-toggle") |> render_click()
+
+      assert has_element?(
+               view,
+               "#webhook-event-message\\.created-means",
+               "A message is posted in the room."
+             )
+
+      for event <- Techat.Webhooks.Webhook.events() do
+        assert render(element(view, "label", event)) =~ ~r/text-ink-muted">\s*\S/
+      end
+
+      # Pause sending sits at the bottom with one button, and goes while paused.
+      assert has_element?(view, "#pause-sending #pause-outbound")
+
+      assert has_element?(
+               view,
+               "#pause-sending",
+               "Stops outbound webhooks and push notifications until you resume."
+             )
+
+      view |> element("#pause-outbound") |> render_click()
+      refute has_element?(view, "#pause-sending")
+      refute has_element?(view, "#pause-outbound")
+      assert has_element?(view, "#outbound-paused #resume-outbound")
+      render_hook(view, "toggle_add", %{"form" => %{}})
+      render_hook(view, "toggle_add", %{})
+      assert Process.alive?(view.pid)
     end
 
     test "makes a room alert endpoint with its secret and token, and removes it",
          %{conn: conn, scope: scope} do
       {:ok, general} = Techat.Chat.get_room(scope, "general")
       {:ok, view, _} = live(conn, ~p"/admin")
+      view |> element("#add-hook-toggle") |> render_click()
 
       view
       |> form("#hook-form", hook: %{"name" => "onq alerts", "room_id" => "#{general.id}"})

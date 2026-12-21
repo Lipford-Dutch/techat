@@ -107,6 +107,7 @@ defmodule TechatWeb.Router do
       live "/threads", ThreadsLive
       live "/search", SearchLive
       live "/settings/notifications", NotificationsLive
+      live "/settings/tokens", TokensLive
     end
 
     live_session :owner,

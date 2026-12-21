@@ -36,7 +36,9 @@ defmodule TechatWeb.AdminLive do
        pair_code: nil,
        pair_code_digest: nil,
        connecting?: false,
-       resuming_key: nil
+       resuming_key: nil,
+       adding_webhook?: false,
+       adding_hook?: false
      )
      |> assign(webhook_form: to_form(Webhooks.change_webhook(), as: :webhook))
      |> assign(hook_form: to_form(%{"name" => "", "room_id" => ""}, as: :hook))
@@ -125,19 +127,11 @@ defmodule TechatWeb.AdminLive do
           Other apps know this install by its id. It names no one.
         </p>
         <p id="instance-id" class="text-code font-mono">{@instance_id}</p>
-        <.button
-          :if={not @outbound.paused}
-          id="pause-outbound"
-          phx-click="pause_outbound"
-          class="btn btn-sm"
-        >
-          Pause webhooks and push
-        </.button>
       </section>
 
       <section id="connected-apps" class="space-y-3 border-t border-line pt-6">
         <h2 class="text-author font-semibold">Connected apps</h2>
-        <p :if={@connections == []} class="text-meta text-ink-muted">
+        <p :if={@connections == []} id="no-connections" class={empty_state_class()}>
           Connect another app by its address.
         </p>
         <div
@@ -238,15 +232,23 @@ defmodule TechatWeb.AdminLive do
           </summary>
           <form id={"link-" <> mode} phx-submit="pair_link" class="grid max-w-[520px] gap-2 py-2">
             <input type="hidden" name="mode" value={mode} />
-            <label :if={mode == "connect"} class="grid gap-1 text-meta font-medium">
-              App address <input type="url" name="origin" class="input" required />
-            </label>
-            <label :if={mode == "connect"} class="grid gap-1 text-meta font-medium">
-              Pairing code
-              <input type="password" name="code" autocomplete="off" class="input" required />
-            </label>
+            <div :if={mode == "connect"}>
+              <.field_label for="link-connect-origin">App address</.field_label>
+              <input id="link-connect-origin" type="url" name="origin" class="input w-full" required />
+            </div>
+            <div :if={mode == "connect"}>
+              <.field_label for="link-connect-code">Pairing code</.field_label>
+              <input
+                id="link-connect-code"
+                type="password"
+                name="code"
+                autocomplete="off"
+                class="input w-full"
+                required
+              />
+            </div>
             <fieldset class="space-y-1">
-              <legend class="text-meta font-medium">Permissions to grant</legend>
+              <legend class={field_label_class()}>Permissions to grant</legend>
               <label :for={scope <- Techat.Link.scopes()} class="flex items-start gap-2 py-0.5">
                 <input
                   type="checkbox"
@@ -261,8 +263,8 @@ defmodule TechatWeb.AdminLive do
                 </span>
               </label>
             </fieldset>
-            <label class="flex items-center gap-2 text-meta">
-              <input type="checkbox" name="private" value="yes" class="checkbox checkbox-sm" />
+            <label class="flex items-start gap-3 py-1 text-body">
+              <input type="checkbox" name="private" value="yes" class="checkbox checkbox-sm mt-0.5" />
               Allow private addresses
             </label>
             <button
@@ -290,55 +292,7 @@ defmodule TechatWeb.AdminLive do
           techat sends a signed request (Standard Webhooks) for each event you choose.
           Direct messages are never sent.
         </p>
-        <.form
-          for={@webhook_form}
-          id="webhook-form"
-          phx-change="validate_webhook"
-          phx-submit="add_webhook"
-        >
-          <.input field={@webhook_form[:name]} type="text" label="Name" required />
-          <.input field={@webhook_form[:url]} type="url" label="URL" required />
-          <.input
-            field={@webhook_form[:room_id]}
-            type="select"
-            label="Room"
-            options={[{"Every open room", ""} | Enum.map(@rooms, &{&1.name, &1.id})]}
-          />
-          <fieldset class="mb-2 space-y-1">
-            <legend class="label mb-1">Events</legend>
-            <label :for={event <- Webhook.events()} class="flex items-center gap-3 py-1">
-              <input
-                type="checkbox"
-                name="webhook[events][]"
-                value={event}
-                id={"webhook-event-#{event}"}
-                checked={event in as_list(@webhook_form[:events].value)}
-                class="checkbox checkbox-sm"
-              />
-              <span class="text-code font-mono">{event}</span>
-            </label>
-            <p
-              :for={msg <- Enum.map(@webhook_form[:events].errors, &translate_error/1)}
-              :if={@webhook_form.source.action}
-              class="text-meta font-medium text-error"
-              role="alert"
-            >
-              {msg}
-            </p>
-          </fieldset>
-          <.input
-            field={@webhook_form[:allow_private]}
-            type="checkbox"
-            label="Allow private addresses (the same machine, the LAN or Tailscale) and http"
-          />
-          <.button variant="primary" phx-disable-with="Adding…">Add webhook</.button>
-        </.form>
-
-        <.secret_box :if={@new_secret} id="new-secret" label="Signing secret" value={@new_secret}>
-          This is the only time the secret is shown. Give it to the receiving app.
-        </.secret_box>
-
-        <p :if={@webhooks == []} id="no-webhooks" class="text-body text-ink-muted">
+        <p :if={@webhooks == []} id="no-webhooks" class={empty_state_class()}>
           No outbound webhooks yet.
         </p>
         <ul id="webhooks" class="divide-y divide-line">
@@ -395,6 +349,73 @@ defmodule TechatWeb.AdminLive do
             </div>
           </li>
         </ul>
+        <button
+          id="add-webhook-toggle"
+          type="button"
+          class="btn btn-sm"
+          phx-click="toggle_add"
+          phx-value-form="webhook"
+          aria-expanded={to_string(@adding_webhook?)}
+          aria-controls="webhook-form"
+        >
+          Add a webhook
+        </button>
+        <.form
+          :if={@adding_webhook?}
+          for={@webhook_form}
+          id="webhook-form"
+          phx-change="validate_webhook"
+          phx-submit="add_webhook"
+        >
+          <.input field={@webhook_form[:name]} type="text" label="Name" required />
+          <.input field={@webhook_form[:url]} type="url" label="URL" required />
+          <.input
+            field={@webhook_form[:room_id]}
+            type="select"
+            label="Room"
+            options={[{"Every open room", ""} | Enum.map(@rooms, &{&1.name, &1.id})]}
+          />
+          <fieldset class="mb-2 space-y-1">
+            <legend class={field_label_class()}>Events</legend>
+            <label :for={event <- Webhook.events()} class="flex items-start gap-3 py-1">
+              <input
+                type="checkbox"
+                name="webhook[events][]"
+                value={event}
+                id={"webhook-event-#{event}"}
+                checked={event in as_list(@webhook_form[:events].value)}
+                class="checkbox checkbox-sm mt-0.5"
+              />
+              <span>
+                <span class="block text-code font-mono">{event}</span>
+                <span
+                  id={"webhook-event-#{event}-means"}
+                  class="block text-meta font-medium text-ink-muted"
+                >
+                  {event_sentence(event)}
+                </span>
+              </span>
+            </label>
+            <p
+              :for={msg <- Enum.map(@webhook_form[:events].errors, &translate_error/1)}
+              :if={@webhook_form.source.action}
+              class="text-meta font-medium text-error"
+              role="alert"
+            >
+              {msg}
+            </p>
+          </fieldset>
+          <.input
+            field={@webhook_form[:allow_private]}
+            type="checkbox"
+            label="Allow private addresses (the same machine, the LAN or Tailscale) and http"
+          />
+          <.button variant="primary" phx-disable-with="Adding…">Add webhook</.button>
+        </.form>
+
+        <.secret_box :if={@new_secret} id="new-secret" label="Signing secret" value={@new_secret}>
+          This is the only time the secret is shown. Give it to the receiving app.
+        </.secret_box>
       </section>
 
       <section aria-labelledby="alerts-heading" class="space-y-3 border-t border-line pt-6">
@@ -403,41 +424,7 @@ defmodule TechatWeb.AdminLive do
           An app such as onq, rapport, datum or penciled can post alerts into a room.
           Each endpoint posts as its own agent, and works only for its room.
         </p>
-        <.form for={@hook_form} id="hook-form" phx-submit="add_hook">
-          <.input
-            field={@hook_form[:name]}
-            type="text"
-            label="Agent name, such as onq alerts"
-            required
-          />
-          <.input
-            field={@hook_form[:room_id]}
-            type="select"
-            label="Room"
-            prompt="Choose a room"
-            options={Enum.map(@rooms, &{&1.name, &1.id})}
-            required
-          />
-          <.button variant="primary" phx-disable-with="Making…">Make an endpoint</.button>
-        </.form>
-
-        <div
-          :if={@new_hook}
-          id="new-hook-box"
-          class="one-time grid max-w-[520px] gap-2 rounded-md bg-base-200 p-4"
-        >
-          <p class="text-meta font-medium">Endpoint</p>
-          <p id="new-hook-url" class="text-code font-mono break-all">{@new_hook.url}</p>
-          <p class="text-meta font-medium">Signing secret</p>
-          <p id="new-hook-secret" class="text-code font-mono break-all">{@new_hook.secret}</p>
-          <p class="text-meta font-medium">Token, for an app that cannot sign</p>
-          <p id="new-hook-token" class="text-code font-mono break-all">{@new_hook.token}</p>
-          <p class="text-meta font-medium text-ink-muted">
-            This is the only time the secret and token are shown.
-          </p>
-        </div>
-
-        <p :if={@hooks == []} id="no-hooks" class="text-body text-ink-muted">
+        <p :if={@hooks == []} id="no-hooks" class={empty_state_class()}>
           No room alert endpoints yet.
         </p>
         <ul id="hooks" class="divide-y divide-line">
@@ -473,6 +460,66 @@ defmodule TechatWeb.AdminLive do
             </button>
           </li>
         </ul>
+        <button
+          id="add-hook-toggle"
+          type="button"
+          class="btn btn-sm"
+          phx-click="toggle_add"
+          phx-value-form="hook"
+          aria-expanded={to_string(@adding_hook?)}
+          aria-controls="hook-form"
+        >
+          Add an alert endpoint
+        </button>
+        <.form :if={@adding_hook?} for={@hook_form} id="hook-form" phx-submit="add_hook">
+          <.input
+            field={@hook_form[:name]}
+            type="text"
+            label="Agent name, such as onq alerts"
+            required
+          />
+          <.input
+            field={@hook_form[:room_id]}
+            type="select"
+            label="Room"
+            prompt="Choose a room"
+            options={Enum.map(@rooms, &{&1.name, &1.id})}
+            required
+          />
+          <.button variant="primary" phx-disable-with="Making…">Make an endpoint</.button>
+        </.form>
+
+        <div
+          :if={@new_hook}
+          id="new-hook-box"
+          class="one-time grid max-w-[520px] gap-2 rounded-md bg-base-200 p-4"
+        >
+          <p class="text-meta font-medium">Endpoint</p>
+          <p id="new-hook-url" class="text-code font-mono break-all">{@new_hook.url}</p>
+          <p class="text-meta font-medium">Signing secret</p>
+          <p id="new-hook-secret" class="text-code font-mono break-all">{@new_hook.secret}</p>
+          <p class="text-meta font-medium">Token, for an app that cannot sign</p>
+          <p id="new-hook-token" class="text-code font-mono break-all">{@new_hook.token}</p>
+          <p class="text-meta font-medium text-ink-muted">
+            This is the only time the secret and token are shown.
+          </p>
+        </div>
+      </section>
+
+      <section
+        :if={not @outbound.paused}
+        id="pause-sending"
+        aria-labelledby="pause-heading"
+        class="space-y-3 border-t border-line pt-6"
+      >
+        <h2 id="pause-heading" class="text-author font-semibold">Pause sending</h2>
+        <p class="text-body text-ink-muted">
+          Stops outbound webhooks and push notifications until you resume. Connected apps
+          pause one by one above.
+        </p>
+        <.button id="pause-outbound" phx-click="pause_outbound" class="btn btn-sm">
+          Pause webhooks and push
+        </.button>
       </section>
     </Layouts.app>
     """
@@ -486,7 +533,7 @@ defmodule TechatWeb.AdminLive do
   defp secret_box(assigns) do
     ~H"""
     <div id={@id} class="one-time grid max-w-[520px] gap-2 rounded-md bg-base-200 p-4">
-      <label for={"#{@id}-value"} class="text-meta font-medium">{@label}</label>
+      <.field_label for={"#{@id}-value"}>{@label}</.field_label>
       <div class="one-time__row flex gap-2">
         <input
           id={"#{@id}-value"}
@@ -587,6 +634,13 @@ defmodule TechatWeb.AdminLive do
      socket |> load() |> put_flash(:info, "Outbound webhooks and push notifications are paused.")}
   end
 
+  # The Add a webhook and Add an alert endpoint disclosures.
+  def handle_event("toggle_add", %{"form" => "webhook"}, socket),
+    do: {:noreply, update(socket, :adding_webhook?, &(!&1))}
+
+  def handle_event("toggle_add", %{"form" => "hook"}, socket),
+    do: {:noreply, update(socket, :adding_hook?, &(!&1))}
+
   def handle_event("validate_webhook", params, socket) do
     changeset = Webhooks.change_webhook(webhook_params(params))
     {:noreply, assign(socket, webhook_form: to_form(changeset, action: :validate, as: :webhook))}
@@ -600,6 +654,7 @@ defmodule TechatWeb.AdminLive do
          |> load()
          |> assign(
            new_secret: secret,
+           adding_webhook?: false,
            webhook_form: to_form(Webhooks.change_webhook(), as: :webhook)
          )
          |> put_flash(:info, "#{webhook.name} was added. Copy its secret below.")}
@@ -653,6 +708,7 @@ defmodule TechatWeb.AdminLive do
          |> load()
          |> assign(new_hook: Map.put(secrets, :url, hook_url(hook.id)))
          |> assign(hook_form: to_form(%{"name" => "", "room_id" => ""}, as: :hook))
+         |> assign(adding_hook?: false)
          |> put_flash(:info, "The endpoint was made. Copy its secret below.")}
 
       {:error, %Ecto.Changeset{} = changeset} ->
@@ -689,6 +745,15 @@ defmodule TechatWeb.AdminLive do
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  # What each outbound webhook event means, in a sentence.
+  defp event_sentence("message.created"), do: "A message is posted in the room."
+  defp event_sentence("mention.created"), do: "A message mentions someone."
+
+  defp event_sentence("work.updated"),
+    do: "An agent's work is queued, starts, finishes, fails or is cancelled."
+
+  defp event_sentence(_event), do: ""
 
   defp hook_url(id), do: TechatWeb.Endpoint.url() <> "/hooks/alerts/#{id}"
 

@@ -201,6 +201,7 @@ defmodule TechatWeb.MemberAuth do
   # address. Members and Connections are owner pages already.
   @guest_hidden [
     TechatWeb.AgentsLive,
+    TechatWeb.TokensLive,
     TechatWeb.WorkLive,
     TechatWeb.BrowseRoomsLive,
     TechatWeb.NewRoomLive
