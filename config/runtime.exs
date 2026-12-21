@@ -81,14 +81,27 @@ config :techat, :trusted_proxies, trusted_proxies
 # server opts into it, as the desktop app does for its own local server.
 # A forwarder on the host (ssh -R, socat, a proxy that adds no header)
 # connects from loopback too, so a server that may sit behind one never
-# sets it. Unset or any other value: everyone gives the code. Development
-# and the tests opt in (config/dev.exs, config/test.exs) unless it is set.
+# sets it. false, empty or unset: everyone gives the code; any other value
+# stops the boot rather than guess. Development and the tests opt in
+# (config/dev.exs, config/test.exs) unless it is set.
 case System.get_env("TECHAT_LOCAL_SETUP") do
   nil ->
     if config_env() == :prod, do: config(:techat, :local_setup, false)
 
   value ->
-    config :techat, :local_setup, String.trim(value) == "true"
+    local_setup? =
+      case String.trim(value) do
+        "true" ->
+          true
+
+        value when value in ["false", ""] ->
+          false
+
+        _ ->
+          raise "TECHAT_LOCAL_SETUP must be true or false, for example TECHAT_LOCAL_SETUP=false; it is #{inspect(value)}."
+      end
+
+    config :techat, :local_setup, local_setup?
 end
 
 # Upload limits, in MB (decimal): a file attached to a message, a member's

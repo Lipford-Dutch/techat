@@ -92,14 +92,26 @@ defmodule Techat.RuntimeConfigTest do
     assert error.message =~ "TECHAT_STOP_ON_STDIN_CLOSE must be true or false"
   end
 
-  test "setup from this machine with no code only when TECHAT_LOCAL_SETUP is true", ctx do
+  test "setup from this machine with no code only when TECHAT_LOCAL_SETUP is true, and it is true or false",
+       ctx do
     assert read(base(ctx))[:techat][:local_setup] == false
     assert read(Map.put(base(ctx), "TECHAT_LOCAL_SETUP", "true"))[:techat][:local_setup] == true
 
-    for value <- ["", "1", "yes", "TRUE", "false"] do
+    for value <- ["", "false", " false "] do
       assert read(Map.put(base(ctx), "TECHAT_LOCAL_SETUP", value))[:techat][:local_setup] ==
                false,
              value
+    end
+
+    for value <- ["1", "yes", "TRUE", "off"] do
+      error =
+        assert_raise RuntimeError, fn ->
+          read(Map.put(base(ctx), "TECHAT_LOCAL_SETUP", value))
+        end
+
+      assert error.message ==
+               "TECHAT_LOCAL_SETUP must be true or false, for example " <>
+                 "TECHAT_LOCAL_SETUP=false; it is #{inspect(value)}."
     end
   end
 
