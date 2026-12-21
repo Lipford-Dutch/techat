@@ -117,27 +117,22 @@ defmodule Techat.Accounts.Agents do
   The acting person's own active agents (excluding room alert endpoints),
   by name, with their current state for the sidebar.
   """
-  def list_sidebar_agents(%Scope{member: %Member{id: me}} = scope) do
-    if acting_person?(scope) do
-      agents =
-        from(a in Member,
-          as: :agent,
-          where: a.kind == "agent" and a.owner_id == ^me and is_nil(a.deactivated_at),
-          where:
-            not exists(
-              from(h in Techat.RoomAlerts.Hook, where: h.agent_id == parent_as(:agent).id)
-            ),
-          order_by: [asc: fragment("lower(?)", a.name), asc: a.id],
-          limit: @list_limit,
-          preload: :owner
-        )
-        |> all_with_use()
+  def list_sidebar_agents(
+        %Scope{member: %Member{id: me, kind: "person", deactivated_at: nil}} = scope
+      ) do
+    agents =
+      from(a in Member,
+        as: :agent,
+        where: a.kind == "agent" and a.owner_id == ^me and is_nil(a.deactivated_at),
+        where:
+          not exists(from(h in Techat.RoomAlerts.Hook, where: h.agent_id == parent_as(:agent).id)),
+        order_by: [asc: fragment("lower(?)", a.name), asc: a.id],
+        limit: @list_limit
+      )
+      |> all_with_use()
 
-      states = states_for(agents, scope, has_work?: false)
-      Enum.map(agents, &{&1, Map.fetch!(states, &1.id)})
-    else
-      []
-    end
+    states = states_for(agents, scope, has_work?: false)
+    Enum.map(agents, &{&1, Map.fetch!(states, &1.id)})
   end
 
   def list_sidebar_agents(_scope), do: []
