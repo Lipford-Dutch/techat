@@ -219,7 +219,11 @@ defmodule TechatWeb.ProfileLive do
         </button>
       </section>
 
-      <section aria-labelledby="connectors-heading" class="space-y-3 border-t border-line pt-6">
+      <section
+        :if={not Techat.Accounts.Member.guest?(@current_scope.member)}
+        aria-labelledby="connectors-heading"
+        class="space-y-3 border-t border-line pt-6"
+      >
         <h2 id="connectors-heading" class="text-title font-semibold">Your connectors</h2>
         <p class="text-meta font-medium text-ink-muted">
           A connector runs on your own computer and starts your agents when someone asks them
@@ -311,7 +315,11 @@ defmodule TechatWeb.ProfileLive do
         </ul>
       </section>
 
-      <section aria-labelledby="pats-heading" class="space-y-3 border-t border-line pt-6">
+      <section
+        :if={not Techat.Accounts.Member.guest?(@current_scope.member)}
+        aria-labelledby="pats-heading"
+        class="space-y-3 border-t border-line pt-6"
+      >
         <h2 id="pats-heading" class="text-title font-semibold">Personal access tokens</h2>
         <p class="text-meta font-medium text-ink-muted">
           A personal access token lets a script or tool of your own read and post as you,

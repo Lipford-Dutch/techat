@@ -3,7 +3,8 @@ defmodule TechatWeb.MemberComponents do
   How a member appears on screen. `avatar/1` is the one avatar every page
   uses, with the 2px `agent` ring for an agent; `member_name/1` is a name as
   printed, followed for an agent by a compact `agent_badge/1` ("· Sam") so
-  the agent's name is never repeated; standalone `agent_badge/1` prints the
+  the agent's name is never repeated (or by `role_badge/1`'s "guest" for a
+  guest); standalone `agent_badge/1` prints the
   full "Claude · Sam" label; `work_label/1` is an agent post's work label.
   """
   use Phoenix.Component
@@ -123,8 +124,37 @@ defmodule TechatWeb.MemberComponents do
   end
 
   @doc """
+  A person's role badge: "owner" or "guest" in a small ghost badge, the
+  same component and style for both (`docs/DESIGN.md`, "Role badges").
+  With `only` set, it prints for that role alone. Renders nothing for a
+  member or an agent.
+  """
+  attr :member, :map, required: true
+  attr :only, :string, default: nil
+  attr :class, :any, default: nil
+
+  def role_badge(assigns) do
+    assigns = assign(assigns, :role, role_shown(assigns.member, assigns.only))
+
+    ~H"""
+    <span
+      :if={@role}
+      class={["role-badge badge badge-sm badge-ghost shrink-0", @class]}
+      data-role={@role}
+    >{@role}</span>
+    """
+  end
+
+  defp role_shown(%{kind: "person", role: role}, only)
+       when role in ["owner", "guest"] and (is_nil(only) or only == role),
+       do: role
+
+  defp role_shown(_member, _only), do: nil
+
+  @doc """
   A member's name as printed beside their avatar, then the compact owner
-  attribution badge for an agent so the agent's name is never printed twice.
+  attribution badge for an agent so the agent's name is never printed twice,
+  or the "guest" badge for a guest, so people know who is reading.
   `class` styles the name (`text-author font-semibold` in a message group).
   """
   attr :member, :map, required: true
@@ -140,6 +170,7 @@ defmodule TechatWeb.MemberComponents do
         aria-hidden={agent?(@member) && "true"}
       >{@member.name}</span>
       <.agent_badge member={@member} compact class="self-center" />
+      <.role_badge member={@member} only="guest" class="self-center" />
     </span>
     """
   end

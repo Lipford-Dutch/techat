@@ -70,7 +70,7 @@ defmodule TechatWeb.PublicAddressTest do
     conn = build_conn() |> sign_in_member(owner) |> forge()
     {:ok, view, _} = live(conn, ~p"/members")
 
-    html = view |> element("#create-invite") |> render_click()
+    html = view |> form("#invite-form") |> render_submit()
     [link] = Regex.run(~r{https?://[^"<\s]+/invite\?token=[A-Za-z0-9_-]+}, html)
     assert own?(link), link
 

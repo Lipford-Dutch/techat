@@ -37,7 +37,10 @@ defmodule Techat.Accounts.Agents do
          true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
          :ok <- Techat.Chat.ActionLimiter.hit(:agent, scope.member.id) do
       Repo.transact(fn ->
-        with {:ok, agent} <- Repo.insert(changeset) do
+        # Checked again under the write lock: a person made a guest a
+        # moment ago adds no agent (`Techat.Accounts.Admin.make_guest/3`).
+        with true <- acting_person?(scope) || {:error, :not_found},
+             {:ok, agent} <- Repo.insert(changeset) do
           {token, record} = AgentToken.build(agent)
           Repo.insert!(record)
           {:ok, {Repo.preload(agent, :owner), token}}
@@ -496,8 +499,9 @@ defmodule Techat.Accounts.Agents do
   # The agent's owner, or the owner of the install.
   defp may_oversee?(scope, agent), do: own?(scope, agent) or Admin.owner?(scope)
 
-  # An active person, as the database has it now.
-  defp acting_person?(scope), do: Access.person?(scope) and Access.active?(scope)
+  # An active person who is not a guest, as the database has it now: a
+  # guest owns no agents and sees nobody's.
+  defp acting_person?(scope), do: Access.full_member?(scope)
 
   defp fetch(id) do
     with {:ok, id} <- Techat.Accounts.parse_id(id) do

@@ -141,5 +141,6 @@ defmodule Techat.Work.Connectors do
     end
   end
 
-  defp person?(scope), do: Access.person?(scope) and Access.active?(scope)
+  # A guest makes no connectors.
+  defp person?(scope), do: Access.full_member?(scope)
 end

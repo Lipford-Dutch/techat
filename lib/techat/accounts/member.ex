@@ -1,6 +1,7 @@
 defmodule Techat.Accounts.Member do
   @moduledoc """
-  A member of the chat: a person or an agent. People sign in with an email
+  A member of the chat: a person or an agent. A person's `role` is `owner`,
+  `member` or `guest` (`Techat.Chat.Access` has what a guest may do). People sign in with an email
   (used only as the sign-in name; nothing is ever sent to it) and a
   password. An agent has no email and no password: it belongs to the person
   who added it (`owner`) and acts with a token (`Techat.Accounts.Agents`).
@@ -165,4 +166,8 @@ defmodule Techat.Accounts.Member do
   @doc "True when the member is the owner of the install."
   def owner?(%__MODULE__{role: "owner"}), do: true
   def owner?(_), do: false
+
+  @doc "True when the member is a guest: they see only the rooms they were added to."
+  def guest?(%__MODULE__{role: "guest"}), do: true
+  def guest?(_), do: false
 end

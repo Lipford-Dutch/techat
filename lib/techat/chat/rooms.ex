@@ -55,9 +55,13 @@ defmodule Techat.Chat.Rooms do
   @doc """
   One page of open rooms for "Browse rooms", by name, as
   `{rooms, joined_ids, more?}`. Pages start at 1. Private rooms are never
-  listed here.
+  listed here, and a guest, who browses no rooms, gets none.
   """
   def list_open_rooms(%Scope{} = scope, page \\ 1) when is_integer(page) and page > 0 do
+    if Access.guest?(scope), do: {[], MapSet.new(), false}, else: open_rooms_page(scope, page)
+  end
+
+  defp open_rooms_page(scope, page) do
     rooms =
       from(r in Access.readable_rooms(scope),
         where: r.kind == "open" and is_nil(r.archived_at),
@@ -105,8 +109,8 @@ defmodule Techat.Chat.Rooms do
   def create_room(%Scope{} = scope, attrs) do
     changeset = Room.create_changeset(%Room{created_by_id: scope.member.id}, attrs)
 
-    # Agents never create rooms.
-    with true <- (Access.person?(scope) and Access.active?(scope)) || {:error, :not_found},
+    # Agents and guests never create rooms.
+    with true <- Access.full_member?(scope) || {:error, :not_found},
          true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)} do
       result =
         Repo.transact(fn ->
@@ -150,11 +154,12 @@ defmodule Techat.Chat.Rooms do
   @doc """
   True when the member may rename and archive the room: its creator, or the
   owner of the install, while they may read it. Nobody renames or archives a
-  direct message, and no agent manages a room.
+  direct message, and no agent or guest manages a room.
   """
   def can_manage?(%Scope{} = scope, %Room{} = room) do
     Access.person?(scope) and not Room.direct?(room) and Access.can_read?(scope, room) and
-      (room.created_by_id == scope.member.id or Admin.owner?(scope))
+      (room.created_by_id == scope.member.id or Admin.owner?(scope)) and
+      Access.full_member?(scope)
   end
 
   def can_manage?(_scope, _room), do: false

@@ -131,7 +131,7 @@ defmodule TechatWeb.Layouts do
                 current={@current_page == :questions}
               />
             </li>
-            <li>
+            <li :if={not Techat.Accounts.Member.guest?(@current_scope.member)}>
               <.link
                 id="work-link"
                 navigate={~p"/work"}
@@ -177,7 +177,10 @@ defmodule TechatWeb.Layouts do
                   screen reader lists the headings. The sections are named by them. --%>
             <div class="flex items-center justify-between gap-1 px-2">
               <p id="rooms-heading" class="text-meta font-medium text-ink-muted">Rooms</p>
-              <div class="flex items-center gap-0.5">
+              <div
+                :if={not Techat.Accounts.Member.guest?(@current_scope.member)}
+                class="flex items-center gap-0.5"
+              >
                 <.link
                   id="browse-rooms-link"
                   navigate={~p"/rooms"}
@@ -290,7 +293,7 @@ defmodule TechatWeb.Layouts do
                     <.icon name="hero-user-circle" class="size-4 shrink-0" /> Profile
                   </.link>
                 </li>
-                <li>
+                <li :if={not Techat.Accounts.Member.guest?(@current_scope.member)}>
                   <.link navigate={~p"/agents"} class="sidebar-link">
                     <.icon name="hero-cpu-chip" class="size-4 shrink-0" /> Agents
                   </.link>

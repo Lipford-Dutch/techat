@@ -106,6 +106,7 @@ defmodule TechatWeb.RoomLive do
       end
 
     members = Chat.list_room_members(scope, room)
+    can_post? = Chat.can_post?(scope, room)
 
     socket
     |> assign(
@@ -114,7 +115,9 @@ defmodule TechatWeb.RoomLive do
       room_label: label,
       page_title: label,
       member?: Chat.member?(scope, room),
-      can_post?: Chat.can_post?(scope, room),
+      can_post?: can_post?,
+      # A guest posts, replies and reacts, but does not pin or send to Cairn.
+      can_pin?: can_post? and Techat.Chat.Access.full_member?(scope),
       can_manage?: Chat.can_manage?(scope, room),
       addable: Chat.list_addable_members(scope, room),
       room_members: members,
@@ -380,6 +383,7 @@ defmodule TechatWeb.RoomLive do
         viewer_id={@current_scope.member.id}
         member?={@member?}
         can_post?={@can_post?}
+        can_pin?={@can_pin?}
         can_manage?={@can_manage?}
         addable={@addable}
         rename_form={@rename_form}
@@ -403,7 +407,7 @@ defmodule TechatWeb.RoomLive do
             · as of <.link_time iso={p.preview["as_of"]} zone={@zone} clock={@clock} />
           </span>
           <button
-            :if={c && @can_post?}
+            :if={c && @can_pin?}
             class="btn btn-xs btn-ghost"
             phx-click="unlink_project"
             phx-value-key={c.key}
@@ -411,7 +415,7 @@ defmodule TechatWeb.RoomLive do
             data-confirm="Unlink this Cairn project from this room?"
           >Unlink</button>
         </div>
-        <details :if={@links.active != [] and @can_post?}>
+        <details :if={@links.active != [] and @can_pin?}>
           <summary class="cursor-pointer">Link a Cairn project</summary>
           <form id="link-project" phx-submit="link_project" class="space-y-2 py-2">
             <p>
@@ -438,14 +442,14 @@ defmodule TechatWeb.RoomLive do
           </p>
         </details>
         <button
-          :if={@thread && @can_post? && @links.items != []}
+          :if={@thread && @can_pin? && @links.items != []}
           class="btn btn-xs"
           phx-click="cairn_form"
           phx-value-type="thread"
           phx-value-id={@thread.parent.id}
         >Send thread to Cairn…</button>
         <form
-          :if={@cairn && @links.items != [] && @can_post?}
+          :if={@cairn && @links.items != [] && @can_pin?}
           id="send-cairn"
           phx-submit="send_cairn"
           class="space-y-2 py-2"
@@ -541,7 +545,7 @@ defmodule TechatWeb.RoomLive do
                       viewer_id={@current_scope.member.id}
                     />
                     <button
-                      :if={@can_post? and is_nil(message.parent_id)}
+                      :if={@can_pin? and is_nil(message.parent_id)}
                       type="button"
                       class={[
                         "btn btn-ghost btn-xs btn-square",
@@ -558,7 +562,7 @@ defmodule TechatWeb.RoomLive do
                       />
                     </button>
                     <button
-                      :if={@can_post? and @links.items != []}
+                      :if={@can_pin? and @links.items != []}
                       class="btn btn-ghost btn-xs"
                       phx-click="cairn_form"
                       phx-value-id={message.id}
@@ -810,6 +814,7 @@ defmodule TechatWeb.RoomLive do
   attr :viewer_id, :integer, required: true
   attr :member?, :boolean, required: true
   attr :can_post?, :boolean, required: true
+  attr :can_pin?, :boolean, required: true
   attr :can_manage?, :boolean, required: true
   attr :addable, :list, required: true
   attr :pins, :list, required: true
@@ -892,7 +897,7 @@ defmodule TechatWeb.RoomLive do
                   else: pin.body}
               </.link>
               <button
-                :if={@can_post?}
+                :if={@can_pin?}
                 class="btn btn-ghost btn-xs"
                 phx-click="unpin"
                 phx-value-id={pin.id}
@@ -1004,13 +1009,15 @@ defmodule TechatWeb.RoomLive do
               </.form>
 
               <form
-                :if={@room.kind == "private" and @can_post? and @addable != []}
+                :if={@room.kind in ["private", "open"] and @can_post? and @addable != []}
                 id="add-member-form"
                 phx-submit="add_member"
                 class="flex flex-wrap items-end gap-2"
               >
                 <label class="min-w-0 flex-1">
-                  <span class="label mb-1">Add a member</span>
+                  <span class="label mb-1">
+                    {if @room.kind == "open", do: "Add a guest", else: "Add a member"}
+                  </span>
                   <select name="member_id" class="select w-full">
                     <option :for={member <- @addable} value={member.id}>{member.name}</option>
                   </select>

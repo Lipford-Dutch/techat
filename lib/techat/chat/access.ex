@@ -8,7 +8,9 @@ defmodule Techat.Chat.Access do
   A person may read an open room, and a private room or direct message they
   belong to. An agent may read only the rooms it was added to, open ones
   included, and never a direct message: for an agent the answer is
-  membership alone. Anyone may post where they belong, unless the room is
+  membership alone. A guest (a person whose role is `guest`) is the same:
+  only the rooms they were added to, and the direct messages they are in;
+  for them an open room is not readable until someone adds them. Anyone may post where they belong, unless the room is
   archived. A deactivated member may do neither, and neither may an agent
   whose owner is deactivated. A room someone may not read answers
   `{:error, :not_found}`, the same as a room that does not exist.
@@ -62,6 +64,28 @@ defmodule Techat.Chat.Access do
   def person?(%Scope{member: %Member{kind: "person"}}), do: true
   def person?(_scope), do: false
 
+  @doc """
+  True when the acting member is a guest, as the database has it now (a
+  LiveView's copy of the member may be older).
+  """
+  def guest?(%Scope{member: %Member{kind: "person", id: id}}),
+    do: Repo.exists?(from(m in Member, where: m.id == ^id and m.role == "guest"))
+
+  def guest?(_scope), do: false
+
+  @doc """
+  True when the acting member is an active person who is not a guest, as the
+  database has it now: who may create, join and manage rooms, add people,
+  own agents, make tokens and ask agents to start work. Every one of those
+  context functions asks this, so a guest's hand-sent event or request gets
+  the ordinary refusal.
+  """
+  def full_member?(%Scope{member: %Member{kind: "person", id: id}}) do
+    Repo.exists?(from(m in active_member(id), where: m.role != "guest"))
+  end
+
+  def full_member?(_scope), do: false
+
   @doc "True when the member is active, as the database has it now."
   def active?(%Scope{member: %Member{id: id}}), do: Repo.exists?(active_member(id))
 
@@ -91,7 +115,8 @@ defmodule Techat.Chat.Access do
       as: :room,
       where: exists(active_member(member_id)),
       where:
-        r.kind == "open" or
+        (r.kind == "open" and
+           exists(from(g in Member, where: g.id == ^member_id and g.role != "guest"))) or
           exists(
             from(m in Membership,
               where: m.room_id == parent_as(:room).id and m.member_id == ^member_id

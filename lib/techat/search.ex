@@ -224,18 +224,37 @@ defmodule Techat.Search do
 
   @doc """
   The members a search can be limited to ("from"): active members by name,
-  at most 200. Empty when the member acting is not active. See also
+  at most 200; for a guest, only those in a room or direct message the
+  guest is in. Empty when the member acting is not active. See also
   `list_former_authors/1`.
   """
   def list_authors(%Scope{member: %Member{}} = scope) do
     if Access.active?(scope) do
-      from(m in Member,
-        where: is_nil(m.deactivated_at),
-        order_by: [asc: m.name],
-        limit: 200,
-        preload: :owner
-      )
-      |> Repo.all()
+      query =
+        from(m in Member,
+          as: :author,
+          where: is_nil(m.deactivated_at),
+          order_by: [asc: m.name],
+          limit: 200,
+          preload: :owner
+        )
+
+      # A guest learns of nobody outside their rooms.
+      if Access.guest?(scope) do
+        readable = from(r in Access.readable_rooms(scope), select: r.id)
+
+        query
+        |> where(
+          exists(
+            from(ms in Techat.Chat.Membership,
+              where: ms.member_id == parent_as(:author).id and ms.room_id in subquery(readable)
+            )
+          )
+        )
+        |> Repo.all()
+      else
+        Repo.all(query)
+      end
     else
       []
     end

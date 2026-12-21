@@ -33,6 +33,7 @@ defmodule Techat.Work.Starters do
       from(m in Member,
         as: :member,
         where: m.kind == "person" and is_nil(m.deactivated_at) and m.id != ^agent.owner_id,
+        where: m.role != "guest",
         where:
           not exists(
             from(s in Starter,
@@ -56,6 +57,8 @@ defmodule Techat.Work.Starters do
          {:ok, member_id} <- Techat.Accounts.parse_id(member_id),
          %Member{kind: "person", deactivated_at: nil} = member <-
            Repo.get(Member, member_id) || {:error, :not_found},
+         # A guest never starts an agent, so is never on an allow-list.
+         true <- member.role != "guest" || {:error, :not_found},
          true <- member.id != agent.owner_id || {:error, :not_found} do
       Repo.insert_all(
         Starter,
@@ -108,7 +111,7 @@ defmodule Techat.Work.Starters do
   end
 
   defp owner?(%Scope{member: %Member{id: me}} = scope, %Member{owner_id: owner_id}),
-    do: me == owner_id and Access.person?(scope) and Access.active?(scope)
+    do: me == owner_id and Access.full_member?(scope)
 
   defp owner?(_scope, _agent), do: false
 end

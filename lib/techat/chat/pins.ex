@@ -1,5 +1,8 @@
 defmodule Techat.Chat.Pins do
-  @moduledoc "Up to five top-level messages, shared by everyone who can read the room."
+  @moduledoc """
+  Up to five top-level messages, shared by everyone who can read the room.
+  Anyone who may post there pins and unpins, except a guest.
+  """
   import Ecto.Query
   alias Techat.Chat.{Access, ActionLimiter, Events, Message, Messages}
   alias Techat.Repo
@@ -32,7 +35,9 @@ defmodule Techat.Chat.Pins do
 
   defp update_pin(scope, id, pin?) do
     with {:ok, message} <- Messages.get_message(scope, id),
-         :ok <- Access.check_post(scope, message.room) do
+         :ok <- Access.check_post(scope, message.room),
+         # A guest reads the pins but does not change them.
+         true <- Access.full_member?(scope) || {:error, :not_found} do
       cond do
         message.deleted_at || message.parent_id ->
           {:error, :not_found}

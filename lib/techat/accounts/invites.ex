@@ -1,12 +1,14 @@
 defmodule Techat.Accounts.Invites do
   @moduledoc """
   Invite links, the only way to join after the owner. The owner makes,
-  lists and revokes them; anyone holding a pending link can join once.
+  lists and revokes them; anyone holding a pending link can join once, as a
+  member or, when the link says so, as a guest of the rooms it names.
   """
 
   import Ecto.Query, warn: false
   alias Techat.Repo
   alias Techat.Accounts.{Admin, Invite, Member, MemberToken}
+  alias Techat.Chat.Room
 
   @list_limit 50
 
@@ -14,12 +16,21 @@ defmodule Techat.Accounts.Invites do
   Makes an invite and returns `{:ok, invite, token}`. The token is shown once
   as a link; only its hash is stored. An owner makes one on Members; the
   operator (`:operator`, `techatctl invite`) from the terminal.
+
+  Options: `role:` `"member"` (the default) or `"guest"`, and for a guest
+  `room_ids:`, the open or private rooms they land in: at least one, each
+  one the maker may read (the operator, any) and not archived.
+  `{:error, :no_rooms}` for a guest invite without such a room.
   """
-  def create_invite(scope) do
+  def create_invite(scope, opts \\ []) do
     # Never through a personal access token, whatever its scopes.
     at_keyboard? = match?(%Techat.Accounts.Scope{token_scopes: nil}, scope)
+    role = Keyword.get(opts, :role, "member")
 
-    if scope == :operator or (at_keyboard? and Admin.owner?(scope)) do
+    with true <-
+           (scope == :operator or (at_keyboard? and Admin.owner?(scope))) || {:error, :not_found},
+         true <- role in ~w(member guest) || {:error, :not_found},
+         {:ok, room_ids} <- pick_rooms(scope, role, Keyword.get(opts, :room_ids, [])) do
       token = :crypto.strong_rand_bytes(32)
       expires_at = DateTime.add(DateTime.utc_now(:second), Invite.validity_in_days(), :day)
 
@@ -27,14 +38,65 @@ defmodule Techat.Accounts.Invites do
         Repo.insert!(%Invite{
           token_hash: MemberToken.hash(token),
           created_by_id: if(scope == :operator, do: nil, else: scope.member.id),
-          expires_at: expires_at
+          expires_at: expires_at,
+          role: role,
+          room_ids: room_ids
         })
 
       {:ok, invite, Base.url_encode64(token, padding: false)}
-    else
-      {:error, :not_found}
     end
   end
+
+  defp pick_rooms(_scope, "member", _ids), do: {:ok, nil}
+
+  defp pick_rooms(scope, "guest", ids) when is_list(ids) do
+    ids =
+      Enum.flat_map(ids, fn id ->
+        case Techat.Accounts.parse_id(id) do
+          {:ok, id} -> [id]
+          _ -> []
+        end
+      end)
+
+    case Repo.all(from(r in guest_rooms(scope), where: r.id in ^ids, select: r.id)) do
+      [] -> {:error, :no_rooms}
+      found -> {:ok, Enum.sort(found)}
+    end
+  end
+
+  defp pick_rooms(_scope, _role, _ids), do: {:error, :no_rooms}
+
+  # The rooms a guest invite may name: open or private, not archived, and
+  # readable by its maker.
+  defp guest_rooms(scope) do
+    base = if scope == :operator, do: Room, else: Techat.Chat.Access.readable_rooms(scope)
+    from(r in base, where: r.kind != "direct" and is_nil(r.archived_at))
+  end
+
+  @doc "The rooms an owner may name in a guest invite, by name."
+  def guest_room_choices(scope) do
+    if Admin.owner?(scope) do
+      Repo.all(from(r in guest_rooms(scope), order_by: [asc: fragment("lower(?)", r.name)]))
+    else
+      []
+    end
+  end
+
+  @doc """
+  The rooms a guest invite names that still exist and are not archived, by
+  name: what the invite page shows and where the guest lands. Empty for a
+  member invite.
+  """
+  def invite_rooms(%Invite{role: "guest", room_ids: ids}) when is_list(ids) do
+    Repo.all(
+      from(r in Room,
+        where: r.id in ^ids and r.kind != "direct" and is_nil(r.archived_at),
+        order_by: [asc: fragment("lower(?)", r.name)]
+      )
+    )
+  end
+
+  def invite_rooms(_invite), do: []
 
   @doc "Pending invites, newest first, at most #{@list_limit}."
   def list_pending(scope) do
@@ -92,7 +154,7 @@ defmodule Techat.Accounts.Invites do
   """
   def accept_invite(encoded, attrs) do
     with %Invite{} = invite <- get_pending(encoded) || {:error, :invalid_invite},
-         changeset = Member.registration_changeset(%Member{role: "member"}, attrs),
+         changeset = Member.registration_changeset(%Member{role: invite.role || "member"}, attrs),
          true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)} do
       Repo.transact(fn ->
         now = DateTime.utc_now(:second)
@@ -106,7 +168,13 @@ defmodule Techat.Accounts.Invites do
                  ),
                  set: [used_at: now, member_id: member.id, updated_at: now]
                ) do
-          Techat.Chat.Memberships.join_default_rooms(member)
+          # A member joins the rooms everyone joins; a guest only the
+          # invite's rooms.
+          if member.role == "guest",
+            do:
+              Techat.Chat.Memberships.join_rooms(member, Enum.map(invite_rooms(invite), & &1.id)),
+            else: Techat.Chat.Memberships.join_default_rooms(member)
+
           {:ok, member}
         else
           {0, _} -> {:error, :invalid_invite}

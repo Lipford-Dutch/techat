@@ -24,7 +24,8 @@ defmodule Techat.Work.Rules do
   `{:not_allowed, agent}` with the agent's owner preloaded.
   """
   def check_start(%Scope{} = scope, %Room{} = room, %Member{kind: "agent"} = agent) do
-    with true <- (Access.person?(scope) and Access.active?(scope)) || {:error, :not_found},
+    # A guest asks no agent to start work.
+    with true <- Access.full_member?(scope) || {:error, :not_found},
          true <- not Room.direct?(room) || {:error, :not_found},
          :ok <- Access.check_post(scope, room),
          true <- Access.active?(Scope.for_member(agent)) || {:error, :not_found},
@@ -66,6 +67,9 @@ defmodule Techat.Work.Rules do
 
       is_nil(requester) or not Access.active?(Scope.for_member(requester)) ->
         "whoever asked was removed"
+
+      requester.role == "guest" ->
+        "whoever asked may no longer start its agent"
 
       not in_room?(requester.id, room.id) ->
         "whoever asked is no longer in the room"

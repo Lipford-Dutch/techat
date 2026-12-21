@@ -1,7 +1,8 @@
 defmodule TechatWeb.InviteLive do
   @moduledoc """
   Joining with an invite link: name, email and password, then signed in.
-  A used, expired or revoked link shows a plain message.
+  A guest's link says so, and names the rooms they land in. A used,
+  expired or revoked link shows a plain message.
   """
   use TechatWeb, :live_view
 
@@ -13,13 +14,15 @@ defmodule TechatWeb.InviteLive do
   @impl true
   def mount(params, _session, socket) do
     token = params["token"]
+    invite = Invites.get_pending(token)
 
     {:ok,
      socket
      |> assign(
        page_title: "Join techat",
        token: token,
-       valid?: Invites.get_pending(token) != nil,
+       valid?: invite != nil,
+       guest_rooms: if(invite && invite.role == "guest", do: Invites.invite_rooms(invite)),
        trigger_submit: false
      )
      |> assign_form(Accounts.change_registration())}
@@ -30,6 +33,16 @@ defmodule TechatWeb.InviteLive do
     ~H"""
     <Layouts.signed_out :if={@valid?} flash={@flash} title="Join techat">
       <:subtitle>Choose the name others see, and how you sign in.</:subtitle>
+      <p :if={@guest_rooms} id="invite-guest" class="text-body">
+        You are invited as a guest of {Enum.map_join(@guest_rooms, ", ", & &1.name)}. You will see only {if length(
+                                                                                                              @guest_rooms
+                                                                                                            ) ==
+                                                                                                              1,
+                                                                                                            do:
+                                                                                                              "that room",
+                                                                                                            else:
+                                                                                                              "those rooms"} and your direct messages.
+      </p>
       <.form
         for={@form}
         id="invite-form"

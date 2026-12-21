@@ -26,6 +26,22 @@ defmodule Techat.AccountsFixtures do
   """
   def owner_fixture(attrs \\ %{}), do: insert_member("owner", attrs)
 
+  @doc """
+  A person with the `guest` role, inserted directly, in `rooms` only (no
+  rooms joined by default), as a guest invite would leave them.
+  """
+  def guest_fixture(rooms, attrs \\ %{}) do
+    attrs = Map.new(attrs, fn {k, v} -> {to_string(k), v} end)
+
+    guest =
+      %Member{role: "guest"}
+      |> Member.registration_changeset(valid_member_attributes(attrs))
+      |> Repo.insert!()
+
+    Techat.Chat.Memberships.join_rooms(guest, Enum.map(rooms, & &1.id))
+    guest
+  end
+
   defp insert_member(role, attrs) do
     attrs = Map.new(attrs, fn {k, v} -> {to_string(k), v} end)
 
