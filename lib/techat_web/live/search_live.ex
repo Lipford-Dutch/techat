@@ -15,12 +15,17 @@ defmodule TechatWeb.SearchLive do
   @impl true
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
-    zone = if connected?(socket), do: Times.zone(get_connect_params(socket)["time_zone"])
+
+    {zone, clock} =
+      if connected?(socket),
+        do: Times.from_connect_params(get_connect_params(socket)),
+        else: Times.from_connect_params(nil)
 
     {:ok,
      assign(socket,
        page_title: "Search",
-       zone: zone || "Etc/UTC",
+       zone: zone,
+       clock: clock,
        authors: Search.list_authors(scope),
        former_authors: Search.list_former_authors(scope)
      )}
@@ -286,6 +291,8 @@ defmodule TechatWeb.SearchLive do
                 id={"result-#{result.message.id}"}
                 entry={result.entry}
                 zone={@zone}
+                clock={@clock}
+                show_date
               >
                 <p
                   class="truncate text-meta font-medium text-ink-muted"

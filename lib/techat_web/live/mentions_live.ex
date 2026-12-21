@@ -12,11 +12,14 @@ defmodule TechatWeb.MentionsLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    zone = if connected?(socket), do: Times.zone(get_connect_params(socket)["time_zone"])
+    {zone, clock} =
+      if connected?(socket),
+        do: Times.from_connect_params(get_connect_params(socket)),
+        else: Times.from_connect_params(nil)
 
     {:ok,
      socket
-     |> assign(page_title: "Mentions", zone: zone || "Etc/UTC", oldest_id: nil, more?: false)
+     |> assign(page_title: "Mentions", zone: zone, clock: clock, oldest_id: nil, more?: false)
      |> stream_configure(:mentions, dom_id: &"mention-#{&1.id}")
      |> load_page(nil)}
   end
@@ -74,10 +77,10 @@ defmodule TechatWeb.MentionsLive do
             </span>
             <time
               datetime={Times.iso(message.inserted_at)}
-              title={Times.full(message.inserted_at, @zone)}
+              title={Times.full(message.inserted_at, @zone, @clock)}
               class="text-meta font-medium text-ink-muted"
             >
-              {Times.short(message.inserted_at, @zone, DateTime.utc_now())}
+              {Times.short(message.inserted_at, @zone, @clock)}
             </time>
           </div>
           <div class="message-body text-body break-words">

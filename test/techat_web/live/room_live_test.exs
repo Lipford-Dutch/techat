@@ -85,7 +85,7 @@ defmodule TechatWeb.RoomLiveTest do
       # (The avatars carry initials in the same style.)
       names = authors |> Enum.map(&LazyHTML.text/1) |> Enum.reject(&(&1 in ["ST", "RL"]))
       assert names == ["Sam Taylor", "Rae Lee"]
-      assert length(Regex.scan(~r/role="separator"\s+aria-label="\d/, html)) == 1
+      assert length(Regex.scan(~r/role="separator"\s+aria-label="[A-Z][a-z]+, /, html)) == 1
     end
   end
 
@@ -407,7 +407,7 @@ defmodule TechatWeb.RoomLiveTest do
   end
 
   describe "times" do
-    test "today shows a time only, an older message its date and time, in the viewer's zone",
+    test "messages show a time alone with human day separators in the viewer's zone and clock",
          %{rae_conn: rae_conn, sam: sam, general: general} do
       old = message_fixture(sam, general, "old one")
       long_ago = DateTime.add(DateTime.utc_now(), -3, :day)
@@ -418,40 +418,75 @@ defmodule TechatWeb.RoomLiveTest do
 
       new = message_fixture(sam, general, "new one")
       zone = "America/New_York"
-      conn = put_connect_params(rae_conn, %{"time_zone" => zone})
+      conn = put_connect_params(rae_conn, %{"time_zone" => zone, "hour_cycle" => "h12"})
       {:ok, view, _} = live(conn, ~p"/rooms/general")
-
-      old_local = Times.local(long_ago, zone)
-      new_local = Times.local(new.inserted_at, zone)
 
       assert has_element?(
                view,
-               ~s(#message-#{old.id} time[title$="#{zone}"]),
-               Calendar.strftime(old_local, "%Y-%m-%d %H:%M")
+               ~s(#message-#{old.id} time[title="#{Times.full(long_ago, zone, :h12)}"]),
+               Times.time(long_ago, zone, :h12)
              )
 
       assert has_element?(
                view,
                ~s(#message-#{new.id} time[datetime="#{Times.iso(new.inserted_at)}"]),
-               Calendar.strftime(new_local, "%H:%M")
+               Times.time(new.inserted_at, zone, :h12)
              )
 
-      refute has_element?(view, "#message-#{new.id} time", Calendar.strftime(new_local, "%Y-"))
-      refute render(view) =~ ~r/yesterday/i
+      # The day separators carry human labels and full accessible names.
+      old_date = Times.local_date(long_ago, zone)
 
-      # The day separators carry absolute dates.
       assert has_element?(
                view,
-               ~s([role="separator"]),
-               Date.to_iso8601(DateTime.to_date(old_local))
+               ~s([role="separator"][aria-label="#{Times.day_full(old_date)}"]),
+               Times.day(old_date, zone)
              )
+
+      assert has_element?(view, ~s([role="separator"]), "Today")
+    end
+
+    test "a 12-hour browser sees 11:43 AM and a 24-hour browser sees 11:43",
+         %{rae_conn: rae_conn, sam: sam, general: general} do
+      msg = message_fixture(sam, general, "clock check")
+      at = ~U[2026-12-21 16:43:35Z]
+      Repo.update_all(where(Message, id: ^msg.id), set: [inserted_at: at])
+
+      conn_12 =
+        put_connect_params(rae_conn, %{
+          "time_zone" => "America/New_York",
+          "hour_cycle" => "h12"
+        })
+
+      {:ok, view_12, _} = live(conn_12, ~p"/rooms/general")
+
+      assert has_element?(
+               view_12,
+               ~s(#message-#{msg.id} time[title="Monday, December 21, 2026 at 11:43:35 AM EST"]),
+               "11:43 AM"
+             )
+
+      conn_24 =
+        put_connect_params(rae_conn, %{
+          "time_zone" => "America/New_York",
+          "hour_cycle" => "h23"
+        })
+
+      {:ok, view_24, _} = live(conn_24, ~p"/rooms/general")
+
+      assert has_element?(
+               view_24,
+               ~s(#message-#{msg.id} time[title="Monday, December 21, 2026 at 11:43:35 EST"]),
+               "11:43"
+             )
+
+      refute has_element?(view_24, "#message-#{msg.id} time", "AM")
     end
 
     test "a bad zone falls back to UTC", %{rae_conn: rae_conn, sam: sam, general: general} do
       message = message_fixture(sam, general, "hi")
       conn = put_connect_params(rae_conn, %{"time_zone" => "Not/AZone"})
       {:ok, view, _} = live(conn, ~p"/rooms/general")
-      assert has_element?(view, ~s(#message-#{message.id} time[title$="Etc/UTC"]))
+      assert has_element?(view, ~s(#message-#{message.id} time[title$=" UTC"]))
     end
   end
 

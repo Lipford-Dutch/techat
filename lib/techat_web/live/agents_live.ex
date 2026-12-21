@@ -18,11 +18,14 @@ defmodule TechatWeb.AgentsLive do
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
 
-    zone = if connected?(socket), do: Times.zone((get_connect_params(socket) || %{})["time_zone"])
+    {zone, clock} =
+      if connected?(socket),
+        do: Times.from_connect_params(get_connect_params(socket)),
+        else: Times.from_connect_params(nil)
 
     {:ok,
      socket
-     |> assign(zone: zone || "Etc/UTC")
+     |> assign(zone: zone, clock: clock)
      |> assign(page_title: "Agents", new_token: nil, agent: nil, photo_error: nil)
      |> assign(add_form: to_form(Agents.change_agent(), as: :agent))
      |> allow_upload(:photo,
@@ -150,6 +153,7 @@ defmodule TechatWeb.AgentsLive do
           alert_hook={@alert_hooks[agent.id]}
           owner?={Admin.owner?(@current_scope)}
           zone={@zone}
+          clock={@clock}
           revoke?={false}
         />
       </ul>
@@ -167,6 +171,7 @@ defmodule TechatWeb.AgentsLive do
           alert_hook={@alert_hooks[agent.id]}
           owner?={Admin.owner?(@current_scope)}
           zone={@zone}
+          clock={@clock}
           revoke?={true}
         />
       </ul>
@@ -178,6 +183,7 @@ defmodule TechatWeb.AgentsLive do
   attr :alert_hook, :map, default: nil
   attr :owner?, :boolean, default: false
   attr :zone, :string, required: true
+  attr :clock, :atom, default: :h24
   attr :revoke?, :boolean, required: true
 
   defp agent_row(assigns) do
@@ -198,7 +204,7 @@ defmodule TechatWeb.AgentsLive do
           <%= if @agent.deactivated_at do %>
             Revoked
           <% else %>
-            <.last_active at={@agent.last_used_at} zone={@zone} />
+            <.last_active at={@agent.last_used_at} zone={@zone} clock={@clock} />
           <% end %>
         </p>
       </div>
@@ -230,7 +236,7 @@ defmodule TechatWeb.AgentsLive do
           <%= if @agent.deactivated_at do %>
             Revoked. Its messages stay; it can no longer read or post.
           <% else %>
-            <.last_active at={@agent.last_used_at} zone={@zone} />
+            <.last_active at={@agent.last_used_at} zone={@zone} clock={@clock} />
           <% end %>
         </p>
       </div>
@@ -418,7 +424,7 @@ defmodule TechatWeb.AgentsLive do
             <div class="min-w-0">
               <p class="break-all font-medium">{token.name}</p>
               <p class="text-meta text-ink-muted">
-                <.last_active at={token.last_used_at} zone={@zone} />
+                <.last_active at={token.last_used_at} zone={@zone} clock={@clock} />
               </p>
             </div>
             <button

@@ -11,11 +11,14 @@ defmodule TechatWeb.QuestionsLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    zone = if connected?(socket), do: Times.zone(get_connect_params(socket)["time_zone"])
+    {zone, clock} =
+      if connected?(socket),
+        do: Times.from_connect_params(get_connect_params(socket)),
+        else: Times.from_connect_params(nil)
 
     {:ok,
      socket
-     |> assign(page_title: "Questions", zone: zone || "Etc/UTC", questions_listener: true)
+     |> assign(page_title: "Questions", zone: zone, clock: clock, questions_listener: true)
      |> assign(page: 1, questions: [], more?: false)}
   end
 
@@ -87,10 +90,10 @@ defmodule TechatWeb.QuestionsLive do
             </span>
             <time
               datetime={Times.iso(q.inserted_at)}
-              title={Times.full(q.inserted_at, @zone)}
+              title={Times.full(q.inserted_at, @zone, @clock)}
               class="text-meta font-medium text-ink-muted"
             >
-              {Times.short(q.inserted_at, @zone, DateTime.utc_now())}
+              {Times.short(q.inserted_at, @zone, @clock)}
             </time>
           </div>
           <div class="message-body text-body break-words">

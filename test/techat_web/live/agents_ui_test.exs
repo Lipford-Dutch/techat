@@ -359,13 +359,14 @@ defmodule TechatWeb.AgentsUITest do
       )
 
       conn = put_connect_params(conn, %{"time_zone" => "Asia/Tokyo"})
+      want = TechatWeb.Times.short(~U[2026-01-15 23:30:00Z], "Asia/Tokyo")
 
       {:ok, view, _} = live(conn, ~p"/agents")
-      assert has_element?(view, "#agent-#{agent.id} time", "2026-01-16 08:30")
+      assert has_element?(view, "#agent-#{agent.id} time", want)
       assert has_element?(view, "#agent-#{idle.id}", "Not active yet")
 
       {:ok, view, _} = live(conn, ~p"/rooms/general")
-      assert has_element?(view, "#room-members time", "2026-01-16 08:30")
+      assert has_element?(view, "#room-members time", want)
       assert has_element?(view, "#room-members", "Not active yet")
     end
 

@@ -672,12 +672,52 @@ def time_zone(run):
     iso = stamp.get_attribute("datetime")
     zone = ZoneInfo("Asia/Kolkata")
     local = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(zone)
-    today = datetime.now(zone).date()
-    want = local.strftime("%H:%M") if local.date() == today else local.strftime("%Y-%m-%d %H:%M")
+    cycle = page.evaluate('() => Intl.DateTimeFormat(undefined, {hour: "numeric"}).resolvedOptions().hourCycle')
+    if cycle in ("h11", "h12"):
+        hour = local.hour % 12 or 12
+        ampm = "AM" if local.hour < 12 else "PM"
+        want = f"{hour}:{local.minute:02d} {ampm}"
+    else:
+        want = local.strftime("%H:%M")
     expect(stamp).to_have_text(want)
     title = stamp.get_attribute("title") or ""
-    # Chromium names the zone by its older alias.
-    ensure(title.endswith(("Asia/Kolkata", "Asia/Calcutta")), f"the full time does not name the zone: {title!r}")
+    ensure(title.endswith(" IST"), f"the full time does not name the zone: {title!r}")
+
+
+@check("times: 12-hour (en-US) and 24-hour (en-GB) clocks and Today day separator")
+def clock_and_day_separator(run):
+    cookies = run.owner.context.cookies()
+    for locale, want_12h in (("en-US", True), ("en-GB", False)):
+        ctx = run.browser.new_context(
+            base_url=run.base,
+            viewport={"width": 1280, "height": 800},
+            timezone_id="America/New_York",
+            locale=locale,
+        )
+        run.watch_context(ctx)
+        try:
+            ctx.add_cookies(cookies)
+            page = ctx.new_page()
+            run.watch(page, f"clock-{locale}")
+            page.goto(ROOM)
+            connected(page)
+            expect(page.locator('#messages [role="separator"]').last).to_have_text("Today")
+            stamp = message_by_text(page, "first line").locator("time").first
+            iso = stamp.get_attribute("datetime")
+            local = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(
+                ZoneInfo("America/New_York")
+            )
+            if want_12h:
+                hour = local.hour % 12 or 12
+                ampm = "AM" if local.hour < 12 else "PM"
+                want = f"{hour}:{local.minute:02d} {ampm}"
+            else:
+                want = local.strftime("%H:%M")
+            expect(stamp).to_have_text(want)
+            title = stamp.get_attribute("title") or ""
+            ensure(title.endswith((" EST", " EDT")), f"unexpected title for {locale}: {title!r}")
+        finally:
+            ctx.close()
 
 
 def blur(page):

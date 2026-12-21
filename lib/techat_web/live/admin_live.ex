@@ -20,12 +20,16 @@ defmodule TechatWeb.AdminLive do
       Phoenix.PubSub.subscribe(Techat.PubSub, Techat.Link.admin_topic())
     end
 
-    zone = if connected?(socket), do: Times.zone((get_connect_params(socket) || %{})["time_zone"])
+    {zone, clock} =
+      if connected?(socket),
+        do: Times.from_connect_params(get_connect_params(socket)),
+        else: Times.from_connect_params(nil)
+
     if connected?(socket), do: Phoenix.PubSub.subscribe(Techat.PubSub, Instance.topic())
 
     {:ok,
      socket
-     |> assign(page_title: "Connections", zone: zone || "Etc/UTC")
+     |> assign(page_title: "Connections", zone: zone, clock: clock)
      |> assign(
        new_secret: nil,
        new_hook: nil,
@@ -152,7 +156,7 @@ defmodule TechatWeb.AdminLive do
           <p class="text-meta text-ink-muted">
             <span>
               <%= if c.last_push_at do %>
-                Last push {format_link_time(c.last_push_at, @zone)}
+                Last push <.time_stamp at={c.last_push_at} zone={@zone} clock={@clock} />
               <% else %>
                 No pushes yet
               <% end %>
@@ -160,7 +164,7 @@ defmodule TechatWeb.AdminLive do
             ·
             <span>
               <%= if c.last_pull_at do %>
-                Last pull {format_link_time(c.last_pull_at, @zone)}
+                Last pull <.time_stamp at={c.last_pull_at} zone={@zone} clock={@clock} />
               <% else %>
                 No pulls yet
               <% end %>
@@ -175,7 +179,7 @@ defmodule TechatWeb.AdminLive do
           <p :if={@delivery_errors[c.id]} class="text-meta font-medium text-error">
             Last failed delivery
             <span :if={@delivery_errors[c.id].at}>
-              {format_link_time(@delivery_errors[c.id].at, @zone)}
+              <.time_stamp at={@delivery_errors[c.id].at} zone={@zone} clock={@clock} />
             </span>
             · {@delivery_errors[c.id].error}
           </p>
@@ -353,9 +357,10 @@ defmodule TechatWeb.AdminLive do
               <p class="text-meta font-medium text-ink-muted">
                 <%= cond do %>
                   <% w.last_error -> %>
-                    Last try {Times.full(w.last_attempt_at, @zone)}: {w.last_error}
+                    Last try
+                    <.time_stamp at={w.last_attempt_at} zone={@zone} clock={@clock} />: {w.last_error}
                   <% w.last_success_at -> %>
-                    Last delivered {Times.full(w.last_success_at, @zone)}.
+                    Last delivered <.time_stamp at={w.last_success_at} zone={@zone} clock={@clock} />.
                   <% true -> %>
                     Nothing sent yet.
                 <% end %>
@@ -444,7 +449,7 @@ defmodule TechatWeb.AdminLive do
               </p>
               <p class="text-meta font-medium text-ink-muted">
                 <%= if h.last_used_at do %>
-                  Last alert {Times.full(h.last_used_at, @zone)}
+                  Last alert <.time_stamp at={h.last_used_at} zone={@zone} clock={@clock} />
                 <% else %>
                   No alerts yet.
                 <% end %>
@@ -765,14 +770,27 @@ defmodule TechatWeb.AdminLive do
   defp format_scopes(scopes) when is_list(scopes), do: Enum.join(scopes, ", ")
   defp format_scopes(_), do: "None"
 
-  defp format_link_time(iso, zone) when is_binary(iso) do
-    case DateTime.from_iso8601(iso) do
-      {:ok, dt, _} -> Times.full(dt, zone)
-      _ -> iso
-    end
-  end
+  attr :at, :any, default: nil
+  attr :zone, :string, required: true
+  attr :clock, :atom, default: :h24
 
-  defp format_link_time(_, _), do: ""
+  defp time_stamp(assigns) do
+    dt =
+      case assigns.at do
+        %DateTime{} = dt -> dt
+        iso when is_binary(iso) -> Times.parse_iso(iso)
+        _ -> nil
+      end
+
+    assigns = assign(assigns, :dt, dt)
+
+    ~H"""
+    <time :if={@dt} datetime={Times.iso(@dt)} title={Times.full(@dt, @zone, @clock)}>
+      {Times.short(@dt, @zone, @clock)}
+    </time>
+    <span :if={is_nil(@dt) and is_binary(@at)}>{@at}</span>
+    """
+  end
 
   defp connect_error(:invalid_address),
     do: "That is not a valid app address. Enter the https:// address with no path."

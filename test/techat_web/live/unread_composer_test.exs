@@ -235,17 +235,20 @@ defmodule TechatWeb.UnreadComposerTest do
   end
 
   describe "a thread line" do
-    test "dates the last reply even today, since it is not redrawn at midnight",
+    test "formats the last reply as a list time with full local title and ISO datetime",
          %{rae_conn: rae_conn, sam: sam, general: general} do
       parent = message_fixture(sam, general, "parent")
 
-      {:ok, _} =
+      {:ok, reply} =
         Chat.create_message(scope(sam), general, %{"body" => "r", "parent_id" => parent.id})
 
       {:ok, view, _} = live(rae_conn, ~p"/rooms/general")
-      today = Date.utc_today() |> Date.to_iso8601()
       shown = view |> element("#thread-link-#{parent.id} time") |> render()
-      assert shown =~ ~r/>\s*#{today} \d\d:\d\d\s*</
+      assert shown =~ ~s(datetime="#{TechatWeb.Times.iso(reply.inserted_at)}")
+      assert shown =~ ~s(title="#{TechatWeb.Times.full(reply.inserted_at, "Etc/UTC", :h24)}")
+
+      assert shown =~
+               ~r/>\s*#{Regex.escape(TechatWeb.Times.short(reply.inserted_at, "Etc/UTC", :h24))}\s*</
     end
   end
 

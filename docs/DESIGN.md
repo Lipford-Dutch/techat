@@ -50,8 +50,18 @@ the names and the rules. Change both in the same PR.
   and try again."
 - Accounts: "sign in" and "sign out" (never "log in"), "invite link",
   "reset link", "deactivate" and "reactivate" (never "delete" for a member).
-- Times today: `09:41`. Anything older: absolute, `2026-11-28 16:53`.
-  Never "yesterday" or "last week".
+- Dates and times read the way people say them, in the viewer's time zone
+  and the browser's 12- or 24-hour clock (sent on connect alongside the
+  zone; static renders default to UTC and 24-hour until connected).
+  A time alone (a message's time): `11:43 AM` (no leading zero) or `11:43`.
+  Day separators: `Today`, `Yesterday`, `Mon, Dec 21` within this year,
+  and `Dec 21, 2025` beyond it (accessible name: the full date, e.g.
+  `Monday, December 21, 2026`). A time in a list (a thread's last reply,
+  Threads, Mentions, Search, Work, Agents, Members, Notifications, Cairn
+  links): `11:43 AM` today, `Yesterday 11:43 AM`, `Dec 21, 11:43 AM` this
+  year, and `Dec 21, 2025` beyond it. Every `<time>` keeps ISO 8601 UTC
+  in `datetime` and the full local date and time with the zone's short
+  name in `title` (`Monday, December 21, 2026 at 11:43:35 AM EST`).
 
 ## 3. Color
 
@@ -128,15 +138,16 @@ code blocks and tables use the full available width.
   message as `body`. Hover gives a soft `surface-200` wash (`hover:bg-base-200/70`,
   `150ms`). A message mentioning you gets `mention-tint`. A flat list, no
   bubbles: a new group starts when the author changes, more than five minutes
-  pass, or the day changes. Later messages in a group show their `HH:MM` in
+  pass, or the day changes. Later messages in a group show their time in
   the avatar's gutter on hover. Scrolling more than 400px above the bottom of
   the room reveals a floating "Jump to latest" pill button centered above the
   composer that scrolls smoothly back to the bottom (instantly under reduced
   motion). Messages by others that arrive while scrolled up show it at once
   and it counts them: "1 new message", "3 new messages". On a page of older
   messages (opened at one, "These are older messages") it loads the newest,
-  as "Go to the latest" does. Every time is a `<time>` with the full local time and zone in
-  `title` and ISO 8601 UTC in `datetime`. Built in
+  as "Go to the latest" does. Every time is a `<time>` with the full local
+  date, time and zone short name in `title` and ISO 8601 UTC in `datetime`.
+  Built in
   `lib/techat_web/components/message_group_components.ex`.
 - **Reactions (#64):** a small palette of six, by stable key, each a
   Heroicon (`micro`, monochrome, `currentColor`) with a word: Done
@@ -154,9 +165,10 @@ code blocks and tables use the full available width.
   A pill is a button that toggles yours where you may post, plain text
   elsewhere. A removed message shows none. Built in
   `lib/techat_web/components/reaction_components.ex`.
-- **Day separator (M2):** a `meta` line in `ink-muted` with the absolute
-  date (`2026-11-28`) between two `line` rules, `role="separator"`. Never
-  "Today" or "Yesterday".
+- **Day separator (M2):** a `meta` line in `ink-muted` with the viewer's
+  local date (`Today`, `Yesterday`, `Mon, Dec 21` this year, `Dec 21, 2025`
+  beyond it) between two `line` rules, `role="separator"`, whose
+  accessible name is the full date (`Monday, December 21, 2026`).
 - **Message body (M2, #64):** Markdown as `body`; links in `brand`, underlined,
   opening in a new tab; inline code and code blocks in the `code` style on
   `surface-300` (`radius-sm` inline, `radius-md` blocks); a Markdown image
@@ -521,10 +533,9 @@ code blocks and tables use the full available width.
   `code` size without the mono face), `space-2` between its parts, `space-1`
   above, underlined on hover. In it: the latest replier's `small` avatar, the
   count ("1 reply", "3 replies"), then the latest replier's name and the
-  time of the last reply in `ink-muted` at 500, always with its date
-  (`2026-11-28 16:53`): unlike a message's time it has no day separator
-  above it, and a page left open past midnight would make a bare `16:20`
-  wrong. Removed replies are left out
+  time of the last reply in `ink-muted` at 500 in the list format
+  (`11:43 AM`, `Yesterday 11:43 AM`, `Dec 21, 11:43 AM`, or `Dec 21, 2025`).
+  Removed replies are left out
   of the count and the latest reply. It updates live. "Reply in thread" (a
   chat-bubbles icon with that label) is among every message's actions. A
   reply also sent to the room shows in the room's list with a `meta`

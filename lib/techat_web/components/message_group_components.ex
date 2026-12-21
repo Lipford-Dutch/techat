@@ -19,6 +19,12 @@ defmodule TechatWeb.MessageGroupComponents do
   attr :id, :string, required: true
   attr :entry, :map, required: true, doc: "from TechatWeb.MessageEntries"
   attr :zone, :string, required: true
+  attr :clock, :atom, default: :h24
+
+  attr :show_date, :boolean,
+    default: false,
+    doc: "include the date when there is no day separator"
+
   attr :viewer_id, :integer, default: nil, doc: "the acting member, for the mention tint"
   attr :now, :any, default: nil, doc: "the clock, for tests"
   slot :inner_block, required: true
@@ -27,11 +33,17 @@ defmodule TechatWeb.MessageGroupComponents do
     message = assigns.entry.message
     now = assigns.now || DateTime.utc_now()
 
+    label =
+      if assigns.show_date,
+        do: Times.short(message.inserted_at, assigns.zone, assigns.clock, now),
+        else: Times.time(message.inserted_at, assigns.zone, assigns.clock)
+
     assigns =
       assign(assigns,
         message: message,
-        short: Times.short(message.inserted_at, assigns.zone, now),
-        full: Times.full(message.inserted_at, assigns.zone),
+        now: now,
+        time_label: label,
+        full: Times.full(message.inserted_at, assigns.zone, assigns.clock),
         iso: Times.iso(message.inserted_at)
       )
 
@@ -40,11 +52,11 @@ defmodule TechatWeb.MessageGroupComponents do
       <div
         :if={@entry.day}
         role="separator"
-        aria-label={Times.day(@entry.day)}
+        aria-label={Times.day_full(@entry.day)}
         class="flex items-center gap-3 py-2 text-meta font-medium text-ink-muted"
       >
         <span class="h-px flex-1 bg-line" aria-hidden="true"></span>
-        <span aria-hidden="true">{Times.day(@entry.day)}</span>
+        <span aria-hidden="true">{Times.day(@entry.day, @zone, @now)}</span>
         <span class="h-px flex-1 bg-line" aria-hidden="true"></span>
       </div>
       <div
@@ -69,15 +81,15 @@ defmodule TechatWeb.MessageGroupComponents do
           )
         ]}
       >
-        <div class="w-9 shrink-0">
+        <div class="flex w-9 shrink-0 justify-end">
           <.avatar :if={@entry.head?} member={@message.author} size="message" decorative />
           <time
             :if={not @entry.head?}
             datetime={@iso}
             title={@full}
-            class="invisible block pt-1 text-meta font-medium text-ink-muted group-hover/message:visible"
+            class="invisible block whitespace-nowrap pt-1 text-meta font-medium text-ink-muted group-hover/message:visible"
           >
-            {Times.local(@message.inserted_at, @zone) |> Calendar.strftime("%H:%M")}
+            {Times.time(@message.inserted_at, @zone, @clock)}
           </time>
         </div>
         <div class="min-w-0 flex-1">
@@ -85,7 +97,7 @@ defmodule TechatWeb.MessageGroupComponents do
             <.member_name member={@message.author} class="text-author font-semibold" />
             <.work_label :if={@message.work_label} label={@message.work_label} />
             <time datetime={@iso} title={@full} class="text-meta font-medium text-ink-muted">
-              {@short}
+              {@time_label}
             </time>
           </div>
           {render_slot(@inner_block)}
