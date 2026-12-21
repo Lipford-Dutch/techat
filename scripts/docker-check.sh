@@ -135,7 +135,7 @@ step "first run from outside the container: a setup code in the log, and a new o
 compose logs techat 2>&1 | grep -q 'one-time setup code: ' || fail "the server did not print a setup code at start"
 # A request through the published port is not from the container itself, so /setup asks for the code.
 curl -sS "$base/setup" | grep -q 'id="setup_code"' || fail "/setup from outside did not ask for the setup code"
-setup_code="$(ctl setup-code)"
+setup_code="$(ctl setup-code | head -n 1)"
 case "$setup_code" in
   ????-????-????-????-????-????) ;;
   *) fail "techatctl setup-code did not print a code: $setup_code" ;;

@@ -10,7 +10,8 @@ defmodule Techat.Accounts.SetupCode do
   (`setup_code_hash`), so it cannot be read back: the server makes a new
   one each time it starts while there is no owner and prints it to its log
   (`announce/0`), and `techatctl setup-code` makes and prints another,
-  which replaces it. Creating the owner deletes it (`clear/0`). Checking
+  which replaces it until the server next starts: the newest log line
+  always holds the code that works. Creating the owner deletes it (`clear/0`). Checking
   compares hashes in constant time; guesses are counted by
   `Techat.Accounts.SignInLimiter` (`Techat.Accounts.create_first_owner/2`).
   """

@@ -5,11 +5,15 @@ defmodule TechatWeb.PushController do
   swapped (`Techat.Push.renew_device/3`), so notifications do not stop
   silently when a browser renews its subscription.
 
-  A service worker holds no CSRF token, so this route has none: the session
-  cookie names the member (it is `SameSite=Lax`, never sent on another
-  site's POST), the request must carry this install's own `Origin`, and its
-  body is JSON, which another site cannot send without asking first. It
-  only ever changes a device of the member signed in.
+  A service worker holds no CSRF token, so this route has none. Instead:
+  the session cookie names the member (it is `SameSite=Lax`, never sent on
+  another site's POST); the request must carry an `Origin` that is this
+  install's own address (`TechatWeb.Origins`: the public address, its
+  loopback spellings, or one in `TECHAT_ALLOWED_ORIGINS`); and its body
+  must be `application/json`, which another site cannot send without a
+  preflight. A form, `text/plain` or any other body is refused with 415
+  before it is read (`TechatWeb.Api.Parsers`). It only ever changes a
+  device of the member signed in.
   """
   use TechatWeb, :controller
 
@@ -20,6 +24,9 @@ defmodule TechatWeb.PushController do
     token = get_session(conn, :member_token)
 
     cond do
+      not json?(conn) ->
+        send_resp(conn, 415, "")
+
       not same_origin?(conn) ->
         send_resp(conn, 403, "")
 
@@ -33,6 +40,20 @@ defmodule TechatWeb.PushController do
           {:error, :too_fast} -> send_resp(conn, 429, "")
           {:error, _reason} -> send_resp(conn, 400, "")
         end
+    end
+  end
+
+  @doc "True when the request says its body is JSON, and nothing else."
+  def json?(conn) do
+    case get_req_header(conn, "content-type") do
+      [type] ->
+        case Plug.Conn.Utils.content_type(type) do
+          {:ok, "application", "json", _params} -> true
+          _ -> false
+        end
+
+      _ ->
+        false
     end
   end
 

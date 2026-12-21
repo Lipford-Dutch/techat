@@ -59,6 +59,22 @@ defmodule TechatWeb.Api.Parsers do
   # to check its signature over the exact bytes.
   def call(%Plug.Conn{path_info: ["hooks" | _]} = conn, _opts), do: conn
 
+  # The service worker's push renewal has no CSRF token, so it is read only
+  # as JSON, which another site cannot send without a preflight; any other
+  # body is left unread and `TechatWeb.PushController` answers 415.
+  def call(%Plug.Conn{path_info: ["push", "renew"]} = conn, opts) do
+    if TechatWeb.PushController.json?(conn),
+      do: Plug.Parsers.call(conn, opts.api),
+      else: conn
+  rescue
+    _ in [
+      Plug.Parsers.ParseError,
+      Plug.Parsers.BadEncodingError,
+      Plug.Parsers.RequestTooLargeError
+    ] ->
+      conn |> Plug.Conn.send_resp(400, "") |> Plug.Conn.halt()
+  end
+
   def call(conn, opts), do: Plug.Parsers.call(conn, opts.pages)
 
   defp too_large(conn),

@@ -79,12 +79,17 @@ defmodule Techat.Accounts.SetupCodeTest do
   end
 
   test "techatctl setup-code prints a new code while there is no owner, and refuses after" do
+    first_line = fn text -> text |> String.split("\n") |> hd() end
+
     assert {0, :stdio, text} = Release.outcome(["setup-code"])
-    assert SetupCode.valid?(String.trim(text))
+    assert SetupCode.valid?(first_line.(text))
+    # It says how long the code lasts: until the server next starts.
+    assert text =~ "works until the server next starts"
+    assert text =~ "the server prints a new one to its log at each start while there is no owner"
 
     assert {0, :stdio, again} = Release.outcome(["setup-code"])
-    refute SetupCode.valid?(String.trim(text))
-    assert SetupCode.valid?(String.trim(again))
+    refute SetupCode.valid?(first_line.(text))
+    assert SetupCode.valid?(first_line.(again))
 
     owner_fixture()
     assert {1, :stderr, refusal} = Release.outcome(["setup-code"])

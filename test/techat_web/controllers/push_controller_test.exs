@@ -58,6 +58,32 @@ defmodule TechatWeb.PushControllerTest do
     assert Repo.get!(Subscription, device.id).endpoint == "http://127.0.0.1:9/push/new"
   end
 
+  test "refuses a body that is not JSON, which another site could send without asking",
+       %{conn: conn, device: device} do
+    body = fresh(%{"old_endpoint" => device.endpoint})
+
+    form =
+      conn
+      |> put_req_header("origin", origin())
+      |> put_req_header("content-type", "application/x-www-form-urlencoded")
+      |> post(~p"/push/renew", Plug.Conn.Query.encode(body))
+
+    assert response(form, 415)
+
+    for type <- ["text/plain", "multipart/form-data; boundary=x", "application/jsonx"] do
+      conn =
+        build_conn()
+        |> Plug.Test.init_test_session(member_token: get_session(conn, :member_token))
+        |> put_req_header("origin", origin())
+        |> put_req_header("content-type", type)
+        |> post(~p"/push/renew", Jason.encode!(body))
+
+      assert response(conn, 415), type
+    end
+
+    assert Repo.get!(Subscription, device.id).endpoint == device.endpoint
+  end
+
   test "refuses another origin, a signed-out browser, someone else's device and a bad body",
        %{conn: conn, device: device} do
     assert response(renew(conn, fresh(), "https://evil.example.com"), 403)

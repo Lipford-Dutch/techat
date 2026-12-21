@@ -285,6 +285,13 @@ defmodule TechatWeb.AgentsLive do
             accept="image/png,image/jpeg,image/webp"
             class="file-input w-full max-w-sm"
           />
+          <p
+            :for={error <- photo_entry_errors(@uploads.photo)}
+            class="text-meta font-medium text-error"
+            role="alert"
+          >
+            {photo_refusal(error)}
+          </p>
           <p :if={@photo_error} id="photo-error" class="text-meta font-medium text-error" role="alert">
             {@photo_error}
           </p>
@@ -663,7 +670,12 @@ defmodule TechatWeb.AgentsLive do
 
     cond do
       Enum.any?(upload.entries, &(not &1.valid?)) ->
-        {:noreply, assign(socket, photo_error: "This file cannot be a photo. Choose another.")}
+        # The refusal already shows under the file; saying it again adds nothing.
+        error =
+          if photo_entry_errors(upload) == [],
+            do: "This file cannot be a photo. Choose another."
+
+        {:noreply, assign(socket, photo_error: error)}
 
       upload.entries == [] ->
         {:noreply, assign(socket, photo_error: "Choose a photo first.")}
@@ -709,6 +721,13 @@ defmodule TechatWeb.AgentsLive do
   end
 
   defp alert_agent?(_socket, _id), do: false
+
+  # Why each chosen file was refused as it was chosen (its size, an HEIC).
+  defp photo_entry_errors(upload) do
+    for entry <- upload.entries, error <- upload_errors(upload, entry), uniq: true do
+      if error == :too_large, do: :photo_too_large, else: error
+    end
+  end
 
   defp photo_refusal(:photo_too_large),
     do: "Photo is over #{Uploads.max_photo_mb()} MB. Try a smaller image."

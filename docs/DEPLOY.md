@@ -122,7 +122,10 @@ docker compose logs techat | grep "setup code"
 ```
 
 `docker compose exec techat techatctl setup-code` prints a new code, which
-replaces the one in the log. The code stops working once the owner exists.
+replaces the one in the log. It works until the server next starts: the
+server prints a new code to its log at each start while there is no owner,
+so after a restart the newest code in the log is the one that works. The
+code stops working once the owner exists.
 Ten wrong codes from one address in 15 minutes and that address waits.
 
 To try it from your own computer before setting up the tunnel, forward the
@@ -154,7 +157,7 @@ out of it):
 | Command | What it does |
 |---|---|
 | `techatctl owner --name NAME --email EMAIL` | Creates the first owner; the password on standard input |
-| `techatctl setup-code` | Prints a new one-time code for **Set up techat** opened from another machine, while there is no owner; it replaces the code in the log |
+| `techatctl setup-code` | Prints a new one-time code for **Set up techat** opened from another machine, while there is no owner; it replaces the code in the log and works until the server next starts |
 | `techatctl reset-link --email EMAIL` | Prints a one-time password reset link for that person (works once, for 24 hours); see [Locked out](#locked-out) |
 | `techatctl invite` | Prints a one-time invite link (works once, for 7 days), so a server with no browser can bring in its first person |
 | `techatctl members list` | Every person: id, name, email, `owner` or `member`, `active` or `deactivated` |

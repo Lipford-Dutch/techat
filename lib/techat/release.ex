@@ -308,13 +308,18 @@ defmodule Techat.Release do
   @doc """
   A new one-time setup code, for `/setup` opened from anywhere but this
   machine while there is no owner. It replaces the code the server printed
-  at start. The text is only the code.
+  at start, and works until the server next starts, which prints a new one.
+  The code is the first line, alone; the lines after it say so.
   """
   def setup_code do
     start()
 
     if Techat.Accounts.setup_needed?(),
-      do: {:ok, Techat.Accounts.SetupCode.new!()},
+      do:
+        {:ok,
+         Techat.Accounts.SetupCode.new!() <>
+           "\nThis code replaces the one in the log and works until the server next starts; " <>
+           "the server prints a new one to its log at each start while there is no owner."},
       else: {:error, "This install already has an owner, so no setup code is needed."}
   end
 
