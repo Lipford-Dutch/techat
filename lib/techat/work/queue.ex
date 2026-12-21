@@ -181,7 +181,7 @@ defmodule Techat.Work.Queue do
         cond do
           count == 1 ->
             request = load(request.id)
-            Events.announce(request)
+            Events.announce(request, webhook?: false)
             {:ok, request, claim}
 
           connector_valid?(connector) ->
@@ -291,7 +291,7 @@ defmodule Techat.Work.Queue do
       case Repo.update_all(update, set: set) do
         {1, _} ->
           request = load(request.id)
-          Events.announce(request)
+          Events.announce(request, webhook?: false)
           {:ok, request}
 
         {0, _} ->

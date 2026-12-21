@@ -55,7 +55,7 @@ defmodule Techat.Work.Timeouts do
         ]
       )
 
-    if count == 1, do: Events.announce(Repo.get!(Request, request.id))
+    if count == 1, do: Events.announce(Repo.get!(Request, request.id), webhook?: false)
   end
 
   defp expire_started(now) do
