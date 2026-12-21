@@ -157,6 +157,48 @@ func TestAgentsByNameKeepTheOldRule(t *testing.T) {
 	h.waitStatus(f, other, "finished")
 }
 
+// The log says per-agent takes only when they happen: every agent given by
+// id. With an agent given by name it says they share one queue, and how to
+// give each its own.
+func TestTheLogSaysWhetherAgentsShareAQueue(t *testing.T) {
+	perAgent := "the server takes work per agent; a busy agent no longer holds back the others"
+	shared := "agents given by name share one queue"
+	for _, tc := range []struct {
+		name   string
+		agents func(h *harness) string
+		want   string
+		not    string
+	}{
+		{"by id", func(h *harness) string {
+			return h.agentByID(7, []string{h.script("a.sh", "exit 0\n")}, "") + h.agentByID(8, []string{h.script("b.sh", "exit 0\n")}, "")
+		}, perAgent, shared},
+		{"by name", func(h *harness) string {
+			return h.agentTOML("Claude", []string{h.script("a.sh", "exit 0\n")}, "") + h.agentTOML("Codex", []string{h.script("b.sh", "exit 0\n")}, "")
+		}, shared, perAgent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t, testToken)
+			h := newHarness(t)
+			h.start(h.config(h.serverTOML("techat", f, testToken, tc.agents(h))), fastOptions())
+			deadline := time.Now().Add(5 * time.Second)
+			for !strings.Contains(h.log.String(), tc.want) && time.Now().Before(deadline) {
+				time.Sleep(20 * time.Millisecond)
+			}
+			h.stop()
+			log := h.log.String()
+			if !strings.Contains(log, tc.want) {
+				t.Fatalf("the log does not say %q:\n%s", tc.want, log)
+			}
+			if strings.Contains(log, tc.not) {
+				t.Errorf("the log says %q:\n%s", tc.not, log)
+			}
+			if tc.name == "by name" && !strings.Contains(log, "give each agent its id (id = 7)") {
+				t.Errorf("the log does not say how to take work per agent:\n%s", log)
+			}
+		})
+	}
+}
+
 func TestProgressIsReportedWhileASessionRuns(t *testing.T) {
 	f := newFake(t, testToken)
 	h := newHarness(t)

@@ -140,9 +140,19 @@ func (l *serverLoop) noteFilters(on bool) {
 	if l.filters.Swap(on) == on || len(l.cfg.Agents) < 2 {
 		return
 	}
-	if on {
+	byID := true
+	for _, a := range l.cfg.Agents {
+		if a.ID == "" {
+			byID = false
+		}
+	}
+	switch {
+	case on && byID:
 		l.event("", "the server takes work per agent; a busy agent no longer holds back the others")
-	} else {
+	case on:
+		// A take can name an agent only by its id (waitTake).
+		l.event("", "agents given by name share one queue: while one is busy, no more work is taken for the others; give each agent its id (id = 7) to take work per agent")
+	default:
 		l.event("", "the server no longer takes work per agent; waiting until every agent is free before taking more")
 	}
 }
