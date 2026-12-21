@@ -15,11 +15,15 @@ defmodule Techat.Application do
     Techat.Accounts.AccessWatch,
     Techat.Checkpointer,
     Techat.Link.Worker,
+    Techat.StdinWatch,
     TechatWeb.Endpoint
   ]
 
   @impl true
   def start(_type, _args) do
+    # Before anything is written or migrated: a database a newer techat has
+    # migrated stops the start with one sentence and exit status 1.
+    refuse_newer_database()
     TechatWeb.RemoteIp.configure(Application.get_env(:techat, :trusted_proxies))
     # No token or signing secret ever reaches a log line.
     Techat.LogRedact.install()
@@ -28,8 +32,11 @@ defmodule Techat.Application do
     # leaves that to the server, or makes them when it needs them).
     if not tool?, do: Techat.Push.Keys.ensure!()
 
+    # The desktop app's server stops when the app that started it is
+    # gone (TECHAT_STOP_ON_STDIN_CLOSE); nothing else starts it.
     children =
       serving_lock(not tool? and Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint)) ++
+        Techat.StdinWatch.children() ++
         [
           TechatWeb.Telemetry,
           Techat.Repo,
@@ -127,6 +134,17 @@ defmodule Techat.Application do
     if message =
          Techat.Backup.Staging.swept_message(Techat.Backup.Staging.sweep(Techat.Data.dir!())),
        do: Logger.warning(message)
+  end
+
+  defp refuse_newer_database do
+    case Techat.SchemaCheck.check() do
+      :ok ->
+        :ok
+
+      {:error, sentence} ->
+        IO.puts(:stderr, sentence)
+        System.halt(1)
+    end
   end
 
   defp child_module({module, _opts}), do: module

@@ -152,6 +152,18 @@ defmodule TechatWeb.NotificationsLiveTest do
     assert has_element?(view, "#device-error", "Reload the page and turn notifications on again.")
   end
 
+  test "an endpoint that is another person's device, with other keys, says so and keeps it",
+       %{sam_conn: conn, lee: lee, push: push} do
+    {device, _} = FakePush.subscribe(push, lee)
+    {:ok, view, _html} = live(conn, ~p"/settings/notifications")
+    params = FakePush.subscription_params(FakePush.browser(), device.endpoint)
+
+    render_hook(device_hook(view), "subscribe", params)
+    assert_reply(view, %{ok: false})
+    assert has_element?(view, "#device-error", "Another person's device already uses")
+    assert Repo.get!(Techat.Push.Subscription, device.id).member_id == lee.id
+  end
+
   test "a refused subscription says why and replies not ok", %{sam_conn: conn, push: push} do
     {:ok, view, _html} = live(conn, ~p"/settings/notifications")
 

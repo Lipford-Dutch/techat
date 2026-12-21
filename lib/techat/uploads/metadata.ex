@@ -19,9 +19,13 @@ defmodule Techat.Uploads.Metadata do
     verbatim (so their CRCs remain exact).
 
   * **WebP:** strips the `EXIF` and `XMP ` chunks, plus any trailing bytes
-    after the RIFF data, then writes the RIFF size again and clears the EXIF
-    and XMP flags of the `VP8X` header. Every other chunk (`VP8 `, `VP8L`,
-    `VP8X`, `ALPH`, `ANIM`, `ANMF`, `ICCP`, unknown ones) is kept verbatim.
+    after the RIFF data, then writes the RIFF size again and clears the XMP
+    flag of the `VP8X` header. As for JPEG, when the `EXIF` chunk carried an
+    orientation other than `1` (`2..8`), a minimal 26-byte `EXIF` chunk
+    holding only that tag is written back at the end and the `VP8X` EXIF
+    flag stays set; otherwise the flag is cleared. Every other chunk (`VP8 `,
+    `VP8L`, `VP8X`, `ALPH`, `ANIM`, `ANMF`, `ICCP`, unknown ones) is kept
+    verbatim.
 
   Malformed or truncated images, and any other content type, return
   `:unchanged` so a valid file is never corrupted.
@@ -31,13 +35,16 @@ defmodule Techat.Uploads.Metadata do
   far below that.
   """
 
+  import Bitwise, only: [|||: 2]
+
   @png_signature <<0x89, "PNG\r\n", 0x1A, "\n">>
   @png_strip_chunks MapSet.new(~w(eXIf tEXt zTXt iTXt tIME))
   @jpeg_strip_markers [0xED, 0xFE]
   @max_ifd_entries 256
   @max_strip_bytes 64_000_000
-  # VP8X flags: EXIF 0x08 and XMP 0x04, in the first byte of its data.
-  @webp_metadata_flags 0x0C
+  # VP8X flags, in the first byte of its data: EXIF 0x08 and XMP 0x04.
+  @webp_exif_flag 0x08
+  @webp_xmp_flag 0x04
 
   @doc """
   Strips metadata from `data` for `"image/jpeg"`, `"image/png"` or
@@ -86,20 +93,27 @@ defmodule Techat.Uploads.Metadata do
   Reads the EXIF Orientation tag (`0x0112`, values `1..8`) from an `APP1`
   segment payload, or returns `nil` when absent or malformed.
   """
-  def exif_orientation(<<"Exif", 0, 0, tiff::binary>>) do
-    case tiff do
-      <<"II", 42::little-16, offset::little-32, _::binary>> ->
-        read_ifd_orientation(tiff, offset, :little)
-
-      <<"MM", 42::big-16, offset::big-32, _::binary>> ->
-        read_ifd_orientation(tiff, offset, :big)
-
-      _ ->
-        nil
-    end
-  end
-
+  def exif_orientation(<<"Exif", 0, 0, tiff::binary>>), do: tiff_orientation(tiff)
   def exif_orientation(_payload), do: nil
+
+  # The TIFF structure EXIF is: a byte order, 42, and the first IFD's offset.
+  defp tiff_orientation(<<"II", 42::little-16, offset::little-32, _::binary>> = tiff),
+    do: read_ifd_orientation(tiff, offset, :little)
+
+  defp tiff_orientation(<<"MM", 42::big-16, offset::big-32, _::binary>> = tiff),
+    do: read_ifd_orientation(tiff, offset, :big)
+
+  defp tiff_orientation(_), do: nil
+
+  @doc """
+  Reads the Orientation tag from the data of a WebP `EXIF` chunk: the TIFF
+  structure as the WebP format has it, or behind an `Exif\\0\\0` header as
+  some writers put it. `nil` when absent or malformed.
+  """
+  def webp_exif_orientation(<<"Exif", 0, 0, _::binary>> = payload),
+    do: exif_orientation(payload)
+
+  def webp_exif_orientation(tiff) when is_binary(tiff), do: tiff_orientation(tiff)
 
   @doc """
   Returns the first EXIF Orientation tag (`1..8`) found in a JPEG's `APP1`
@@ -175,11 +189,9 @@ defmodule Techat.Uploads.Metadata do
     end
   end
 
-  defp minimal_exif_app1(orientation) when orientation in 2..8 do
-    payload = <<
-      "Exif",
-      0,
-      0,
+  # A TIFF structure with one IFD holding only the Orientation tag.
+  defp minimal_tiff(orientation) when orientation in 2..8 do
+    <<
       "MM",
       42::big-16,
       8::big-32,
@@ -191,8 +203,17 @@ defmodule Techat.Uploads.Metadata do
       0::16,
       0::big-32
     >>
+  end
 
+  defp minimal_exif_app1(orientation) when orientation in 2..8 do
+    payload = <<"Exif", 0, 0, minimal_tiff(orientation)::binary>>
     <<0xFF, 0xE1, byte_size(payload) + 2::big-16, payload::binary>>
+  end
+
+  # The WebP form: the TIFF structure alone, 26 bytes, so no pad byte.
+  defp minimal_webp_exif(orientation) when orientation in 2..8 do
+    tiff = minimal_tiff(orientation)
+    <<"EXIF", byte_size(tiff)::little-32, tiff::binary>>
   end
 
   ## JPEG
@@ -393,10 +414,29 @@ defmodule Techat.Uploads.Metadata do
     body = binary_part(data, 12, size - 4)
     trailing? = byte_size(data) > size + 8
 
-    case webp_loop(body, [], false) do
-      {:ok, chunks, stripped?} when stripped? or trailing? ->
-        chunks = Enum.reverse(chunks)
-        chunks = if stripped?, do: Enum.map(chunks, &clear_vp8x_flags/1), else: chunks
+    case webp_loop(body, %{chunks: [], stripped?: false, orientation: nil, kept: nil}) do
+      {:ok, %{stripped?: stripped?} = found} when stripped? or trailing? ->
+        # A viewer reads the EXIF chunk only when the VP8X EXIF flag says it
+        # is there. With the flag set, orientation 2..8 survives as a
+        # minimal chunk (one already in the file is kept). With it clear the
+        # picture was shown unturned, so no EXIF chunk is left and the flag
+        # stays clear: turning it on would rotate the picture.
+        shown? = Enum.any?(found.chunks, &webp_exif_flag?/1)
+
+        chunks =
+          found.chunks
+          |> Enum.reverse()
+          |> Enum.reject(&(not shown? and &1 == found.kept))
+
+        exif =
+          cond do
+            found.kept -> []
+            shown? and found.orientation in 2..8 -> [minimal_webp_exif(found.orientation)]
+            true -> []
+          end
+
+        exif? = shown? and (found.kept != nil or exif != [])
+        chunks = Enum.map(chunks, &set_vp8x_flags(&1, exif?)) ++ exif
         new_size = 4 + IO.iodata_length(chunks)
         {:stripped, [<<"RIFF", new_size::little-32, "WEBP">> | chunks]}
 
@@ -407,25 +447,53 @@ defmodule Techat.Uploads.Metadata do
 
   defp strip_webp(_), do: :unchanged
 
-  defp webp_loop(<<>>, acc, stripped?), do: {:ok, acc, stripped?}
+  defp webp_loop(<<>>, found), do: {:ok, found}
 
-  defp webp_loop(<<fourcc::binary-size(4), len::little-32, rest::binary>>, acc, stripped?)
+  defp webp_loop(<<fourcc::binary-size(4), len::little-32, rest::binary>>, found)
        when byte_size(rest) >= len do
     padded = min(len + rem(len, 2), byte_size(rest))
     chunk = <<fourcc::binary, len::little-32, binary_part(rest, 0, padded)::binary>>
     next = binary_part(rest, padded, byte_size(rest) - padded)
 
-    if fourcc in ["EXIF", "XMP "],
-      do: webp_loop(next, acc, true),
-      else: webp_loop(next, [chunk | acc], stripped?)
+    case fourcc do
+      "EXIF" ->
+        orientation = webp_exif_orientation(binary_part(rest, 0, len))
+
+        # The first EXIF chunk, when it is already the minimal one, stays as
+        # it is, so stripping twice changes nothing.
+        if is_nil(found.orientation) and is_nil(found.kept) and orientation in 2..8 and
+             chunk == minimal_webp_exif(orientation) do
+          webp_loop(next, %{found | chunks: [chunk | found.chunks], kept: chunk})
+        else
+          webp_loop(next, %{
+            found
+            | stripped?: true,
+              orientation: found.orientation || orientation
+          })
+        end
+
+      "XMP " ->
+        webp_loop(next, %{found | stripped?: true})
+
+      _ ->
+        webp_loop(next, %{found | chunks: [chunk | found.chunks]})
+    end
   end
 
-  defp webp_loop(_, _acc, _stripped?), do: :error
+  defp webp_loop(_, _found), do: :error
 
-  defp clear_vp8x_flags(<<"VP8X", len::little-32, flags, rest::binary>>),
-    do:
-      <<"VP8X", len::little-32, Bitwise.band(flags, Bitwise.bnot(@webp_metadata_flags))::8,
-        rest::binary>>
+  # The XMP flag is always cleared; the EXIF flag says whether an EXIF
+  # chunk is left.
+  defp set_vp8x_flags(<<"VP8X", len::little-32, flags, rest::binary>>, exif?) do
+    flags = Bitwise.band(flags, Bitwise.bnot(@webp_xmp_flag ||| @webp_exif_flag))
+    flags = if exif?, do: flags ||| @webp_exif_flag, else: flags
+    <<"VP8X", len::little-32, flags::8, rest::binary>>
+  end
 
-  defp clear_vp8x_flags(chunk), do: chunk
+  defp set_vp8x_flags(chunk, _exif?), do: chunk
+
+  defp webp_exif_flag?(<<"VP8X", _len::little-32, flags, _::binary>>),
+    do: Bitwise.band(flags, @webp_exif_flag) != 0
+
+  defp webp_exif_flag?(_chunk), do: false
 end

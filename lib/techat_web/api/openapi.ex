@@ -62,7 +62,7 @@ defmodule TechatWeb.Api.OpenAPI do
             error_response("Malformed JSON, invalid query string, or bad parameter."),
           "UnprocessableEntity" =>
             error_response(
-              "Validation or business rule refusal (`archived`, `not_in_room`, `owner_not_in_room`, `closed`, `key_reused`, `already_asked`, `agent_not_in_room`, `not_joined`, `one_agent`, `blank`, `too_long`, or `invalid_<field>`)."
+              "Validation or business rule refusal (`archived`, `not_in_room`, `owner_not_in_room`, `closed`, `key_reused`, `already_asked`, `agent_not_in_room`, `not_joined`, `one_agent`, `blank`, `too_long`, `no_such_room`, or `invalid_<field>`)."
             ),
           "TooManyRequests" => error_response("Rate limit exceeded; check `Retry-After` header.")
         }
@@ -431,7 +431,7 @@ defmodule TechatWeb.Api.OpenAPI do
                 "maxLength" => Search.max_chars()
               },
               "description" =>
-                "Words, \"quoted phrases\" and optional filters from:@Sam, in:general and has:file. Filters also work alone."
+                "Words, \"quoted phrases\" and optional filters from:@Sam, in:general and has:file. Filters also work alone. An in: that names no room the caller may read answers 422 no_such_room."
             },
             %{
               "name" => "room",

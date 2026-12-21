@@ -21,13 +21,24 @@ permissions:
   contents: read
 
 jobs:
+  # Formatting and clippy run on Linux only; the tests run on Linux, macOS
+  # and Windows, since the stale-server code differs on each. The macOS and
+  # Windows jobs are not required checks.
   test:
-    name: cargo test (ubuntu)
+    name: cargo test (${{ matrix.label }})
     if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, label: ubuntu }
+          - { os: macos-latest, label: macos }
+          - { os: windows-latest, label: windows }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
       run:
+        shell: bash
         working-directory: desktop/src-tauri
     steps:
       - uses: actions/checkout@v7
@@ -35,6 +46,7 @@ jobs:
       # What Tauri v2 needs to build on Linux (the same list as
       # release-desktop.yml, without the packaging tools).
       - name: Install the Linux webview libraries
+        if: runner.os == 'Linux'
         working-directory: .
         run: |
           sudo apt-get update
@@ -55,5 +67,7 @@ jobs:
             cargo-test-${{ runner.os }}-
 
       - run: cargo fmt --check
+        if: runner.os == 'Linux'
       - run: cargo clippy --locked --all-targets -- -D warnings
+        if: runner.os == 'Linux'
       - run: cargo test --locked

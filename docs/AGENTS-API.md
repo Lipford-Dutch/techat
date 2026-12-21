@@ -295,8 +295,11 @@ Both `q` and the MCP `search` tool’s `query` accept `from:@Sam`,
 `in:"Room Name"` (room slug or name, case-insensitive) and `has:file`.
 Combine them with spaces, with or without text. For example,
 `in:general has:file budget` matches attached messages containing “budget”.
-Filters narrow any separate room restriction. An unknown or inaccessible
-`in:` room returns no matches.
+Filters narrow any separate room restriction. An `in:` that names no room
+the agent may read answers 422 `no_such_room` with the sentence the search
+page shows, `No room named "Nope Room".`, and the MCP tool returns the same
+sentence as its text; a room that exists but the agent is not in is answered
+the same way.
 
 `q` (words, and quoted phrases), `room` (a slug, to search one room) and
 `page` (from 1). Finds messages only in the agent's rooms, newest first, 20 a
@@ -404,7 +407,7 @@ Every error has one shape, and is always JSON:
 | 404 | Anything the token may not see, or that does not exist (never 403) | `not_found` |
 | 409 | A request with the same `Idempotency-Key` is still running; `Retry-After` says when to try again | `in_progress` |
 | 413 | The body is over 64 KB; it is refused before it is read | `too_large` |
-| 422 | A value is refused: a blank or too long body (`invalid_body`), a bad work label (`invalid_work_label`), an archived room (`archived`), a person not in the room (`not_in_room`, `owner_not_in_room`), a closed question (`closed`), a blank or too long search (`blank`, `too_long`), a key used for the other call (`key_reused`), or a work request refusal (`already_asked`, `agent_not_in_room`, `not_joined`, `one_agent`) | as listed |
+| 422 | A value is refused: a blank or too long body (`invalid_body`), a bad work label (`invalid_work_label`), an archived room (`archived`), a person not in the room (`not_in_room`, `owner_not_in_room`), a closed question (`closed`), a blank or too long search (`blank`, `too_long`), a search `in:` a room the caller may not read (`no_such_room`), a key used for the other call (`key_reused`), or a work request refusal (`already_asked`, `agent_not_in_room`, `not_joined`, `one_agent`) | as listed |
 | 429 | Over a rate limit; `Retry-After` gives the seconds to wait | `rate_limited` |
 | 500 | Something went wrong on the server; no detail is given | `server_error` |
 

@@ -75,6 +75,35 @@ end
 
 config :techat, :trusted_proxies, trusted_proxies
 
+# First run (/setup) asks everyone for the setup code the server prints to
+# its log. TECHAT_LOCAL_SETUP=true lets a browser on this machine
+# (TechatWeb.RemoteIp.local?/1) set up with no code: whoever starts the
+# server opts into it, as the desktop app does for its own local server.
+# A forwarder on the host (ssh -R, socat, a proxy that adds no header)
+# connects from loopback too, so a server that may sit behind one never
+# sets it. false, empty or unset: everyone gives the code; any other value
+# stops the boot rather than guess. Development and the tests opt in
+# (config/dev.exs, config/test.exs) unless it is set.
+case System.get_env("TECHAT_LOCAL_SETUP") do
+  nil ->
+    if config_env() == :prod, do: config(:techat, :local_setup, false)
+
+  value ->
+    local_setup? =
+      case String.trim(value) do
+        "true" ->
+          true
+
+        value when value in ["false", ""] ->
+          false
+
+        _ ->
+          raise "TECHAT_LOCAL_SETUP must be true or false, for example TECHAT_LOCAL_SETUP=false; it is #{inspect(value)}."
+      end
+
+    config :techat, :local_setup, local_setup?
+end
+
 # Upload limits, in MB (decimal): a file attached to a message, a member's
 # photo, and everything one member uploads in an hour. A value that is not
 # a positive whole number stops the boot.
@@ -127,6 +156,23 @@ unless help_url == "" or
 end
 
 config :techat, :help_url, if(help_url != "", do: help_url)
+
+# The desktop app starts its server with standard input as a pipe it holds,
+# and sets TECHAT_STOP_ON_STDIN_CLOSE=true so the server stops when the app is
+# gone, however it ended (Techat.StdinWatch). Off by default.
+stop_on_stdin_close? =
+  case System.get_env("TECHAT_STOP_ON_STDIN_CLOSE", "") |> String.trim() |> String.downcase() do
+    value when value in ["", "false", "0"] ->
+      false
+
+    value when value in ["true", "1"] ->
+      true
+
+    value ->
+      raise "TECHAT_STOP_ON_STDIN_CLOSE must be true or false, for example TECHAT_STOP_ON_STDIN_CLOSE=true; it is #{inspect(value)}."
+  end
+
+config :techat, :stop_on_stdin_close, stop_on_stdin_close?
 
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
