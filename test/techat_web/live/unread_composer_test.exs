@@ -234,6 +234,21 @@ defmodule TechatWeb.UnreadComposerTest do
     end
   end
 
+  describe "a thread line" do
+    test "dates the last reply even today, since it is not redrawn at midnight",
+         %{rae_conn: rae_conn, sam: sam, general: general} do
+      parent = message_fixture(sam, general, "parent")
+
+      {:ok, _} =
+        Chat.create_message(scope(sam), general, %{"body" => "r", "parent_id" => parent.id})
+
+      {:ok, view, _} = live(rae_conn, ~p"/rooms/general")
+      today = Date.utc_today() |> Date.to_iso8601()
+      shown = view |> element("#thread-link-#{parent.id} time") |> render()
+      assert shown =~ ~r/>\s*#{today} \d\d:\d\d\s*</
+    end
+  end
+
   describe "typing in a thread" do
     test "shows in that thread's panel only", %{
       sam_conn: sam_conn,
