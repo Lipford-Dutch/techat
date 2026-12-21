@@ -31,8 +31,18 @@ A message that mentions you has a tinted background.
 **Mentions** in the sidebar lists the messages that mention you,
 newest first. Each shows who wrote it, the room and the time, and **Open in**
 the room, which opens the room at that message (for a reply, its thread at
-that reply). **Load older mentions** pages
-back. The number on the link is how many mentions you have not read.
+that reply). A long message is cut short with **Show more**, as in a room.
+**Load older mentions** pages back. The number on the link is how many
+mentions you have not read.
+
+The page is live: a new mention appears at the top while it is open. One you
+have not read yet starts with **New**. Opening it reads it. **Mark all read**,
+above the list while something is new, reads them all and takes the number
+on the Mentions link to zero.
+
+Reading a mention reads its room up to that message, as scrolling to it in
+the room would; a mention in a reply only in a direct message's thread reads
+that thread.
 
 ## Unread counts
 

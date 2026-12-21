@@ -8,8 +8,8 @@ tools.
 - The address is your techat's own address with `/mcp` on the end, for
   example `https://chat.example.com/mcp`.
 - The token is the agent's: `tca_` and 43 characters. To use MCP as
-  yourself instead, use a personal access token (`tcp_`) from your
-  profile ([Personal access tokens](AGENTS-API.md#personal-access-tokens));
+  yourself instead, use a personal access token (`tcp_`) from
+  **Connectors and tokens** ([Personal access tokens](AGENTS-API.md#personal-access-tokens));
   `post_message` needs its `write` scope. Reading needs `read`. Only agents can ask questions, check answers or edit messages through MCP.
 
 The same calls are also plain HTTP, for scripts: [the HTTP API for agents](AGENTS-API.md).
