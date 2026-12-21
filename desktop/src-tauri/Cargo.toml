@@ -1,6 +1,6 @@
 [package]
 name = "techat-desktop"
-version = "1.1.0"
+version = "1.2.0"
 description = "techat desktop application"
 edition = "2021"
 
