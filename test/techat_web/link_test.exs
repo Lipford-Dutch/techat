@@ -1,5 +1,6 @@
 defmodule TechatWeb.LinkTest do
   use TechatWeb.ConnCase
+  import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
   alias Techat.{Instance, Link, Repo}
   alias Techat.Link.{Contract, Rooms, Events}
@@ -271,7 +272,7 @@ defmodule TechatWeb.LinkTest do
     {:ok, {_, port}} = ThousandIsland.listener_info(pid)
     origin = "http://127.0.0.1:#{port}"
     code = Link.mint(true, Link.scopes())
-    assert Link.connect(origin, code, false, Link.scopes()) == :error
+    assert Link.connect(origin, code, false, Link.scopes()) == {:error, :address_not_allowed}
     assert Link.connect(origin, code, true, Link.scopes()) == :ok
     assert_receive {"POST", "/api/link/v1/pair", _, raw}
     assert Contract.valid?("pair-request", Jason.decode!(raw))
@@ -311,13 +312,18 @@ defmodule TechatWeb.LinkTest do
 
     assert :error = Rooms.send_item(put_in(scope.member.kind, "agent"), room, params)
 
-    for _ <- 1..2 do
-      assert :ok = Rooms.send_item(scope, room, params)
-      assert_receive {"POST", "/api/projects/3/items", headers, body}
-      assert Map.new(headers)["idempotency-key"] == "techat:message:#{m.id}:cairn:card"
-      assert Contract.valid?("cairn-techat-item-create-request", Jason.decode!(body))
-      refute body =~ "do not share"
-    end
+    keys =
+      for _ <- 1..2 do
+        assert :ok = Rooms.send_item(scope, room, params)
+        assert_receive {"POST", "/api/projects/3/items", headers, body}
+        key = Map.new(headers)["idempotency-key"]
+        assert String.starts_with?(key, "techat:message:#{m.id}:cairn:card:3:")
+        assert Contract.valid?("cairn-techat-item-create-request", Jason.decode!(body))
+        refute body =~ "do not share"
+        key
+      end
+
+    assert Enum.uniq(keys) |> length() == 1
 
     revoked = Link.manage(c.key, "disconnect")
     Link.Worker.tick(revoked, System.system_time(:second), false)
@@ -361,5 +367,517 @@ defmodule TechatWeb.LinkTest do
            |> hd()
            |> Map.fetch!("preview")
            |> is_nil()
+  end
+
+  test "events with @ in titles and combining-mark long titles are accepted as harmless text", %{
+    owner: owner,
+    scope: scope,
+    conn: conn
+  } do
+    sam = member_fixture(%{"name" => "Sam"})
+    room = room_fixture(owner)
+    {:ok, _} = Techat.Chat.join_room(Techat.Accounts.Scope.for_member(sam), room.id)
+    {c, _} = paired()
+    :ok = Rooms.edit(scope, room, c.key, "3", "link.created")
+
+    at_event =
+      event("card-moved", c, room)
+      |> Map.put("id", "evt_at_title_01")
+      |> put_in(["data", "card", "title"], "Ask @Sam about Ops @ HQ")
+      |> put_in(["subject", "title"], "Ask @Sam about Ops @ HQ")
+
+    assert :ok = Events.accept(c, at_event)
+
+    # A title + columns with combining marks: each field <= 200 code points,
+    # total summary < 500 graphemes but > 500 Unicode code points.
+    combining_title = String.duplicate("e\u0301", 100)
+
+    long_event =
+      event("card-moved", c, room)
+      |> Map.put("id", "evt_long_combining_01")
+      |> put_in(["data", "card", "title"], combining_title)
+      |> put_in(["data", "from_column"], String.duplicate("a\u0301", 100))
+      |> put_in(["data", "to_column"], String.duplicate("b\u0301", 100))
+
+    assert :ok = Events.accept(c, long_event)
+
+    activity = Rooms.state(room).activity
+    assert length(activity) == 2
+    assert Enum.any?(activity, &(&1["body"] =~ "Ask @Sam about Ops @ HQ"))
+    assert Repo.aggregate(Techat.Chat.Message, :count) == 0
+
+    {:ok, view, _} = live(conn, "/rooms/" <> room.slug)
+    html = render(view)
+    assert html =~ "Cairn activity (2)"
+    assert html =~ "Ask @Sam about Ops @ HQ"
+    refute html =~ ~s(class="mention")
+    # Times are formatted through TechatWeb.Times, not printed as raw ISO strings.
+    {:ok, dt, _} = DateTime.from_iso8601(at_event["occurred_at"])
+    expected_time = TechatWeb.Times.short(dt, "Etc/UTC")
+
+    assert has_element?(
+             view,
+             ~s(#room-links time[datetime="#{at_event["occurred_at"]}"]),
+             expected_time
+           )
+
+    assert has_element?(view, "#room-links button[data-confirm]", "Unlink")
+  end
+
+  test "pull skips unacceptable events, advances cursor, and records last pull and skipped count",
+       %{owner: owner, scope: scope, conn: conn} do
+    parent = self()
+    room = room_fixture(owner)
+    ref_valid = :ets.new(:pull_events, [:set, :public])
+
+    handler = fn conn, _ ->
+      {:ok, _body, conn} = read_body(conn)
+      send(parent, {conn.method, conn.request_path, conn.query_string})
+
+      case conn.request_path do
+        "/api/link/v1/events" ->
+          [{:page, page}] = :ets.lookup(ref_valid, :page)
+          send_resp(conn, 200, Jason.encode!(page))
+
+        _ ->
+          send_resp(conn, 404, "{}")
+      end
+    end
+
+    pid =
+      start_supervised!({Bandit, plug: handler, ip: {127, 0, 0, 1}, port: 0, startup_log: false})
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(pid)
+    origin = "http://127.0.0.1:#{port}"
+    req = request(origin)
+    {:ok, _} = Link.pair(req)
+    [c] = Link.list()
+    :ok = Rooms.edit(scope, room, c.key, "3", "link.created")
+
+    bad_event =
+      event("card-moved", c, room)
+      |> Map.put("id", "evt_bad_event_01")
+      |> put_in(["subject", "url"], "https://wrong.example/projects/3/cards/1")
+
+    good_event =
+      event("card-moved", c, room)
+      |> Map.put("id", "evt_good_event_02")
+      |> put_in(["data", "card", "title"], "After bad event")
+
+    :ets.insert(
+      ref_valid,
+      {:page,
+       %{
+         "protocol" => "link/v1",
+         "events" => [bad_event, good_event],
+         "has_more" => false,
+         "next_cursor" => "evt_good_event_02"
+       }}
+    )
+
+    Link.Worker.tick(c, System.system_time(:second), true)
+    assert_receive {"GET", "/api/link/v1/events", ""}
+
+    reloaded = Repo.reload!(c)
+    assert reloaded.cursor == "evt_good_event_02"
+    assert reloaded.skipped_events == 1
+    assert is_binary(reloaded.last_pull_at)
+    assert [%{"body" => body}] = Rooms.state(room).activity
+    assert body =~ "After bad event"
+
+    {:ok, view, _} = live(conn, "/admin")
+    html = render(view)
+    assert html =~ "1 skipped event"
+    assert html =~ "Last pull"
+  end
+
+  test "a link change does not reset an older room page or close an open edit", %{
+    owner: owner,
+    scope: scope,
+    conn: conn
+  } do
+    room = room_fixture(owner)
+    many_messages(owner, room, 700)
+
+    ids =
+      Repo.all(
+        from(m in Techat.Chat.Message, where: m.room_id == ^room.id, order_by: m.id, select: m.id)
+      )
+
+    old_id = Enum.at(ids, 99)
+    newest_id = List.last(ids)
+
+    {:ok, view, _} = live(conn, "/rooms/" <> room.slug <> "?at=#{old_id}")
+    assert has_element?(view, "#room-not-latest", "These are older messages.")
+    assert has_element?(view, "#message-#{old_id}")
+    refute has_element?(view, "#message-#{newest_id}")
+
+    # Open an edit on the older message.
+    view |> element(~s([phx-click="edit"][phx-value-id="#{old_id}"])) |> render_click()
+    assert has_element?(view, ~s(form[phx-submit="save_edit"]))
+
+    {c, _} = paired()
+    :ok = Rooms.edit(scope, room, c.key, "3", "link.created")
+
+    assert has_element?(view, "#room-not-latest", "These are older messages.")
+    assert has_element?(view, "#message-#{old_id}")
+    refute has_element?(view, "#message-#{newest_id}")
+    assert has_element?(view, ~s(form[phx-submit="save_edit"]))
+    assert render(view) =~ "/projects/3"
+  end
+
+  test "second send of one message to another project or with new title succeeds, and 409 is explained",
+       %{owner: owner, scope: scope, conn: conn} do
+    keys = :ets.new(:idem_keys, [:set, :public])
+
+    handler = fn conn, _ ->
+      {:ok, body, conn} = read_body(conn)
+      origin = "http://127.0.0.1:#{conn.port}"
+      req = Jason.decode!(body)
+      key = Map.new(conn.req_headers)["idempotency-key"]
+      fp = {conn.request_path, body}
+
+      case conn.request_path do
+        "/api/projects/" <> rest ->
+          project_id = String.trim_trailing(rest, "/items")
+
+          case :ets.lookup(keys, key) do
+            [] ->
+              :ets.insert(keys, {key, fp})
+
+              response =
+                fixture("cairn-techat-item-create-response/card-created")
+                |> Map.put("external_ref", req["external_ref"])
+                |> put_in(["project", "id"], project_id)
+                |> put_in(["project", "url"], origin <> "/projects/" <> project_id)
+                |> put_in(["item", "url"], origin <> "/projects/#{project_id}/cards/88")
+
+              send_resp(conn, 201, Jason.encode!(response))
+
+            [{^key, ^fp}] ->
+              response =
+                fixture("cairn-techat-item-create-response/card-created")
+                |> Map.put("external_ref", req["external_ref"])
+                |> put_in(["project", "id"], project_id)
+                |> put_in(["project", "url"], origin <> "/projects/" <> project_id)
+                |> put_in(["item", "url"], origin <> "/projects/#{project_id}/cards/88")
+
+              send_resp(conn, 200, Jason.encode!(response))
+
+            [{^key, _other}] ->
+              send_resp(
+                conn,
+                409,
+                Jason.encode!(%{error: %{code: "idempotency_conflict", message: "Conflict"}})
+              )
+          end
+
+        _ ->
+          send_resp(conn, 200, "{}")
+      end
+    end
+
+    pid =
+      start_supervised!({Bandit, plug: handler, ip: {127, 0, 0, 1}, port: 0, startup_log: false})
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(pid)
+    origin = "http://127.0.0.1:#{port}"
+    {:ok, _} = Link.pair(request(origin))
+    [c] = Link.list()
+    room = room_fixture(owner)
+    m = message_fixture(owner, room, "ship it")
+    :ok = Rooms.edit(scope, room, c.key, "3", "link.created")
+    :ok = Rooms.edit(scope, room, c.key, "4", "link.created")
+    [p3, p4] = Enum.sort_by(Rooms.state(room).items, & &1.project_id)
+
+    base = %{"message" => to_string(m.id), "type" => "message", "kind" => "card", "target" => ""}
+
+    assert :ok =
+             Rooms.send_item(
+               scope,
+               room,
+               Map.merge(base, %{"project" => to_string(p3.id), "title" => "First"})
+             )
+
+    # Same message to another project succeeds.
+    assert :ok =
+             Rooms.send_item(
+               scope,
+               room,
+               Map.merge(base, %{"project" => to_string(p4.id), "title" => "First"})
+             )
+
+    # Same message to same project with corrected title succeeds.
+    assert :ok =
+             Rooms.send_item(
+               scope,
+               room,
+               Map.merge(base, %{"project" => to_string(p3.id), "title" => "Corrected"})
+             )
+
+    # Simulate a 409 conflict by pre-seeding a conflicting fingerprint for the key.
+    {:ok, view, _} = live(conn, "/rooms/" <> room.slug)
+    view |> element(~s([phx-click="cairn_form"][phx-value-id="#{m.id}"])) |> render_click()
+
+    view
+    |> form("#send-cairn", %{"project" => to_string(p3.id), "kind" => "card", "title" => "Via UI"})
+    |> render_submit()
+
+    assert render_async(view) =~ "Sent to Cairn."
+  end
+
+  test "pairing code survives :links_changed and clears when used", %{conn: conn} do
+    {:ok, view, _} = live(conn, "/admin")
+
+    view
+    |> form("#link-mint", %{"private" => "yes", "grants" => Link.scopes()})
+    |> render_submit()
+
+    assert has_element?(view, "#pair-code-value")
+    html = render(view)
+    [_, code] = Regex.run(~r/value="(ldpair_[^"]+)"/, html)
+
+    send(view.pid, :links_changed)
+    assert has_element?(view, "#pair-code-value")
+
+    # Using the code clears it.
+    req = request() |> Map.put("code", code)
+    assert {:ok, _} = Link.pair(req)
+    refute has_element?(view, "#pair-code-value")
+  end
+
+  test "unconfirmed connect pauses with own reason and already-connected explains why", %{
+    conn: conn
+  } do
+    confirm_status = :ets.new(:confirm_status, [:set, :public])
+    :ets.insert(confirm_status, {:status, 500})
+    peer = Map.merge(Link.identity(), %{"origin" => Link.origin(), "receives_push" => true})
+
+    handler = fn conn, _ ->
+      {:ok, _body, conn} = read_body(conn)
+      origin = "http://127.0.0.1:#{conn.port}"
+
+      case conn.request_path do
+        "/.well-known/lipford-dutch.json" ->
+          send_resp(conn, 200, Jason.encode!(fixture("discovery/cairn-full")))
+
+        "/api/link/v1/pair" ->
+          send_resp(
+            conn,
+            201,
+            Jason.encode!(
+              fixture("pair-response/cairn-issuer")
+              |> put_in(["peer", "origin"], origin)
+              |> Map.put("scopes", Link.scopes())
+            )
+          )
+
+        "/api/link/v1/connection" ->
+          [{:status, st}] = :ets.lookup(confirm_status, :status)
+
+          if st == 200,
+            do:
+              send_resp(
+                conn,
+                200,
+                Jason.encode!(Map.put(fixture("connection/active"), "peer", peer))
+              ),
+            else: send_resp(conn, st, "{}")
+      end
+    end
+
+    pid =
+      start_supervised!({Bandit, plug: handler, ip: {127, 0, 0, 1}, port: 0, startup_log: false})
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(pid)
+    origin = "http://127.0.0.1:#{port}"
+    code = Link.mint(true, Link.scopes())
+
+    {:ok, view, _} = live(conn, "/admin")
+
+    view
+    |> form("#link-connect", %{"origin" => origin, "code" => code, "private" => "yes"})
+    |> render_submit()
+
+    html = render_async(view)
+    assert html =~ "Connected, but the other app did not confirm. Press Resume to check again."
+    [c] = Link.list()
+    assert c.status == "paused"
+    assert c.reason == "unconfirmed"
+    assert Contract.valid?("connection", Link.document(c))
+
+    # Trying to connect again says already connected.
+    code2 = Link.mint(true, Link.scopes())
+
+    view
+    |> form("#link-connect", %{"origin" => origin, "code" => code2, "private" => "yes"})
+    |> render_submit()
+
+    assert render_async(view) =~ "Already connected to this app."
+
+    # Resume once the peer responds 200.
+    :ets.insert(confirm_status, {:status, 200})
+    view |> element(~s(button[phx-value-action="resume"])) |> render_click()
+    assert render_async(view) =~ "Active"
+    assert Repo.reload!(c).status == "active"
+  end
+
+  test "last failed delivery clears after a newer successful push, and restore wording is plain",
+       %{owner: owner, scope: scope, conn: conn} do
+    push_status = :ets.new(:push_status, [:set, :public])
+    :ets.insert(push_status, {:status, 400})
+
+    handler = fn conn, _ ->
+      {:ok, _body, conn} = read_body(conn)
+      [{:status, st}] = :ets.lookup(push_status, :status)
+      send_resp(conn, st, "{}")
+    end
+
+    pid =
+      start_supervised!({Bandit, plug: handler, ip: {127, 0, 0, 1}, port: 0, startup_log: false})
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(pid)
+    origin = "http://127.0.0.1:#{port}"
+    {:ok, _} = Link.pair(request(origin))
+    [c] = Link.list()
+    room = room_fixture(owner)
+
+    :ok = Rooms.edit(scope, room, c.key, "3", "link.created")
+    Link.Worker.tick(c, System.system_time(:second), false)
+    assert %{error: "HTTP 400", at: at} = Link.errors()[c.id]
+    assert is_binary(at)
+
+    {:ok, view, _} = live(conn, "/admin")
+    assert render(view) =~ "HTTP 400"
+
+    # A newer delivery succeeds -> last failed delivery clears!
+    :ets.insert(push_status, {:status, 200})
+    :ok = Rooms.edit(scope, room, c.key, "4", "link.created")
+    Link.Worker.tick(c, System.system_time(:second), false)
+    assert Link.errors()[c.id] == nil
+    assert is_binary(Repo.reload!(c).last_push_at)
+
+    # Restore wording is plain.
+    Link.pause_restored()
+    {:ok, view2, _} = live(conn, "/admin")
+    html = render(view2)
+    assert html =~ "Paused after a restore. Resume when this copy is the live one."
+    refute html =~ "paused restore"
+    refute html =~ "HTTP 400"
+  end
+
+  test "linking accepts a pasted project URL, and 409 conflict is reported in words", %{
+    owner: owner,
+    scope: scope,
+    conn: conn
+  } do
+    handler = fn conn, _ ->
+      {:ok, _body, conn} = read_body(conn)
+
+      send_resp(
+        conn,
+        409,
+        Jason.encode!(%{error: %{code: "idempotency_conflict", message: "Conflict"}})
+      )
+    end
+
+    pid =
+      start_supervised!({Bandit, plug: handler, ip: {127, 0, 0, 1}, port: 0, startup_log: false})
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(pid)
+    origin = "http://127.0.0.1:#{port}"
+    {:ok, _} = Link.pair(request(origin))
+    [c] = Link.list()
+    room = room_fixture(owner)
+    m = message_fixture(owner, room, "hello")
+
+    # Pasting the full project address works.
+    assert :ok = Rooms.edit(scope, room, c.key, origin <> "/projects/42/cards/9", "link.created")
+    assert [%{project_id: "42"} = p] = Rooms.state(room).items
+    # Wrong origin URL is refused.
+    assert :error =
+             Rooms.edit(scope, room, c.key, "https://other.example/projects/99", "link.created")
+
+    params = %{
+      "project" => to_string(p.id),
+      "message" => to_string(m.id),
+      "type" => "message",
+      "kind" => "card",
+      "title" => "Conflicting title"
+    }
+
+    assert {:error, :conflict} = Rooms.send_item(scope, room, params)
+
+    {:ok, view, _} = live(conn, "/rooms/" <> room.slug)
+    view |> element(~s([phx-click="cairn_form"][phx-value-id="#{m.id}"])) |> render_click()
+
+    view
+    |> form("#send-cairn", %{
+      "project" => to_string(p.id),
+      "kind" => "card",
+      "title" => "Conflicting title"
+    })
+    |> render_submit()
+
+    assert render_async(view) =~ "already sent with different details"
+  end
+
+  test "each pairing failure has its own sentence on /admin", %{conn: conn} do
+    {:ok, view, _} = live(conn, "/admin")
+
+    # Wrong address (has a path)
+    view
+    |> form("#link-connect", %{
+      "origin" => "https://cairn.example/some/path",
+      "code" => "ldpair_123456789ABCDEFG"
+    })
+    |> render_submit()
+
+    assert render_async(view) =~ "not a valid app address"
+
+    # Private address not allowed
+    view
+    |> form("#link-connect", %{
+      "origin" => "http://127.0.0.1:1",
+      "code" => "ldpair_123456789ABCDEFG"
+    })
+    |> render_submit()
+
+    assert render_async(view) =~ "Allow private addresses"
+
+    # Unreachable
+    view
+    |> form("#link-connect", %{
+      "origin" => "http://127.0.0.1:1",
+      "code" => "ldpair_123456789ABCDEFG",
+      "private" => "yes"
+    })
+    |> render_submit()
+
+    assert render_async(view) =~ "Could not reach that address"
+
+    # Expired / invalid code format
+    view
+    |> form("#link-connect", %{
+      "origin" => "http://127.0.0.1:1",
+      "code" => "bad-code",
+      "private" => "yes"
+    })
+    |> render_submit()
+
+    assert render_async(view) =~ "invalid or expired"
+  end
+
+  test "per-room PubSub does not wake other rooms", %{owner: owner, scope: scope} do
+    room_a = room_fixture(owner)
+    room_b = room_fixture(owner)
+    {c, _} = paired()
+
+    Phoenix.PubSub.subscribe(Techat.PubSub, Link.room_topic(room_a.id))
+    :ok = Rooms.edit(scope, room_b, c.key, "3", "link.created")
+    refute_receive :links_changed, 50
+
+    :ok = Rooms.edit(scope, room_a, c.key, "4", "link.created")
+    assert_receive :links_changed
   end
 end

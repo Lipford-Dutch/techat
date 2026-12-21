@@ -15,14 +15,25 @@ defmodule TechatWeb.AdminLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    if connected?(socket), do: Phoenix.PubSub.subscribe(Techat.PubSub, "links")
+    if connected?(socket) do
+      Phoenix.PubSub.subscribe(Techat.PubSub, "links")
+      Phoenix.PubSub.subscribe(Techat.PubSub, Techat.Link.admin_topic())
+    end
+
     zone = if connected?(socket), do: Times.zone((get_connect_params(socket) || %{})["time_zone"])
     if connected?(socket), do: Phoenix.PubSub.subscribe(Techat.PubSub, Instance.topic())
 
     {:ok,
      socket
      |> assign(page_title: "Connections", zone: zone || "Etc/UTC")
-     |> assign(new_secret: nil, new_hook: nil, pair_code: nil)
+     |> assign(
+       new_secret: nil,
+       new_hook: nil,
+       pair_code: nil,
+       pair_code_digest: nil,
+       connecting?: false,
+       resuming_key: nil
+     )
      |> assign(webhook_form: to_form(Webhooks.change_webhook(), as: :webhook))
      |> assign(hook_form: to_form(%{"name" => "", "room_id" => ""}, as: :hook))
      |> load()}
@@ -43,8 +54,25 @@ defmodule TechatWeb.AdminLive do
   end
 
   @impl true
-  def handle_info(:links_changed, socket),
-    do: {:noreply, socket |> assign(pair_code: nil) |> load()}
+  def handle_info(:links_changed, socket), do: {:noreply, load(socket)}
+
+  def handle_info({:pairing_code_used, digest}, socket) do
+    socket =
+      if socket.assigns.pair_code_digest == digest,
+        do: assign(socket, pair_code: nil, pair_code_digest: nil),
+        else: socket
+
+    {:noreply, load(socket)}
+  end
+
+  def handle_info({:pair_code_expired, code}, socket) do
+    socket =
+      if socket.assigns.pair_code == code,
+        do: assign(socket, pair_code: nil, pair_code_digest: nil),
+        else: socket
+
+    {:noreply, socket}
+  end
 
   def handle_info(:outbound_changed, socket), do: {:noreply, load(socket)}
   def handle_info(_msg, socket), do: {:noreply, socket}
@@ -106,49 +134,144 @@ defmodule TechatWeb.AdminLive do
         <p :if={@connections == []} class="text-meta text-ink-muted">
           Connect another app by its address.
         </p>
-        <div :for={c <- @connections} class="space-y-2">
-          <p>{c.peer["origin"]} · {c.status} {c.reason}</p>
-          <p class="text-meta">Granted here · {Enum.join(c.granted["granted_to_peer"], ", ")}</p>
-          <p class="text-meta">Granted there · {Enum.join(c.granted["granted_by_peer"], ", ")}</p>
-          <p :if={@delivery_errors[c.id]} class="text-meta">
-            Last failed delivery · {@delivery_errors[c.id]}
+        <div
+          :for={c <- @connections}
+          id={"link-connection-#{c.id}"}
+          class="space-y-2 rounded-md border border-line p-3"
+        >
+          <p class="text-body font-semibold">{c.peer["origin"]}</p>
+          <p class="text-meta font-medium text-ink-muted">{link_status_text(c)}</p>
+          <p class="text-meta text-ink-muted">
+            Granted here: {format_scopes(c.granted["granted_to_peer"])}
           </p>
-          <button
-            :for={
-              action <- [
-                if(c.status == "active", do: "pause", else: "resume"),
-                "disconnect",
-                "forget"
-              ]
-            }
-            class="btn btn-sm"
-            phx-click="manage_link"
-            phx-value-key={c.key}
-            phx-value-action={action}
-            data-confirm={
-              if action in ["disconnect", "forget"],
-                do: "Remove this connection? Forget only removes it here."
-            }
-          >{String.capitalize(action)}</button>
+          <p class="text-meta text-ink-muted">
+            Granted there: {format_scopes(c.granted["granted_by_peer"])}
+          </p>
+          <p class="text-meta text-ink-muted">
+            <span>
+              <%= if c.last_push_at do %>
+                Last push {format_link_time(c.last_push_at, @zone)}
+              <% else %>
+                No pushes yet
+              <% end %>
+            </span>
+            ·
+            <span>
+              <%= if c.last_pull_at do %>
+                Last pull {format_link_time(c.last_pull_at, @zone)}
+              <% else %>
+                No pulls yet
+              <% end %>
+            </span>
+            ·
+            <span>
+              {c.skipped_events || 0} skipped {if (c.skipped_events || 0) == 1,
+                do: "event",
+                else: "events"}
+            </span>
+          </p>
+          <p :if={@delivery_errors[c.id]} class="text-meta font-medium text-error">
+            Last failed delivery
+            <span :if={@delivery_errors[c.id].at}>
+              {format_link_time(@delivery_errors[c.id].at, @zone)}
+            </span>
+            · {@delivery_errors[c.id].error}
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <button
+              :if={c.status == "active"}
+              type="button"
+              class="btn btn-sm"
+              phx-click="manage_link"
+              phx-value-key={c.key}
+              phx-value-action="pause"
+            >
+              Pause
+            </button>
+            <button
+              :if={c.status != "active"}
+              type="button"
+              class="btn btn-sm btn-primary"
+              phx-click="manage_link"
+              phx-value-key={c.key}
+              phx-value-action="resume"
+              disabled={@resuming_key == c.key}
+            >
+              {if @resuming_key == c.key, do: "Resuming…", else: "Resume"}
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm btn-error btn-outline"
+              phx-click="manage_link"
+              phx-value-key={c.key}
+              phx-value-action="disconnect"
+              title="Disconnect and tell the other app too"
+              data-confirm={"Disconnect from #{c.peer["origin"]}? This tells the other app too."}
+            >
+              Disconnect
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost"
+              phx-click="manage_link"
+              phx-value-key={c.key}
+              phx-value-action="forget"
+              title="Remove this connection here only"
+              data-confirm={"Forget #{c.peer["origin"]}? This removes it here only and does not tell the other app."}
+            >
+              Forget
+            </button>
+          </div>
+          <p class="text-meta text-ink-muted">
+            Disconnect tells the other app too. Forget removes it here only.
+          </p>
         </div>
         <details :for={mode <- ["mint", "connect"]}>
           <summary class="cursor-pointer text-meta font-medium">
             {if mode == "mint", do: "Pair an app", else: "Connect with a code"}
           </summary>
-          <form id={"link-"<>mode} phx-submit="pair_link" class="grid max-w-[520px] gap-2 py-2">
+          <form id={"link-" <> mode} phx-submit="pair_link" class="grid max-w-[520px] gap-2 py-2">
             <input type="hidden" name="mode" value={mode} />
-            <label :if={mode == "connect"}>App address
-            <input type="url" name="origin" class="input" required /></label>
-            <label :if={mode == "connect"}>Pairing code
-            <input type="password" name="code" autocomplete="off" class="input" required /></label>
-            <label :for={scope <- Techat.Link.scopes()}><input
-              type="checkbox"
-              name="grants[]"
-              value={scope}
-              checked
-            /> {scope}</label>
-            <label><input type="checkbox" name="private" value="yes" /> Allow private addresses</label>
-            <button class="btn btn-sm">{if mode == "mint", do: "Make pairing code", else: "Connect"}</button>
+            <label :if={mode == "connect"} class="grid gap-1 text-meta font-medium">
+              App address <input type="url" name="origin" class="input" required />
+            </label>
+            <label :if={mode == "connect"} class="grid gap-1 text-meta font-medium">
+              Pairing code
+              <input type="password" name="code" autocomplete="off" class="input" required />
+            </label>
+            <fieldset class="space-y-1">
+              <legend class="text-meta font-medium">Permissions to grant</legend>
+              <label :for={scope <- Techat.Link.scopes()} class="flex items-start gap-2 py-0.5">
+                <input
+                  type="checkbox"
+                  name="grants[]"
+                  value={scope}
+                  checked
+                  class="checkbox checkbox-sm mt-0.5"
+                />
+                <span class="min-w-0">
+                  <span class="block text-code font-mono">{scope}</span>
+                  <span class="block text-meta text-ink-muted">{scope_description(scope)}</span>
+                </span>
+              </label>
+            </fieldset>
+            <label class="flex items-center gap-2 text-meta">
+              <input type="checkbox" name="private" value="yes" class="checkbox checkbox-sm" />
+              Allow private addresses
+            </label>
+            <button
+              class="btn btn-sm"
+              disabled={mode == "connect" and @connecting?}
+            >
+              <%= cond do %>
+                <% mode == "mint" -> %>
+                  Make pairing code
+                <% @connecting? -> %>
+                  Connecting…
+                <% true -> %>
+                  Connect
+              <% end %>
+            </button>
           </form>
         </details>
         <.secret_box :if={@pair_code} id="pair-code" label="Pairing code" value={@pair_code}>
@@ -388,14 +511,45 @@ defmodule TechatWeb.AdminLive do
         {:noreply, socket}
 
       mode == "mint" ->
-        {:noreply, assign(socket, pair_code: Techat.Link.mint(private, grants))}
+        code = Techat.Link.mint(private, grants)
+        Process.send_after(self(), {:pair_code_expired, code}, 600_000)
 
-      Techat.Link.connect(params["origin"], params["code"], private, grants) == :ok ->
-        {:noreply, load(socket)}
+        {:noreply,
+         assign(socket, pair_code: code, pair_code_digest: Techat.Base58Token.digest(code))}
+
+      mode == "connect" and socket.assigns.connecting? ->
+        {:noreply, socket}
+
+      mode == "connect" ->
+        origin = params["origin"]
+        code = params["code"]
+
+        {:noreply,
+         socket
+         |> assign(connecting?: true)
+         |> start_async(:connect_link, fn ->
+           Techat.Link.connect(origin, code, private, grants)
+         end)}
+
+      true ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("manage_link", %{"key" => key, "action" => "resume"}, socket)
+      when is_binary(key) do
+    cond do
+      not Techat.Accounts.Admin.owner?(socket.assigns.current_scope) ->
+        {:noreply, socket}
+
+      socket.assigns.resuming_key == key ->
+        {:noreply, socket}
 
       true ->
         {:noreply,
-         put_flash(socket, :error, "Could not connect. Check the address and use a fresh code.")}
+         socket
+         |> assign(resuming_key: key)
+         |> start_async({:resume_link, key}, fn -> Techat.Link.manage(key, "resume") end)}
     end
   end
 
@@ -406,7 +560,7 @@ defmodule TechatWeb.AdminLive do
       {:noreply, load(socket)}
     else
       {:noreply,
-       put_flash(socket, :error, "Could not verify the connection. Check the other app.")}
+       put_flash(socket, :error, "Could not update the connection. Check the other app.")}
     end
   end
 
@@ -542,4 +696,96 @@ defmodule TechatWeb.AdminLive do
 
   defp as_list(value) when is_list(value), do: value
   defp as_list(_), do: []
+
+  @impl true
+  def handle_async(:connect_link, {:ok, :ok}, socket) do
+    {:noreply, socket |> assign(connecting?: false) |> load() |> put_flash(:info, "Connected.")}
+  end
+
+  def handle_async(:connect_link, {:ok, {:error, reason}}, socket) do
+    {:noreply,
+     socket
+     |> assign(connecting?: false)
+     |> load()
+     |> put_flash(:error, connect_error(reason))}
+  end
+
+  def handle_async(:connect_link, _other, socket) do
+    {:noreply,
+     socket
+     |> assign(connecting?: false)
+     |> load()
+     |> put_flash(:error, connect_error(:unknown))}
+  end
+
+  def handle_async({:resume_link, _key}, {:ok, :ok}, socket) do
+    {:noreply,
+     socket
+     |> assign(resuming_key: nil)
+     |> load()
+     |> put_flash(:info, "Connection resumed.")}
+  end
+
+  def handle_async({:resume_link, _key}, _other, socket) do
+    {:noreply,
+     socket
+     |> assign(resuming_key: nil)
+     |> load()
+     |> put_flash(:error, "Could not verify the connection. Check the other app.")}
+  end
+
+  defp link_status_text(%{status: "active"}), do: "Active"
+
+  defp link_status_text(%{status: "paused", reason: "restore"}),
+    do: "Paused after a restore. Resume when this copy is the live one."
+
+  defp link_status_text(%{status: "paused", reason: "unconfirmed"}),
+    do: "Connected, but the other app did not confirm. Press Resume to check again."
+
+  defp link_status_text(%{status: "paused", reason: "delivery_failures"}),
+    do: "Paused after repeated delivery failures. Press Resume to check again."
+
+  defp link_status_text(%{status: "paused"}), do: "Paused."
+  defp link_status_text(%{status: status}), do: String.capitalize(status)
+
+  defp scope_description("previews:read"), do: "Read linked room and thread titles."
+  defp scope_description("events:read"), do: "Read the link event feed."
+  defp scope_description("events:write"), do: "Post signed activity updates into linked rooms."
+  defp scope_description("items:write"), do: "Create cards and to-dos from chat."
+  defp scope_description(scope), do: scope
+
+  defp format_scopes([]), do: "None"
+  defp format_scopes(scopes) when is_list(scopes), do: Enum.join(scopes, ", ")
+  defp format_scopes(_), do: "None"
+
+  defp format_link_time(iso, zone) when is_binary(iso) do
+    case DateTime.from_iso8601(iso) do
+      {:ok, dt, _} -> Times.full(dt, zone)
+      _ -> iso
+    end
+  end
+
+  defp format_link_time(_, _), do: ""
+
+  defp connect_error(:invalid_address),
+    do: "That is not a valid app address. Enter the https:// address with no path."
+
+  defp connect_error(:unreachable),
+    do: "Could not reach that address. Check that the other app is running and try again."
+
+  defp connect_error(:address_not_allowed),
+    do:
+      "That private or local address is not allowed. Tick \"Allow private addresses\" if you trust this network."
+
+  defp connect_error(:pairing_code_invalid),
+    do:
+      "That pairing code is invalid or expired. Make a fresh code on the other app and try again."
+
+  defp connect_error(:already_connected), do: "Already connected to this app."
+
+  defp connect_error(:unconfirmed),
+    do: "Connected, but the other app did not confirm. Press Resume to check again."
+
+  defp connect_error(_),
+    do: "Could not connect. Check the address and use a fresh code."
 end

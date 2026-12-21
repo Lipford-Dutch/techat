@@ -40,6 +40,7 @@ defmodule TechatWeb.RoomLive do
 
         if connected?(socket) do
           Phoenix.PubSub.subscribe(Techat.PubSub, "links")
+          Phoenix.PubSub.subscribe(Techat.PubSub, Techat.Link.room_topic(room.id))
           send(self(), :refresh_links)
           :ok = Chat.subscribe_room(scope, room)
           :ok = Chat.subscribe_typing(scope, room)
@@ -50,7 +51,12 @@ defmodule TechatWeb.RoomLive do
          socket
          |> assign(zone: zone || "Etc/UTC", composer_error: nil, editing_ids: MapSet.new())
          |> assign(composer: to_form(Chat.change_message(), as: :message))
-         |> assign(chooser: nil, cairn: nil, links: Techat.Link.Rooms.state(room))
+         |> assign(
+           chooser: nil,
+           cairn: nil,
+           sending_cairn?: false,
+           links: Techat.Link.Rooms.state(room)
+         )
          |> MessageFiles.allow(:files)
          |> assign(focused?: connect["focused"] != false, typing: %{}, typing_sent_at: nil)
          |> assign(marked_id: nil, read_upto: nil, flush_timer: nil)
@@ -339,7 +345,7 @@ defmodule TechatWeb.RoomLive do
             <span :if={p.preview["progress"]}>{p.preview["progress"]["done"]} of {p.preview[
               "progress"
             ]["total"]} done</span>
-            · as of {p.preview["as_of"]}
+            · as of <.link_time iso={p.preview["as_of"]} zone={@zone} />
           </span>
           <button
             :if={c && @can_post?}
@@ -347,6 +353,7 @@ defmodule TechatWeb.RoomLive do
             phx-click="unlink_project"
             phx-value-key={c.key}
             phx-value-project={p.project_id}
+            data-confirm="Unlink this Cairn project from this room?"
           >Unlink</button>
         </div>
         <details :if={@links.active != [] and @can_post?}>
@@ -361,18 +368,18 @@ defmodule TechatWeb.RoomLive do
             <input
               name="project"
               class="input input-sm"
-              placeholder="Project ID"
-              aria-label="Project ID"
+              placeholder="Project ID or paste the project's address"
+              aria-label="Project ID or paste the project's address"
               required
             />
             <button class="btn btn-sm">Link project</button>
           </form>
         </details>
         <details :if={@links.activity != []}>
-          <summary class="cursor-pointer">{hd(@links.activity)["body"]}</summary>
+          <summary class="cursor-pointer">Cairn activity ({length(@links.activity)})</summary>
           <p :for={a <- @links.activity}>
             <a href={a["url"]} rel="noreferrer" class="text-primary">{a["body"]}</a>
-            · {a["occurred_at"]}
+            · <.link_time iso={a["occurred_at"]} zone={@zone} />
           </p>
         </details>
         <button
@@ -407,7 +414,9 @@ defmodule TechatWeb.RoomLive do
             aria-label="Target ID"
             placeholder="Column or list ID (optional)"
           />
-          <button class="btn btn-sm">Send to Cairn</button>
+          <button class="btn btn-sm" disabled={@sending_cairn?}>
+            {if @sending_cairn?, do: "Sending…", else: "Send to Cairn"}
+          </button>
           <button type="button" class="btn btn-sm btn-ghost" phx-click="close_cairn">Cancel</button>
         </form>
       </div>
@@ -980,19 +989,19 @@ defmodule TechatWeb.RoomLive do
 
   def handle_event("close_cairn", _, socket), do: {:noreply, assign(socket, cairn: nil)}
 
-  def handle_event("send_cairn", params, %{assigns: %{cairn: form}} = socket) when is_map(form) do
-    case Techat.Link.Rooms.send_item(
-           socket.assigns.current_scope,
-           socket.assigns.room,
-           Map.merge(params, form)
-         ) do
-      :ok ->
-        {:noreply, socket |> assign(cairn: nil) |> put_flash(:info, "Sent to Cairn.")}
+  def handle_event("send_cairn", _params, %{assigns: %{sending_cairn?: true}} = socket) do
+    {:noreply, socket}
+  end
 
-      _ ->
-        {:noreply,
-         put_flash(socket, :error, "Could not send. Check the title and project, then try again.")}
-    end
+  def handle_event("send_cairn", params, %{assigns: %{cairn: form}} = socket) when is_map(form) do
+    scope = socket.assigns.current_scope
+    room = socket.assigns.room
+    merged = Map.merge(params, form)
+
+    {:noreply,
+     socket
+     |> assign(sending_cairn?: true)
+     |> start_async(:send_cairn, fn -> Techat.Link.Rooms.send_item(scope, room, merged) end)}
   end
 
   def handle_event("notification_level", %{"level" => level}, socket) do
@@ -1382,15 +1391,18 @@ defmodule TechatWeb.RoomLive do
     replace_links(socket, links)
   end
 
+  def handle_info(:links_refreshed, socket) do
+    replace_links(socket, Techat.Link.Rooms.state(socket.assigns.room))
+  end
+
   def handle_info(:refresh_links, socket) do
     room = socket.assigns.room
 
     if socket.assigns.links.projects != [] and socket.assigns.links.active != [] do
-      {:noreply,
-       start_async(socket, :project_previews, fn -> Techat.Link.Rooms.refresh(room) end)}
-    else
-      {:noreply, socket}
+      Techat.Link.Worker.request_refresh(room)
     end
+
+    {:noreply, socket}
   end
 
   def handle_info(:flush_read, socket), do: {:noreply, flush_read(socket)}
@@ -1588,13 +1600,119 @@ defmodule TechatWeb.RoomLive do
     do: "That is not there any more. Reload the page to see the room as it is now."
 
   @impl true
-  def handle_async(:project_previews, _, socket) do
-    replace_links(socket, Techat.Link.Rooms.state(socket.assigns.room))
+  def handle_async(:send_cairn, {:ok, :ok}, socket) do
+    {:noreply,
+     socket
+     |> assign(sending_cairn?: false, cairn: nil)
+     |> put_flash(:info, "Sent to Cairn.")}
+  end
+
+  def handle_async(:send_cairn, {:ok, {:error, :conflict}}, socket) do
+    {:noreply,
+     socket
+     |> assign(sending_cairn?: false)
+     |> put_flash(
+       :error,
+       "That was already sent with different details, or is still being sent. Change the title or wait a moment and try again."
+     )}
+  end
+
+  def handle_async(:send_cairn, _other, socket) do
+    {:noreply,
+     socket
+     |> assign(sending_cairn?: false)
+     |> put_flash(:error, "Could not send. Check the title and project, then try again.")}
   end
 
   defp replace_links(socket, links) do
-    reset = Enum.empty?(socket.assigns.links.items) != Enum.empty?(links.items)
+    toggled? = Enum.empty?(socket.assigns.links.items) != Enum.empty?(links.items)
     socket = assign(socket, links: links)
-    {:noreply, if(reset, do: load_history(socket, :latest), else: socket)}
+    socket = if toggled?, do: refresh_loaded_messages(socket), else: socket
+    {:noreply, socket}
+  end
+
+  defp refresh_loaded_messages(%{assigns: %{oldest: nil}} = socket), do: socket
+  defp refresh_loaded_messages(%{assigns: %{newest: nil}} = socket), do: socket
+
+  defp refresh_loaded_messages(socket) do
+    %{
+      current_scope: scope,
+      room: room,
+      oldest: oldest,
+      newest: newest,
+      zone: zone,
+      editing_ids: editing_ids
+    } = socket.assigns
+
+    messages = loaded_messages_in_range(scope, room, oldest.id, newest.id)
+    previous = Chat.previous_message(scope, oldest)
+    entries = MessageEntries.build(messages, previous, zone)
+
+    Enum.reduce(entries, socket, fn entry, acc ->
+      if MapSet.member?(editing_ids, entry.id),
+        do: acc,
+        else: stream_insert(acc, :messages, with_new_line(entry, acc))
+    end)
+  end
+
+  defp loaded_messages_in_range(scope, room, oldest_id, newest_id) do
+    first =
+      case Chat.list_messages(scope, room, before: oldest_id + 1, limit: 1) do
+        {:ok, [%{id: ^oldest_id} = m], _} -> [m]
+        _ -> []
+      end
+
+    if oldest_id < newest_id,
+      do: do_loaded_messages_in_range(scope, room, oldest_id, newest_id, first),
+      else: first
+  end
+
+  defp do_loaded_messages_in_range(scope, room, after_id, newest_id, acc) do
+    case Chat.list_messages_after(scope, room, after_id) do
+      {:ok, [], _} ->
+        acc
+
+      {:ok, batch, more?} ->
+        in_range = Enum.take_while(batch, &(&1.id <= newest_id))
+        acc = acc ++ in_range
+        last = List.last(in_range)
+
+        if more? and last != nil and last.id < newest_id,
+          do: do_loaded_messages_in_range(scope, room, last.id, newest_id, acc),
+          else: acc
+
+      {:error, _} ->
+        acc
+    end
+  end
+
+  attr :iso, :string, default: nil
+  attr :zone, :string, required: true
+
+  defp link_time(assigns) do
+    dt =
+      case assigns.iso do
+        iso when is_binary(iso) ->
+          case DateTime.from_iso8601(iso) do
+            {:ok, dt, _} -> dt
+            _ -> nil
+          end
+
+        _ ->
+          nil
+      end
+
+    assigns = assign(assigns, :dt, dt)
+
+    ~H"""
+    <time
+      :if={@dt}
+      datetime={Times.iso(@dt)}
+      title={Times.full(@dt, @zone)}
+      class="tabular-nums"
+    >
+      {Times.short(@dt, @zone)}
+    </time>
+    """
   end
 end

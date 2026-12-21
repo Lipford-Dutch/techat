@@ -79,6 +79,7 @@ defmodule TechatWeb.LinkController do
          :ok <- Events.accept(c, event) do
       json(conn, %{})
     else
+      {:error, :paused} -> error(conn, :connection_paused)
       {:error, :stale} -> error(conn, :timestamp_out_of_window)
       {:error, _} -> error(conn, :signature_invalid)
       e -> error(conn, e)

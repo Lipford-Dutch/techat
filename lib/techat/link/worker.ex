@@ -1,22 +1,67 @@
 defmodule Techat.Link.Worker do
-  @moduledoc "Server-only outbox delivery, disconnect retries and periodic gap recovery."
+  @moduledoc "Server-only outbox delivery, disconnect retries, periodic gap recovery and per-room preview refresh."
   use GenServer
   import Ecto.Query
   alias Techat.{Link, Repo}
-  alias Techat.Link.{Connection, Contract, Delivery, Events}
+  alias Techat.Link.{Connection, Contract, Delivery, Events, Rooms}
   alias Techat.Webhooks.Signature
 
-  def start_link(_), do: GenServer.start_link(__MODULE__, nil)
+  def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
+
+  def request_refresh(room) do
+    if Process.whereis(__MODULE__) do
+      GenServer.cast(__MODULE__, {:refresh_room, room})
+    else
+      :ok
+    end
+  end
+
   @impl true
   def init(_) do
     if Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint),
       do: Process.send_after(self(), :tick, 2000)
 
-    {:ok, 0}
+    {:ok, %{next: 0, refreshing: %{}, refs: %{}}}
   end
 
   @impl true
-  def handle_info(:tick, next) do
+  def handle_cast({:refresh_room, room}, %{refreshing: refreshing, refs: refs} = state) do
+    if Map.has_key?(refreshing, room.id) do
+      {:noreply, state}
+    else
+      task =
+        Task.Supervisor.async_nolink(Techat.Webhooks.Tasks, fn ->
+          if Rooms.refresh(room) == :changed do
+            Link.room_refreshed(room.id, :ok)
+          end
+        end)
+
+      {:noreply,
+       %{
+         state
+         | refreshing: Map.put(refreshing, room.id, task.ref),
+           refs: Map.put(refs, task.ref, room.id)
+       }}
+    end
+  end
+
+  @impl true
+  def handle_info({ref, _result}, %{refreshing: refreshing, refs: refs} = state)
+      when is_reference(ref) do
+    Process.demonitor(ref, [:flush])
+    {room_id, refs} = Map.pop(refs, ref)
+    {:noreply, %{state | refreshing: Map.delete(refreshing, room_id), refs: refs}}
+  end
+
+  def handle_info(
+        {:DOWN, ref, :process, _pid, _reason},
+        %{refreshing: refreshing, refs: refs} = state
+      ) do
+    {room_id, refs} = Map.pop(refs, ref)
+    {:noreply, %{state | refreshing: Map.delete(refreshing, room_id), refs: refs}}
+  end
+
+  def handle_info(:tick, %{next: next} = state) do
     now = System.system_time(:second)
 
     for c <- Repo.all(from c in Connection, where: c.status == "active" or c.retry_at <= ^now) do
@@ -24,7 +69,7 @@ defmodule Techat.Link.Worker do
     end
 
     Process.send_after(self(), :tick, 5000)
-    {:noreply, if(now >= next, do: now + 60, else: next)}
+    {:noreply, %{state | next: if(now >= next, do: now + 60, else: next)}}
   end
 
   def tick(%{status: "revoked"} = c, now, _) do
@@ -74,17 +119,29 @@ defmodule Techat.Link.Worker do
         Link.call(c, "POST", "/api/link/v1/events", body, headers)
       end
 
-    {delay, error} =
+    at = Link.now()
+
+    {delay, error, succeeded?} =
       case result do
-        {:ok, _, _} -> {nil, nil}
-        {:error, n, _} when n in [400, 401, 403] -> {nil, "HTTP #{n}"}
-        other -> {retry(other, d.attempts), "Delivery failed"}
+        {:ok, _, _} -> {nil, nil, true}
+        {:error, n, _} when n in [400, 401, 403] -> {nil, "HTTP #{n}", false}
+        other -> {retry(other, d.attempts), "Delivery failed", false}
       end
 
     Repo.update_all(from(x in Delivery, where: x.id == ^d.id),
-      set: [due: if(delay, do: System.system_time(:second) + delay), error: error],
+      set: [
+        due: if(delay, do: System.system_time(:second) + delay),
+        error: error,
+        attempted_at: at
+      ],
       inc: [attempts: 1]
     )
+
+    if succeeded? do
+      Repo.update_all(from(x in Connection, where: x.id == ^c.id), set: [last_push_at: at])
+    end
+
+    Link.admin_changed(:ok)
   end
 
   defp retry(result, i) do
@@ -92,7 +149,7 @@ defmodule Techat.Link.Worker do
       {nil, _} ->
         nil
 
-      {delay, {:error, n, {_, value}}} when n in [429, 503] ->
+      {delay, {:error, n, %{retry_after: {_, value}}}} when n in [429, 503] ->
         case Integer.parse(value) do
           {seconds, ""} -> max(delay, min(seconds, 86400))
           _ -> delay
@@ -108,9 +165,30 @@ defmodule Techat.Link.Worker do
 
     case Link.call(c, "GET", "/api/link/v1/events" <> query) do
       {:ok, 200, r} ->
-        if Contract.valid?("events-page", r) and
-             Enum.all?(r["events"], &(Events.accept(c, &1) == :ok)),
-           do: cursor(c, r["next_cursor"])
+        if Contract.valid?("events-page", r) do
+          outcome =
+            Enum.reduce_while(r["events"], :ok, fn event, :ok ->
+              case Events.accept(c, event) do
+                :ok ->
+                  {:cont, :ok}
+
+                {:error, :paused} ->
+                  {:halt, :paused}
+
+                :invalid_request ->
+                  Events.skip(c, event)
+                  {:cont, :ok}
+              end
+            end)
+
+          if outcome == :ok do
+            Repo.update_all(from(x in Connection, where: x.id == ^c.id),
+              set: [cursor: r["next_cursor"], last_pull_at: Link.now()]
+            )
+
+            Link.admin_changed(:ok)
+          end
+        end
 
       {:error, 410, _} ->
         Repo.update_all(from(p in Link.Project, where: p.connection_id == ^c.id),

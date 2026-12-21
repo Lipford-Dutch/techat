@@ -11,7 +11,7 @@ defmodule Techat.Link.Rooms do
   defp safe?(s),
     do:
       is_binary(s) and Techat.LogRedact.redact(s) == s and
-        not String.contains?(s, ["@", "whsec_", "ldlink_", "ldpair_"])
+        not String.contains?(s, ["whsec_", "ldlink_", "ldpair_"])
 
   defp title(room), do: if(safe?(room.name), do: room.name, else: "Room")
 
@@ -51,14 +51,15 @@ defmodule Techat.Link.Rooms do
   defp eligible?(scope, room),
     do: Chat.Access.person?(scope) and not Room.direct?(room) and Chat.can_post?(scope, room)
 
-  def edit(scope, room, key, project_id, action)
-      when is_binary(project_id) and action in ["link.created", "link.deleted"] do
+  def edit(scope, room, key, raw_project_id, action)
+      when is_binary(raw_project_id) and action in ["link.created", "link.deleted"] do
     result =
       Repo.transact(fn ->
         with true <- eligible?(scope, room),
-             true <- Regex.match?(~r/\A[A-Za-z0-9_-]{1,64}\z/, project_id) and safe?(project_id),
              %Connection{peer: %{"app" => "cairn"}} = c <-
-               Repo.get_by(Connection, key: key, status: "active") do
+               Repo.get_by(Connection, key: key, status: "active"),
+             {:ok, project_id} <- parse_project_id(raw_project_id, c.peer["origin"]),
+             true <- Regex.match?(~r/\A[A-Za-z0-9_-]{1,64}\z/, project_id) and safe?(project_id) do
           url = c.peer["origin"] <> "/projects/" <> project_id
 
           if mirror(c, room, project_id, url, action) do
@@ -110,10 +111,32 @@ defmodule Techat.Link.Rooms do
         end
       end)
 
-    if result == {:ok, :ok}, do: Link.changed(:ok), else: :error
+    if result == {:ok, :ok}, do: Link.room_changed(room.id, :ok), else: :error
   end
 
   def edit(_, _, _, _, _), do: :error
+
+  defp parse_project_id(raw, origin) do
+    trimmed = String.trim(raw)
+    prefix = origin <> "/projects/"
+
+    cond do
+      String.starts_with?(trimmed, prefix) ->
+        id =
+          trimmed
+          |> String.replace_prefix(prefix, "")
+          |> String.split(["/", "?", "#"], parts: 2)
+          |> hd()
+
+        if id != "", do: {:ok, id}, else: :error
+
+      String.contains?(trimmed, "://") ->
+        :error
+
+      true ->
+        {:ok, trimmed}
+    end
+  end
 
   def mirror(c, room, id, url, "link.created") do
     {n, _} =
@@ -203,36 +226,41 @@ defmodule Techat.Link.Rooms do
   def refresh(room) do
     %{projects: projects, active: active} = state(room)
 
-    for c <- active,
-        Link.granted?(c, "previews:read"),
-        batch <-
-          projects
-          |> Enum.filter(
-            &(&1.connection_id == c.id and (&1.fetched || 0) <= System.system_time(:second))
-          )
-          |> Enum.chunk_every(25) do
-      refs = Enum.map(batch, &%{"url" => &1.url})
-      body = Jason.encode!(%{"protocol" => "link/v1", "refs" => refs})
+    updated =
+      for c <- active,
+          Link.granted?(c, "previews:read"),
+          batch <-
+            projects
+            |> Enum.filter(
+              &(&1.connection_id == c.id and (&1.fetched || 0) <= System.system_time(:second))
+            )
+            |> Enum.chunk_every(25) do
+        refs = Enum.map(batch, &%{"url" => &1.url})
+        body = Jason.encode!(%{"protocol" => "link/v1", "refs" => refs})
 
-      with {:ok, 200, r} <- Link.call(c, "POST", "/api/link/v1/previews", body),
-           true <- Contract.valid?("cairn-techat-previews-response", r),
-           true <- Enum.map(r["previews"], & &1["ref"]) == refs do
-        for {p, row} <- Enum.zip(batch, r["previews"]),
-            v <- [row["preview"]],
-            is_nil(v) or
-              (v["type"] == "project" and v["id"] == p.project_id and safe?(v["title"])) do
-          Repo.update_all(from(x in Project, where: x.id == ^p.id),
-            set: [
-              preview: Map.put(v || %{"title" => "No longer available"}, "as_of", Link.now()),
-              fetched: System.system_time(:second) + (r["cache_seconds"] || 300),
-              archived: is_nil(v) or v["status"] == "Archived"
-            ]
-          )
+        with {:ok, 200, r} <- Link.call(c, "POST", "/api/link/v1/previews", body),
+             true <- Contract.valid?("cairn-techat-previews-response", r),
+             true <- Enum.map(r["previews"], & &1["ref"]) == refs do
+          for {p, row} <- Enum.zip(batch, r["previews"]),
+              v <- [row["preview"]],
+              is_nil(v) or
+                (v["type"] == "project" and v["id"] == p.project_id and safe?(v["title"])) do
+            Repo.update_all(from(x in Project, where: x.id == ^p.id),
+              set: [
+                preview: Map.put(v || %{"title" => "No longer available"}, "as_of", Link.now()),
+                fetched: System.system_time(:second) + (r["cache_seconds"] || 300),
+                archived: is_nil(v) or v["status"] == "Archived"
+              ]
+            )
+          end
+
+          true
+        else
+          _ -> false
         end
       end
-    end
 
-    :ok
+    if Enum.any?(updated), do: :changed, else: :ok
   end
 
   def send_item(
@@ -264,7 +292,7 @@ defmodule Techat.Link.Rooms do
         "url" => url
       }
 
-      target = if params["target"] != "", do: params["target"]
+      target = if params["target"] not in [nil, ""], do: params["target"]
 
       payload = %{
         "protocol" => "link/v1",
@@ -277,7 +305,12 @@ defmodule Techat.Link.Rooms do
         "trigger" => "user_action"
       }
 
-      key = "techat:#{type}:#{id}:cairn:#{kind}"
+      digest =
+        :crypto.hash(:sha256, "#{title}\0#{target || ""}")
+        |> Base.url_encode64(padding: false)
+        |> binary_part(0, 16)
+
+      key = "techat:#{type}:#{id}:cairn:#{kind}:#{p.project_id}:#{digest}"
 
       with true <- is_nil(target) or safe?(target),
            true <- Contract.valid?("cairn-techat-item-create-request", payload),
@@ -292,6 +325,7 @@ defmodule Techat.Link.Rooms do
                String.starts_with?(r["item"]["url"], c.peer["origin"] <> "/") do
         :ok
       else
+        {:error, 409, _} -> {:error, :conflict}
         _ -> :error
       end
     else
