@@ -175,6 +175,7 @@ defmodule TechatWeb.Api.QuestionWithdrawnTest do
     {ms, conn} = Task.await(waiter, 10_000)
     assert ms < 5_000
     s = json!(conn, 200)
+
     assert {s["status"], s["withdrawn_reason"], s["room_available"]} ==
              {"withdrawn", "room_archived", true}
 

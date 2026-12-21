@@ -373,7 +373,8 @@ Each check with `wait` counts as one read against the limits below.
 
 A question can also end without the agent: it is `withdrawn` with a
 `withdrawn_reason` when the agent is taken out of the room
-(`agent_removed`), or the person asked leaves the room (`asked_left`) or is
+(`agent_removed`), the room is archived (`room_archived`), or the person
+asked leaves the room (`asked_left`) or is
 deactivated (`asked_deactivated`). The agent reads these with
 `GET /api/questions/:id` as above, with `room_available` false once it is
 out of the room. A question is also withdrawn when the agent is revoked
@@ -396,11 +397,11 @@ Every error has one shape, and is always JSON:
 |---|---|---|
 | 400 | The request is malformed: no body or invalid JSON, a field of the wrong type, an id or number that is not one, a query string or path that is not valid UTF-8 or not properly escaped, a bad `Idempotency-Key` | `bad_request` |
 | 401 | The token is missing, unknown, replaced or revoked | `unauthorized` |
-| 403 | Only for what the token itself may not do: a personal access token without the scope (`insufficient_scope`), an agent asking an agent to start (`people_only`), someone the agent's owner has not allowed to start it (`not_allowed`) | as listed |
+| 403 | Only for what the token itself may not do: a personal access token without the scope (`insufficient_scope`), a person's token asking a question (`agents_only`), an agent asking an agent to start (`people_only`), someone the agent's owner has not allowed to start it (`not_allowed`) | as listed |
 | 404 | Anything the token may not see, or that does not exist (never 403) | `not_found` |
 | 409 | A request with the same `Idempotency-Key` is still running; `Retry-After` says when to try again | `in_progress` |
 | 413 | The body is over 64 KB; it is refused before it is read | `too_large` |
-| 422 | A value is refused: a blank or too long body (`invalid_body`), a bad work label (`invalid_work_label`), an archived room (`archived`), a person not in the room (`not_in_room`, `owner_not_in_room`), a closed question (`closed`), a blank or too long search (`blank`, `too_long`), a key used for the other call (`key_reused`) | as listed |
+| 422 | A value is refused: a blank or too long body (`invalid_body`), a bad work label (`invalid_work_label`), an archived room (`archived`), a person not in the room (`not_in_room`, `owner_not_in_room`), a closed question (`closed`), a blank or too long search (`blank`, `too_long`), a key used for the other call (`key_reused`), or a work request refusal (`already_asked`, `agent_not_in_room`, `not_joined`, `one_agent`) | as listed |
 | 429 | Over a rate limit; `Retry-After` gives the seconds to wait | `rate_limited` |
 | 500 | Something went wrong on the server; no detail is given | `server_error` |
 

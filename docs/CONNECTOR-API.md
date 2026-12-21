@@ -107,10 +107,13 @@ is `Bearer` in any case; no other scheme is accepted.
  asked ──> queued ────────────────> queued ─────────────────> started ──────────────────────────> finished
                ▲                    (handed out,                   │   finished + claim, exit ≠ 0
                │                     with a claim)                 └──────────────────────────────> failed
-               │                         │ declined + claim ─────────────────────────────────────> failed
-               │   not started in 2 min, first time: the claim stops working
+               │                         │ declined + claim (busy, or all recent connectors) ────> failed
+               │   not started in 2 min (first time), or declined no_mapping/agent_not_configured
+               │   while another recent connector has not declined (claim stops working)
                └────────────────────────┘
+             not taken within queue timeout (default 24 hours) ──────────────────────────────────> failed
              not started in 2 min, second time ──────────────────────────────────────────────────> failed
+             started with progress, silent for 30 min ───────────────────────────────────────────> failed
              started and not finished in 12 hours ───────────────────────────────────────────────> failed
  queued or started ─ cancelled by whoever asked or the agent's owner ─────────────────────────────> cancelled
  queued or started ─ access lost (see below) ─────────────────────────────────────────────────────> cancelled
@@ -119,8 +122,15 @@ is `Bearer` in any case; no other scheme is accepted.
 `queued`, `started`, `finished`, `failed` and `cancelled` are the only
 values of `status`. A request handed to a connector stays `queued`, with
 `handed_out: true`, until it is reported started; it is never handed to
-another connector meanwhile. `finished`, `failed` and `cancelled` are
-final.
+another connector meanwhile. A `no_mapping` or `agent_not_configured`
+decline puts the request back in the queue (excluding that connector)
+when another connector of that owner seen in the last five minutes has
+not declined it; otherwise it fails. A queued request that no connector
+takes within `TECHAT_WORK_QUEUE_TIMEOUT_HOURS` (default 24 hours) fails.
+A started request from a connector that reports progress shows "no word
+since HH:MM" after three progress intervals (3 minutes) and fails after
+30 minutes of silence; connectors that do not report progress have only
+the 12-hour limit. `finished`, `failed` and `cancelled` are final.
 
 **Access lost.** Work stops (`cancelled`, with `reason`) when any of these
 happens. techat checks them when the change is made (revoking an agent,
@@ -201,7 +211,9 @@ editing the message afterwards does not change them.
 | `This room has no folder in your connector config, so nothing was started.` | `declined` with `no_mapping` |
 | `This agent is not in your connector config, so nothing was started.` | `declined` with `agent_not_configured` |
 | `The agent was already running as many sessions as your connector config allows, so nothing was started.` | `declined` with `busy` |
+| `no connector took it within N hours` | Queued and not taken within `TECHAT_WORK_QUEUE_TIMEOUT_HOURS` (default 24) |
 | `no connector reported it started` | Taken twice and not started within 2 minutes either time |
+| `no word from the connector [on <machine>] for 30 minutes` | Started, reported progress, then silent for 30 minutes |
 | `did not finish within 12 hours` | Started and not finished within 12 hours |
 | one of the access reasons above | Access lost |
 

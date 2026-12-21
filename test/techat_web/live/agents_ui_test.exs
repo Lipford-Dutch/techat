@@ -412,6 +412,7 @@ defmodule TechatWeb.AgentsUITest do
              "#alert-agent-note",
              "Room alert endpoint for #ops; manage on Connections"
            )
+
     refute has_element?(detail_view, "#add-token")
     refute has_element?(detail_view, "#agent-rooms")
     refute has_element?(detail_view, "#revoke-agent")

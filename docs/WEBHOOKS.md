@@ -60,7 +60,11 @@ webhook-signature: v1,K5o...=
 `mention.created` carries the same `data` with `mentioned`, a list of
 `{id, name, kind}`. `work.updated` carries `work` (`id`, `status`, `title`,
 `agent`, `message_id`), `room` and `url`. The status is one of `queued`,
-`started`, `finished`, `failed` or `cancelled`.
+`started`, `finished`, `failed` or `cancelled`. `work.updated` is sent
+only when `status` changes (not on hand-outs, requeues or progress
+heartbeats). A webhook for a private room stops sending — and is flagged
+on **Connections** — if the owner who made it can no longer read that
+room.
 
 ### Checking the signature
 
@@ -171,7 +175,13 @@ alert above appears in the room as:
 
 Everything the sender writes is escaped, so it reads as text and never as
 markup. The answer is `201` with `{"message_id": ...}`, and `200` with
-`{"duplicate": true}` for a `webhook-id` the endpoint already took. A bad or
-missing signature or token, an unknown endpoint, or a signature more than
-five minutes old answers `401`. A malformed alert answers `422` with a
-sentence, a body over 64 KB answers `413`, and too many alerts answer `429`.
+`{"duplicate": true}` for a `webhook-id` the endpoint already took
+(including concurrent retries). `Authorization: Bearer` accepts `bearer`
+in any case. A bad or missing signature or token, an unknown endpoint, or
+a signature more than five minutes old answers `401`. If the endpoint's
+agent was revoked, is no longer in the room (for instance after its
+creator left) or the room is archived, the answer is `409`
+(`endpoint_broken`) with a sentence saying why, and **Connections** marks
+the endpoint broken. A malformed alert or a `webhook-id` over 200
+characters answers `422` with a sentence, a body over 64 KB answers `413`,
+and too many alerts answer `429`.

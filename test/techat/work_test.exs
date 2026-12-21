@@ -435,6 +435,7 @@ defmodule Techat.WorkTest do
       {:ok, _, cl1} = Work.take(c1, 0)
       {:ok, %{status: "queued"}} = Work.report_declined(c1, req2.id, cl1, "agent_not_configured")
       {:ok, _, cl2} = Work.take(c2, 0)
+
       {:ok, %{status: "failed", reason: reason}} =
         Work.report_declined(c2, req2.id, cl2, "no_mapping")
 
