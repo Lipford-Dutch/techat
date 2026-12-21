@@ -46,6 +46,9 @@ What changed in each version of techat. The version is in `VERSION`.
 - CI runs the desktop app's tests on pull requests that change it. (#109)
 - `techatctl setup-code` prints a new one-time setup code while there is no owner. (#113)
 - `techatctl uploads strip` (and `mix techat.uploads.strip`) removes metadata from images stored before techat removed it, and says how many it changed. (#113)
+- `TECHAT_LOCAL_SETUP`, `true` or `false`; any other value stops the start (docs/CONFIG.md). (#133)
+- `mix techat.setup_code`, beside `techatctl setup-code`. (#133)
+- New setting `TECHAT_STOP_ON_STDIN_CLOSE` (off by default): techat stops when its standard input closes. The desktop app sets it. (#132)
 
 ### Changed
 
@@ -62,6 +65,8 @@ What changed in each version of techat. The version is in `VERSION`.
 - The Cairn strip in rooms formats times in your timezone, labels activity as "Cairn activity (N)", asks before unlinking, and accepts a pasted project address. (#110)
 - iPhone photos in HEIC or HEIF are refused, with "iPhone photos in HEIC are not taken yet. Send it as a JPEG." (#113)
 - An image over 64 MB, possible only with a raised upload limit, is stored with its metadata. (#113)
+- Removing a server in the desktop app's server list asks first. (#132)
+- Desktop releases check that the app's version matches `VERSION` and the tag, and a pre-release tag makes a pre-release. (#132)
 
 ### Fixed
 
@@ -99,7 +104,7 @@ What changed in each version of techat. The version is in `VERSION`.
 - A restored copy no longer sends push notifications to the original's devices: a restore pauses push with outbound webhooks, and `techatctl outbound resume` or Resume on Connections turns both back on. (#113)
 - Notifications no longer stop silently when a browser renews its push subscription. (#113)
 - Location and camera metadata are now removed from WebP images too. (#113)
-- First-run setup opened from another machine (through a tunnel or Docker) now asks for a one-time setup code that techat prints to its log, so nobody else can become the owner first. (#113)
+- First-run setup now asks for a one-time setup code that techat prints to its log, so nobody else can become the owner first. Everyone gives it, this machine included, unless whoever started the server opted in with `TECHAT_LOCAL_SETUP=true` (the desktop app does, for its own local workspace). (#113, #128)
 - Opening a room with more than a page of unread messages opens it at the "New" line and keeps it unread until you reach its end. (#115)
 - Messages that arrive while you are scrolled up stay unread, and "Jump to latest" says how many came ("3 new messages"). On a page of older messages it now loads the newest. (#115)
 - Typing "@" and a name straight after sending, then Enter, picks the member instead of sending the half-typed name. (#115)
@@ -110,6 +115,19 @@ What changed in each version of techat. The version is in `VERSION`.
 - Opening a second thread shows its newest reply (or the reply a link names) instead of the first thread's scroll position. (#115)
 - Closing a thread opened from Threads, Mentions or search puts focus on the composer instead of the page. (#115)
 - A thread's last reply time always shows its date. (#115)
+- An older techat no longer opens a data folder a newer one has migrated: the server and every `techatctl` command but `backup` and `restore` stop with one sentence naming both versions, and change nothing. `techatctl backup` still copies the folder, so it can be kept before a restore. (#123)
+- A portrait WebP photo shows upright: its orientation is kept when its other metadata is removed, and its width and height are stored the way it is shown. `techatctl uploads strip` also corrects the stored size of older photos turned a quarter. (#127)
+- Turning notifications on or renewing a push subscription can no longer remove another member's device: an endpoint that is someone else's device is refused, unless a browser profile you share sends the same keys. (#129)
+- Search over the API and MCP says `No room named "…".` (422 `no_such_room`) when `in:` names no room you may read, instead of an empty list. (#130)
+- `Authorization: Bearer` accepts more than one space after the scheme on the API, MCP, connector, room alert and Link routes. (#133)
+- The test suite and `scripts/browser-check.sh` pass on a loaded machine. (#124, #126)
+- The desktop app's local server now stops when the app ends, however it ends (a quit, a crash or a force-quit), so the next launch always starts, even from another place (the disk image, then Applications, a moved app, every AppImage launch). A server left running anyway is ended on the next launch from any copy of the app. (#119)
+- The desktop app no longer ends an unrelated program that only calls itself techat's server. (#132)
+- The desktop app shows a window naming the folder it could not create, with Quit, instead of closing at once. (#132)
+- The desktop app's crash dump goes to `logs/` in its data folder, never inside the app, and the error screen names it. (#132)
+- After the local server stops mid-use, the desktop app says "techat stopped" and how, in words ("it was ended by the system"). (#132)
+- The desktop app's local workspace folders (database, uploads, log) are readable by you only on Linux and macOS. (#132)
+- The connector's log no longer says the server takes work per agent when agents are given by name; it says they share one queue and that `id` gives each its own. (#132)
 
 ## 1.1.0
 
