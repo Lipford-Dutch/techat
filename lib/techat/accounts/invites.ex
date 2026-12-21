@@ -7,8 +7,8 @@ defmodule Techat.Accounts.Invites do
 
   import Ecto.Query, warn: false
   alias Techat.Repo
-  alias Techat.Accounts.{Admin, Invite, Member, MemberToken}
-  alias Techat.Chat.Room
+  alias Techat.Accounts.{Admin, Invite, Member, MemberToken, Scope}
+  alias Techat.Chat.{Access, Room}
 
   @list_limit 50
 
@@ -83,20 +83,73 @@ defmodule Techat.Accounts.Invites do
   end
 
   @doc """
-  The rooms a guest invite names that still exist and are not archived, by
-  name: what the invite page shows and where the guest lands. Empty for a
-  member invite.
+  The rooms a guest invite names that it may still give, by name: what the
+  invite page shows and where the guest lands. A room must still exist, be
+  open or private and not archived, and, for an invite an owner made, be
+  one that owner may still read: a private room they have left drops out.
+  An invite made at the terminal (`:operator`) names its rooms itself. Empty
+  for a member invite, and for an invite whose maker is no longer an active
+  owner.
   """
-  def invite_rooms(%Invite{role: "guest", room_ids: ids}) when is_list(ids) do
-    Repo.all(
-      from(r in Room,
-        where: r.id in ^ids and r.kind != "direct" and is_nil(r.archived_at),
-        order_by: [asc: fragment("lower(?)", r.name)]
-      )
-    )
+  def invite_rooms(%Invite{role: "guest", room_ids: ids} = invite) when is_list(ids) do
+    case maker(invite) do
+      :gone ->
+        []
+
+      maker ->
+        base =
+          if maker == :operator, do: Room, else: Access.readable_rooms(Scope.for_member(maker))
+
+        Repo.all(
+          from(r in base,
+            where: r.id in ^ids and r.kind != "direct" and is_nil(r.archived_at),
+            order_by: [asc: fragment("lower(?)", r.name)]
+          )
+        )
+    end
   end
 
   def invite_rooms(_invite), do: []
+
+  @doc """
+  What an owner sees of a guest invite's rooms on Members, as
+  `{rooms, hidden}`: the rooms they may read, by name, and how many more
+  rooms (private ones they are not in) it gives, so no private room's name
+  reaches an owner who is not in it.
+  """
+  def invite_rooms_for(scope, %Invite{} = invite) do
+    rooms = invite_rooms(invite)
+    readable = from(r in Access.readable_rooms(scope), select: r.id) |> Repo.all() |> MapSet.new()
+    {seen, hidden} = Enum.split_with(rooms, &MapSet.member?(readable, &1.id))
+    {seen, length(hidden)}
+  end
+
+  # Who made the invite: `:operator` from the terminal, the owner while they
+  # are still an active owner, else `:gone`.
+  defp maker(%Invite{created_by_id: nil}), do: :operator
+
+  defp maker(%Invite{created_by_id: id}) do
+    Repo.one(
+      from(m in Member,
+        where: m.id == ^id and m.kind == "person" and m.role == "owner",
+        where: is_nil(m.deactivated_at)
+      )
+    ) || :gone
+  end
+
+  @doc """
+  Whether a pending invite can still be used: `:ok`, `{:error,
+  :invalid_invite}` when its maker is no longer an active owner (as a
+  revoked link), or `{:error, :no_rooms}` for a guest invite with no room
+  left to give.
+  """
+  def usable(%Invite{} = invite) do
+    cond do
+      maker(invite) == :gone -> {:error, :invalid_invite}
+      invite.role == "guest" and invite_rooms(invite) == [] -> {:error, :no_rooms}
+      true -> :ok
+    end
+  end
 
   @doc "Pending invites, newest first, at most #{@list_limit}."
   def list_pending(scope) do
@@ -133,13 +186,19 @@ defmodule Techat.Accounts.Invites do
     end
   end
 
-  @doc "The pending invite for a link's token, or nil when it is used, expired, revoked or wrong."
+  @doc """
+  The pending invite for a link's token, or nil when it is used, expired,
+  revoked or wrong, or its maker is no longer an active owner. A guest
+  invite with no room left is still returned (see `usable/1`), so the page
+  can say so.
+  """
   def get_pending(encoded) do
     with {:ok, token} <- MemberToken.decode(encoded),
          hash = MemberToken.hash(token),
          %Invite{} = invite <- Repo.get_by(Invite, token_hash: hash),
          true <- Plug.Crypto.secure_compare(invite.token_hash, hash),
-         true <- Invite.pending?(invite) do
+         true <- Invite.pending?(invite),
+         true <- maker(invite) != :gone do
       invite
     else
       _ -> nil
@@ -150,7 +209,10 @@ defmodule Techat.Accounts.Invites do
   Joins with an invite: creates the member and uses up the link. Of two
   requests at once with one link, one creates a member and the other gets
   `{:error, :invalid_invite}`: marking the link used is a conditional update
-  that only one of them can win.
+  that only one of them can win. An invite whose maker is no longer an
+  active owner is refused the same way, and a guest invite with no room
+  left to give with `{:error, :no_rooms}`, both checked again inside the
+  transaction that creates the member.
   """
   def accept_invite(encoded, attrs) do
     with %Invite{} = invite <- get_pending(encoded) || {:error, :invalid_invite},
@@ -159,7 +221,9 @@ defmodule Techat.Accounts.Invites do
       Repo.transact(fn ->
         now = DateTime.utc_now(:second)
 
-        with {:ok, member} <- Repo.insert(changeset),
+        with :ok <- usable(invite),
+             rooms = Enum.map(invite_rooms(invite), & &1.id),
+             {:ok, member} <- Repo.insert(changeset),
              {1, _} <-
                Repo.update_all(
                  from(i in Invite,
@@ -171,14 +235,13 @@ defmodule Techat.Accounts.Invites do
           # A member joins the rooms everyone joins; a guest only the
           # invite's rooms.
           if member.role == "guest",
-            do:
-              Techat.Chat.Memberships.join_rooms(member, Enum.map(invite_rooms(invite), & &1.id)),
+            do: Techat.Chat.Memberships.join_rooms(member, rooms),
             else: Techat.Chat.Memberships.join_default_rooms(member)
 
           {:ok, member}
         else
           {0, _} -> {:error, :invalid_invite}
-          {:error, changeset} -> {:error, changeset}
+          {:error, reason} -> {:error, reason}
         end
       end)
     end

@@ -45,7 +45,7 @@ defmodule TechatWeb.MembersLive do
         members: members,
         more?: more?,
         invites: invites,
-        invite_rooms: invite_room_names(invites),
+        invite_rooms: invite_room_names(scope, invites),
         guest_choices: Invites.guest_room_choices(scope),
         owner_count: Admin.active_owner_count()
       )
@@ -262,7 +262,7 @@ defmodule TechatWeb.MembersLive do
           >
             <span class="text-body">
               <span :if={invite.role == "guest"}>
-                Guest of {Enum.map_join(@invite_rooms[invite.id] || [], ", ", & &1.name)}.
+                {guest_of(@invite_rooms[invite.id])}
               </span>
               <span :if={invite.role != "guest"}>Member.</span>
               Made <time
@@ -465,11 +465,31 @@ defmodule TechatWeb.MembersLive do
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
-  defp invite_room_names(invites) do
+  # The rooms of each guest invite the viewer may read, and a count of the
+  # rest, so a private room's name stays with the people in it.
+  defp invite_room_names(scope, invites) do
     for %{role: "guest"} = invite <- invites,
         into: %{},
-        do: {invite.id, Invites.invite_rooms(invite)}
+        do: {invite.id, Invites.invite_rooms_for(scope, invite)}
   end
+
+  defp guest_of({[], 0}), do: "Guest, with no room left."
+
+  defp guest_of({rooms, hidden}) do
+    names = Enum.map(rooms, & &1.name)
+
+    rest =
+      if hidden > 0,
+        do: ["#{hidden} private #{if hidden == 1, do: "room", else: "rooms"}"],
+        else: []
+
+    "Guest of " <> join_and(names ++ rest) <> "."
+  end
+
+  defp guest_of(nil), do: guest_of({[], 0})
+
+  defp join_and([one]), do: one
+  defp join_and(items), do: Enum.join(Enum.drop(items, -1), ", ") <> " and " <> List.last(items)
 
   # What comes back on a reactivation, and what the person makes again.
   defp reactivated(member) do
