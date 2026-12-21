@@ -4,6 +4,16 @@ defmodule Techat.Push.Subscriptions do
   Each function takes the person acting and works only on their own rows:
   someone else's device answers `{:error, :not_found}`, as one that does not
   exist. Agents have no devices.
+
+  One rule crosses people, and only in `subscribe/3`: a browser profile
+  holds one push subscription per site, so when two people share a profile
+  (one computer, one browser user), the second to turn notifications on
+  gets the same endpoint the first had. The endpoint then belongs to the
+  second person, and the first person's row for it goes: the browser can no
+  longer receive for them. `renew/3` never does this. A renewal moves one of
+  the caller's own devices to a new endpoint, and a new endpoint that is
+  already someone else's device is refused (`{:error, :endpoint_taken}`),
+  so no one can remove another person's device by naming its endpoint.
   """
 
   import Ecto.Query, warn: false
@@ -110,7 +120,8 @@ defmodule Techat.Push.Subscriptions do
   `"old_endpoint"` when the browser still knows it; without it, the device
   `session_token` turned on is the one renewed. `{:ok, subscription}`, or
   `{:error, reason}` as for `subscribe/3`, `:not_found` when there is no
-  such device.
+  such device, and `:endpoint_taken` when the new endpoint is another
+  person's device (which is left as it is).
   """
   def renew(%Scope{member: %Member{kind: "person", id: me}} = scope, session_token, attrs)
       when is_map(attrs) do
@@ -121,19 +132,14 @@ defmodule Techat.Push.Subscriptions do
          {:ok, _} <- Endpoint.check(endpoint),
          :ok <- Techat.Chat.ActionLimiter.hit(:push, me) do
       Repo.transact(fn ->
-        Repo.delete_all(
-          from(s in Subscription, where: s.endpoint == ^endpoint and s.id != ^device.id)
-        )
+        others = from(s in Subscription, where: s.endpoint == ^endpoint and s.id != ^device.id)
 
-        device
-        |> Ecto.Changeset.change(
-          endpoint: endpoint,
-          p256dh: p256dh,
-          auth: auth,
-          failing_since: nil,
-          failures: 0
-        )
-        |> Repo.update()
+        if Repo.exists?(from(s in others, where: s.member_id != ^me)) do
+          {:error, :endpoint_taken}
+        else
+          Repo.delete_all(others)
+          swap(device, endpoint, p256dh, auth)
+        end
       end)
     else
       nil -> {:error, :not_found}
@@ -142,6 +148,18 @@ defmodule Techat.Push.Subscriptions do
   end
 
   def renew(_scope, _session_token, _attrs), do: {:error, :not_found}
+
+  defp swap(device, endpoint, p256dh, auth) do
+    device
+    |> Ecto.Changeset.change(
+      endpoint: endpoint,
+      p256dh: p256dh,
+      auth: auth,
+      failing_since: nil,
+      failures: 0
+    )
+    |> Repo.update()
+  end
 
   defp renewed_device(member_id, _session_token, old_endpoint)
        when is_binary(old_endpoint) and byte_size(old_endpoint) <= @endpoint_max_bytes do
