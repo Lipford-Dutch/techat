@@ -1428,6 +1428,7 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn temp_dir(label: &str) -> PathBuf {
         let mut bytes = [0u8; 6];
         rand::thread_rng().fill_bytes(&mut bytes);
@@ -1438,6 +1439,7 @@ mod tests {
     }
 
     /// Every file under `dir`, relative to it.
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn files_under(dir: &Path) -> Vec<PathBuf> {
         let mut found = Vec::new();
         let mut stack = vec![dir.to_path_buf()];

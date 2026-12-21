@@ -133,6 +133,7 @@ pub fn clear_pid(path: &Path, pid: u32) {
 
 /// The file in the data folder a running server keeps open, and locked, for
 /// as long as it runs (`Techat.ServingLock`).
+#[cfg_attr(not(unix), allow(dead_code))]
 pub const SERVING_LOCK: &str = "serving.lock";
 
 /// Ends the server a previous run of the app started and left running, as
