@@ -23,8 +23,7 @@ defmodule TechatWeb.Api.AgentAuth do
   def authenticate_agent(conn, _opts) do
     with [header] <- get_req_header(conn, "authorization"),
          true <- byte_size(header) <= @header_max,
-         [scheme, token] <- String.split(header, " ", parts: 2),
-         "bearer" <- String.downcase(scheme),
+         {:ok, token} <- Techat.Bearer.token(header),
          {:ok, scope} <- authenticate_token(token) do
       assign(conn, :current_scope, scope)
     else
