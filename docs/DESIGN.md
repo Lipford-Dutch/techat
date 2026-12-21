@@ -132,7 +132,10 @@ code blocks and tables use the full available width.
   the avatar's gutter on hover. Scrolling more than 400px above the bottom of
   the room reveals a floating "Jump to latest" pill button centered above the
   composer that scrolls smoothly back to the bottom (instantly under reduced
-  motion). Every time is a `<time>` with the full local time and zone in
+  motion). Messages by others that arrive while scrolled up show it at once
+  and it counts them: "1 new message", "3 new messages". On a page of older
+  messages (opened at one, "These are older messages") it loads the newest,
+  as "Go to the latest" does. Every time is a `<time>` with the full local time and zone in
   `title` and ISO 8601 UTC in `datetime`. Built in
   `lib/techat_web/components/message_group_components.ex`.
 - **Reactions (#64):** a small palette of six, by stable key, each a
@@ -221,7 +224,10 @@ code blocks and tables use the full available width.
   for screen readers ("3 unread, 1 mentioning you"). Your own messages
   never count. In a direct message a reply that is only in a thread counts
   on the conversation until its thread is read. A room opened at an older
-  message (`?at=`) stays unread until its end is on screen. Below 1024px the
+  message (`?at=`) stays unread until its end is on screen, and so does one
+  opened with more than a page unread, which opens at the New line.
+  Messages that arrive while the list is scrolled up stay unread until its
+  bottom is on screen again. Below 1024px the
   menu button carries the total in a small badge (`menu-unread`), or with
   nothing unread a `brand` dot when a question or a thread is waiting; its
   label says which ("Open the menu, 3 unread"). The browser tab title starts with the unread total:
@@ -230,7 +236,10 @@ code blocks and tables use the full available width.
   `brand` rule above the first message by someone else you had not read,
   `role="separator"` labelled "New messages". It stays where it was for
   the visit, also after a reconnect, and does not follow you while the
-  room is open.
+  room is open. When the first unread message is older than the newest
+  page, the room opens there, the New line at the top of the view
+  (without the brief highlight a search result gets) and everything after
+  it loaded.
 - **Mention (M3):** a chip (`.mention`): `@` and the member's current name
   in `brand` at 600 weight on `mention-tint`, `radius-sm`, 3px each side,
   inside the message text. A message that mentions you sits on
@@ -249,7 +258,8 @@ code blocks and tables use the full available width.
   `surface-100` (`rounded-md px-3 py-3`, soft `hover:bg-base-200/70` wash)
   with the author, "in" the room, the time, the message (where the inline
   `@mention` chip carries the `brand` highlight) and "Open in <room>", which
-  opens the room at that message. "Load older mentions" pages back. Empty, it
+  opens the room at that message, or for a reply its thread at that reply,
+  marked for a moment. "Load older mentions" pages back. Empty, it
   says how a mention happens.
 - **Direct messages (M3):** a sidebar section, "Direct messages", under the
   rooms: each conversation with the `small` (24px) avatar of the first other
@@ -272,7 +282,9 @@ code blocks and tables use the full available width.
   (`.typing`: 16px tall at least, `space-4` at the sides, `space-1`
   below): "Sam is typing", "Lee and Sam are typing", "Several people are
   typing", announced politely (`aria-live`). It clears a few seconds after
-  the last keypress and at once when the message arrives.
+  the last keypress and at once when the message arrives. Someone typing a
+  reply shows the same line above that thread panel's composer
+  (`#thread-typing`), only where that thread is open, never by the room's.
 - **Room header (M2):** a single-line 56px (`min-h-14`) horizontal bar with a
   `line` border below: on the left, `#` for an open room or a lock for a
   private room, the truncated room name in `title`, and an "archived" badge
@@ -508,7 +520,10 @@ code blocks and tables use the full available width.
   `code` size without the mono face), `space-2` between its parts, `space-1`
   above, underlined on hover. In it: the latest replier's `small` avatar, the
   count ("1 reply", "3 replies"), then the latest replier's name and the
-  time of the last reply in `ink-muted` at 500. Removed replies are left out
+  time of the last reply in `ink-muted` at 500, always with its date
+  (`2026-11-28 16:53`): unlike a message's time it has no day separator
+  above it, and a page left open past midnight would make a bare `16:20`
+  wrong. Removed replies are left out
   of the count and the latest reply. It updates live. "Reply in thread" (a
   chat-bubbles icon with that label) is among every message's actions. A
   reply also sent to the room shows in the room's list with a `meta`
@@ -531,7 +546,9 @@ code blocks and tables use the full available width.
   the room". Opening moves focus to the title. The close button, or Escape
   anywhere on the page while the panel is open and nothing (a dialog, a
   menu, the sidebar drawer) is open above it, closes it and puts focus back
-  on the message's thread line or "Reply in thread"; Escape in an edit box
+  on the message's thread line or "Reply in thread" (when that message is
+  not on the page, on the room's composer, else the page's main region);
+  Escape in an edit box
   only cancels the edit, and closing never clears a composer. Its own URL,
   `/rooms/<slug>/threads/<id>`. Built in `thread_components.ex`.
 - **Threads page (M4):** `/threads`, the threads you follow in rooms you

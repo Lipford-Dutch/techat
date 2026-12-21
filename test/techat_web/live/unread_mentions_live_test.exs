@@ -562,7 +562,7 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
 
       assert has_element?(
                mentions,
-               ~s(#mention-#{reply.id} a[href="/rooms/general/threads/#{parent.id}"])
+               ~s(#mention-#{reply.id} a[href="/rooms/general/threads/#{parent.id}?at=#{reply.id}"])
              )
     end
 
