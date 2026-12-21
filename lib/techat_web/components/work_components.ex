@@ -16,7 +16,8 @@ defmodule TechatWeb.WorkComponents do
   import TechatWeb.CoreComponents, only: [icon: 1]
   import TechatWeb.MemberComponents, only: [label: 1]
 
-  alias Techat.Work.Request
+  alias Techat.Work.{Request, Timeouts}
+  alias TechatWeb.Times
 
   attr :message, :map, required: true
   attr :viewer_id, :integer, required: true
@@ -76,20 +77,61 @@ defmodule TechatWeb.WorkComponents do
   defp requests(_message), do: []
 
   @doc "The state word with its reason or what it waits for."
-  def state_text(%Request{status: "queued", connector_quiet?: true} = r),
-    do: "queued, waiting for #{owner_name(r)}'s connector"
+  def state_text(r, now \\ DateTime.utc_now(:second), zone \\ "Etc/UTC")
 
-  def state_text(%Request{status: status, reason: reason})
+  def state_text(%Request{status: "queued", connector_quiet?: true} = r, now, _zone) do
+    age = queued_age(r.inserted_at, now)
+    "queued#{age}, waiting for #{owner_name(r)}'s connector"
+  end
+
+  def state_text(%Request{status: "queued"} = r, now, _zone) do
+    "queued#{queued_age(r.inserted_at, now)}"
+  end
+
+  def state_text(%Request{status: status, reason: reason}, _now, _zone)
       when status in ["failed", "cancelled"] and is_binary(reason),
       do: "#{status}: #{reason}"
 
-  def state_text(%Request{status: "started"} = r) do
+  def state_text(%Request{status: "started"} = r, now, zone) do
     on = if r.machine, do: " on #{r.machine}", else: ""
-    progress = if r.progress, do: ": #{r.progress}", else: ""
-    "started" <> on <> progress
+
+    cond do
+      not is_nil(r.progress_at) and
+          DateTime.diff(now, r.progress_at) >= Timeouts.silent_warning_seconds() ->
+        "started#{on}; no word since #{Times.short(r.progress_at, zone, now)}"
+
+      r.progress ->
+        "started#{on}: #{r.progress}"
+
+      true ->
+        "started#{on}"
+    end
   end
 
-  def state_text(%Request{status: status}), do: status
+  def state_text(%Request{status: status}, _now, _zone), do: status
+
+  defp queued_age(nil, _now), do: ""
+
+  defp queued_age(%DateTime{} = inserted_at, %DateTime{} = now) do
+    seconds = max(DateTime.diff(now, inserted_at), 0)
+
+    cond do
+      seconds < 60 ->
+        ""
+
+      seconds < 3600 ->
+        m = div(seconds, 60)
+        " #{m} #{if m == 1, do: "minute", else: "minutes"}"
+
+      seconds < 86_400 ->
+        h = div(seconds, 3600)
+        " #{h} #{if h == 1, do: "hour", else: "hours"}"
+
+      true ->
+        d = div(seconds, 86_400)
+        " #{d} #{if d == 1, do: "day", else: "days"}"
+    end
+  end
 
   defp owner_name(%Request{agent: %{owner: %{name: name}}}), do: name
   defp owner_name(_request), do: "its owner"
