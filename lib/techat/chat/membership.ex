@@ -1,7 +1,12 @@
 defmodule Techat.Chat.Membership do
   @moduledoc """
-  A member's place in a room: when they last had it open, and the last
-  message they have read there (nil when none).
+  A member's place in a room: when they last had it open, the last
+  message they have read there (nil when none), and how the room notifies
+  them. The levels, as stored: `everything` (Every message: a push for
+  each message by someone else), `all` (Default: mentions and questions
+  notify, everything counts as unread), `mentions` (Mentions only) and
+  `muted`. A direct message notifies each message already, so it is never
+  `everything`.
   """
   use Ecto.Schema
 
@@ -15,10 +20,15 @@ defmodule Techat.Chat.Membership do
     timestamps(type: :utc_datetime)
   end
 
+  @levels ~w(everything all mentions muted)
+
+  @doc "The levels a room's notifications may be on, most first."
+  def levels, do: @levels
+
   def notification_changeset(membership, level) do
     membership
     |> Ecto.Changeset.cast(%{notification_level: level}, [:notification_level])
     |> Ecto.Changeset.validate_required([:notification_level])
-    |> Ecto.Changeset.validate_inclusion(:notification_level, ~w(all mentions muted))
+    |> Ecto.Changeset.validate_inclusion(:notification_level, @levels)
   end
 end

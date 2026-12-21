@@ -816,6 +816,28 @@ defmodule TechatWeb.RoomLive do
   attr :level, :string, required: true
   attr :rename_form, :any, required: true
 
+  # The bell's choices, most first, each with what it does. A direct
+  # message notifies each message already, so it has no Every message.
+  defp notification_levels(room) do
+    [
+      {"everything", "Every message", "Notify me about every message here."},
+      {"all", "Default", "Notify me about mentions and questions. Show everything as unread."},
+      {"mentions", "Mentions only", "Only mentions and questions count as unread."},
+      {"muted", "Muted", "Nothing, except a question to you or the result of work you asked for."}
+    ]
+    |> Enum.reject(fn {level, _, _} -> level == "everything" and room.kind == "direct" end)
+  end
+
+  defp level_name("everything"), do: "Every message"
+  defp level_name("mentions"), do: "Mentions only"
+  defp level_name("muted"), do: "Muted"
+  defp level_name(_level), do: "Default"
+
+  defp level_icon("everything"), do: "hero-bell-alert-mini"
+  defp level_icon("mentions"), do: "hero-at-symbol-mini"
+  defp level_icon("muted"), do: "hero-bell-slash-mini"
+  defp level_icon(_level), do: "hero-bell-mini"
+
   defp room_header(assigns) do
     ~H"""
     <%!-- Below 640px the popovers hang from the header's right edge, not
@@ -870,24 +892,30 @@ defmodule TechatWeb.RoomLive do
         <details :if={@member?} id="room-notifications" class="sm:relative" phx-hook="Popover">
           <summary
             class="btn btn-ghost btn-sm btn-square list-none text-ink-muted"
-            aria-label={"Room notifications, #{@level}"}
-            title="Room notifications"
+            aria-label={"Room notifications: #{level_name(@level)}"}
+            title={"Room notifications: #{level_name(@level)}"}
           >
-            <.icon
-              name={if @level == "muted", do: "hero-bell-slash-mini", else: "hero-bell-mini"}
-              class="size-4"
-            />
+            <.icon name={level_icon(@level)} class="size-4" />
           </summary>
-          <div class="absolute right-4 top-full z-20 mt-1.5 w-52 rounded-lg border border-line bg-base-100 p-3 shadow-lg sm:right-0">
+          <div class="absolute right-4 top-full z-20 mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-lg border border-line bg-base-100 p-3 shadow-lg sm:right-0">
             <p class="mb-1 text-meta font-semibold">Room notifications</p>
             <button
-              :for={{level, label} <- [{"all", "All"}, {"mentions", "Mentions"}, {"muted", "Muted"}]}
-              class="btn btn-ghost btn-sm w-full justify-start"
+              :for={{level, name, hint} <- notification_levels(@room)}
+              id={"notification-level-#{level}"}
+              class="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-base-200"
               phx-click="notification_level"
               phx-value-level={level}
               aria-pressed={to_string(@level == level)}
             >
-              {label}<.icon :if={@level == level} name="hero-check-mini" class="size-4" />
+              <span class="min-w-0 flex-1">
+                <span class="block text-body">{name}</span>
+                <span class="block text-meta font-medium text-ink-muted">{hint}</span>
+              </span>
+              <.icon
+                :if={@level == level}
+                name="hero-check-mini"
+                class="mt-0.5 size-4 shrink-0 text-primary"
+              />
             </button>
           </div>
         </details>

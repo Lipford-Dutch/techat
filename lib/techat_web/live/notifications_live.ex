@@ -186,6 +186,9 @@ defmodule TechatWeb.NotificationsLive do
 
       <section aria-labelledby="kinds-heading" class="space-y-3 border-t border-line pt-6">
         <h2 id="kinds-heading" class="text-title font-semibold">What to send</h2>
+        <p id="room-levels-note" class="text-body">
+          Each room has its own level: open the bell at the top of a room.
+        </p>
         <.form for={@settings_form} id="settings-form" phx-submit="save_settings" class="space-y-1">
           <.kind field={@settings_form[:mentions]} label="Mentions">
             Someone mentions you with @.

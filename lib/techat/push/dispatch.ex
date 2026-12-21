@@ -15,7 +15,8 @@ defmodule Techat.Push.Dispatch do
   - only at the room's notification level, except that a question waiting
     on them and the result of work they asked for come through at every
     level;
-  - only for a kind they have left on, and only with a device;
+  - only for a kind they have left on (Every message has no switch: the
+    room's level is the choice), and only with a device;
   - at most one push per conversation per person in 30 seconds
     (`Techat.Push.Throttle`).
 
@@ -138,7 +139,7 @@ defmodule Techat.Push.Dispatch do
         settings = Subscriptions.settings_for(member.id)
 
         with true <- room_enabled?(target) || :switched_off,
-             true <- Map.fetch!(settings, target.kind) || :switched_off,
+             true <- kind_enabled?(settings, target.kind) || :switched_off,
              true <- Subscriptions.any?(member.id) || :no_devices,
              {:send, count} <- Throttle.take(member.id, target.conversation) do
           Outbox.enqueue(member.id, %{
@@ -165,6 +166,9 @@ defmodule Techat.Push.Dispatch do
 
   defp config, do: Application.get_env(:techat, Techat.Push, [])
 
+  defp kind_enabled?(_settings, :everything), do: true
+  defp kind_enabled?(settings, kind), do: Map.fetch!(settings, kind)
+
   # A question waiting on the person, and the result of work they asked
   # for, come through at every level: those are what a person is needed for.
   defp room_enabled?(%{kind: :questions}), do: true
@@ -178,8 +182,12 @@ defmodule Techat.Push.Dispatch do
       %{notification_level: "mentions"} ->
         target.kind in [:questions, :mentions] or Map.get(target, :mentioned?, false)
 
-      _ ->
-        true
+      # Every message is only for those still on that level when it is sent.
+      %{notification_level: level} ->
+        target.kind != :everything or level == "everything"
+
+      nil ->
+        target.kind != :everything
     end
   end
 end

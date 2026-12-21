@@ -302,8 +302,14 @@ defmodule Techat.Chat.Memberships do
     |> Map.new()
   end
 
+  @doc """
+  Puts the acting member's own membership of a room on a level
+  (`Techat.Chat.Membership`). Every message is refused in a direct message,
+  which notifies each message already.
+  """
   def set_notification_level(scope, room, level) do
     with :ok <- Access.check_read(scope, room),
+         :ok <- level_allowed(room, level),
          %Membership{} = membership <-
            Repo.get_by(Membership, member_id: scope.member.id, room_id: room.id) ||
              {:error, :not_joined},
@@ -315,4 +321,7 @@ defmodule Techat.Chat.Memberships do
       {:ok, updated}
     end
   end
+
+  defp level_allowed(%Room{kind: "direct"}, "everything"), do: {:error, :not_allowed}
+  defp level_allowed(_room, _level), do: :ok
 end

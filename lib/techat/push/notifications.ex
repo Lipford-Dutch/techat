@@ -4,7 +4,9 @@ defmodule Techat.Push.Notifications do
   rules of the moment are applied (`Techat.Push.Dispatch` checks those when
   it sends). Four kinds: a mention, a direct message, a question from an
   agent waiting on you, and work you asked for that finished or failed
-  (and work for your agent that failed). Each target is a map: the member,
+  (and work for your agent that failed). A fifth, `:everything`, is any
+  other message in a room's list for those who put that room on Every
+  message; it has no switch of its own, the room's level decides. Each target is a map: the member,
   the kind, the conversation it belongs to (for collapsing), the room and
   the thread a person would be looking at, the title, the text, whether
   that text is the room's private words, the address to open and the tag.
@@ -18,13 +20,22 @@ defmodule Techat.Push.Notifications do
 
   @doc """
   False when a message can notify nobody: not in a direct message, not a
-  question, mentioning no one. Answered from the message alone, so such a
-  message costs nothing more.
+  question, mentioning no one, and in a room nobody has on Every message
+  (or a reply only in its thread). Mostly answered from the message alone;
+  the last check is one indexed query.
   """
   def anyone?(%Room{kind: "direct"}, _message), do: true
   def anyone?(_room, %Message{question: %{status: "waiting"}}), do: true
   def anyone?(_room, %Message{mention_ids: [_ | _]}), do: true
-  def anyone?(_room, _message), do: false
+
+  def anyone?(%Room{id: room_id}, message) do
+    in_list?(message) and
+      Repo.exists?(
+        from(m in Membership,
+          where: m.room_id == ^room_id and m.notification_level == "everything"
+        )
+      )
+  end
 
   @doc "The targets of a new message: a question, a direct message, mentions."
   def for_message(%Room{} = room, %Message{} = message) do
@@ -49,7 +60,35 @@ defmodule Techat.Push.Notifications do
           not MapSet.member?(taken, id),
           do: message_target(:mentions, id, room, message, author)
 
-    asked ++ direct ++ mentions
+    taken = MapSet.union(taken, MapSet.new(mentions, & &1.member_id))
+
+    everything =
+      if room.kind != "direct" and in_list?(message) do
+        for id <- on_everything(room.id),
+            not MapSet.member?(taken, id),
+            do: message_target(:everything, id, room, message, author)
+      else
+        []
+      end
+
+    asked ++ direct ++ mentions ++ everything
+  end
+
+  # A message in the room's list: not a reply that is only in its thread.
+  defp in_list?(%Message{parent_id: nil}), do: true
+  defp in_list?(%Message{also_in_room: true}), do: true
+  defp in_list?(_message), do: false
+
+  defp on_everything(room_id) do
+    from(m in Membership,
+      join: p in Member,
+      on: p.id == m.member_id,
+      where:
+        m.room_id == ^room_id and m.notification_level == "everything" and
+          p.kind == "person" and is_nil(p.deactivated_at),
+      select: p.id
+    )
+    |> Repo.all()
   end
 
   @doc "The targets of a work request that ended: whoever asked, and the owner when it failed."

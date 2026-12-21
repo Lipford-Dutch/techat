@@ -116,16 +116,19 @@ defmodule Techat.Accounts do
 
   ## Sessions
 
-  @doc "Starts a session for the member and returns its token."
-  def generate_session_token(%Member{} = member) do
-    {token, record} = MemberToken.build_session_token(member)
+  @doc """
+  Starts a session for the member and returns its token. `user_agent` is
+  the signing-in browser's, kept to name the session on the profile.
+  """
+  def generate_session_token(%Member{} = member, user_agent \\ nil) do
+    {token, record} = MemberToken.build_session_token(member, user_agent)
     Repo.insert!(record)
     token
   end
 
   @doc """
   The active member holding a session token used in the last 30 days, as
-  `{member, used_at}`, or nil.
+  `{member, session}` (the `MemberToken`), or nil.
   """
   def get_member_by_session_token(token) when is_binary(token) do
     token |> MemberToken.session_member_query() |> Repo.one()
@@ -136,9 +139,116 @@ defmodule Techat.Accounts do
   @doc "Marks a session token as used now, so it lasts another 30 days."
   def touch_session_token(token) do
     now = DateTime.utc_now(:second)
-    Repo.update_all(from(t in MemberToken, where: t.token == ^token), set: [used_at: now])
+
+    Repo.update_all(from(t in MemberToken, where: t.token == ^token),
+      set: [used_at: now, last_active_at: now]
+    )
+
     :ok
   end
+
+  # How often a session in use writes when it was last active.
+  @active_every_seconds 5 * 60
+
+  @doc """
+  Notes that a session is in use, for "last active" on the profile: written
+  at most once every #{div(@active_every_seconds, 60)} minutes, never on
+  every request. `session` is the `MemberToken` the request was signed in
+  with.
+  """
+  def note_session_active(%MemberToken{token: token, last_active_at: at}) do
+    now = DateTime.utc_now(:second)
+
+    if is_nil(at) or DateTime.diff(now, at) >= @active_every_seconds do
+      Repo.update_all(
+        from(t in MemberToken, where: t.token == ^token and t.context == "session"),
+        set: [last_active_at: now]
+      )
+    end
+
+    :ok
+  end
+
+  def note_session_active(_session), do: :ok
+
+  @doc """
+  The member's signed-in sessions, newest activity first, each a map with
+  its `id`, `user_agent`, `signed_in_at`, `last_active_at`, `current?`
+  (the session `current_token` is) and `notifications?` (a push device
+  belongs to it). Never the tokens themselves.
+  """
+  def list_sessions(%Scope{member: %Member{kind: "person", id: me}}, current_token) do
+    from(t in MemberToken,
+      where: t.member_id == ^me and t.context == "session",
+      where: t.used_at > ago(^MemberToken.session_validity_in_days(), "day"),
+      left_join: d in Techat.Push.Subscription,
+      on: d.session_token_id == t.id,
+      group_by: t.id,
+      order_by: [
+        desc: coalesce(t.last_active_at, coalesce(t.used_at, t.inserted_at)),
+        desc: t.id
+      ],
+      select: %{
+        id: t.id,
+        token: t.token,
+        user_agent: t.user_agent,
+        signed_in_at: t.inserted_at,
+        last_active_at: t.last_active_at,
+        used_at: t.used_at,
+        devices: count(d.id)
+      }
+    )
+    |> Repo.all()
+    |> Enum.map(fn session ->
+      %{
+        id: session.id,
+        user_agent: session.user_agent,
+        signed_in_at: session.signed_in_at,
+        last_active_at: session.last_active_at || session.used_at,
+        notifications?: session.devices > 0,
+        current?: is_binary(current_token) and session.token == current_token
+      }
+    end)
+  end
+
+  def list_sessions(_scope, _current_token), do: []
+
+  @doc """
+  Signs out one of the acting member's other sessions, by id, as signing
+  out there would: the session ends, its push device goes with it and its
+  pages close. `{:error, :current}` for the session in use (sign out does
+  that), `{:error, :not_found}` for anyone else's or one that is gone.
+  """
+  def sign_out_session(%Scope{member: %Member{kind: "person", id: me}}, id, current_token) do
+    with {:ok, id} <- parse_id(id),
+         %MemberToken{} = session <-
+           Repo.one(
+             from(t in MemberToken,
+               where: t.id == ^id and t.member_id == ^me and t.context == "session"
+             )
+           ) || {:error, :not_found},
+         true <- session.token != current_token || {:error, :current} do
+      delete_session_token(session.token)
+      disconnect([session.token])
+      :ok
+    end
+  end
+
+  def sign_out_session(_scope, _id, _current_token), do: {:error, :not_found}
+
+  @doc """
+  Signs out every session of the acting member but `current_token`, with
+  the push devices they turned on, and closes their pages. Returns how
+  many ended.
+  """
+  def sign_out_other_sessions(%Scope{member: %Member{kind: "person", id: me}}, current_token)
+      when is_binary(current_token) do
+    {:ok, tokens} = Repo.transaction(fn -> end_sessions(me, current_token) end)
+    disconnect(tokens)
+    {:ok, length(tokens)}
+  end
+
+  def sign_out_other_sessions(_scope, _current_token), do: {:error, :not_found}
 
   @doc false
   # The id of a member's live session, for the push device it turns on.

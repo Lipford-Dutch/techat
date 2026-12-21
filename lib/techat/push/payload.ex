@@ -3,7 +3,8 @@ defmodule Techat.Push.Payload do
   The JSON a notification carries, which the service worker shows: a title
   (who, and where), a short body, the icon, the tag that lets a later push
   for the same conversation replace it, and the address to open, always a
-  path on this install. The body is the start of the text as plain words, at
+  path on this install, and the person's unread total (`unread`) for the
+  installed app's icon when it is known. The body is the start of the text as plain words, at
   most 120 characters; a direct message's or private room's text is left out
   when the person has turned "show message text" off. The whole payload stays
   well under the 3,000 bytes every push service accepts.
@@ -20,9 +21,9 @@ defmodule Techat.Push.Payload do
   @doc """
   The payload for a target of `Techat.Push.Notifications`, standing for
   `count` events in its conversation, for a person whose `show_text` is as
-  given.
+  given and whose unread total is `badge` (left out when nil).
   """
-  def build(target, count, show_text?) do
+  def build(target, count, show_text?, badge \\ nil) do
     text = if show_text? or not private_room?(target.room), do: plain(target.text), else: nil
     text = Enum.join(Enum.reject([text, target[:suffix]], &(&1 in [nil, ""])), ": ")
 
@@ -35,14 +36,21 @@ defmodule Techat.Push.Payload do
         true -> "Open techat to read it."
       end
 
-    encode(%{
+    %{
       "title" => cut(target.title),
       "body" => cut(body),
       "url" => path!(target.url),
       "tag" => target.tag,
       "icon" => @icon
-    })
+    }
+    |> put_badge(badge)
+    |> encode()
   end
+
+  defp put_badge(map, badge) when is_integer(badge) and badge >= 0,
+    do: Map.put(map, "unread", badge)
+
+  defp put_badge(map, _badge), do: map
 
   @doc "The payload of a test notification."
   def test do
