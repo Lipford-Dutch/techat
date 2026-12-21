@@ -41,7 +41,7 @@ defmodule TechatWeb.Api.DiscoveryController do
 
     ## Webhooks
 
-    - **Outbound** (owner-managed on `/admin`): Standard Webhooks 1.0 (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64>`) for `message.created`, `mention.created` and `work.updated`. Verify with the `whsec_...` secret shown when the webhook was made. Paused after a restore until an owner resumes them.
+    - **Outbound** (owner-managed on `/admin`): Standard Webhooks 1.0 (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64>`) for `message.created`, `message.updated`, `message.deleted`, `mention.created` and `work.updated`. Verify with the `whsec_...` secret shown when the webhook was made. Paused after a restore until an owner resumes them.
     - **Inbound room alerts**: `POST /hooks/alerts/{id}` with a signed (Standard Webhooks) or `Authorization: Bearer tch_...` JSON body `{"source", "title", "severity", "body", "url", "fields"}`.
 
     ## MCP Setup Snippets

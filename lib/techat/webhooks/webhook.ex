@@ -9,7 +9,8 @@ defmodule Techat.Webhooks.Webhook do
   use Ecto.Schema
   import Ecto.Changeset
 
-  @events ~w(message.created mention.created work.updated)
+  @default_events ~w(message.created mention.created work.updated)
+  @events ~w(message.created message.updated message.deleted mention.created work.updated)
 
   schema "webhooks" do
     field :name, :string
@@ -22,6 +23,7 @@ defmodule Techat.Webhooks.Webhook do
     field :last_attempt_at, :utc_datetime
     field :last_success_at, :utc_datetime
     field :broken_reason, :string, virtual: true
+    field :deliveries, {:array, :map}, virtual: true, default: []
     belongs_to :room, Techat.Chat.Room
     belongs_to :created_by, Techat.Accounts.Member
 
@@ -30,6 +32,9 @@ defmodule Techat.Webhooks.Webhook do
 
   @doc "Every event a webhook can be sent."
   def events, do: @events
+
+  @doc "Events ticked by default on the add form; edit and delete are opt-in."
+  def default_events, do: @default_events
 
   @doc false
   def changeset(webhook, attrs) do

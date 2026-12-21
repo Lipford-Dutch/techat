@@ -39,6 +39,8 @@ defmodule TechatWeb.Api.DiscoveryTest do
       assert body["auth"]["scheme"] == "bearer"
       assert body["auth"]["token_prefixes"] == %{"agent" => "tca_", "personal" => "tcp_"}
       assert body["auth"]["personal_scopes"] == ["read", "write", "admin", "start_agents"]
+      assert "message.updated" in body["webhooks"]["outbound_events"]
+      assert "message.deleted" in body["webhooks"]["outbound_events"]
       assert "inst_" <> _ = body["instance_id"]
       assert body["mcp"]["transport"] == "streamable-http"
       assert "2026-07-28" in body["mcp"]["protocol_versions"]
@@ -191,6 +193,8 @@ defmodule TechatWeb.Api.DiscoveryTest do
         assert body =~ "Generic MCP Client"
         assert body =~ "/mcp"
         assert body =~ "/api/openapi.json"
+        assert body =~ "message.updated"
+        assert body =~ "message.deleted"
         # Never echoes the caller's secret token back in the doc.
         refute body =~ token
       end

@@ -12,6 +12,7 @@ defmodule Techat.Application do
   @server_only [
     Techat.Uploads.Sweeper,
     Techat.Work.Sweeper,
+    Techat.Retention.Sweeper,
     Techat.Accounts.AccessWatch,
     Techat.Checkpointer,
     Techat.Link.Worker,
@@ -60,6 +61,7 @@ defmodule Techat.Application do
           Techat.Search.SearchLimiter,
           Techat.Work.ConnectorLimiter,
           Techat.Work.Sweeper,
+          Techat.Retention.Sweeper,
           # Sees deactivations and owner changes made by `techatctl`.
           Techat.Accounts.AccessWatch,
           Techat.Push.Throttle,

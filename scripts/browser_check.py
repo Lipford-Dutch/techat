@@ -1844,6 +1844,100 @@ def settings_pages(run):
     axe(page, "/admin with both forms open")
 
 
+@check("webhooks: test event, Deliveries disclosure, edit and delete events; axe")
+def webhooks_lifecycle(run):
+    received = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            headers = {k.lower(): v for k, v in self.headers.items()}
+            received.append({"headers": headers, "raw": raw, "json": json.loads(raw.decode("utf-8"))})
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    url = f"http://127.0.0.1:{server.server_address[1]}/hook"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def wait_for_event(event_type):
+        deadline = time.monotonic() + TIMEOUT_MS / 1000
+        while time.monotonic() < deadline:
+            for item in received:
+                if item["json"].get("type") == event_type:
+                    return item
+            time.sleep(0.05)
+        raise Failure(f"timed out waiting for webhook event {event_type}; got {[r['json'].get('type') for r in received]}")
+
+    try:
+        page = run.owner.goto("/admin")
+        page.locator("#add-webhook-toggle").click()
+        expect(page.locator("#webhook-event-message\\.updated")).not_to_be_checked()
+        expect(page.locator("#webhook-event-message\\.deleted")).not_to_be_checked()
+        expect(page.locator("#webhook-form")).to_contain_text("A message is edited.")
+        expect(page.locator("#webhook-form")).to_contain_text("A message is removed.")
+
+        page.locator("#webhook_name").fill("Browser check hook")
+        page.locator("#webhook_url").fill(url)
+        page.locator("#webhook-event-message\\.updated").check()
+        page.locator("#webhook-event-message\\.deleted").check()
+        page.locator("#webhook_allow_private").check()
+        page.locator("#webhook-form").get_by_role("button", name="Add webhook").click()
+        expect(page.locator("#new-secret-value")).to_have_value(re.compile("^whsec_"))
+
+        row = page.locator("#webhooks > li", has_text="Browser check hook")
+        expect(row).to_be_visible()
+        row.get_by_role("button", name=re.compile("^Send test event")).click()
+        test_event = wait_for_event("webhook.test")
+        ensure(test_event["headers"].get("webhook-signature", "").startswith("v1,"), "missing signature on webhook.test")
+
+        deliveries_toggle = row.locator("button", has_text="Deliveries")
+        deliveries_toggle.click()
+        expect(deliveries_toggle).to_have_attribute("aria-expanded", "true")
+        deliveries_box = row.locator("[id^=webhook-deliveries-]")
+        expect(deliveries_box).to_contain_text("webhook.test")
+        expect(deliveries_box).to_contain_text("200")
+        expect(deliveries_box).to_contain_text("1 try")
+        axe(page, "/admin with Deliveries disclosure open")
+
+        # Post, edit, and remove a message in #general and verify both events arrive.
+        room_page = run.owner.goto(ROOM)
+        post(room_page, "webhook lifecycle original")
+        wait_for_event("message.created")
+
+        mine = message_by_text(room_page, "webhook lifecycle original")
+        mine.hover()
+        mine.get_by_role("button", name="Edit this message").click()
+        edit = mine.locator("textarea")
+        expect(edit).to_be_focused()
+        edit.fill("webhook lifecycle edited")
+        edit.press("Enter")
+        updated = wait_for_event("message.updated")
+        ensure(updated["json"]["data"]["message"]["body"] == "webhook lifecycle edited", f"unexpected update payload: {updated['json']}")
+        ensure(updated["json"]["data"]["message"].get("edited_at"), "missing edited_at on message.updated")
+
+        mine = message_by_text(room_page, "webhook lifecycle edited")
+        mine.hover()
+        confirm(room_page, mine.get_by_role("button", name="Remove this message"))
+        deleted = wait_for_event("message.deleted")
+        ensure("body" not in deleted["json"]["data"]["message"], f"deleted payload leaked body: {deleted['json']}")
+        ensure("webhook lifecycle edited" not in deleted["raw"].decode("utf-8"), "deleted raw body leaked text")
+        ensure(deleted["json"]["data"]["message"].get("deleted_at"), "missing deleted_at on message.deleted")
+
+        # Clean up the test webhook so later checks start clean.
+        page = run.owner.goto("/admin")
+        row = page.locator("#webhooks > li", has_text="Browser check hook")
+        confirm(page, row.get_by_role("button", name=re.compile("^Remove")))
+        expect(row).to_have_count(0)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def theme(page):
     return page.evaluate(
         """() => [document.documentElement.dataset.theme,

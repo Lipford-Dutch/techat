@@ -307,6 +307,8 @@ defmodule Techat.Chat.Messages do
   end
 
   defp save_edit(scope, message, attrs) do
+    previous_body = message.body
+
     changeset =
       message
       |> Message.body_changeset(
@@ -326,6 +328,7 @@ defmodule Techat.Chat.Messages do
       message = Repo.preload(message, [mentions: :member], force: true)
       Events.message(:message_updated, message)
       Events.activity(message.room_id, :changed, message)
+      if message.body != previous_body, do: Techat.Webhooks.message_updated(message.room, message)
       if message.parent_id, do: Mentions.follow_mentioned(message, message.mention_ids)
       {:ok, message}
     end
@@ -380,6 +383,7 @@ defmodule Techat.Chat.Messages do
       message = %{message | mentions: [], uploads: [], reactions: []}
       Events.message(:message_deleted, message)
       Events.activity(message.room_id, :changed, message)
+      Techat.Webhooks.message_deleted(message.room, message)
       if message.parent_id, do: Threads.parent_changed(message.parent_id)
       if withdrawn != [], do: Techat.Questions.announce(withdrawn)
       Techat.Work.recheck(:message_id, message.id)

@@ -316,5 +316,241 @@ defmodule Techat.WebhooksTest do
       {:ok, _} = Techat.Chat.create_message(Scope.for_member(sam), room, %{"body" => "After"})
       refute_receive {:push_request, _}, 50
     end
+
+    test "message.updated is sent, signed, includes edited_at, and skips no-op edits, DMs, paused and unticked",
+         ctx do
+      sam = member_fixture(%{name: "Sam"})
+
+      # Default form events do not include message.updated or message.deleted.
+      default_events = Ecto.Changeset.get_field(Webhooks.change_webhook(), :events)
+      refute "message.updated" in default_events
+      refute "message.deleted" in default_events
+
+      # An unticked webhook does not receive message.updated.
+      add(ctx.scope, ctx.service, %{"name" => "unticked", "events" => ["message.created"]})
+
+      {_w, secret} =
+        add(ctx.scope, ctx.service, %{"name" => "edits", "events" => ["message.updated"]})
+
+      {:ok, msg} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Original"})
+      assert_receive {:push_request, created_req}
+      assert Jason.decode!(created_req.body)["type"] == "message.created"
+      refute_receive {:push_request, _}, 50
+
+      # No visible change sends nothing.
+      {:ok, _} = Techat.Chat.update_message(ctx.scope, msg.id, %{"body" => "Original"})
+      refute_receive {:push_request, _}, 50
+
+      # Real edit sends message.updated with edited_at and valid signature.
+      {:ok, updated} = Techat.Chat.update_message(ctx.scope, msg.id, %{"body" => "Revised"})
+      assert_receive {:push_request, req}
+      h = req.headers
+
+      assert :ok =
+               Signature.verify(
+                 secret,
+                 h["webhook-id"],
+                 h["webhook-timestamp"],
+                 h["webhook-signature"],
+                 req.body
+               )
+
+      body = Jason.decode!(req.body)
+      assert body["type"] == "message.updated"
+      assert body["data"]["message"]["id"] == updated.id
+      assert body["data"]["message"]["body"] == "Revised"
+      assert body["data"]["message"]["edited_at"] == DateTime.to_iso8601(updated.edited_at)
+      assert body["data"]["room"]["slug"] == "general"
+      refute_receive {:push_request, _}, 50
+
+      # Paused install skips message.updated.
+      Instance.pause_outbound("manual")
+      {:ok, _} = Techat.Chat.update_message(ctx.scope, msg.id, %{"body" => "While paused"})
+      refute_receive {:push_request, _}, 50
+      Instance.resume_outbound()
+
+      # Direct message edits never fire.
+      {:ok, direct} = Techat.Chat.start_direct(ctx.scope, [sam.id])
+      {:ok, dm_msg} = Techat.Chat.create_message(ctx.scope, direct, %{"body" => "DM"})
+      {:ok, _} = Techat.Chat.update_message(ctx.scope, dm_msg.id, %{"body" => "DM edited"})
+      refute_receive {:push_request, _}, 50
+    end
+
+    test "message.deleted is sent, signed, never carries the body, and skips DMs, paused and unticked",
+         ctx do
+      sam = member_fixture(%{name: "Sam"})
+      add(ctx.scope, ctx.service, %{"name" => "unticked", "events" => ["message.created"]})
+
+      {_w, secret} =
+        add(ctx.scope, ctx.service, %{"name" => "deletes", "events" => ["message.deleted"]})
+
+      {:ok, parent} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Parent"})
+      assert_receive {:push_request, _}
+
+      {:ok, reply} =
+        Techat.Chat.create_message(ctx.scope, ctx.general, %{
+          "body" => "Secret removed text 999",
+          "parent_id" => parent.id
+        })
+
+      assert_receive {:push_request, _}
+
+      {:ok, deleted} = Techat.Chat.delete_message(ctx.scope, reply.id)
+      assert_receive {:push_request, req}
+      h = req.headers
+
+      assert :ok =
+               Signature.verify(
+                 secret,
+                 h["webhook-id"],
+                 h["webhook-timestamp"],
+                 h["webhook-signature"],
+                 req.body
+               )
+
+      refute req.body =~ "Secret removed text 999"
+      body = Jason.decode!(req.body)
+      assert body["type"] == "message.deleted"
+
+      assert body["data"]["message"] == %{
+               "id" => deleted.id,
+               "parent_id" => parent.id,
+               "deleted_at" => DateTime.to_iso8601(deleted.deleted_at)
+             }
+
+      assert body["data"]["room"]["slug"] == "general"
+      refute_receive {:push_request, _}, 50
+
+      # Paused install skips message.deleted.
+      Instance.pause_outbound("manual")
+      {:ok, _} = Techat.Chat.delete_message(ctx.scope, parent.id)
+      refute_receive {:push_request, _}, 50
+      Instance.resume_outbound()
+
+      # Direct message deletes never fire.
+      {:ok, direct} = Techat.Chat.start_direct(ctx.scope, [sam.id])
+      {:ok, dm_msg} = Techat.Chat.create_message(ctx.scope, direct, %{"body" => "DM"})
+      {:ok, _} = Techat.Chat.delete_message(ctx.scope, dm_msg.id)
+      refute_receive {:push_request, _}, 50
+    end
+
+    test "send_test_event sends signed webhook.test, records delivery, never retries, respects pause and limits",
+         ctx do
+      sam = member_fixture(%{name: "Sam"})
+      {webhook, secret} = add(ctx.scope, ctx.service, %{"events" => ["message.created"]})
+
+      # Owner-only, never via token.
+      assert {:error, :not_found} = Webhooks.send_test_event(Scope.for_member(sam), webhook.id)
+
+      token_scope = %{ctx.scope | token_scopes: ["read", "write", "admin"]}
+      assert {:error, :not_found} = Webhooks.send_test_event(token_scope, webhook.id)
+
+      # Refused while paused.
+      Instance.pause_outbound("manual")
+      assert {:error, :paused} = Webhooks.send_test_event(ctx.scope, webhook.id)
+      Instance.resume_outbound()
+
+      # Sends signed webhook.test and records a delivered test row with no stored payload.
+      assert {:ok, delivery} = Webhooks.send_test_event(ctx.scope, webhook.id)
+      assert_receive {:push_request, req}
+      h = req.headers
+
+      assert :ok =
+               Signature.verify(
+                 secret,
+                 h["webhook-id"],
+                 h["webhook-timestamp"],
+                 h["webhook-signature"],
+                 req.body
+               )
+
+      body = Jason.decode!(req.body)
+      assert body["type"] == "webhook.test"
+      assert body["data"]["webhook"] == %{"id" => webhook.id, "name" => webhook.name}
+      assert is_binary(body["data"]["sent_at"])
+
+      assert delivery.event_type == "webhook.test"
+      assert delivery.status == "delivered"
+      assert delivery.http_status == 201
+      assert delivery.result_text == "201"
+      assert delivery.attempts == 1
+      assert delivery.is_test == true
+      assert is_nil(delivery.payload)
+
+      # Failing test event is never retried and does not update webhook.last_error.
+      FakePush.respond(ctx.service, 500)
+      assert {:ok, failed_test} = Webhooks.send_test_event(ctx.scope, webhook.id)
+      assert_receive {:push_request, _}
+      refute_receive {:push_request, _}, 50
+      assert failed_test.status == "failed"
+      assert failed_test.result_text == "answered 500"
+      assert failed_test.attempts == 1
+      assert is_nil(failed_test.payload)
+      assert is_nil(Repo.get!(Webhooks.Webhook, webhook.id).last_error)
+
+      # Test delivery cannot be retried.
+      assert {:error, :not_found} = Webhooks.retry_delivery(ctx.scope, failed_test.id)
+
+      # Rate-limited per owner via ActionLimiter.
+      prev = Application.get_env(:techat, Techat.Chat.ActionLimiter, [])
+
+      Application.put_env(
+        :techat,
+        Techat.Chat.ActionLimiter,
+        limits: [webhook_test: {1, 60}]
+      )
+
+      Techat.Chat.ActionLimiter.reset()
+
+      on_exit(fn ->
+        Application.put_env(:techat, Techat.Chat.ActionLimiter, prev)
+        Techat.Chat.ActionLimiter.reset()
+      end)
+
+      assert {:ok, _} = Webhooks.send_test_event(ctx.scope, webhook.id)
+      assert_receive {:push_request, _}
+      assert {:error, :too_fast} = Webhooks.send_test_event(ctx.scope, webhook.id)
+    end
+
+    test "retry_delivery reuses the same event_id, clears payload on success, and is owner-only",
+         ctx do
+      sam = member_fixture(%{name: "Sam"})
+      {_webhook, _} = add(ctx.scope, ctx.service, %{"events" => ["message.created"]})
+      FakePush.respond(ctx.service, 500)
+
+      {:ok, _} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Flaky"})
+      for _ <- 1..3, do: assert_receive({:push_request, _})
+
+      [%{deliveries: [delivery]}] = Webhooks.list_webhooks(ctx.scope)
+      assert delivery.status == "failed"
+      assert delivery.attempts == 3
+      assert delivery.result_text == "answered 500"
+      assert is_binary(delivery.payload)
+
+      # Owner-only, never via token, refused while paused.
+      assert {:error, :not_found} = Webhooks.retry_delivery(Scope.for_member(sam), delivery.id)
+      token_scope = %{ctx.scope | token_scopes: ["read", "write", "admin"]}
+      assert {:error, :not_found} = Webhooks.retry_delivery(token_scope, delivery.id)
+
+      Instance.pause_outbound("manual")
+      assert {:error, :paused} = Webhooks.retry_delivery(ctx.scope, delivery.id)
+      Instance.resume_outbound()
+
+      # Receiver recovers: retry reuses the exact same webhook-id and clears payload.
+      FakePush.respond(ctx.service, 200)
+      assert :ok = Webhooks.retry_delivery(ctx.scope, delivery.id)
+      assert_receive {:push_request, req}
+      assert req.headers["webhook-id"] == delivery.event_id
+
+      [%{deliveries: [updated]}] = Webhooks.list_webhooks(ctx.scope)
+      assert updated.id == delivery.id
+      assert updated.status == "delivered"
+      assert updated.result_text == "200"
+      assert updated.attempts == 4
+      assert is_nil(updated.payload)
+
+      # Already delivered row cannot be retried again.
+      assert {:error, :not_found} = Webhooks.retry_delivery(ctx.scope, delivery.id)
+    end
   end
 end
