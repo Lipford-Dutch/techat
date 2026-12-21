@@ -9,9 +9,10 @@ defmodule Techat.Uploads.Metadata do
     marker `0xED`), and `COM` (comment, marker `0xFE`), plus any trailing bytes
     after `EOI`. Preserves `SOI`, `APP0` (JFIF), `APP2` (ICC color profile),
     `DQT`, `DHT`, `SOF*`, `DRI`, `SOS` scan data (including progressive
-    multi-scan JPEGs) and `EOI`. Because this is pure segment stripping without
-    pixel re-encoding, EXIF orientation tags in `APP1` are removed along with
-    the rest of `APP1`.
+    multi-scan JPEGs) and `EOI`. When the original EXIF `APP1` carried an
+    orientation tag (`0x0112`) other than `1` (`2..8`), writes back a minimal
+    36-byte `APP1` segment holding only that tag so portrait phone photos stay
+    upright without keeping any other EXIF data.
   * **PNG:** strips `eXIf`, `tEXt`, `zTXt`, `iTXt` and `tIME` ancillary chunks,
     plus any trailing bytes after `IEND`. Preserves `IHDR`, `PLTE`, `IDAT`,
     `IEND`, `tRNS`, `gAMA`, `cHRM`, `sRGB`, `iCCP`, `pHYs` and other chunks
@@ -23,7 +24,8 @@ defmodule Techat.Uploads.Metadata do
 
   @png_signature <<0x89, "PNG\r\n", 0x1A, "\n">>
   @png_strip_chunks MapSet.new(~w(eXIf tEXt zTXt iTXt tIME))
-  @jpeg_strip_markers [0xE1, 0xED, 0xFE]
+  @jpeg_strip_markers [0xED, 0xFE]
+  @max_ifd_entries 256
 
   @doc """
   Strips metadata from `data` for `"image/jpeg"` or `"image/png"`.
@@ -50,67 +52,240 @@ defmodule Techat.Uploads.Metadata do
 
   def strip_file(_path, _content_type), do: :unchanged
 
+  ## EXIF orientation
+
+  @doc """
+  Reads the EXIF Orientation tag (`0x0112`, values `1..8`) from an `APP1`
+  segment payload, or returns `nil` when absent or malformed.
+  """
+  def exif_orientation(<<"Exif", 0, 0, tiff::binary>>) do
+    case tiff do
+      <<"II", 42::little-16, offset::little-32, _::binary>> ->
+        read_ifd_orientation(tiff, offset, :little)
+
+      <<"MM", 42::big-16, offset::big-32, _::binary>> ->
+        read_ifd_orientation(tiff, offset, :big)
+
+      _ ->
+        nil
+    end
+  end
+
+  def exif_orientation(_payload), do: nil
+
+  @doc """
+  Returns the first EXIF Orientation tag (`1..8`) found in a JPEG's `APP1`
+  segments before the first scan, or `nil` when absent or not a JPEG.
+  """
+  def jpeg_orientation(<<0xFF, 0xD8, rest::binary>>), do: scan_jpeg_orientation(rest)
+  def jpeg_orientation(_), do: nil
+
+  defp scan_jpeg_orientation(<<0xFF, 0xFF, rest::binary>>),
+    do: scan_jpeg_orientation(<<0xFF, rest::binary>>)
+
+  defp scan_jpeg_orientation(<<0xFF, marker, _::binary>>) when marker in [0xDA, 0xD9], do: nil
+
+  defp scan_jpeg_orientation(<<0xFF, marker, rest::binary>>)
+       when marker in 0xD0..0xD8 or marker == 0x01,
+       do: scan_jpeg_orientation(rest)
+
+  defp scan_jpeg_orientation(<<0xFF, 0xE1, len::16, rest::binary>>)
+       when len >= 2 and byte_size(rest) >= len - 2 do
+    payload_len = len - 2
+    payload = binary_part(rest, 0, payload_len)
+
+    case exif_orientation(payload) do
+      nil -> scan_jpeg_orientation(binary_part(rest, payload_len, byte_size(rest) - payload_len))
+      orientation -> orientation
+    end
+  end
+
+  defp scan_jpeg_orientation(<<0xFF, marker, len::16, rest::binary>>)
+       when marker not in [0x00, 0xFF] and len >= 2 and byte_size(rest) >= len - 2 do
+    payload_len = len - 2
+    scan_jpeg_orientation(binary_part(rest, payload_len, byte_size(rest) - payload_len))
+  end
+
+  defp scan_jpeg_orientation(_), do: nil
+
+  defp read_ifd_orientation(tiff, offset, endian)
+       when offset >= 8 and offset + 2 <= byte_size(tiff) do
+    count =
+      case {endian, binary_part(tiff, offset, 2)} do
+        {:little, <<n::little-16>>} -> n
+        {:big, <<n::big-16>>} -> n
+      end
+
+    avail = div(byte_size(tiff) - (offset + 2), 12)
+    entries = min(count, min(avail, @max_ifd_entries))
+    find_orientation_entry(tiff, offset + 2, entries, endian)
+  end
+
+  defp read_ifd_orientation(_tiff, _offset, _endian), do: nil
+
+  defp find_orientation_entry(_tiff, _pos, 0, _endian), do: nil
+
+  defp find_orientation_entry(tiff, pos, remaining, :little) do
+    case binary_part(tiff, pos, 12) do
+      <<0x0112::little-16, 3::little-16, 1::little-32, val::little-16, _::16>>
+      when val in 1..8 ->
+        val
+
+      _ ->
+        find_orientation_entry(tiff, pos + 12, remaining - 1, :little)
+    end
+  end
+
+  defp find_orientation_entry(tiff, pos, remaining, :big) do
+    case binary_part(tiff, pos, 12) do
+      <<0x0112::big-16, 3::big-16, 1::big-32, val::big-16, _::16>>
+      when val in 1..8 ->
+        val
+
+      _ ->
+        find_orientation_entry(tiff, pos + 12, remaining - 1, :big)
+    end
+  end
+
+  defp minimal_exif_app1(orientation) when orientation in 2..8 do
+    payload = <<
+      "Exif",
+      0,
+      0,
+      "MM",
+      42::big-16,
+      8::big-32,
+      1::big-16,
+      0x0112::big-16,
+      3::big-16,
+      1::big-32,
+      orientation::big-16,
+      0::16,
+      0::big-32
+    >>
+
+    <<0xFF, 0xE1, byte_size(payload) + 2::big-16, payload::binary>>
+  end
+
   ## JPEG
 
   defp strip_jpeg(<<0xFF, 0xD8, rest::binary>>) do
-    case jpeg_loop(rest, [<<0xFF, 0xD8>>], false) do
-      {:ok, chunks, true} -> {:stripped, Enum.reverse(chunks)}
-      _ -> :unchanged
+    case jpeg_loop(rest, [<<0xFF, 0xD8>>], false, nil, false) do
+      {:ok, chunks, true, orientation, kept_minimal?} ->
+        [soi | body] = Enum.reverse(chunks)
+
+        out =
+          if orientation in 2..8 and not kept_minimal?,
+            do: [soi, minimal_exif_app1(orientation) | body],
+            else: [soi | body]
+
+        {:stripped, out}
+
+      _ ->
+        :unchanged
     end
   end
 
   defp strip_jpeg(_), do: :unchanged
 
   # Skip leading 0xFF fill bytes before a marker.
-  defp jpeg_loop(<<0xFF, 0xFF, rest::binary>>, acc, stripped?),
-    do: jpeg_loop(<<0xFF, rest::binary>>, acc, stripped?)
+  defp jpeg_loop(<<0xFF, 0xFF, rest::binary>>, acc, stripped?, orientation, kept_minimal?),
+    do: jpeg_loop(<<0xFF, rest::binary>>, acc, stripped?, orientation, kept_minimal?)
 
   # EOI: end of image. Discard any trailing bytes after EOI.
-  defp jpeg_loop(<<0xFF, 0xD9, trailing::binary>>, acc, stripped?) do
-    {:ok, [<<0xFF, 0xD9>> | acc], stripped? or byte_size(trailing) > 0}
+  defp jpeg_loop(<<0xFF, 0xD9, trailing::binary>>, acc, stripped?, orientation, kept_minimal?) do
+    {:ok, [<<0xFF, 0xD9>> | acc], stripped? or byte_size(trailing) > 0, orientation,
+     kept_minimal?}
   end
 
   # Standalone markers without a length field (TEM, RST0..RST7, nested SOI).
-  defp jpeg_loop(<<0xFF, marker, rest::binary>>, acc, stripped?)
+  defp jpeg_loop(<<0xFF, marker, rest::binary>>, acc, stripped?, orientation, kept_minimal?)
        when marker in 0xD0..0xD8 or marker == 0x01 do
-    jpeg_loop(rest, [<<0xFF, marker>> | acc], stripped?)
+    jpeg_loop(rest, [<<0xFF, marker>> | acc], stripped?, orientation, kept_minimal?)
   end
 
   # SOS (Start of Scan): header with length, followed by entropy-coded data
   # until the next non-stuffed, non-restart 0xFF marker.
-  defp jpeg_loop(<<0xFF, 0xDA, len::16, rest::binary>>, acc, stripped?)
+  defp jpeg_loop(
+         <<0xFF, 0xDA, len::16, rest::binary>>,
+         acc,
+         stripped?,
+         orientation,
+         kept_minimal?
+       )
        when len >= 2 and byte_size(rest) >= len - 2 do
     payload_len = len - 2
     header = <<0xFF, 0xDA, len::16, binary_part(rest, 0, payload_len)::binary>>
 
     case scan_entropy(rest, payload_len, payload_len) do
       {:ok, scan_data, next_rest} ->
-        jpeg_loop(next_rest, [scan_data, header | acc], stripped?)
+        jpeg_loop(next_rest, [scan_data, header | acc], stripped?, orientation, kept_minimal?)
 
       :error ->
         :error
     end
   end
 
-  # Metadata segments to strip: APP1 (EXIF/XMP), APP13 (IPTC), COM (comment).
-  defp jpeg_loop(<<0xFF, marker, len::16, rest::binary>>, acc, _stripped?)
+  # APP1 (EXIF/XMP): drop it, keeping note of any EXIF orientation tag so a
+  # minimal orientation-only APP1 can be written back if orientation is 2..8.
+  # An already-minimal orientation APP1 is preserved verbatim so stripping is
+  # idempotent.
+  defp jpeg_loop(
+         <<0xFF, 0xE1, len::16, rest::binary>>,
+         acc,
+         stripped?,
+         orientation,
+         kept_minimal?
+       )
+       when len >= 2 and byte_size(rest) >= len - 2 do
+    payload_len = len - 2
+    payload = binary_part(rest, 0, payload_len)
+    next_rest = binary_part(rest, payload_len, byte_size(rest) - payload_len)
+    found = exif_orientation(payload)
+
+    cond do
+      is_nil(orientation) and not kept_minimal? and found in 2..8 and
+          <<0xFF, 0xE1, len::16, payload::binary>> == minimal_exif_app1(found) ->
+        segment = <<0xFF, 0xE1, len::16, payload::binary>>
+        jpeg_loop(next_rest, [segment | acc], stripped?, found, true)
+
+      true ->
+        next_orientation = orientation || found
+        jpeg_loop(next_rest, acc, true, next_orientation, kept_minimal?)
+    end
+  end
+
+  # Metadata segments to strip: APP13 (IPTC), COM (comment).
+  defp jpeg_loop(
+         <<0xFF, marker, len::16, rest::binary>>,
+         acc,
+         _stripped?,
+         orientation,
+         kept_minimal?
+       )
        when marker in @jpeg_strip_markers and len >= 2 and byte_size(rest) >= len - 2 do
     payload_len = len - 2
     next_rest = binary_part(rest, payload_len, byte_size(rest) - payload_len)
-    jpeg_loop(next_rest, acc, true)
+    jpeg_loop(next_rest, acc, true, orientation, kept_minimal?)
   end
 
   # Any other marker with a 2-byte length (APP0, APP2 ICC, DQT, DHT, SOF*, DRI, ...):
   # preserve verbatim.
-  defp jpeg_loop(<<0xFF, marker, len::16, rest::binary>>, acc, stripped?)
+  defp jpeg_loop(
+         <<0xFF, marker, len::16, rest::binary>>,
+         acc,
+         stripped?,
+         orientation,
+         kept_minimal?
+       )
        when marker not in [0x00, 0xFF] and len >= 2 and byte_size(rest) >= len - 2 do
     payload_len = len - 2
     segment = <<0xFF, marker, len::16, binary_part(rest, 0, payload_len)::binary>>
     next_rest = binary_part(rest, payload_len, byte_size(rest) - payload_len)
-    jpeg_loop(next_rest, [segment | acc], stripped?)
+    jpeg_loop(next_rest, [segment | acc], stripped?, orientation, kept_minimal?)
   end
 
-  defp jpeg_loop(_, _acc, _stripped?), do: :error
+  defp jpeg_loop(_, _acc, _stripped?, _orientation, _kept_minimal?), do: :error
 
   # Uses native :binary.match/3 to jump between 0xFF bytes in entropy-coded scan
   # data. Stuffed 0xFF 0x00 bytes and restart markers (0xFF 0xD0..0xD7) stay

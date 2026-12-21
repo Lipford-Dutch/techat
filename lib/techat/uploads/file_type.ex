@@ -57,7 +57,7 @@ defmodule Techat.Uploads.FileType do
         {"image/webp", w, h}
 
       <<0xFF, 0xD8, 0xFF, _::binary>> ->
-        {w, h} = jpeg_segments(binary_part(data, 2, byte_size(data) - 2))
+        {w, h} = jpeg_segments(binary_part(data, 2, byte_size(data) - 2), nil)
         {"image/jpeg", w, h}
 
       _ ->
@@ -85,29 +85,44 @@ defmodule Techat.Uploads.FileType do
   # The JPEG segments after the start marker. Each is 0xFF, then any number
   # of 0xFF fill bytes, then a marker byte; most markers carry a two-byte
   # length. Every clause consumes at least one byte of what it was given.
-  defp jpeg_segments(<<0xFF, rest::binary>>), do: jpeg_marker(rest)
-  defp jpeg_segments(_), do: {nil, nil}
+  defp jpeg_segments(<<0xFF, rest::binary>>, orientation), do: jpeg_marker(rest, orientation)
+  defp jpeg_segments(_, _orientation), do: {nil, nil}
 
   # Fill bytes before a marker.
-  defp jpeg_marker(<<0xFF, rest::binary>>), do: jpeg_marker(rest)
+  defp jpeg_marker(<<0xFF, rest::binary>>, orientation), do: jpeg_marker(rest, orientation)
 
   # A frame header (SOF0 to SOF15, less the three that are not frames)
-  # holds the height and width.
-  defp jpeg_marker(<<marker, _len::16, _precision, h::16, w::16, _::binary>>)
-       when marker in 0xC0..0xCF and marker not in [0xC4, 0xC8, 0xCC],
-       do: {positive(w), positive(h)}
+  # holds the coded height and width; orientations 5..8 transpose them.
+  defp jpeg_marker(<<marker, _len::16, _precision, h::16, w::16, _::binary>>, orientation)
+       when marker in 0xC0..0xCF and marker not in [0xC4, 0xC8, 0xCC] do
+    if orientation in 5..8,
+      do: {positive(h), positive(w)},
+      else: {positive(w), positive(h)}
+  end
 
   # Markers that stand alone, without a length.
-  defp jpeg_marker(<<marker, rest::binary>>) when marker in 0xD0..0xD8 or marker == 0x01,
-    do: jpeg_segments(rest)
+  defp jpeg_marker(<<marker, rest::binary>>, orientation)
+       when marker in 0xD0..0xD8 or marker == 0x01,
+       do: jpeg_segments(rest, orientation)
+
+  # APP1 may hold an EXIF orientation tag before the frame header.
+  defp jpeg_marker(<<0xE1, len::16, rest::binary>>, orientation)
+       when len >= 2 and byte_size(rest) >= len - 2 do
+    payload_len = len - 2
+
+    orientation =
+      orientation || Techat.Uploads.Metadata.exif_orientation(binary_part(rest, 0, payload_len))
+
+    jpeg_segments(binary_part(rest, payload_len, byte_size(rest) - payload_len), orientation)
+  end
 
   # Any other segment: skip its length. `binary_part/3` makes a sub-binary,
   # not a copy.
-  defp jpeg_marker(<<_marker, len::16, rest::binary>>)
+  defp jpeg_marker(<<_marker, len::16, rest::binary>>, orientation)
        when len >= 2 and byte_size(rest) >= len - 2,
-       do: jpeg_segments(binary_part(rest, len - 2, byte_size(rest) - (len - 2)))
+       do: jpeg_segments(binary_part(rest, len - 2, byte_size(rest) - (len - 2)), orientation)
 
-  defp jpeg_marker(_), do: {nil, nil}
+  defp jpeg_marker(_, _orientation), do: {nil, nil}
 
   defp positive(n) when is_integer(n) and n > 0, do: n
   defp positive(_), do: nil

@@ -83,6 +83,65 @@ defmodule Techat.Uploads.MetadataTest do
       assert Metadata.strip(stripped, "image/jpeg") == :unchanged
     end
 
+    test "preserves EXIF orientation other than 1 in a minimal APP1, strips GPS, and reports displayed size" do
+      exif_payload =
+        IO.iodata_to_binary([
+          <<"Exif", 0, 0>>,
+          <<"II", 42::little-16, 8::little-32>>,
+          <<3::little-16>>,
+          <<0x010F::little-16, 2::little-16, 10::little-32, 50::little-32>>,
+          <<0x0112::little-16, 3::little-16, 1::little-32, 6::little-16, 0::16>>,
+          <<0x8825::little-16, 4::little-16, 1::little-32, 60::little-32>>,
+          <<0::little-32>>,
+          <<"TestPhone", 0>>,
+          <<"GPS 37.7749N 122.4194W">>
+        ])
+
+      app1 = jpeg_segment(0xE1, exif_payload)
+      scan = jpeg_segment(0xDA, <<1, 1, 0, 0, 63, 0>>) <> <<0x12, 0x34>>
+
+      # Coded 800x600 with Orientation=6 displays as 600x800.
+      jpeg = IO.iodata_to_binary([<<0xFF, 0xD8>>, app1, sof0(800, 600), scan, <<0xFF, 0xD9>>])
+
+      assert FileType.detect_binary(jpeg) == {"image/jpeg", 600, 800}
+
+      assert {:stripped, iodata} = Metadata.strip(jpeg, "image/jpeg")
+      stripped = IO.iodata_to_binary(iodata)
+
+      refute stripped =~ "GPS"
+      refute stripped =~ "TestPhone"
+      assert FileType.detect_binary(stripped) == {"image/jpeg", 600, 800}
+      assert Metadata.jpeg_orientation(stripped) == 6
+
+      # Stripping again is a no-op when only the minimal orientation APP1 remains.
+      assert Metadata.strip(stripped, "image/jpeg") == :unchanged
+    end
+
+    test "drops APP1 completely when EXIF orientation is 1" do
+      exif_payload =
+        IO.iodata_to_binary([
+          <<"Exif", 0, 0>>,
+          <<"MM", 42::big-16, 8::big-32>>,
+          <<1::big-16>>,
+          <<0x0112::big-16, 3::big-16, 1::big-32, 1::big-16, 0::16>>,
+          <<0::big-32>>,
+          <<"GPS 37.7749N">>
+        ])
+
+      app1 = jpeg_segment(0xE1, exif_payload)
+      scan = jpeg_segment(0xDA, <<1, 1, 0, 0, 63, 0>>) <> <<0x12, 0x34>>
+      jpeg = IO.iodata_to_binary([<<0xFF, 0xD8>>, app1, sof0(800, 600), scan, <<0xFF, 0xD9>>])
+
+      assert FileType.detect_binary(jpeg) == {"image/jpeg", 800, 600}
+      assert {:stripped, iodata} = Metadata.strip(jpeg, "image/jpeg")
+      stripped = IO.iodata_to_binary(iodata)
+
+      refute stripped =~ "Exif"
+      refute stripped =~ "GPS"
+      assert Metadata.jpeg_orientation(stripped) == nil
+      assert FileType.detect_binary(stripped) == {"image/jpeg", 800, 600}
+    end
+
     test "handles progressive multi-scan JPEGs and strips trailing data after EOI" do
       scan1 = jpeg_segment(0xDA, <<1, 1, 0, 0, 0, 0>>) <> <<0xAA, 0xFF, 0x00, 0xBB>>
       com = jpeg_segment(0xFE, <<"mid-scan comment">>)

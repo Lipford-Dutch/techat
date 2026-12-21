@@ -358,6 +358,59 @@ defmodule Techat.UploadsTest do
       assert Techat.Uploads.FileType.detect_binary(stored) == {"image/jpeg", 16, 12}
     end
 
+    test "preserves EXIF orientation and stores displayed dimensions for JPEG attachments, member photos and agent photos",
+         %{sam: sam, general: general} do
+      exif_payload =
+        IO.iodata_to_binary([
+          <<"Exif", 0, 0>>,
+          <<"II", 42::little-16, 8::little-32>>,
+          <<2::little-16>>,
+          <<0x0112::little-16, 3::little-16, 1::little-32, 6::little-16, 0::16>>,
+          <<0x8825::little-16, 4::little-16, 1::little-32, 38::little-32>>,
+          <<0::little-32>>,
+          <<"GPS 37.7749N 122.4194W">>
+        ])
+
+      sof0_payload = <<8, 600::16, 800::16, 1, 1, 0x11, 0>>
+      sos_payload = <<1, 1, 0, 0, 63, 0>>
+
+      portrait_jpeg =
+        IO.iodata_to_binary([
+          <<0xFF, 0xD8>>,
+          <<0xFF, 0xE1, byte_size(exif_payload) + 2::16, exif_payload::binary>>,
+          <<0xFF, 0xC0, byte_size(sof0_payload) + 2::16, sof0_payload::binary>>,
+          <<0xFF, 0xDA, byte_size(sos_payload) + 2::16, sos_payload::binary, 0x12, 0x34>>,
+          <<0xFF, 0xD9>>
+        ])
+
+      # Attachment
+      {:ok, %{uploads: [upload]}} =
+        Chat.create_message(scope(sam), general, %{}, [temp_file(portrait_jpeg, "portrait.jpg")])
+
+      assert {upload.width, upload.height} == {600, 800}
+      stored = File.read!(Uploads.path(upload))
+      refute stored =~ "GPS"
+      assert Techat.Uploads.Metadata.jpeg_orientation(stored) == 6
+      assert Techat.Uploads.FileType.detect_binary(stored) == {"image/jpeg", 600, 800}
+
+      # Member photo
+      {:ok, sam} = Uploads.set_photo(scope(sam), sam.id, temp_file(portrait_jpeg, "me.jpg"))
+      {:ok, photo} = Uploads.get_photo(scope(sam), sam.photo_id)
+      assert {photo.width, photo.height} == {600, 800}
+      stored_photo = File.read!(Uploads.path(photo))
+      refute stored_photo =~ "GPS"
+      assert Techat.Uploads.Metadata.jpeg_orientation(stored_photo) == 6
+
+      # Agent photo
+      {agent, _token} = agent_fixture(sam, %{"name" => "Claude"})
+      {:ok, agent} = Uploads.set_photo(scope(sam), agent.id, temp_file(portrait_jpeg, "bot.jpg"))
+      {:ok, agent_photo} = Uploads.get_photo(scope(sam), agent.photo_id)
+      assert {agent_photo.width, agent_photo.height} == {600, 800}
+      stored_agent_photo = File.read!(Uploads.path(agent_photo))
+      refute stored_agent_photo =~ "GPS"
+      assert Techat.Uploads.Metadata.jpeg_orientation(stored_agent_photo) == 6
+    end
+
     test "strips eXIf and tEXt chunks from uploaded PNG profile photos and updates stored size",
          %{sam: sam} do
       png_chunk = fn type, data ->
