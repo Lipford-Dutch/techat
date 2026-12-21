@@ -31,7 +31,7 @@ defmodule TechatWeb.RoomLevelsTest do
     for {level, words} <- [
           {"everything", "Notify me about every message here."},
           {"all", "Notify me about mentions and questions. Show everything as unread."},
-          {"mentions", "Only mentions and questions count as unread."},
+          {"mentions", "Only mentions count as unread. A question to you still notifies."},
           {"muted", "Nothing, except a question to you or the result of work you asked for."}
         ] do
       assert has_element?(view, "#notification-level-#{level}", words)
@@ -54,8 +54,17 @@ defmodule TechatWeb.RoomLevelsTest do
     {:ok, dm} = Chat.start_direct(Scope.for_member(sam), [rae.id])
     {:ok, view, _} = live(conn, ~p"/rooms/#{dm.slug}")
 
-    assert has_element?(view, "#notification-level-all")
     refute has_element?(view, "#notification-level-everything")
+
+    for {level, words} <- [
+          {"all", "Notify me about every message."},
+          {"mentions", "Only mentions count as unread and notify."},
+          {"muted", "Nothing, except a question to you or the result of work you asked for."}
+        ] do
+      assert has_element?(view, "#notification-level-#{level}", words)
+    end
+
+    refute render(view) =~ "Notify me about mentions and questions"
 
     # Sent by hand anyway, it is refused and the page lives on.
     render_hook(view, "notification_level", %{"level" => "everything"})

@@ -63,7 +63,7 @@ defmodule TechatWeb.MemberAuth do
   def fetch_current_scope_for_member(conn, _opts) do
     with token when is_binary(token) <- get_session(conn, :member_token),
          {member, session} <- Accounts.get_member_by_session_token(token) do
-      Accounts.note_session_active(session)
+      Accounts.note_session_active(session, conn |> get_req_header("user-agent") |> List.first())
 
       conn
       |> assign(:current_scope, Scope.for_member(member))

@@ -106,20 +106,25 @@ defmodule Techat.Accounts.SessionsTest do
     refute session.notifications?
   end
 
-  test "sessions are listed newest activity first, and only the member's own" do
+  test "sessions are listed the one in use first, then newest activity first, only the member's own" do
     member = member_fixture()
     other = member_fixture()
     old = Accounts.generate_session_token(member, "old")
-    new = Accounts.generate_session_token(member, "new")
+    _new = Accounts.generate_session_token(member, "new")
+    current = Accounts.generate_session_token(member, "current")
     _theirs = Accounts.generate_session_token(other, "theirs")
+    now = DateTime.utc_now(:second)
 
-    Repo.update_all(from(t in MemberToken, where: t.token == ^old),
-      set: [last_active_at: DateTime.add(DateTime.utc_now(:second), -3600, :second)]
-    )
+    for {token, ago} <- [{old, 3600}, {current, 7200}] do
+      Repo.update_all(from(t in MemberToken, where: t.token == ^token),
+        set: [last_active_at: DateTime.add(now, -ago, :second)]
+      )
+    end
 
-    assert [%{user_agent: "new", current?: false}, %{user_agent: "old", current?: true}] =
-             Accounts.list_sessions(Scope.for_member(member), old)
-
-    _ = new
+    assert [
+             %{user_agent: "current", current?: true},
+             %{user_agent: "new", current?: false},
+             %{user_agent: "old", current?: false}
+           ] = Accounts.list_sessions(Scope.for_member(member), current)
   end
 end

@@ -154,25 +154,33 @@ defmodule Techat.Accounts do
   Notes that a session is in use, for "last active" on the profile: written
   at most once every #{div(@active_every_seconds, 60)} minutes, never on
   every request. `session` is the `MemberToken` the request was signed in
-  with.
+  with; `user_agent` is the request's, kept on a session that has none (one
+  signed in before sessions kept it), in the same write.
   """
-  def note_session_active(%MemberToken{token: token, last_active_at: at}) do
-    now = DateTime.utc_now(:second)
+  def note_session_active(session, user_agent \\ nil)
 
-    if is_nil(at) or DateTime.diff(now, at) >= @active_every_seconds do
+  def note_session_active(%MemberToken{token: token, last_active_at: at} = session, user_agent) do
+    now = DateTime.utc_now(:second)
+    user_agent = if is_nil(session.user_agent), do: MemberToken.clean_user_agent(user_agent)
+    stale? = is_nil(at) or DateTime.diff(now, at) >= @active_every_seconds
+
+    if stale? or user_agent do
+      changes = [last_active_at: now] ++ if(user_agent, do: [user_agent: user_agent], else: [])
+
       Repo.update_all(
         from(t in MemberToken, where: t.token == ^token and t.context == "session"),
-        set: [last_active_at: now]
+        set: changes
       )
     end
 
     :ok
   end
 
-  def note_session_active(_session), do: :ok
+  def note_session_active(_session, _user_agent), do: :ok
 
   @doc """
-  The member's signed-in sessions, newest activity first, each a map with
+  The member's signed-in sessions, the one in use first and then newest
+  activity first, each a map with
   its `id`, `user_agent`, `signed_in_at`, `last_active_at`, `current?`
   (the session `current_token` is) and `notifications?` (a push device
   belongs to it). Never the tokens themselves.
@@ -209,6 +217,8 @@ defmodule Techat.Accounts do
         current?: is_binary(current_token) and session.token == current_token
       }
     end)
+    # A stable sort: the rest keep their order by activity.
+    |> Enum.sort_by(&(not &1.current?))
   end
 
   def list_sessions(_scope, _current_token), do: []

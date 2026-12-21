@@ -102,21 +102,29 @@ unread](mentions-and-unread.md). techat sends no email.
 ## Choose alerts for one room
 
 Each room has its own level, and the kinds above apply within it. Open the
-bell at the top of a room or direct message and choose one of four:
+bell at the top of a room and choose one of four:
 
 | Level | Push notifications | Unread |
 |---|---|---|
 | **Every message** | every message in the room by someone else | everything |
-| **Default** | mentions and questions | everything |
-| **Mentions only** | mentions and questions | only messages that mention you |
+| **Default** | mentions and questions to you | everything |
+| **Mentions only** | mentions and questions to you | only messages that mention you |
 | **Muted** | nothing, except a question to you or the result of work you asked for | nothing |
+
+A question to you notifies you at every level, but under **Mentions only**
+and **Muted** it does not add to the room's unread count; it counts under
+**Questions** in the sidebar.
 
 **Every message** sends a notification for each message in the room's list
 (a reply only in its thread notifies only when it mentions you), under the
 same rules as the rest: nothing while you have the room open, and messages
 close together make one notification. It needs no switch under **What to
-send**: choosing the level is the choice. A direct message already notifies
-each message, so it has no **Every message**.
+send**: choosing the level is the choice, and in such a room a mention or a
+question comes through even with its own switch off.
+
+A direct message already notifies each message, so its bell has three
+levels: **Default** (every message), **Mentions only** (only mentions count
+as unread and notify) and **Muted**.
 
 In the sidebar a room on any level but **Default** has a small mark after its
 name: a bell with lines for **Every message**, `@` for **Mentions only** and a
@@ -134,10 +142,12 @@ Settings); techat works the same without it.
 
 ## Signed-in devices
 
-**Profile** lists each device you are signed in on, the one you are using
-first among them marked **This device**: what it is ("Chrome on macOS",
+**Profile** lists each device you are signed in on: first the one you are
+using, marked **This device**, then the rest, most recently active first.
+For each, what it is ("Chrome on macOS",
 "Safari on iPhone", "techat desktop app", or "A browser" when techat cannot
-tell), when it signed in, when it was last active (to within a few minutes),
+tell; a device signed in before techat kept this shows it after its next
+visit), when it signed in, when it was last active (to within a few minutes),
 and **Gets notifications** when notifications are on there.
 
 **Sign out** beside a device asks first, then signs it out: its open pages go

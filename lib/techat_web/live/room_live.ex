@@ -816,16 +816,27 @@ defmodule TechatWeb.RoomLive do
   attr :level, :string, required: true
   attr :rename_form, :any, required: true
 
-  # The bell's choices, most first, each with what it does. A direct
-  # message notifies each message already, so it has no Every message.
-  defp notification_levels(room) do
+  # The bell's choices, most first, each with what it does there. A direct
+  # message notifies each message already, so it has no Every message and
+  # its other levels say so.
+  @muted_hint "Nothing, except a question to you or the result of work you asked for."
+
+  defp notification_levels(%{kind: "direct"}) do
+    [
+      {"all", "Default", "Notify me about every message."},
+      {"mentions", "Mentions only", "Only mentions count as unread and notify."},
+      {"muted", "Muted", @muted_hint}
+    ]
+  end
+
+  defp notification_levels(_room) do
     [
       {"everything", "Every message", "Notify me about every message here."},
       {"all", "Default", "Notify me about mentions and questions. Show everything as unread."},
-      {"mentions", "Mentions only", "Only mentions and questions count as unread."},
-      {"muted", "Muted", "Nothing, except a question to you or the result of work you asked for."}
+      {"mentions", "Mentions only",
+       "Only mentions count as unread. A question to you still notifies."},
+      {"muted", "Muted", @muted_hint}
     ]
-    |> Enum.reject(fn {level, _, _} -> level == "everything" and room.kind == "direct" end)
   end
 
   defp level_name("everything"), do: "Every message"

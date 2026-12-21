@@ -93,8 +93,9 @@ Nothing is sent:
 
 A room's level (the bell at the top of the room) decides too. **Every
 message** sends a notification of each message in the room's list by
-someone else, with no switch of its own; **Default** sends the kinds above;
-**Mentions only** sends mentions and questions; **Muted** sends only a
+someone else, whatever the switches say (a mention or question in such a
+room comes through even with its switch off); **Default** sends the kinds
+above; **Mentions only** sends mentions and questions; **Muted** sends only a
 question to the person and the result of work they asked for. A direct
 message has no **Every message**: it notifies each message already.
 

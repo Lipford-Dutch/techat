@@ -15,8 +15,9 @@ defmodule Techat.Push.Dispatch do
   - only at the room's notification level, except that a question waiting
     on them and the result of work they asked for come through at every
     level;
-  - only for a kind they have left on (Every message has no switch: the
-    room's level is the choice), and only with a device;
+  - only for a kind they have left on, except that on Every message each
+    message in the room's list comes through whatever the switches say
+    (the room's level is the choice), and only with a device;
   - at most one push per conversation per person in 30 seconds
     (`Techat.Push.Throttle`).
 
@@ -33,6 +34,8 @@ defmodule Techat.Push.Dispatch do
   """
   use GenServer
   require Logger
+
+  import Ecto.Query, only: [from: 2]
 
   alias Techat.Repo
   alias Techat.Accounts.{Member, Scope}
@@ -137,9 +140,10 @@ defmodule Techat.Push.Dispatch do
 
       true ->
         settings = Subscriptions.settings_for(member.id)
+        level = level_of(target)
 
-        with true <- room_enabled?(target) || :switched_off,
-             true <- kind_enabled?(settings, target.kind) || :switched_off,
+        with true <- room_enabled?(target, level) || :switched_off,
+             true <- kind_enabled?(settings, target, level) || :switched_off,
              true <- Subscriptions.any?(member.id) || :no_devices,
              {:send, count} <- Throttle.take(member.id, target.conversation) do
           Outbox.enqueue(member.id, %{
@@ -166,27 +170,44 @@ defmodule Techat.Push.Dispatch do
 
   defp config, do: Application.get_env(:techat, Techat.Push, [])
 
-  defp kind_enabled?(_settings, :everything), do: true
-  defp kind_enabled?(settings, kind), do: Map.fetch!(settings, kind)
+  # The member's level in the target's room as it is now; nil when they
+  # are not in it.
+  defp level_of(target) do
+    Repo.one(
+      from(m in Techat.Chat.Membership,
+        where: m.room_id == ^target.room.id and m.member_id == ^target.member_id,
+        select: m.notification_level
+      )
+    )
+  end
+
+  # On Every message the room's level is the choice: each message in its
+  # list comes through, a mention or a question too, whatever the switches.
+  defp kind_enabled?(_settings, %{kind: :everything}, _level), do: true
+  defp kind_enabled?(_settings, %{in_list?: true}, "everything"), do: true
+  defp kind_enabled?(settings, target, _level), do: Map.fetch!(settings, target.kind)
 
   # A question waiting on the person, and the result of work they asked
   # for, come through at every level: those are what a person is needed for.
-  defp room_enabled?(%{kind: :questions}), do: true
-  defp room_enabled?(%{kind: :work, asked?: true}), do: true
+  defp room_enabled?(%{kind: :questions}, _level), do: true
+  defp room_enabled?(%{kind: :work, asked?: true}, _level), do: true
 
-  defp room_enabled?(target) do
-    case Repo.get_by(Techat.Chat.Membership, room_id: target.room.id, member_id: target.member_id) do
-      %{notification_level: "muted"} ->
+  defp room_enabled?(target, level) do
+    case level do
+      "muted" ->
         false
 
-      %{notification_level: "mentions"} ->
+      "mentions" ->
         target.kind in [:questions, :mentions] or Map.get(target, :mentioned?, false)
 
       # Every message is only for those still on that level when it is sent.
-      %{notification_level: level} ->
-        target.kind != :everything or level == "everything"
+      "everything" ->
+        true
 
       nil ->
+        target.kind != :everything
+
+      _level ->
         target.kind != :everything
     end
   end

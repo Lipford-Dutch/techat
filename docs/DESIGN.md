@@ -216,9 +216,12 @@ code blocks and tables use the full available width.
   and a `brand` check beside the current one (`aria-pressed`): **Every
   message** ("Notify me about every message here."), **Default** ("Notify
   me about mentions and questions. Show everything as unread."),
-  **Mentions only** ("Only mentions and questions count as unread.") and
-  **Muted** ("Nothing, except a question to you or the result of work you
-  asked for."). A direct message has no Every message. The bell's icon
+  **Mentions only** ("Only mentions count as unread. A question to you
+  still notifies.") and **Muted** ("Nothing, except a question to you or
+  the result of work you asked for."). A direct message, which notifies
+  each message already, has no Every message and its lines say so:
+  Default "Notify me about every message.", Mentions only "Only mentions
+  count as unread and notify.", Muted as above. The bell's icon
   follows the level (`bell-alert`, `bell`, `at-symbol`, `bell-slash`) and
   its accessible name says it in those words: "Room notifications: Every
   message". Mentions only counts only messages that mention the reader.
@@ -537,7 +540,8 @@ code blocks and tables use the full available width.
   whenever it changes and by the service worker from each push, cleared at
   zero; nothing where the system has no badge.
 - **Signed-in devices (v1.3):** on the profile, after Password, "Signed-in
-  devices": one row per session, newest activity first, divided by `line`
+  devices": one row per session, this device first and then the rest by
+  newest activity, divided by `line`
   rules like the connectors: the device in `body` semibold ("Chrome on
   macOS", "Safari on iPhone", "techat desktop app", else "A browser"), a
   `badge-primary` "This device" on the one in use, then in `meta`

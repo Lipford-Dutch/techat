@@ -132,6 +132,36 @@ defmodule Techat.Push.LevelsTest do
     end
   end
 
+  # level, event, the kind's switch turned off on the Notifications page,
+  # Lee's push. On Every message the room's level wins over the switches
+  # for a message in the room's list; elsewhere the switch holds.
+  @switched_off [
+    {"everything", :mention, "mentions", {:mentions, :sent}},
+    {"everything", :asked, "questions", {:questions, :sent}},
+    {"everything", :mention_in_thread, "mentions", {:mentions, :switched_off}},
+    {"all", :mention, "mentions", {:mentions, :switched_off}},
+    {"all", :asked, "questions", {:questions, :switched_off}}
+  ]
+
+  for {level, kind, switch, push} <- @switched_off do
+    @level level
+    @kind kind
+    @switch switch
+    @push push
+
+    test "#{level}: #{kind} with #{switch} switched off → push #{inspect(push)}", context do
+      %{lee: lee, sam: sam, general: general} = context
+      parent = post(sam, general, %{"body" => "The plan"})
+      _ = lee_outcome(lee)
+      {:ok, _} = Techat.Push.update_settings(scope(lee), %{@switch => "false"})
+      {:ok, _} = Chat.set_notification_level(scope(lee), general, @level)
+
+      event(@kind, Map.put(context, :parent, parent))
+
+      assert lee_outcome(lee) == @push
+    end
+  end
+
   test "every message stops once the level changes back before it is sent",
        %{sam: sam, lee: lee, general: general} do
     {:ok, _} = Chat.set_notification_level(scope(lee), general, "everything")

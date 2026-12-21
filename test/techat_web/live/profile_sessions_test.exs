@@ -43,6 +43,52 @@ defmodule TechatWeb.ProfileSessionsTest do
     assert has_element?(view, "#sign-out-others", "Sign out everywhere else")
   end
 
+  test "this device comes first, even when another was active more recently",
+       %{conn: conn, member: member} do
+    phone = Accounts.generate_session_token(member, @iphone)
+    this = current_token(conn)
+
+    Repo.update_all(from(t in MemberToken, where: t.token == ^this),
+      set: [last_active_at: DateTime.add(DateTime.utc_now(:second), -120, :second)]
+    )
+
+    Repo.update_all(from(t in MemberToken, where: t.token == ^phone),
+      set: [last_active_at: DateTime.utc_now(:second)]
+    )
+
+    {:ok, view, _} = live(conn, ~p"/profile")
+
+    ids =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#sessions > li")
+      |> LazyHTML.attribute("id")
+
+    assert ids == ["session-#{session_id(this)}", "session-#{session_id(phone)}"]
+  end
+
+  test "a session from before user agents were kept shows its device after its next page load",
+       %{conn: conn} do
+    this = current_token(conn)
+
+    Repo.update_all(from(t in MemberToken, where: t.token == ^this),
+      set: [user_agent: nil, last_active_at: nil]
+    )
+
+    conn = conn |> Plug.Conn.put_req_header("user-agent", @chrome_mac) |> get(~p"/profile")
+    assert html_response(conn, 200) =~ "Chrome on macOS"
+
+    assert Repo.one(from(t in MemberToken, where: t.token == ^this, select: t.user_agent)) ==
+             @chrome_mac
+
+    # Kept, not replaced, by a later request from another browser.
+    get(recycle(conn) |> Plug.Conn.put_req_header("user-agent", @iphone), ~p"/profile")
+
+    assert Repo.one(from(t in MemberToken, where: t.token == ^this, select: t.user_agent)) ==
+             @chrome_mac
+  end
+
   test "says which session gets notifications", %{conn: conn, member: member, push: push} do
     phone = Accounts.generate_session_token(member, @iphone)
     browser = FakePush.browser()
