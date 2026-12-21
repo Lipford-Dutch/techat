@@ -144,11 +144,11 @@ Settings); techat works the same without it.
 
 **Profile** lists each device you are signed in on: first the one you are
 using, marked **This device**, then the rest, most recently active first.
-For each, what it is ("Chrome on macOS",
-"Safari on iPhone", "techat desktop app", or "A browser" when techat cannot
-tell; a device signed in before techat kept this shows it after its next
-visit), when it signed in, when it was last active (to within a few minutes),
-and **Gets notifications** when notifications are on there.
+Each row says what the device is ("Chrome on macOS", "Safari on iPhone",
+"techat desktop app", or "A browser" when techat cannot tell), when it
+signed in, when it was last active (to within a few minutes), and **Gets
+notifications** when notifications are on there. A device signed in before
+techat kept this shows what it is after its next visit.
 
 **Sign out** beside a device asks first, then signs it out: its open pages go
 to the sign-in page and it stops getting notifications. **Sign out everywhere
