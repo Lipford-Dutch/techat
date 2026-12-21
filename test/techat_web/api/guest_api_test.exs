@@ -6,6 +6,7 @@ defmodule TechatWeb.Api.GuestApiTest do
   use TechatWeb.ApiCase
 
   import Ecto.Query
+  import TechatWeb.McpCase
   alias Techat.Repo
   alias Techat.Accounts.{Member, PersonalTokens}
 
@@ -30,5 +31,21 @@ defmodule TechatWeb.Api.GuestApiTest do
     assert get_api(token, "/api/rooms").status == 401
     assert post_json(token, "/mcp", %{jsonrpc: "2.0", id: 1, method: "tools/list"}).status == 401
     assert get_api(ctoken, "/api/connector/work?wait=0").status == 401
+  end
+
+  test "an agent reads a guest as one, in JSON and in MCP text", ctx do
+    %{general: general, token: token} = ctx
+    guest = guest_fixture([general], %{"name" => "Gail Guest"})
+    Techat.ChatFixtures.message_fixture(guest, general, "Hello from outside")
+    Techat.ChatFixtures.message_fixture(ctx.sam, general, "Hello from inside")
+
+    %{"messages" => messages} = json!(get_api(token, "/api/rooms/general/messages"), 200)
+    by_name = Map.new(messages, &{&1["author"]["name"], &1["author"]})
+    assert by_name["Gail Guest"]["guest"] == true
+    refute Map.has_key?(by_name["Sam"], "guest")
+
+    {text, _} = token |> call_tool("read_room", %{"room" => "general"}) |> tool_ok!()
+    assert text =~ "Gail Guest (guest)"
+    assert text =~ "Sam (person)"
   end
 end

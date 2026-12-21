@@ -111,6 +111,38 @@ defmodule TechatWeb.GuestLiveTest do
     end
   end
 
+  describe "a member sees a guest marked" do
+    test "in the add-member list, New direct message and the @ list", ctx do
+      %{client: client, sam: sam, guest: guest} = ctx
+      secret = room_fixture(sam, %{"name" => "Secret", "kind" => "private"})
+      conn = sign_in_member(build_conn(), sam)
+
+      {:ok, view, _} = live(conn, ~p"/rooms/#{secret.slug}")
+
+      assert has_element?(
+               view,
+               "#add-member-form option[value='#{guest.id}']",
+               "Gail Guest (guest)"
+             )
+
+      refute has_element?(view, "#add-member-form option", "Olive Owner (guest)")
+
+      {:ok, view, _} = live(conn, ~p"/direct/new")
+      assert has_element?(view, "#new-direct-form label", "Gail Guest")
+      assert has_element?(view, "#new-direct-form .role-badge[data-role=guest]")
+      refute has_element?(view, "#new-direct-form .role-badge[data-role=owner]")
+
+      {:ok, _view, html} = live(conn, ~p"/rooms/#{client.slug}")
+      [members] = Regex.run(~r/data-members="([^"]*)"/, html, capture: :all_but_first)
+      decoded = members |> String.replace("&quot;", "\"") |> Jason.decode!()
+      assert Enum.any?(decoded, &match?(%{"name" => "Gail Guest", "guest" => true}, &1))
+
+      # The list draws the badge for it.
+      source = File.read!("lib/techat_web/components/composer_components.ex")
+      assert source =~ ~s(badge.dataset.role = "guest")
+    end
+  end
+
   describe "a member made a guest" do
     test "loses the open room they had open, and Browse rooms closes", ctx do
       %{conn: conn, owner: owner, sam: sam} = ctx
@@ -189,6 +221,48 @@ defmodule TechatWeb.GuestLiveTest do
       # The invite page says so.
       {:ok, invite_view, _} = live(build_conn(), ~p"/invite?token=#{token}")
       assert has_element?(invite_view, "#invite-guest", "You are invited as a guest of Client.")
+    end
+
+    test "a pending guest invite names only rooms the owner may read", ctx do
+      %{owner: owner, sam: sam, client: client, owner_conn: conn} = ctx
+      secret = room_fixture(sam, %{"name" => "Secret", "kind" => "private"})
+      {:ok, _} = Admin.make_owner(Scope.for_member(owner), sam.id)
+
+      {:ok, _, _} =
+        Invites.create_invite(Scope.for_member(sam),
+          role: "guest",
+          room_ids: [client.id, secret.id]
+        )
+
+      {:ok, view, _} = live(conn, ~p"/members")
+      assert has_element?(view, "#invites li", "Guest of Client and 1 private room.")
+      refute render(view) =~ "Secret"
+    end
+
+    test "an invite whose rooms are gone says so, and cannot be accepted", ctx do
+      %{owner: owner, sam: sam, client: client} = ctx
+
+      {:ok, _, token} =
+        Invites.create_invite(Scope.for_member(owner), role: "guest", room_ids: [client.id])
+
+      {:ok, _} = Chat.archive_room(Scope.for_member(sam), client.id)
+
+      {:ok, view, _} = live(build_conn(), ~p"/invite?token=#{token}")
+      assert has_element?(view, "#invite-no-rooms", "Ask an owner for a new link.")
+      refute has_element?(view, "#invite-form")
+      refute has_element?(view, "#invite-guest")
+
+      before = Repo.aggregate(Member, :count)
+
+      render_hook(view, "save", %{
+        "member" => %{
+          "name" => "Cleo",
+          "email" => "cleo@example.com",
+          "password" => "a long password here"
+        }
+      })
+
+      assert Repo.aggregate(Member, :count) == before
     end
 
     test "a guest invite without a room is refused", %{owner_conn: conn} do

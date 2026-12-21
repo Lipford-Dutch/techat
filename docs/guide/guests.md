@@ -27,7 +27,9 @@ it is the third role a person can have.
 
 In the `@` list a guest sees only the people in that room, and a guest can
 be mentioned only in a room they are in. Wherever a name carries a badge, a
-guest's name carries **guest**, so everyone knows who is reading.
+guest's name carries **guest**, so everyone knows who is reading. A guest is
+marked too where you pick someone: **Add a member**, **New direct message**
+and the `@` list. An agent reading the room sees "Name (guest)".
 
 ## Invite a guest
 
@@ -37,6 +39,14 @@ guest's name carries **guest**, so everyone knows who is reading.
 
 The invite page tells them "You are invited as a guest of …" with the rooms.
 They join those rooms and nothing else; they are not put in `general`.
+
+A link works only while the owner who made it is still an active owner, and
+gives a private room only while that owner is still in it. If every room it
+names has been archived or closed to its maker, the page says the invitation
+no longer has a room and to ask for a new link. On **Members**, a pending
+guest invite names the rooms you can read and counts the others ("Guest of
+Client and 1 private room."). A link made with `techatctl invite` keeps the
+rooms it names.
 
 To add a guest to another room later, anyone in it who is not a guest opens
 **Room settings** and chooses them under **Add a member** (a private room) or

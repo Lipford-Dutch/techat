@@ -375,7 +375,10 @@ code blocks and tables use the full available width.
   guest's name. "guest" also follows a guest's name wherever a member's
   name carries a badge, in the agent badge's place, through `<.member_name>`:
   a message group's name line, the room's member list, threads, mentions,
-  questions and search, so people know who is reading. "owner" shows only
+  questions and search, so people know who is reading. A guest is also
+  marked where a member picks a person: "Name (guest)" in a private room's
+  "Add a member" list, the badge in New direct message and in the `@`
+  list (where an agent carries its label). "owner" shows only
   on Members.
 - **Work label (M6, feature 9a):** `.work-label` in the component
   reference. Subtle inline monospace metadata in `font-mono` at `meta` size
@@ -779,9 +782,13 @@ code blocks and tables use the full available width.
   owner**. "Invite someone" asks "They join as": **Member** (the default)
   or **Guest**, which shows "Rooms they land in" with a checkbox per room;
   the link is labelled "Guest invite link", and a pending invite says
-  "Member." or "Guest of Client, Ops." before its dates. The invite page
-  says "You are invited as a guest of Client. You will see only that room
-  and your direct messages." A guest's sidebar has no Work link, no Browse
+  "Member." or "Guest of Client, Ops." before its dates, naming only the
+  rooms the viewing owner may read and counting the rest ("Guest of Client
+  and 1 private room."). The invite page says "You are invited as a guest
+  of Client. You will see only that room and your direct messages." One
+  whose rooms were all archived or closed to its maker is titled "This
+  invitation no longer has a room": "The rooms it was for were archived or
+  closed. Ask an owner for a new link." A guest's sidebar has no Work link, no Browse
   rooms or New room buttons, no Agents section and no Agents in the account menu; their
   profile has no connectors or personal access tokens; with no room their
   home page says "Ask the person who invited you to add you to one."

@@ -40,7 +40,8 @@ techat sends no email, so you send each invite yourself.
 The person opens the link, chooses their name, email and password, and
 chooses **Join and sign in**. A guest's link says so first: "You are invited
 as a guest of Client." A link that has been used, has expired or was
-revoked says so and tells them to ask an owner for a new one. **Revoke** on
+revoked, or whose maker is no longer an owner, says so and tells them to
+ask an owner for a new one. **Revoke** on
 the Members page ends a link that has not been used; it asks first.
 
 ## Sign in, and when someone forgets their password

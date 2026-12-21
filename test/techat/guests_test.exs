@@ -308,4 +308,140 @@ defmodule Techat.GuestsTest do
       assert invite.role == "member"
     end
   end
+
+  describe "photos" do
+    test "a guest sees the face of someone who shares a room or a direct message only", ctx do
+      %{gs: gs, guest: guest, sam: sam, stranger: stranger, agent: agent} = ctx
+      png = Techat.UploadsFixtures.png()
+      photo = fn m -> Techat.UploadsFixtures.temp_file(png, "#{m.id}.png") end
+      {:ok, sam} = Techat.Uploads.set_photo(Scope.for_member(sam), sam.id, photo.(sam))
+
+      {:ok, stranger} =
+        Techat.Uploads.set_photo(Scope.for_member(stranger), stranger.id, photo.(stranger))
+
+      {:ok, guest} = Techat.Uploads.set_photo(gs, guest.id, photo.(guest))
+      Repo.update_all(from(m in Member, where: m.id == ^agent.id), set: [photo_id: sam.photo_id])
+
+      assert {:ok, _} = Techat.Uploads.get_photo(gs, guest.photo_id)
+      assert {:ok, _} = Techat.Uploads.get_photo(gs, sam.photo_id)
+      assert {:error, :not_found} = Techat.Uploads.get_photo(gs, stranger.photo_id)
+
+      # A member sees every face, as before.
+      assert {:ok, _} = Techat.Uploads.get_photo(Scope.for_member(sam), stranger.photo_id)
+      assert {:ok, _} = Techat.Uploads.get_photo(Scope.for_member(stranger), guest.photo_id)
+
+      # A direct message is shared too.
+      {:ok, _} = Chat.join_room(Scope.for_member(stranger), ctx.client.id)
+      {:ok, _dm} = Chat.start_direct(gs, [stranger.id])
+      {:ok, _} = Chat.leave_room(Scope.for_member(stranger), ctx.client.id)
+      assert {:ok, _} = Techat.Uploads.get_photo(gs, stranger.photo_id)
+    end
+  end
+
+  describe "a guest invite at accept" do
+    defp join(token, name) do
+      Invites.accept_invite(token, %{
+        "name" => name,
+        "email" => "#{String.downcase(name)}@example.com",
+        "password" => valid_member_password()
+      })
+    end
+
+    defp people, do: Repo.aggregate(from(m in Member, where: m.kind == "person"), :count)
+
+    test "drops a private room its maker has left", ctx do
+      %{owner: owner, client: client, inner: inner} = ctx
+      os = Scope.for_member(owner)
+
+      {:ok, invite, token} =
+        Invites.create_invite(os, role: "guest", room_ids: [client.id, inner.id])
+
+      assert Enum.map(Invites.invite_rooms(invite), & &1.id) |> Enum.sort() == [
+               client.id,
+               inner.id
+             ]
+
+      {:ok, _} = Chat.leave_room(os, inner.id)
+      assert Enum.map(Invites.invite_rooms(invite), & &1.id) == [client.id]
+
+      {:ok, guest} = join(token, "Cleo")
+      assert Enum.map(Chat.list_my_rooms(Scope.for_member(guest)), & &1.id) == [client.id]
+    end
+
+    test "is refused when no room is left, and makes no one", ctx do
+      %{owner: owner, sam: sam, client: client, inner: inner} = ctx
+      os = Scope.for_member(owner)
+
+      {:ok, private, private_token} =
+        Invites.create_invite(os, role: "guest", room_ids: [inner.id])
+
+      {:ok, archived, archived_token} =
+        Invites.create_invite(os, role: "guest", room_ids: [client.id])
+
+      {:ok, _} = Chat.leave_room(os, inner.id)
+      {:ok, _} = Chat.archive_room(Scope.for_member(sam), client.id)
+
+      before = people()
+
+      for {invite, token} <- [{private, private_token}, {archived, archived_token}] do
+        # Still found, so the page can say it has no room; never accepted.
+        assert %{id: id} = Invites.get_pending(token)
+        assert id == invite.id
+        assert Invites.invite_rooms(invite) == []
+        assert Invites.usable(invite) == {:error, :no_rooms}
+        assert {:error, :no_rooms} = join(token, "Nobody#{invite.id}")
+        assert Repo.get!(Techat.Accounts.Invite, invite.id).used_at == nil
+      end
+
+      assert people() == before
+    end
+
+    test "from an owner no longer an active owner works no more, as a revoked link", ctx do
+      %{owner: owner, sam: sam, client: client} = ctx
+      {:ok, _} = Admin.make_owner(Scope.for_member(owner), sam.id)
+      os = Scope.for_member(owner)
+      {:ok, _, member_token} = Invites.create_invite(os)
+      {:ok, _, guest_token} = Invites.create_invite(os, role: "guest", room_ids: [client.id])
+
+      {:ok, _} = Admin.remove_owner(Scope.for_member(sam), owner.id)
+      before = people()
+
+      for token <- [member_token, guest_token] do
+        assert Invites.get_pending(token) == nil
+        assert {:error, :invalid_invite} = join(token, "Late#{byte_size(token)}")
+      end
+
+      {:ok, _} = Admin.make_owner(Scope.for_member(sam), owner.id)
+      {:ok, _} = Admin.deactivate_member(Scope.for_member(sam), owner.id)
+      assert Invites.get_pending(member_token) == nil
+      assert {:error, :invalid_invite} = join(member_token, "Later")
+      assert people() == before
+    end
+
+    test "made at the terminal keeps its rooms", %{owner: owner, inner: inner} do
+      {:ok, invite, token} = Invites.create_invite(:operator, role: "guest", room_ids: [inner.id])
+      {:ok, _} = Chat.leave_room(Scope.for_member(owner), inner.id)
+      assert Enum.map(Invites.invite_rooms(invite), & &1.id) == [inner.id]
+
+      {:ok, guest} = join(token, "Tess")
+      assert Enum.map(Chat.list_my_rooms(Scope.for_member(guest)), & &1.id) == [inner.id]
+    end
+
+    test "Members names only the rooms its viewer may read", ctx do
+      %{owner: owner, sam: sam, client: client, inner: inner} = ctx
+      {:ok, _} = Admin.make_owner(Scope.for_member(owner), sam.id)
+      outsider = owner_fixture(%{"name" => "Otto Owner"})
+
+      {:ok, invite, _} =
+        Invites.create_invite(Scope.for_member(owner),
+          role: "guest",
+          room_ids: [client.id, inner.id]
+        )
+
+      assert {[%{id: id}], 1} = Invites.invite_rooms_for(Scope.for_member(outsider), invite)
+      assert id == client.id
+      assert {rooms, 0} = Invites.invite_rooms_for(Scope.for_member(owner), invite)
+      assert length(rooms) == 2
+    end
+  end
 end
