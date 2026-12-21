@@ -6,9 +6,14 @@ defmodule Techat.SchemaCheckTest do
   alias Techat.Backup.Database
   alias Techat.{Release, SchemaCheck}
 
-  @moduletag :tmp_dir
+  # Under the system temp folder, never in the checkout: accept.sh refuses
+  # a database made anywhere in it but TECHAT_DATA.
+  setup do
+    dir =
+      Path.join(System.tmp_dir!(), "techat-schema-check-#{System.unique_integer([:positive])}")
 
-  setup %{tmp_dir: dir} do
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
     path = Path.join(dir, "techat.db")
     {:ok, _, _} = Database.migrate(path)
     %{dir: dir, path: path, known: Database.latest_migration()}
