@@ -249,8 +249,13 @@ defmodule TechatWeb.Mcp.ToolsTest do
     m = post_as(sam, g, "the release notes are ready")
     hidden = room_fixture(sam, %{name: "Hidden", kind: "private"})
     post_as(sam, hidden, "secret release notes")
-    {_, hidden_results} = token |> call_tool("search", %{"query" => "in:hidden"}) |> tool_ok!()
-    assert hidden_results["results"] == []
+    # A room the agent may not read is named as one that does not exist,
+    # in the sentence the search page uses.
+    assert token |> call_tool("search", %{"query" => "in:hidden"}) |> tool_error!() ==
+             ~s(No room named "hidden".)
+
+    assert token |> call_tool("search", %{"query" => ~s(x in:"Nope Room")}) |> tool_error!() ==
+             ~s(No room named "Nope Room".)
 
     {_, filtered} =
       token |> call_tool("search", %{"query" => "in:general from:@Sam"}) |> tool_ok!()
