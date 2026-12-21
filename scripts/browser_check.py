@@ -904,6 +904,31 @@ def mentions(run):
     expect(run.kai.page.locator("#mentions-count")).to_contain_text("1")
 
 
+@check("mentions page: live with two people; New, Mark all read and opening one lower the count; axe")
+def mentions_page(run):
+    kai = run.kai.goto("/mentions")
+    ada = run.owner.goto(ROOM)
+    post(ada, "@Kai Moss live on the mentions page")
+    row = kai.locator("#mentions > li", has_text="live on the mentions page")
+    expect(row).to_be_visible()
+    expect(row.locator(".mention-new")).to_have_text("New")
+    expect(kai.locator("#mentions > li").first).to_contain_text("live on the mentions page")
+    axe(kai, "/mentions with a new mention")
+    kai.locator("#mark-all-read").click()
+    expect(row.locator(".mention-new")).to_have_count(0)
+    expect(kai.locator("#mark-all-read")).to_have_count(0)
+    expect(kai.locator("#mentions-count")).to_have_count(0)
+
+    post(ada, "@Kai Moss open this one")
+    row = kai.locator("#mentions > li", has_text="open this one")
+    expect(row.locator(".mention-new")).to_have_text("New")
+    expect(kai.locator("#mentions-count")).to_contain_text("1")
+    row.get_by_role("link", name=re.compile("^Open in")).click()
+    kai.wait_for_url(re.compile(r"/rooms/.+\?at=\d+$"))
+    connected(kai)
+    expect(kai.locator("#mentions-count")).to_have_count(0)
+
+
 @check("mentions: '@Kai' or '@Ada' and Enter straight after a send picks the name, 40 rounds running")
 def fast_mention(run):
     # A room of its own, so the 40 messages leave the check room's history
@@ -1450,7 +1475,7 @@ def pick_shows_start(run):
 
 @check('agents: "Ask to start" queues work; the status goes queued, started, finished live')
 def ask_to_start(run):
-    profile = run.owner.goto("/profile")
+    profile = run.owner.goto("/settings/tokens")
     profile.get_by_label("Connector name").fill("Browser check connector")
     profile.get_by_role("button", name="Make a connector token").click()
     connector = profile.locator("#new-connector-token").input_value()
@@ -1533,6 +1558,44 @@ def work_tabs_and_agents_page(run):
             axe(page, f"{path}, 390px")
     finally:
         page.set_viewport_size({"width": 1280, "height": 800})
+
+
+@check("settings: Connectors and tokens at 390px from the menu; Connections opens its forms in place; axe")
+def settings_pages(run):
+    page = run.owner.page
+    try:
+        page.set_viewport_size({"width": 390, "height": 844})
+        run.owner.goto("/profile")
+        expect(page.locator("#pats-heading")).to_have_count(0)
+        run.owner.goto("/settings/tokens")
+        expect(page.locator("h1")).to_have_text("Connectors and tokens")
+        page.get_by_label("Token name").fill("Browser check script")
+        page.get_by_role("button", name="Make a token").click()
+        expect(page.locator("#new-pat-token")).to_have_value(re.compile("^tcp_"))
+        no_sideways_overflow(page, "/settings/tokens at 390")
+        axe(page, "/settings/tokens with a new token, 390px")
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+
+    run.owner.goto("/agents")
+    account_menu(page, "Connectors and tokens")
+    page.wait_for_url(re.compile("/settings/tokens$"))
+    connected(page)
+    expect(page.locator("#tokens-link")).to_have_attribute("aria-current", "page")
+    if page.locator("#account-menu").get_attribute("open") is None:
+        page.locator("#signed-in-member").click()
+    expect(page.locator("#techat-version")).to_have_text(re.compile(r"^techat \d+\.\d+\.\d+"))
+    expect(page.locator("#install-item")).to_be_visible()
+    page.keyboard.press("Escape")
+
+    page = run.owner.goto("/admin")
+    for toggle, form in (("#add-webhook-toggle", "#webhook-form"), ("#add-hook-toggle", "#hook-form")):
+        expect(page.locator(form)).to_have_count(0)
+        page.locator(toggle).click()
+        expect(page.locator(toggle)).to_have_attribute("aria-expanded", "true")
+        expect(page.locator(form)).to_be_visible()
+    expect(page.locator("#webhook-form")).to_contain_text("A message is posted in the room.")
+    axe(page, "/admin with both forms open")
 
 
 def theme(page):
@@ -2509,7 +2572,7 @@ def axe_pages(run):
     _, thread = run.state["thread"]
     paths = [ROOM, thread, "/rooms", "/rooms/new", "/rooms/history", run.state["long_room"], "/direct/new", "/agents",
              "/members", "/mentions", "/threads", "/questions", "/work", "/search?q=first", "/profile",
-             "/settings/notifications"]
+             "/settings/notifications", "/settings/tokens", "/admin"]
     try:
         for scheme, width in (("light", 1280), ("dark", 1280), ("light", 390), ("dark", 390)):
             page.emulate_media(color_scheme=scheme)
