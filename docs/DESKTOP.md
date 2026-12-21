@@ -102,15 +102,97 @@ The app data folder is
 
 ## Notifications
 
-The desktop app does not show notifications yet: its webview has no Web Push.
-The Notifications page says so. Turn notifications on in a browser or on your
-phone (see `docs/NOTIFICATIONS.md`).
+The desktop app shows techat's notifications itself, as the system's own
+notifications, while it is open. Its webview has no Web Push, so it asks
+instead:
+
+- **What is shown.** Exactly what Web Push would have sent you, decided by
+  the same code on the server (`Techat.Push.DesktopFeed`): mentions, direct
+  messages, questions waiting on you and, for a room on **Every message**,
+  each of its messages; each room's level, a muted room and your choices on
+  the Notifications page (the kinds, **Show message text**) apply the same
+  way. One notification per message, titled and worded as the push would
+  be ("Sam in #general", the start of the message). Work that ended is not
+  shown yet: its thread's messages are.
+- **Not for what you are looking at.** Nothing is shown for the room on
+  screen while the window has focus; for a reply only in its thread, while
+  that thread is open. This is the rule Web Push follows for any device.
+- **A click** brings the window forward and opens the room or thread, if
+  that server is still the one in use.
+- **Permission.** The app asks nothing at launch. macOS asks you the first
+  time techat shows a notification; allow or turn it off later in System
+  Settings → Notifications → techat. Windows and Linux show them as the
+  system allows.
+- **Only the server on screen notifies.** With several servers saved, the
+  one in use notifies and the others say nothing until you switch to them.
+  Nothing is shown while the app is closed: for that, turn notifications on
+  in a browser or on your phone too (see `docs/NOTIFICATIONS.md`).
+
+**How it works.** The techat page in the window asks its own server every
+5 seconds, `GET /desktop/notifications?after=<cursor>`, with the sign-in
+cookie it already has, and hands the answer to the app through one command,
+`desktop_notify`. The server answers only that page: the request must carry
+the header `x-techat-desktop: 1`, which another site cannot send, and any
+`Origin` must be the server's own; it answers nothing to someone signed out
+or deactivated, is never cached, and takes at most 30 requests a minute per
+sign-in. Its cursor is a message id, so no message is shown twice or missed
+between two asks.
+
+The app could instead have read the webview's cookie and asked the server
+itself. It does not: that would copy your sign-in out of the webview into
+the app, and the app has no HTTP client of its own. The page already holds
+the sign-in, and a page can be given one narrow command.
+
+**What a server can make the app do.** Exactly two things: show a
+notification and set the number on the app's icon.
+
+- `desktop_notify` is granted at run time to the server in use only, by its
+  exact origin (scheme, host and port), the first time the app opens it:
+  never a pattern of hosts, never every site. Every other command of the app
+  stays with the bundled launcher (`capabilities/default.json`, with each
+  command named in `build.rs`), so a server page still cannot switch
+  servers, read the server list or quit.
+- A grant lasts until the app quits, so the command checks again that the
+  page asking is on the server in use; a server you switched away from, or
+  edited, gets nothing. The window never shows any other site anyway.
+- What a page hands over is treated as untrusted: a title and body are cut
+  to 120 and 240 characters and stripped of control characters, a click
+  opens only a path on that same server, at most 20 items are taken from one
+  call and at most 10 notifications are shown in a minute, and the same item
+  is never shown twice.
+
+## The unread count
+
+The app's icon shows the unread total the sidebar counts, the number the
+installed web app's badge shows: the badge on the Dock on a Mac, a red dot
+over the taskbar button on Windows (Windows has no number for an app's
+icon), and the launcher's count on Linux desktops that have one (silently
+nothing elsewhere). Zero clears it, and switching servers clears it until
+the new one reports.
 
 ## Updating
 
-There is no updater inside the app. To update, download the new installer
-from the releases page and install it over the old app; your server list
-and the local workspace are kept. The new app's server migrates the local
+**The update check.** At launch and then once a day, the app asks GitHub's
+public API for the latest release of techat
+(`api.github.com/repos/Lipford-Dutch/techat/releases/latest`): one request,
+with no token, no account and nothing about you or your servers, only a
+fixed `User-Agent: techat-desktop`. When a newer version than the app's own
+exists, the launcher shows a quiet line, "techat 1.4.1 is available", with
+**Download**, and the app menu (the **techat** menu on a Mac, **Workspace**
+elsewhere) gets an item that does the same. **Download** opens the release
+page in your browser. Pre-releases and drafts are ignored. Offline, a
+refusal (GitHub allows 60 such requests an hour per address) or a timeout
+(10 seconds) does nothing, silently. The app makes the request with the
+system's `curl` (part of macOS, Windows 10 and later, and Linux desktops);
+without it there is no check.
+
+To turn the check off, open **Workspace → Switch Server / Workspace…** and
+clear **Check for updates**. The choice is kept in `desktop-settings.json`
+in the app config folder.
+
+The app never downloads or installs anything itself. To update, download
+the new installer from the releases page and install it over the old app;
+your server list and the local workspace are kept. The new app's server migrates the local
 workspace's database forward the first time it opens it. A migrated
 workspace cannot be opened by an older app: its server stops at once with
 "This data folder was last opened by a newer techat…", naming both
@@ -162,7 +244,9 @@ it. **Workspace → Reload** (`Cmd+R` or `Ctrl+R`) reloads the current page.
   (`connect_profile`, `add_remote_profile` and the rest) are granted to the
   bundled launcher only, through `desktop/src-tauri/capabilities/default.json`,
   which has no `remote` entry. A page served by a techat server, local or
-  remote, cannot call them.
+  remote, cannot call them. The server in use may call one command,
+  `desktop_notify`, which shows a notification and sets the unread count
+  and nothing else (see Notifications).
 
 ## Where it lives
 
@@ -170,9 +254,14 @@ it. **Workspace → Reload** (`Cmd+R` or `Ctrl+R`) reloads the current page.
 | --- | --- |
 | `desktop/src-tauri/src/profiles.rs` | `ProfileStore` (`server-profiles.json`, `0600` on Unix), `validate_and_normalize_origin`, `evaluate_navigation`, `evaluate_new_window`, `download_allowed` and the `plan_switch` state machine, with unit tests. |
 | `desktop/src-tauri/src/local.rs` | The local workspace's files in the app data folder: its private folders, the kept port (`local-port`), the server's pid (`server.pid`) and ending a stale server, and the rotated `logs/server.log`, with unit tests. |
-| `desktop/src-tauri/src/main.rs` | Starts, watches and stops the bundled release, the menu, the main window with its navigation, new-window and download handlers, switching (each switch bumps a generation so older background work gives up), the reachability check for remote servers, and the commands the launcher calls. |
+| `desktop/src-tauri/src/main.rs` | Starts, watches and stops the bundled release, the menu, the main window with its navigation, new-window and download handlers, switching (each switch bumps a generation so older background work gives up), the reachability check for remote servers, the commands the launcher calls, `desktop_notify` and its grant to the server in use, the badge, notification clicks and the daily update check. |
+| `desktop/src-tauri/src/notify.rs` | What `desktop_notify` accepts from a server page: checking and cutting each item, the room-on-screen rule, one showing per item and the limit per minute, the click address, the badge number, with unit tests. |
+| `desktop/src-tauri/src/updates.rs` | The update check: reading and comparing versions, what an answer from GitHub means, the request with `curl`, and `desktop-settings.json`, with unit tests against a stand-in server. |
+| `desktop/src-tauri/build.rs` | Names every command, so each is granted by name (`allow-<command>`) and a capability lists exactly what it allows. |
+| `assets/js/desktop.js` | The page's side of notifications, in the desktop app only: asks `GET /desktop/notifications` every 5 seconds and hands the answer to `desktop_notify`. |
+| `lib/techat/push/desktop_feed.ex`, `lib/techat_web/controllers/desktop_notifications_controller.ex` | The server's side: what Web Push would have sent since the cursor, and the endpoint that answers only the page itself. |
 | `desktop/src-tauri/tauri.conf.json` | `withGlobalTauri` for the launcher, which has no bundler; `create: false` on `main` so the window is built in `setup()` with the guard in place before the first page loads. |
-| `desktop/ui/index.html` | The launcher: the first-run choice, starting, the recovery screen (Retry or Restart, Open logs folder, or Quit when the app's folder cannot be made) and the server list (add, edit, remove after asking, connect, copy the local address, back to the server in use). |
+| `desktop/ui/index.html` | The launcher: the first-run choice, starting, the recovery screen (Retry or Restart, Open logs folder, or Quit when the app's folder cannot be made), the server list (add, edit, remove after asking, connect, copy the local address, back to the server in use), the line saying a newer release exists and the **Check for updates** setting. |
 | `lib/techat/stdin_watch.ex` | The server side of "never outlives the app": stops the node when standard input closes, only with `TECHAT_STOP_ON_STDIN_CLOSE=true`. |
 
 Run the desktop tests with `cargo test` in `desktop/src-tauri`. The Desktop

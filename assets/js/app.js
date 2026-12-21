@@ -25,6 +25,7 @@ import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/techat"
 import topbar from "../vendor/topbar"
 import {installMessageKeys} from "./message_keys"
+import {startDesktopNotifications} from "./desktop"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 // Sent each time a LiveView joins: the browser's time zone, so times show in
@@ -337,6 +338,8 @@ installMessageKeys()
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()
+// Notifications and the icon badge in the desktop app; nothing in a browser.
+startDesktopNotifications()
 
 // The service worker shows notifications and opens them when tapped
 // (priv/service_worker/sw.js). Only where the browser has service workers;

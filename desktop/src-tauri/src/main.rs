@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod local;
+mod notify;
 mod profiles;
+mod updates;
 
 use local::RotatingLog;
 use profiles::{
@@ -10,18 +12,22 @@ use profiles::{
 };
 use rand::RngCore;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::ipc::CapabilityBuilder;
+use tauri::menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder, MenuItemKind, SubmenuBuilder};
 use tauri::webview::{DownloadEvent, NewWindowResponse};
-use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, RunEvent, State, Webview, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_notification::NotificationExt;
+use updates::Update;
 use url::Url;
 
 #[cfg(target_os = "windows")]
@@ -32,6 +38,12 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const MENU_SWITCH_SERVER: &str = "switch_server";
 const MENU_RELOAD_VIEW: &str = "reload_view";
+/// The menu item a newer release adds, and the submenu that holds it: the
+/// app menu on a Mac, Workspace elsewhere.
+const MENU_UPDATE: &str = "update_available";
+const MENU_UPDATE_HOST: &str = "update_host";
+/// The one command a server page may call (docs/DESKTOP.md, "Notifications").
+const SERVER_PERMISSION: &str = "allow-desktop-notify";
 const LOCAL_START_TIMEOUT: Duration = Duration::from_secs(60);
 /// How often the running local server is checked.
 const LOCAL_WATCH_INTERVAL: Duration = Duration::from_secs(2);
@@ -73,6 +85,17 @@ struct AppState {
     /// given up before a newer one ends stale servers, picks the port or
     /// writes the pid file.
     local_start: Arc<Mutex<()>>,
+    /// The origins granted `desktop_notify` so far (`grant_server`).
+    granted: Arc<Mutex<HashSet<String>>>,
+    /// The notifications shown: ids, the limit per minute, click addresses.
+    shown: Arc<Mutex<notify::Shown>>,
+    /// `desktop-settings.json` in the app config folder.
+    settings_path: PathBuf,
+    check_for_updates: Arc<AtomicBool>,
+    /// A newer release, once the update check found one.
+    update: Arc<Mutex<Option<Update>>>,
+    /// The menu item that says so.
+    update_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,6 +113,11 @@ struct DesktopStateSnapshot {
     setup_failed: bool,
     status_message: String,
     last_error: Option<String>,
+    /// This app's version.
+    version: String,
+    /// A newer release, when the update check found one.
+    update: Option<Update>,
+    check_for_updates: bool,
 }
 
 impl AppState {
@@ -112,6 +140,9 @@ impl AppState {
             setup_failed: rt.setup_failed,
             status_message: rt.status_message.clone(),
             last_error: rt.last_error.clone(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            update: self.update.lock().ok().and_then(|u| u.clone()),
+            check_for_updates: self.check_for_updates.load(Ordering::SeqCst),
         }
     }
 
@@ -676,11 +707,188 @@ fn show_error_if_current(handle: &AppHandle, state: &AppState, generation: u64, 
 }
 
 // ---------------------------------------------------------------------------
+// Notifications and the badge (docs/DESKTOP.md, "Notifications")
+// ---------------------------------------------------------------------------
+
+/// Lets pages of `origin`, the server now in use, call `desktop_notify` and
+/// nothing else. Granted the first time the app opens a server, by its
+/// exact origin (scheme, host and port), never a pattern of hosts. A grant
+/// cannot be taken back while the app runs, so the command itself also
+/// checks that the page is on the server in use; the window never shows
+/// another server's pages anyway.
+fn grant_server(handle: &AppHandle, state: &AppState, origin: &str) {
+    let Ok(mut granted) = state.granted.lock() else {
+        return;
+    };
+    if granted.contains(origin) {
+        return;
+    }
+    let capability = CapabilityBuilder::new(format!("server-{}", granted.len() + 1))
+        .remote(server_pattern(origin))
+        .local(false)
+        .window("main")
+        .permission(SERVER_PERMISSION);
+    if handle.add_capability(capability).is_ok() {
+        granted.insert(origin.to_string());
+    }
+}
+
+/// The unread total on the app's icon: the Dock's badge on a Mac, the
+/// launcher's count on Linux where the desktop has one, a dot over the
+/// taskbar button on Windows. Zero clears it.
+fn set_badge(win: &WebviewWindow, unread: i64) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = win.set_badge_count(notify::badge_count(unread));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let icon = notify::badge_count(unread).map(|_| {
+            let (rgba, width, height) = notify::dot_icon();
+            tauri::image::Image::new_owned(rgba, width, height)
+        });
+        let _ = win.set_overlay_icon(icon);
+    }
+}
+
+/// The pages a grant covers: every path on exactly `origin`.
+fn server_pattern(origin: &str) -> String {
+    format!("{origin}/*")
+}
+
+/// The origin of a page, as the app writes a server's address.
+fn origin_of(url: &Url) -> String {
+    url.origin().ascii_serialization()
+}
+
+/// True when `page` is on the server in use, the only one that may notify.
+fn page_may_notify(page: &Url, active_origin: Option<&str>) -> bool {
+    active_origin == Some(origin_of(page).as_str())
+}
+
+/// A click on a notification: the window comes forward and opens what it
+/// is about, if that server is still the one in use.
+fn open_notification(handle: &AppHandle, state: &AppState, number: i32) {
+    let Some((origin, path)) = state.shown.lock().ok().and_then(|s| s.target(number)) else {
+        return;
+    };
+    let active = state
+        .runtime
+        .lock()
+        .ok()
+        .and_then(|rt| rt.active_origin.clone());
+    let Some(win) = handle.get_webview_window("main") else {
+        return;
+    };
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
+    if active.as_deref() == Some(origin.as_str()) {
+        if let Some(url) = notify::click_target(&origin, &path) {
+            let _ = win.navigate(url);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The update check (docs/DESKTOP.md, "Updating")
+// ---------------------------------------------------------------------------
+
+/// Checks now, and then once a day while the check is on.
+fn start_update_checks(handle: AppHandle, state: AppState) {
+    thread::spawn(move || loop {
+        run_update_check(&handle, &state);
+        thread::sleep(updates::INTERVAL);
+    });
+}
+
+fn run_update_check(handle: &AppHandle, state: &AppState) {
+    if !state.check_for_updates.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(update) = updates::check(
+        updates::LATEST_RELEASE_API,
+        env!("CARGO_PKG_VERSION"),
+        updates::TIMEOUT,
+    ) else {
+        return;
+    };
+    // Turned off while the request was out: say nothing.
+    if !state.check_for_updates.load(Ordering::SeqCst) {
+        return;
+    }
+    if let Ok(mut slot) = state.update.lock() {
+        *slot = Some(update.clone());
+    }
+    show_update(handle, state, Some(&update));
+}
+
+/// Says in the menu and the launcher that `update` is available, or takes
+/// both back with none.
+fn show_update(handle: &AppHandle, state: &AppState, update: Option<&Update>) {
+    let host = handle
+        .menu()
+        .and_then(|menu| match menu.get(MENU_UPDATE_HOST) {
+            Some(MenuItemKind::Submenu(sub)) => Some(sub),
+            _ => None,
+        });
+    if let (Some(host), Ok(mut slot)) = (host, state.update_item.lock()) {
+        match (update, slot.as_ref()) {
+            (Some(update), Some(item)) => {
+                let _ = item.set_text(update_menu_text(update));
+            }
+            (Some(update), None) => {
+                if let Ok(item) =
+                    MenuItemBuilder::with_id(MENU_UPDATE, update_menu_text(update)).build(handle)
+                {
+                    // After About on a Mac; first in Workspace elsewhere.
+                    let at = if cfg!(target_os = "macos") { 1 } else { 0 };
+                    if host.insert(&item, at).is_ok() {
+                        *slot = Some(item);
+                    }
+                }
+            }
+            (None, Some(item)) => {
+                let _ = host.remove(item);
+                *slot = None;
+            }
+            (None, None) => {}
+        }
+    }
+
+    if let Some(win) = handle.get_webview_window("main") {
+        if win.url().map(|u| is_bundled_ui_url(&u)).unwrap_or(false) {
+            let json = serde_json::to_string(&update).unwrap_or_else(|_| "null".to_string());
+            let _ = win.eval(format!("window.__setUpdate && window.__setUpdate({json});"));
+        }
+    }
+}
+
+fn update_menu_text(update: &Update) -> String {
+    format!("techat {} is available: Download…", update.version)
+}
+
+fn open_update_page(state: &AppState) {
+    let url = state
+        .update
+        .lock()
+        .ok()
+        .and_then(|u| u.as_ref().map(|u| u.url.clone()));
+    if let Some(url) = url.and_then(|u| Url::parse(&u).ok()) {
+        open_external_url(&url);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Switching
 // ---------------------------------------------------------------------------
 
 fn activate_profile(handle: AppHandle, state: AppState, target: ServerProfile) {
     update_window_title(&handle, &target);
+    // The badge counted the server before; the next one sets its own.
+    if let Some(win) = handle.get_webview_window("main") {
+        set_badge(&win, 0);
+    }
 
     // Probe the local server without holding the lock: the navigation guard
     // reads the same lock on every page load.
@@ -719,6 +927,7 @@ fn activate_profile(handle: AppHandle, state: AppState, target: ServerProfile) {
                 rt.active_origin = Some(origin.clone());
                 rt.status_message = "Connected to the local workspace.".to_string();
             }
+            grant_server(&handle, &state, &origin);
             if let Ok(url) = Url::parse(&format!("{origin}/")) {
                 navigate_webview(&handle, &url);
             }
@@ -756,6 +965,7 @@ fn activate_profile(handle: AppHandle, state: AppState, target: ServerProfile) {
                             rt.status_message = format!("Connected to {profile_name}.");
                             rt.last_error = None;
                         }
+                        grant_server(&handle, &state, &origin);
                         if let Ok(url) = Url::parse(&format!("{origin}/")) {
                             navigate_webview(&handle, &url);
                         }
@@ -926,6 +1136,7 @@ fn start_local(handle: AppHandle, state: AppState, generation: u64) {
                 rt.status_message = "Connected to the local workspace.".to_string();
                 rt.last_error = None;
             }
+            grant_server(&handle, &state, &local_origin);
             if let Ok(url) = Url::parse(&format!("{local_origin}/")) {
                 navigate_webview(&handle, &url);
             }
@@ -1034,7 +1245,7 @@ fn build_menu(handle: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     #[cfg(target_os = "macos")]
     {
-        let app_menu = SubmenuBuilder::new(handle, "techat")
+        let app_menu = SubmenuBuilder::with_id(handle, MENU_UPDATE_HOST, "techat")
             .about(None)
             .separator()
             .services()
@@ -1068,7 +1279,7 @@ fn build_menu(handle: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     #[cfg(not(target_os = "macos"))]
     {
-        let workspace_menu = SubmenuBuilder::new(handle, "Workspace")
+        let workspace_menu = SubmenuBuilder::with_id(handle, MENU_UPDATE_HOST, "Workspace")
             .item(&switch_item)
             .item(&reload_item)
             .separator()
@@ -1199,6 +1410,98 @@ fn return_to_active(handle: AppHandle, state: State<'_, AppState>) -> Result<(),
     Ok(())
 }
 
+/// The one command a server page may call: show these notifications and
+/// this unread total. Refused for any page but the server in use. Each item
+/// is checked and cut to size (`notify::sanitize`); one about the room or
+/// thread the focused window shows is not shown, as Web Push does not.
+#[tauri::command]
+fn desktop_notify(
+    handle: AppHandle,
+    webview: Webview,
+    state: State<'_, AppState>,
+    items: Vec<notify::Item>,
+    unread: Option<i64>,
+) -> Result<(), String> {
+    let page = webview.url().map_err(|_| "No page.".to_string())?;
+    let active = state
+        .runtime
+        .lock()
+        .ok()
+        .and_then(|rt| rt.active_origin.clone());
+    if !page_may_notify(&page, active.as_deref()) {
+        return Err("Only the server in use may notify.".to_string());
+    }
+    let origin = origin_of(&page);
+    let Some(win) = handle.get_webview_window("main") else {
+        return Ok(());
+    };
+    if let Some(unread) = unread {
+        set_badge(&win, unread);
+    }
+    let focused = win.is_focused().unwrap_or(false);
+    let now = Instant::now();
+    for item in items
+        .into_iter()
+        .take(notify::MAX_ITEMS_PER_CALL)
+        .filter_map(notify::sanitize)
+    {
+        if notify::on_screen(&item, Some(&page), focused) {
+            continue;
+        }
+        // Ids are the server's own: another server may use the same ones.
+        let keyed = notify::Item {
+            id: format!("{origin} {}", item.id),
+            ..item.clone()
+        };
+        let Some(number) = state
+            .shown
+            .lock()
+            .ok()
+            .and_then(|mut shown| shown.admit(&keyed, &origin, now))
+        else {
+            continue;
+        };
+        let _ = handle
+            .notification()
+            .builder()
+            .id(number)
+            .title(item.title)
+            .body(item.body)
+            .show();
+    }
+    Ok(())
+}
+
+/// Turns the update check on or off; on checks at once.
+#[tauri::command]
+fn set_update_check(
+    handle: AppHandle,
+    state: State<'_, AppState>,
+    on: bool,
+) -> Result<DesktopStateSnapshot, String> {
+    updates::Settings {
+        check_for_updates: on,
+    }
+    .save(&state.settings_path)?;
+    state.check_for_updates.store(on, Ordering::SeqCst);
+    if on {
+        let (handle, state) = (handle.clone(), state.inner().clone());
+        thread::spawn(move || run_update_check(&handle, &state));
+    } else {
+        if let Ok(mut slot) = state.update.lock() {
+            *slot = None;
+        }
+        show_update(&handle, state.inner(), None);
+    }
+    Ok(state.snapshot())
+}
+
+/// Opens the newer release's page in the browser.
+#[tauri::command]
+fn open_release_page(state: State<'_, AppState>) {
+    open_update_page(state.inner());
+}
+
 #[tauri::command]
 fn quit_app(handle: AppHandle) {
     handle.exit(0);
@@ -1234,7 +1537,11 @@ fn main() {
             return_to_active,
             open_logs_folder,
             quit_app,
+            set_update_check,
+            open_release_page,
+            desktop_notify,
         ])
+        .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
             let handle = app.handle().clone();
 
@@ -1272,12 +1579,20 @@ fn main() {
                 setup_failed,
             }));
 
+            let settings_path = app_config_dir.join(updates::SETTINGS_FILE);
+            let settings = updates::Settings::load(&settings_path);
             let state = AppState {
                 runtime: Arc::clone(&runtime),
                 child_slot: Arc::clone(&child_for_setup),
                 config_path,
                 app_data_dir,
                 local_start: Arc::new(Mutex::new(())),
+                granted: Arc::new(Mutex::new(HashSet::new())),
+                shown: Arc::new(Mutex::new(notify::Shown::default())),
+                settings_path,
+                check_for_updates: Arc::new(AtomicBool::new(settings.check_for_updates)),
+                update: Arc::new(Mutex::new(None)),
+                update_item: Arc::new(Mutex::new(None)),
             };
 
             app.set_menu(build_menu(&handle)?)?;
@@ -1399,8 +1714,25 @@ fn main() {
                         let _ = win.eval("window.location.reload();");
                     }
                 }
+                MENU_UPDATE => open_update_page(&state_for_menu),
                 _ => {}
             });
+
+            // A click on a notification brings the window forward and opens
+            // its room or thread.
+            let state_for_click = state.clone();
+            let handle_for_click = handle.clone();
+            let _ = app.notification().on_action(move |performed| {
+                if performed.action_id() == "tap" {
+                    if let Some(shown) = performed.notification() {
+                        open_notification(&handle_for_click, &state_for_click, shown.id());
+                    }
+                }
+            });
+
+            if !setup_failed {
+                start_update_checks(handle.clone(), state.clone());
+            }
 
             if first_run || setup_failed {
                 update_window_title(&handle, &initial_profile);
@@ -1427,6 +1759,70 @@ fn main() {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+    use std::str::FromStr;
+
+    #[test]
+    fn only_the_server_in_use_may_notify() {
+        let page = |u: &str| Url::parse(u).unwrap();
+        let local = Some("http://127.0.0.1:53817");
+        assert!(page_may_notify(
+            &page("http://127.0.0.1:53817/rooms/general"),
+            local
+        ));
+        assert!(!page_may_notify(
+            &page("http://127.0.0.1:53818/rooms/general"),
+            local
+        ));
+        assert!(!page_may_notify(&page("http://localhost:53817/"), local));
+        assert!(!page_may_notify(&page("http://127.0.0.1:53817/"), None));
+        assert!(!page_may_notify(
+            &page("tauri://localhost/index.html"),
+            local
+        ));
+
+        let team = Some("https://techat.example.org");
+        assert!(page_may_notify(
+            &page("https://techat.example.org/rooms/x"),
+            team
+        ));
+        assert!(page_may_notify(
+            &page("https://techat.example.org:443/"),
+            team
+        ));
+        assert!(!page_may_notify(&page("http://techat.example.org/"), team));
+        assert!(!page_may_notify(
+            &page("https://evil.techat.example.org/"),
+            team
+        ));
+        assert!(!page_may_notify(
+            &page("https://techat.example.org.evil.example/"),
+            team
+        ));
+    }
+
+    #[test]
+    fn the_grant_names_exactly_the_servers_origin() {
+        let matches = |origin: &str, url: &str| {
+            tauri::utils::url::UrlPattern::from_str(&server_pattern(origin))
+                .unwrap()
+                .test(&Url::parse(url).unwrap())
+        };
+        let local = "http://127.0.0.1:53817";
+        assert!(matches(local, "http://127.0.0.1:53817/"));
+        assert!(matches(
+            local,
+            "http://127.0.0.1:53817/rooms/general/threads/3?at=4"
+        ));
+        assert!(!matches(local, "http://127.0.0.1:53818/"));
+        assert!(!matches(local, "https://127.0.0.1:53817/"));
+        assert!(!matches(local, "http://localhost:53817/"));
+
+        let team = "https://techat.example.org";
+        assert!(matches(team, "https://techat.example.org/rooms/general"));
+        assert!(!matches(team, "https://evil.example/"));
+        assert!(!matches(team, "https://sub.techat.example.org/"));
+        assert!(!matches(team, "https://techat.example.org:8443/"));
+    }
 
     #[cfg_attr(not(unix), allow(dead_code))]
     fn temp_dir(label: &str) -> PathBuf {

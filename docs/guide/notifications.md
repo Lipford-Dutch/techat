@@ -59,6 +59,17 @@ On a Mac, also allow the browser or installed app in System Settings, under
 Notifications. On Android, check the browser's notification setting in
 Settings.
 
+### In the desktop app
+
+The techat desktop app shows notifications itself while it is open: there
+is nothing to turn on, and the Notifications page says so. It follows the
+same choices (the kinds under **What to send**, **Show message text** and
+each room's level), shows nothing for the room or thread on screen while
+its window is focused, and a click opens the room or thread. Only the
+server on screen notifies, and nothing comes while the app is closed: turn
+notifications on in a browser or on your phone for that. On a Mac, allow
+techat when the system asks the first time.
+
 ## Your devices
 
 **Your devices** lists each device with notifications on: its name (such as
@@ -145,6 +156,10 @@ everything is read. A notification brings the new total with it, so the
 badge stays right while techat is closed. Some systems show no badge, or
 show it only after you allow it (on an iPhone, under Notifications in
 Settings); techat works the same without it.
+
+The desktop app shows the same total on its icon: on the Dock on a Mac, as
+a dot over the taskbar button on Windows, and on Linux where the desktop
+has a count.
 
 ## Signed-in devices
 

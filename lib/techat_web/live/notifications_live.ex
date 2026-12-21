@@ -291,7 +291,8 @@ defmodule TechatWeb.NotificationsLive do
         },
 
         async state() {
-          // The desktop app's webview has no Web Push; Tauri defines this on every page.
+          // The desktop app's webview has no Web Push: the app shows them
+          // itself (assets/js/desktop.js). Tauri defines this on every page.
           if ("__TAURI_INTERNALS__" in window) return {state: "desktop"}
           if (!window.isSecureContext) return {state: "insecure"}
           if (appleMobile() && !installed()) return {state: "ios_install"}
@@ -405,7 +406,7 @@ defmodule TechatWeb.NotificationsLive do
 
   defp state_text("desktop", _current),
     do:
-      "The desktop app does not show notifications yet. Turn them on in your browser or on your phone."
+      "The desktop app shows notifications itself while it is open, by the choices below. To get them while it is closed, turn them on in your browser or on your phone."
 
   defp state_text("denied", _current),
     do:
