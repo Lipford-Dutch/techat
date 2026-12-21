@@ -517,7 +517,7 @@ defmodule TechatWeb.RoomLiveTest do
       # work requests (one query for the page, not one per message), since
       # #64 their reactions (again one query for the page), and since #93
       # the sidebar's Agents section (one query when empty).
-      assert queries < 80, "opening the room ran #{queries} queries"
+      assert queries < 77, "opening the room ran #{queries} queries"
       assert has_element?(view, "#messages li", "Message number 500")
       refute has_element?(view, "#messages li", "Message number 450")
       refute has_element?(view, "#room-start")
