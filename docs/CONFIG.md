@@ -18,6 +18,7 @@ Docker image runs. A development checkout (`mix phx.server`) uses
 | `PHX_HOST` | `localhost` | The bare host name people type to reach techat, for example `chat.example.com`: no `https://`, no port and no path (any of those stops the start). Every link techat writes (invites, reset links, the links in the API and for connectors) is built from it, never from the request, and the live connection and `/mcp` accept pages from this address only: the same scheme, host and port. When it is this machine (`localhost`, `127.0.0.1` or `::1`), the other two spellings on the same port are accepted too, so `http://127.0.0.1:4000` works on an install at `http://localhost:4000`. |
 | `PHX_SCHEME` | `https`, or `http` when `PHX_HOST` is `localhost`, `127.0.0.1` or `::1` | Whether the public address is `https` or `http`. Leave it unset unless you serve plain `http` on a name other than this machine's own, which is not recommended. |
 | `PORT` | `4000` | The port techat listens on, from 1 to 65535. In Docker it is also the port published on the host's loopback (`TECHAT_PORT` in `.env` sets both). |
+| `TECHAT_LOCAL_SETUP` | unset (off) | `true` lets **Set up techat** opened in a browser on this machine create the owner with no setup code; `false`, empty or unset, everyone gives the code the server prints to its log. Any other value stops the start. Whoever starts the server opts in: the desktop app sets it for its local workspace, and development (`mix phx.server`) and the tests act as if it were set. Leave it unset on a server: a forwarder on the host that adds no header (`ssh -R`, `socat`, `kubectl port-forward`, a proxy without `X-Forwarded-For`) connects from loopback too, and would otherwise hand first run to whoever arrives first. |
 | `TECHAT_BIND` | `::` (every interface, IPv6 and IPv4) | The IP address techat listens on, with no port: `127.0.0.1` or `::1` for this machine only, `0.0.0.0` for every IPv4 interface. The default suits Docker, where the port is published on the host's loopback only. The desktop app sets `127.0.0.1` for its local workspace. Anything that is not an IP address stops the start. |
 | `TECHAT_ALLOWED_ORIGINS` | empty | More origins whose pages may open the live connection and use `/mcp`, comma-separated, each written in full: `https://chat2.example.com`. Only needed when the same install answers on a second name. |
 
@@ -45,9 +46,10 @@ From a trusted proxy, and only from one, techat reads two headers:
 - `X-Forwarded-Proto: https`: the request is treated as HTTPS.
 
 From any other address both headers are ignored, since anyone could send
-them. First run (**Set up techat**) asks no setup code only of a request
-from this machine itself: one whose address, after these headers, is
-loopback, and that carries no `X-Forwarded-For`, `Forwarded`, `X-Real-IP`,
+them. First run (**Set up techat**) asks everyone for the setup code. Only
+with `TECHAT_LOCAL_SETUP=true` does it ask none of a request from this
+machine itself: one whose address, after these headers, is loopback, and
+that carries no `X-Forwarded-For`, `Forwarded`, `X-Real-IP`,
 `CF-Connecting-IP` or `True-Client-IP` header. So a tunnel or proxy on the
 same machine, trusted or not, never makes the internet look local (see
 [Deploying](DEPLOY.md#create-the-owner)). Left empty, every client appears to come from the proxy's address,
@@ -97,13 +99,20 @@ folder, never among the web server's public files, and served only to
 members who may read them. Uploaded JPEG, PNG and WebP images have EXIF, XMP,
 IPTC, comment and text metadata stripped automatically before they are stored
 (so location and camera metadata are removed without re-encoding pixels; a
-JPEG keeps only its orientation); other files are stored as uploaded. HEIC and
+JPEG or WebP keeps only its orientation); other files are stored as uploaded. HEIC and
 HEIF photos are refused. Stripping reads a file into memory whole, so with
 `TECHAT_MAX_UPLOAD_MB` raised above 64, an image over 64 MB is stored as
 uploaded, metadata included. Files stored before stripping existed (or before
 it covered WebP) are stripped by `techatctl uploads strip`, which says how many
-it changed. A deactivated member's photo and files stay
+it changed and also corrects the stored width and height of a photo turned a
+quarter by its orientation. A deactivated member's photo and files stay
 available to the members who could already see them.
+
+## Started by another program
+
+| Variable | Default | What it does |
+|---|---|---|
+| `TECHAT_STOP_ON_STDIN_CLOSE` | `false` | Set to `true` (or `1`) and techat stops, cleanly, when its standard input closes. The desktop app sets it and holds the server's standard input open, so its local workspace stops when the app ends, however it ends. Leave it unset for Docker and a server you start yourself: their standard input is not read. |
 
 ## Docker only
 

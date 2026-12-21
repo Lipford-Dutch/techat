@@ -37,6 +37,11 @@ config :techat, Techat.Repo,
 # here too so the header is filtered wherever it might be.
 config :phoenix, :filter_parameters, ["password", "token", "authorization", "claim"]
 
+# Whether a browser on this machine may set up with no setup code
+# (TECHAT_LOCAL_SETUP, config/runtime.exs). Off unless whoever starts the
+# server opts in.
+config :techat, :local_setup, false
+
 config :techat,
   ecto_repos: [Techat.Repo],
   generators: [timestamp_type: :utc_datetime]

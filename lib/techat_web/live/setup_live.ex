@@ -3,11 +3,12 @@ defmodule TechatWeb.SetupLive do
   First run: creates the owner on an install with no members, then signs them
   in. Answers 404 once any member exists.
 
-  Opened from anywhere but this machine (`TechatWeb.RemoteIp.local?/1`, read
-  from the first HTTP request by `TechatWeb.MemberAuth.setup_session/1`), it
-  also asks for the one-time setup code the server printed to its log
+  It also asks for the one-time setup code the server printed to its log
   (`Techat.Accounts.SetupCode`); `Techat.Accounts.create_first_owner/2`
-  checks it.
+  checks it. The only request that gives none comes from this machine
+  (`TechatWeb.RemoteIp.local?/1`) to a server whose starter opted in with
+  `TECHAT_LOCAL_SETUP=true`, read from the first HTTP request by
+  `TechatWeb.MemberAuth.setup_session/1`.
   """
   use TechatWeb, :live_view
 
@@ -60,7 +61,7 @@ defmodule TechatWeb.SetupLive do
             techat printed it to its log when it started: run
             <code class="text-code font-mono">docker compose logs techat</code>
             on its machine, or <code class="text-code font-mono">techatctl setup-code</code>
-            for a new one.
+            for a new one. Or create the owner there with <code class="text-code font-mono">techatctl owner</code>.
           </p>
         </div>
         <.registration_fields form={@form} />

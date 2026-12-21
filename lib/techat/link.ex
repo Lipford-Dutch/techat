@@ -342,10 +342,13 @@ defmodule Techat.Link do
         max_age: :infinity
       )
 
-  def auth("Bearer ldlink_" <> token),
-    do: Repo.get_by(Connection, digest: Base58Token.digest("ldlink_" <> token))
+  def auth(header) do
+    case Techat.Bearer.token(header) do
+      {:ok, "ldlink_" <> _ = token} -> Repo.get_by(Connection, digest: Base58Token.digest(token))
+      _ -> nil
+    end
+  end
 
-  def auth(_), do: nil
   def granted?(c, scope), do: scope in c.granted["granted_by_peer"]
 
   def call(c, method, path, body \\ nil, headers \\ []) do

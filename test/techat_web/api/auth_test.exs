@@ -22,7 +22,8 @@ defmodule TechatWeb.Api.AuthTest do
           "Bearer " <> token <> "x",
           "Basic " <> token,
           "Bearer",
-          "Bearer  " <> token,
+          "Bearer ",
+          "Bearer " <> token <> " x",
           token,
           "Bearer " <> String.duplicate("x", 5_000)
         ] do
@@ -39,11 +40,25 @@ defmodule TechatWeb.Api.AuthTest do
     assert error!(get_api(nil, "/api/rooms?access_token=" <> token), 401) == "unauthorized"
   end
 
-  test "the scheme is case-insensitive", %{token: token} do
-    conn =
-      build_conn() |> put_req_header("authorization", "bearer " <> token) |> get("/api/rooms")
+  test "the scheme is case-insensitive, and may be followed by more than one space",
+       %{token: token} do
+    for header <- [
+          "bearer " <> token,
+          "BEARER " <> token,
+          "Bearer  " <> token,
+          "Bearer   " <> token
+        ] do
+      conn = build_conn() |> put_req_header("authorization", header) |> get("/api/rooms")
+      assert json!(conn, 200), header
+    end
 
-    assert json!(conn, 200)
+    conn =
+      build_conn()
+      |> put_req_header("authorization", "Bearer  " <> token)
+      |> put_req_header("content-type", "application/json")
+      |> post("/mcp", Jason.encode!(%{jsonrpc: "2.0", id: 1, method: "tools/list"}))
+
+    assert %{"result" => %{"tools" => [_ | _]}} = json_response(conn, 200)
   end
 
   test "a revoked token is 401", %{sam: sam, agent: agent, token: token} do

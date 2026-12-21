@@ -256,8 +256,7 @@ defmodule Techat.RoomAlerts do
   defp authenticate(hook, headers, body) do
     case headers["authorization"] do
       header when is_binary(header) ->
-        with [scheme, token] <- String.split(header, " ", parts: 2),
-             "bearer" <- String.downcase(scheme),
+        with {:ok, token} <- Techat.Bearer.token(header),
              {:ok, digest} <- Hook.hash_token(token),
              true <- Plug.Crypto.secure_compare(digest, hook.token_hash) do
           :ok

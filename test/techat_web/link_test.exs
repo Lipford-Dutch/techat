@@ -6,6 +6,9 @@ defmodule TechatWeb.LinkTest do
   alias Techat.Link.{Contract, Rooms, Events}
   alias Techat.Webhooks.Signature
   @base "/api/link/v1"
+  # A page's async work here makes a real HTTP call to a stub on loopback;
+  # long enough for a loaded machine.
+  @async_wait 5_000
   setup :register_and_sign_in_owner
 
   setup do
@@ -22,6 +25,13 @@ defmodule TechatWeb.LinkTest do
     |> put_in(["peer", "origin"], origin)
     |> Map.put("scopes", Link.scopes() ++ ["items:write"])
     |> Map.put("code", Link.mint(true, Link.scopes()))
+  end
+
+  # A table a stub reads, owned by a process started before the stub, so it
+  # is still there for a request that arrives as the test ends.
+  defp stub_table(name) do
+    holder = start_supervised!({Agent, fn -> :ets.new(name, [:set, :public]) end}, id: name)
+    Agent.get(holder, & &1)
   end
 
   defp client(token),
@@ -428,7 +438,7 @@ defmodule TechatWeb.LinkTest do
        %{owner: owner, scope: scope, conn: conn} do
     parent = self()
     room = room_fixture(owner)
-    ref_valid = :ets.new(:pull_events, [:set, :public])
+    ref_valid = stub_table(:pull_events)
 
     handler = fn conn, _ ->
       {:ok, _body, conn} = read_body(conn)
@@ -528,7 +538,7 @@ defmodule TechatWeb.LinkTest do
 
   test "second send of one message to another project or with new title succeeds, and 409 is explained",
        %{owner: owner, scope: scope, conn: conn} do
-    keys = :ets.new(:idem_keys, [:set, :public])
+    keys = stub_table(:idem_keys)
 
     handler = fn conn, _ ->
       {:ok, body, conn} = read_body(conn)
@@ -623,7 +633,7 @@ defmodule TechatWeb.LinkTest do
     |> form("#send-cairn", %{"project" => to_string(p3.id), "kind" => "card", "title" => "Via UI"})
     |> render_submit()
 
-    assert render_async(view) =~ "Sent to Cairn."
+    assert render_async(view, @async_wait) =~ "Sent to Cairn."
   end
 
   test "pairing code survives :links_changed and clears when used", %{conn: conn} do
@@ -649,8 +659,10 @@ defmodule TechatWeb.LinkTest do
   test "unconfirmed connect pauses with own reason and already-connected explains why", %{
     conn: conn
   } do
-    confirm_status = :ets.new(:confirm_status, [:set, :public])
-    :ets.insert(confirm_status, {:status, 500})
+    # The stub's answer lives in a process started before the stub, so it
+    # outlives any request the page is still making when the test ends
+    # (start_supervised stops children in reverse order).
+    confirm_status = start_supervised!({Agent, fn -> 500 end}, id: :confirm_status)
     peer = Map.merge(Link.identity(), %{"origin" => Link.origin(), "receives_push" => true})
 
     handler = fn conn, _ ->
@@ -673,7 +685,7 @@ defmodule TechatWeb.LinkTest do
           )
 
         "/api/link/v1/connection" ->
-          [{:status, st}] = :ets.lookup(confirm_status, :status)
+          st = Agent.get(confirm_status, & &1)
 
           if st == 200,
             do:
@@ -699,7 +711,7 @@ defmodule TechatWeb.LinkTest do
     |> form("#link-connect", %{"origin" => origin, "code" => code, "private" => "yes"})
     |> render_submit()
 
-    html = render_async(view)
+    html = render_async(view, @async_wait)
     assert html =~ "Connected, but the other app did not confirm. Press Resume to check again."
     [c] = Link.list()
     assert c.status == "paused"
@@ -713,23 +725,22 @@ defmodule TechatWeb.LinkTest do
     |> form("#link-connect", %{"origin" => origin, "code" => code2, "private" => "yes"})
     |> render_submit()
 
-    assert render_async(view) =~ "Already connected to this app."
+    assert render_async(view, @async_wait) =~ "Already connected to this app."
 
     # Resume once the peer responds 200.
-    :ets.insert(confirm_status, {:status, 200})
+    Agent.update(confirm_status, fn _ -> 200 end)
     view |> element(~s(button[phx-value-action="resume"])) |> render_click()
-    assert render_async(view) =~ "Active"
+    assert render_async(view, @async_wait) =~ "Active"
     assert Repo.reload!(c).status == "active"
   end
 
   test "last failed delivery clears after a newer successful push, and restore wording is plain",
        %{owner: owner, scope: scope, conn: conn} do
-    push_status = :ets.new(:push_status, [:set, :public])
-    :ets.insert(push_status, {:status, 400})
+    push_status = start_supervised!({Agent, fn -> 400 end}, id: :push_status)
 
     handler = fn conn, _ ->
       {:ok, _body, conn} = read_body(conn)
-      [{:status, st}] = :ets.lookup(push_status, :status)
+      st = Agent.get(push_status, & &1)
       send_resp(conn, st, "{}")
     end
 
@@ -751,7 +762,7 @@ defmodule TechatWeb.LinkTest do
     assert render(view) =~ "HTTP 400"
 
     # A newer delivery succeeds -> last failed delivery clears!
-    :ets.insert(push_status, {:status, 200})
+    Agent.update(push_status, fn _ -> 200 end)
     :ok = Rooms.edit(scope, room, c.key, "4", "link.created")
     Link.Worker.tick(c, System.system_time(:second), false)
     assert Link.errors()[c.id] == nil
@@ -819,7 +830,7 @@ defmodule TechatWeb.LinkTest do
     })
     |> render_submit()
 
-    assert render_async(view) =~ "already sent with different details"
+    assert render_async(view, @async_wait) =~ "already sent with different details"
   end
 
   test "each pairing failure has its own sentence on /admin", %{conn: conn} do
@@ -833,7 +844,7 @@ defmodule TechatWeb.LinkTest do
     })
     |> render_submit()
 
-    assert render_async(view) =~ "not a valid app address"
+    assert render_async(view, @async_wait) =~ "not a valid app address"
 
     # Private address not allowed
     view
@@ -843,7 +854,7 @@ defmodule TechatWeb.LinkTest do
     })
     |> render_submit()
 
-    assert render_async(view) =~ "Allow private addresses"
+    assert render_async(view, @async_wait) =~ "Allow private addresses"
 
     # Unreachable
     view
@@ -854,7 +865,7 @@ defmodule TechatWeb.LinkTest do
     })
     |> render_submit()
 
-    assert render_async(view) =~ "Could not reach that address"
+    assert render_async(view, @async_wait) =~ "Could not reach that address"
 
     # Expired / invalid code format
     view
@@ -865,7 +876,7 @@ defmodule TechatWeb.LinkTest do
     })
     |> render_submit()
 
-    assert render_async(view) =~ "invalid or expired"
+    assert render_async(view, @async_wait) =~ "invalid or expired"
   end
 
   test "per-room PubSub does not wake other rooms", %{owner: owner, scope: scope} do

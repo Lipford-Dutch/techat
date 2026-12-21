@@ -1,5 +1,9 @@
 # Tests tagged :performance take seconds; run them with `mix test --include performance`.
-ExUnit.start(exclude: [:performance])
+# `assert_receive`, and LiveViewTest's `render_async`, `assert_redirect` and
+# `assert_patch`, wait at most this long by default (ExUnit's own is
+# 100 ms). A test that passes stops waiting as soon as the message comes, so
+# only a loaded machine waits longer; `refute_receive` keeps its own 100 ms.
+ExUnit.start(exclude: [:performance], assert_receive_timeout: 5_000)
 Ecto.Adapters.SQL.Sandbox.mode(Techat.Repo, :manual)
 
 # When TECHAT_DATA is unset, tests use this checkout's own folder under the

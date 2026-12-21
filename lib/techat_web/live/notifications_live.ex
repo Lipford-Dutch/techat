@@ -577,6 +577,10 @@ defmodule TechatWeb.NotificationsLive do
   defp refusal(:paused),
     do: "Notifications are paused on this install. An owner resumes them on Connections."
 
+  defp refusal(:endpoint_taken),
+    do:
+      "Another person's device already uses this browser's notifications. Ask them to turn notifications off here, then try again."
+
   defp refusal(:too_fast), do: "You are doing that too often. Wait a minute and try again."
   defp refusal(:not_found), do: "That device is not one of yours."
 

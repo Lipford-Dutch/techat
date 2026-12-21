@@ -13,6 +13,9 @@ defmodule TechatWeb.AccessWatchTest do
   alias Techat.Repo
 
   @every 50
+  # How long a page may take to close once it knows; long enough for a
+  # loaded machine, and a page that closes sooner ends the wait sooner.
+  @close_wait 5_000
 
   setup do
     start_supervised!({AccessWatch, name: :access_watch_test, every: @every})
@@ -53,7 +56,7 @@ defmodule TechatWeb.AccessWatchTest do
 
     deactivate_quietly(member)
 
-    assert_redirect(view, "/sign-in", @every * 20)
+    assert_redirect(view, "/sign-in", @close_wait)
   end
 
   test "an owner demoted from the terminal loses their open Members and Connections pages" do
@@ -66,8 +69,8 @@ defmodule TechatWeb.AccessWatchTest do
 
     demote_quietly(owner)
 
-    assert_redirect(members, "/", @every * 20)
-    assert_redirect(admin, "/", @every * 20)
+    assert_redirect(members, "/", @close_wait)
+    assert_redirect(admin, "/", @close_wait)
     # A page every member may see stays open.
     Process.sleep(@every * 4)
     assert Process.alive?(home.pid)
@@ -109,11 +112,11 @@ defmodule TechatWeb.AccessWatchTest do
       demote_quietly(owner)
 
       render_hook(admin, "pause_outbound", %{})
-      assert_redirect(admin, "/")
+      assert_redirect(admin, "/", @close_wait)
       refute Techat.Instance.outbound_status().paused
 
       render_hook(members, "make_owner", %{"id" => "#{member.id}"})
-      assert_redirect(members, "/")
+      assert_redirect(members, "/", @close_wait)
       assert Repo.get!(Member, member.id).role == "member"
     end
 
@@ -128,7 +131,7 @@ defmodule TechatWeb.AccessWatchTest do
       demote_quietly(owner)
 
       render_hook(admin, "resume_outbound", %{})
-      assert_redirect(admin, "/")
+      assert_redirect(admin, "/", @close_wait)
       assert Techat.Instance.outbound_status().paused
     end
   end

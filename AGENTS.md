@@ -19,8 +19,11 @@ works on phones. The first two-person deployment check is in
 v1.2.0 fixed what the 2026-12-21 whole-app review found (#83 to #90); v1.3.0
 and v1.4.0 build the rest of it (#91 to #103), planned in
 `docs/features/review-2026-12-21/PLAN.md`. There can be more than one owner;
-`techatctl reset-link` gets a locked-out owner back in. First run from
-another machine asks for the setup code the server prints to its log.
+`techatctl reset-link` gets a locked-out owner back in. First run asks
+for the setup code the server prints to its log, unless whoever starts the
+server sets `TECHAT_LOCAL_SETUP=true` (the desktop app does). A skeptic
+round on the release (macOS and Linux) found #119 to #130, fixed in #132
+and #133.
 
 Personal access tokens (`tcp_`)
 support `read`, `write`, `admin` (owners only) and `start_agents` on the
@@ -58,6 +61,7 @@ mix techat.token add --owner E --name N [--scopes read,write]   # a personal acc
 mix techat.outbound status | pause | resume   # outbound webhooks and push; a restore pauses them
 mix techat.push.keys [--rotate]       # the push public key; --rotate replaces the pair and removes every device
 mix techat.uploads.strip              # remove metadata from images stored before it was removed on upload
+mix techat.setup_code                 # a new one-time code for /setup while there is no owner; prints it first
 mix techat.backup FILE                # a backup of the data folder, while the app runs
 mix techat.restore FILE [--force] [--keep-connections]   # restore one; stop the server first; pauses outbound webhooks
 docker compose up -d --build          # the Docker image on http://localhost:4000
