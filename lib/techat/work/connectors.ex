@@ -100,7 +100,8 @@ defmodule Techat.Work.Connectors do
            Repo.one(from(c in Connector, where: c.token_hash == ^digest, preload: :member)),
          true <- Plug.Crypto.secure_compare(connector.token_hash, digest),
          %Member{kind: "person"} = member <- connector.member,
-         true <- Access.active?(Scope.for_member(member)) do
+         # A guest has no connectors (`Techat.Accounts.Admin.make_guest/3`).
+         true <- Access.full_member?(Scope.for_member(member)) do
       {:ok, touch(connector, machine(machine))}
     else
       _ -> :error

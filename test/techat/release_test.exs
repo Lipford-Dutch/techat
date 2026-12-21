@@ -40,6 +40,10 @@ defmodule Techat.ReleaseTest do
     ["reset-link", "a@example.com"],
     ["reset-link", "--email", "a@example.com", "--name", "X"],
     ["invite", "extra"],
+    ["invite", "--guest"],
+    ["invite", "--rooms", "general"],
+    ["invite", "--guest", "--rooms"],
+    ["members", "guest"],
     ["members"],
     ["members", "list", "extra"],
     ["members", "deactivate"],
@@ -199,6 +203,56 @@ defmodule Techat.ReleaseTest do
 
       assert {0, :stdio, _} = Release.outcome(~w(members member --email sam@example.com))
       assert Repo.get!(Techat.Accounts.Member, owner.id).role == "member"
+    end
+
+    test "invite --guest --rooms makes a guest of those rooms only", %{owner: owner} do
+      client = Techat.ChatFixtures.room_fixture(owner, %{"name" => "Client"})
+
+      assert {0, :stdio, link} = Release.outcome(~w(invite --guest --rooms #{client.slug}))
+      assert link =~ ~r{\Ahttps?://[^/\s]+/invite\?token=[A-Za-z0-9_-]+\z}
+      token = URI.decode_query(URI.parse(link).query)["token"]
+
+      assert {:ok, %{role: "guest"} = guest} =
+               Techat.Accounts.Invites.accept_invite(token, %{
+                 "name" => "Cleo",
+                 "email" => "cleo@example.com",
+                 "password" => valid_member_password()
+               })
+
+      assert Enum.map(Techat.Chat.list_my_rooms(Techat.Accounts.Scope.for_member(guest)), & &1.id) ==
+               [client.id]
+
+      assert {1, :stderr, text} =
+               Release.outcome(~w(invite --guest --rooms nowhere,#{client.slug}))
+
+      assert text =~ "nowhere"
+      refute text =~ "\n"
+    end
+
+    test "members guest and member", %{owner: owner} do
+      member = member_fixture(%{email: "kai@example.com"})
+      {_record, pat} = pat_fixture(member)
+
+      assert {0, :stdio, text} = Release.outcome(~w(members guest --email kai@example.com))
+      assert text =~ "is a guest"
+      assert Repo.get!(Techat.Accounts.Member, member.id).role == "guest"
+      assert :error = Techat.Accounts.PersonalTokens.authenticate(pat)
+
+      assert {0, :stdio, list} = Release.outcome(~w(members list))
+      assert list =~ "kai@example.com\tguest\tactive"
+
+      assert {1, :stderr, text} = Release.outcome(~w(members owner --email kai@example.com))
+      assert text =~ "make them a member first"
+
+      assert {0, :stdio, text} = Release.outcome(~w(members member --email kai@example.com))
+      assert text =~ "not a guest"
+      assert Repo.get!(Techat.Accounts.Member, member.id).role == "member"
+
+      # Someone with agents is not made a guest, and an owner is not either.
+      agent_fixture(Repo.get!(Techat.Accounts.Member, member.id))
+      assert {1, :stderr, text} = Release.outcome(~w(members guest --email kai@example.com))
+      assert text =~ "revoke their agents first"
+      assert {1, :stderr, _} = Release.outcome(~w(members guest --email #{owner.email}))
     end
 
     test "the last active owner is never deactivated or made a member", %{owner: owner} do
