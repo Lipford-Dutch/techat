@@ -462,30 +462,32 @@ defmodule TechatWeb.AgentsUITest do
 
       # 1. Never used token -> not connected
       assert has_element?(view, "#{row}[data-agent-state=not_connected]")
-      assert has_element?(view, "#{row} a[aria-label='Claude, not connected']", "not connected")
+      assert has_element?(view, "#{row} a", "Claude,")
+      assert has_element?(view, "#{row} a", "not connected")
 
       # 2. Authenticate token for the first time -> live update to idle (no state word)
       assert {:ok, _} = Agents.authenticate(token)
       assert has_element?(view, "#{row}[data-agent-state=idle]")
-      assert has_element?(view, "#{row} a[aria-label='Claude']")
+      assert has_element?(view, "#{row} a", "Claude")
       refute has_element?(view, row, "not connected")
 
       # 3. Agent asks Lee (not its owner) a question -> Sam's sidebar updates live to asking
       {:ok, q} = Questions.ask(scope(agent), g, %{"body" => "Need input?", "to" => lee.id})
       assert has_element?(view, "#{row}[data-agent-state=asking]")
-      assert has_element?(view, "#{row} a[aria-label='Claude, asking']", "asking")
+      assert has_element?(view, "#{row} a", "Claude,")
+      assert has_element?(view, "#{row} a", "asking")
 
       # 4. Queued work request wins over asking
       request = request_fixture(sam, g, agent, "Run checks")
       assert has_element?(view, "#{row}[data-agent-state=queued]")
-      assert has_element?(view, "#{row} a[aria-label='Claude, queued']", "queued")
+      assert has_element?(view, "#{row} a", "queued")
 
       # 5. Started work request wins over queued and asking
       {connector, _} = connector_fixture(sam)
       {:ok, _, claim} = Techat.Work.take(connector, 0)
       {:ok, _} = Techat.Work.report_started(connector, request.id, claim)
       assert has_element?(view, "#{row}[data-agent-state=working]")
-      assert has_element?(view, "#{row} a[aria-label='Claude, working']", "working")
+      assert has_element?(view, "#{row} a", "working")
 
       # 6. Finishing the request falls back to asking while the question still waits
       {:ok, _} = Techat.Work.report_finished(connector, request.id, claim, 0)
@@ -496,7 +498,8 @@ defmodule TechatWeb.AgentsUITest do
         Chat.create_message(scope(lee), g, %{"body" => "Looks good", "parent_id" => q.message_id})
 
       assert has_element?(view, "#{row}[data-agent-state=idle]")
-      assert has_element?(view, "#{row} a[aria-label='Claude']")
+      assert has_element?(view, "#{row} a", "Claude")
+      refute has_element?(view, "#{row} a", "asking")
     end
   end
 

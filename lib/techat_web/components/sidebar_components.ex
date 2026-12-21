@@ -234,9 +234,9 @@ defmodule TechatWeb.SidebarComponents do
         id={"sidebar-agent-#{agent.id}"}
         data-agent-state={state.kind}
       >
+        <% word = agent_state_word(state.kind) %>
         <.link
           navigate={~p"/agents/#{agent.id}"}
-          aria-label={agent_accessible_name(agent, state.kind)}
           aria-current={if agent.id == @current_agent_id, do: "page"}
           class={[
             "flex items-center gap-2 rounded-md px-2 py-1.5 text-body text-ink-muted hover:bg-base-300 hover:text-base-content",
@@ -244,9 +244,9 @@ defmodule TechatWeb.SidebarComponents do
           ]}
         >
           <.avatar member={agent} size="small" decorative />
-          <span class="min-w-0 flex-1 truncate">{agent.name}</span>
+          <span class="min-w-0 flex-1 truncate">{agent.name}<span :if={word} class="sr-only">,</span></span>
           <span
-            :if={word = agent_state_word(state.kind)}
+            :if={word}
             class={[
               "inline-flex shrink-0 items-center gap-1 text-meta font-medium",
               agent_state_text_class(state.kind)
@@ -262,13 +262,6 @@ defmodule TechatWeb.SidebarComponents do
       </li>
     </ul>
     """
-  end
-
-  defp agent_accessible_name(agent, kind) do
-    case agent_state_word(kind) do
-      nil -> agent.name
-      word -> "#{agent.name}, #{word}"
-    end
   end
 
   defp agent_state_word(:working), do: "working"
