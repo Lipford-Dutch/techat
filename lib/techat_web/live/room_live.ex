@@ -10,10 +10,15 @@ defmodule TechatWeb.RoomLive do
   On `/rooms/:slug/threads/:message_id` the thread panel
   (`TechatWeb.ThreadPanel`) opens beside it. Every action calls
   `Techat.Chat`, which checks access; this module only keeps the page.
+
+  In `general`, an owner or member who has not finished or dismissed it
+  sees the getting-started strip under the room header
+  (`Techat.Accounts.GettingStarted`).
   """
   use TechatWeb, :live_view
 
   alias Techat.Chat
+  alias Techat.Accounts.GettingStarted
   alias TechatWeb.{FormParams, MessageEntries, MessageEvents, MessageFiles, ThreadPanel, Times}
   alias TechatWeb.{ReactionComponents, UploadComponents, WorkComponents}
 
@@ -65,6 +70,7 @@ defmodule TechatWeb.RoomLive do
          |> assign(marked_id: nil, read_upto: nil, flush_timer: nil)
          |> assign(new_line_id: new_line(scope, room, connect["new_line_id"]))
          |> assign_room(room)
+         |> assign_getting_started()
          # `?at=` opens the room's list at a message; on a thread's address it
          # belongs to the panel. Without it, more than a page unread opens
          # at the first of them, as `?at=` would.
@@ -126,6 +132,52 @@ defmodule TechatWeb.RoomLive do
     )
     |> assign_agents_active()
   end
+
+  # The getting-started strip: only in `general`, for an owner or member
+  # who has not finished or dismissed it. Its page listens for changes to
+  # the facts behind the steps.
+  defp assign_getting_started(socket) do
+    %{current_scope: scope, room: room} = socket.assigns
+
+    steps =
+      if room.slug == "general" and room.kind != "direct",
+        do: GettingStarted.steps(scope, socket.assigns[:session_token]),
+        else: []
+
+    if steps != [] and connected?(socket), do: GettingStarted.subscribe(scope)
+
+    strip =
+      if steps != [], do: %{steps: steps, open?: false, installed?: false, finished?: false}
+
+    assign(socket, getting_started: strip)
+  end
+
+  # Reads the steps again (with what the browser said about installing,
+  # `nil` to keep it). Once every step is done the strip is finished for
+  # good, but stays on this page until the person leaves it, so nothing
+  # moves under them; dismissed in another tab, it goes.
+  defp refresh_getting_started(
+         %{assigns: %{getting_started: %{finished?: false} = strip}} = socket,
+         installed?
+       ) do
+    installed? = if is_nil(installed?), do: strip.installed?, else: installed?
+    scope = socket.assigns.current_scope
+
+    case GettingStarted.steps(scope, socket.assigns[:session_token], installed?) do
+      [] ->
+        assign(socket, getting_started: nil)
+
+      steps ->
+        finished? = Enum.all?(steps, & &1.done?)
+        if finished?, do: GettingStarted.finish(scope)
+
+        assign(socket,
+          getting_started: %{strip | steps: steps, installed?: installed?, finished?: finished?}
+        )
+    end
+  end
+
+  defp refresh_getting_started(socket, _installed?), do: socket
 
   # When each agent in the member list was last active.
   defp assign_agents_active(socket) do
@@ -388,6 +440,8 @@ defmodule TechatWeb.RoomLive do
         addable={@addable}
         rename_form={@rename_form}
       />
+
+      <.getting_started :if={@getting_started} strip={@getting_started} />
 
       <div
         :if={@links.active != [] or @links.projects != [] or @links.activity != []}
@@ -803,6 +857,101 @@ defmodule TechatWeb.RoomLive do
     </script>
     """
   end
+
+  attr :strip, :map, required: true
+
+  # The getting-started strip (docs/DESIGN.md, "Getting started"): one line
+  # with the count, Show and Dismiss; open, each step links to where it is
+  # done and is ticked when it is true. The page's own height never changes
+  # on its own: only Show and Dismiss do that.
+  defp getting_started(assigns) do
+    done = Enum.count(assigns.strip.steps, & &1.done?)
+    assigns = assign(assigns, done: done, total: length(assigns.strip.steps))
+
+    ~H"""
+    <section
+      id="getting-started"
+      aria-labelledby="getting-started-heading"
+      class="border-b border-line bg-base-200 px-4 py-1.5"
+      phx-hook=".GettingStarted"
+    >
+      <div class="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 id="getting-started-heading" class="min-w-0 flex-1 text-meta font-medium">
+          <span class="font-semibold">Getting started:</span>
+          <span id="getting-started-count" aria-live="polite">{@done} of {@total} done</span>
+        </h2>
+        <div class="flex shrink-0 items-center gap-1">
+          <button
+            id="getting-started-toggle"
+            type="button"
+            class="btn btn-ghost btn-xs"
+            aria-expanded={to_string(@strip.open?)}
+            aria-controls="getting-started-steps"
+            phx-click="getting_started_toggle"
+          >
+            {if @strip.open?, do: "Hide", else: "Show"}
+          </button>
+          <button
+            id="getting-started-dismiss"
+            type="button"
+            class="btn btn-ghost btn-xs"
+            phx-click="getting_started_dismiss"
+            data-confirm="Dismiss getting started? It will not come back."
+          >
+            Dismiss
+          </button>
+        </div>
+      </div>
+      <ol
+        id="getting-started-steps"
+        class={["space-y-1 pt-1 pb-1.5", !@strip.open? && "hidden"]}
+        aria-label="Steps"
+      >
+        <li
+          :for={step <- @strip.steps}
+          id={"getting-started-#{step.key}"}
+          data-done={to_string(step.done?)}
+          class="flex items-center gap-2 text-body"
+        >
+          <.icon
+            :if={step.done?}
+            name="hero-check-circle-solid"
+            class="size-5 shrink-0 text-success"
+          />
+          <span
+            :if={!step.done?}
+            class="size-5 shrink-0 rounded-full border-2 border-line-strong"
+            aria-hidden="true"
+          ></span>
+          <.link navigate={step_path(step.key)} class="min-w-0 text-primary underline">
+            {step.label}
+          </.link>
+          <span class="text-meta font-medium text-ink-muted">
+            {if step.done?, do: "Done", else: "Not done yet"}
+          </span>
+        </li>
+      </ol>
+    </section>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".GettingStarted">
+      // Only the browser knows whether techat is running as an installed app.
+      const installed = () => window.matchMedia("(display-mode: standalone)").matches ||
+        navigator.standalone === true
+
+      export default {
+        mounted() { this.report() },
+        reconnected() { this.report() },
+        report() {
+          if (installed()) this.pushEvent("getting_started_installed", {}).catch(() => {})
+        }
+      }
+    </script>
+    """
+  end
+
+  defp step_path(:invite), do: ~p"/members"
+  defp step_path(:agent), do: ~p"/agents?add=1"
+  defp step_path(:notifications), do: ~p"/settings/notifications" <> "#this-device"
+  defp step_path(:install), do: ~p"/settings/notifications" <> "#install"
 
   attr :room, :map, required: true
   attr :label, :string, required: true
@@ -1477,6 +1626,32 @@ defmodule TechatWeb.RoomLive do
     end
   end
 
+  ## Getting started
+
+  def handle_event(
+        "getting_started_toggle",
+        _params,
+        %{assigns: %{getting_started: %{}}} = socket
+      ),
+      do: {:noreply, update(socket, :getting_started, &%{&1 | open?: !&1.open?})}
+
+  def handle_event(
+        "getting_started_dismiss",
+        _params,
+        %{assigns: %{getting_started: %{}}} = socket
+      ) do
+    GettingStarted.finish(socket.assigns.current_scope)
+    {:noreply, assign(socket, getting_started: nil)}
+  end
+
+  # Only the browser knows it is running installed (`display-mode: standalone`).
+  def handle_event(
+        "getting_started_installed",
+        _params,
+        %{assigns: %{getting_started: %{}}} = socket
+      ),
+      do: {:noreply, refresh_getting_started(socket, true)}
+
   ## Read state and typing
 
   def handle_event("window_focus", %{"focused" => true}, socket) do
@@ -1567,6 +1742,9 @@ defmodule TechatWeb.RoomLive do
   end
 
   def handle_info(:flush_read, socket), do: {:noreply, flush_read(socket)}
+
+  def handle_info(:getting_started_changed, socket),
+    do: {:noreply, refresh_getting_started(socket, nil)}
 
   def handle_info({:message_created, message}, socket) do
     %{newest: newest, zone: zone} = socket.assigns

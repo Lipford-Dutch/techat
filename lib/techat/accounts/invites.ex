@@ -20,7 +20,9 @@ defmodule Techat.Accounts.Invites do
   Options: `role:` `"member"` (the default) or `"guest"`, and for a guest
   `room_ids:`, the open or private rooms they land in: at least one, each
   one the maker may read (the operator, any) and not archived.
-  `{:error, :no_rooms}` for a guest invite without such a room.
+  `{:error, :no_rooms}` for a guest invite without such a room. `for_name:`
+  is who it is for ("Sam"), optional, up to #{Invite.for_name_max()}
+  characters; `{:error, {:for_name, message}}` when it cannot be a name.
   """
   def create_invite(scope, opts \\ []) do
     # Never through a personal access token, whatever its scopes.
@@ -30,6 +32,7 @@ defmodule Techat.Accounts.Invites do
     with true <-
            (scope == :operator or (at_keyboard? and Admin.owner?(scope))) || {:error, :not_found},
          true <- role in ~w(member guest) || {:error, :not_found},
+         {:ok, for_name} <- for_name(Keyword.get(opts, :for_name)),
          {:ok, room_ids} <- pick_rooms(scope, role, Keyword.get(opts, :room_ids, [])) do
       token = :crypto.strong_rand_bytes(32)
       expires_at = DateTime.add(DateTime.utc_now(:second), Invite.validity_in_days(), :day)
@@ -40,12 +43,39 @@ defmodule Techat.Accounts.Invites do
           created_by_id: if(scope == :operator, do: nil, else: scope.member.id),
           expires_at: expires_at,
           role: role,
-          room_ids: room_ids
+          room_ids: room_ids,
+          for_name: for_name
         })
 
+      if scope != :operator, do: Techat.Accounts.GettingStarted.changed(scope.member.id)
       {:ok, invite, Base.url_encode64(token, padding: false)}
     end
   end
+
+  # "Who is it for": blank is none; otherwise the rules every name follows
+  # (`Techat.Names`), at most #{Invite.for_name_max()} characters.
+  defp for_name(nil), do: {:ok, nil}
+
+  defp for_name(name) when is_binary(name) do
+    if String.trim(name) == "" do
+      {:ok, nil}
+    else
+      changeset =
+        {%{}, %{name: :string}}
+        |> Ecto.Changeset.cast(%{name: name}, [:name])
+        |> Techat.Names.validate(:name, max: Invite.for_name_max())
+
+      case changeset do
+        %{valid?: true} -> {:ok, Ecto.Changeset.get_field(changeset, :name)}
+        %{errors: [{:name, {message, _}} | _]} -> {:error, {:for_name, message}}
+      end
+    end
+  end
+
+  defp for_name(_name), do: {:ok, nil}
+
+  @doc "The longest \"Who is it for\" accepted, in characters."
+  def for_name_max, do: Invite.for_name_max()
 
   defp pick_rooms(_scope, "member", _ids), do: {:ok, nil}
 
@@ -124,6 +154,17 @@ defmodule Techat.Accounts.Invites do
     {seen, length(hidden)}
   end
 
+  @doc """
+  The name of the owner who made an invite, for the invite page's
+  greeting; nil for one made at the terminal or whose maker is gone.
+  """
+  def maker_name(%Invite{} = invite) do
+    case maker(invite) do
+      %Member{name: name} -> name
+      _ -> nil
+    end
+  end
+
   # Who made the invite: `:operator` from the terminal, the owner while they
   # are still an active owner, else `:gone`.
   defp maker(%Invite{created_by_id: nil}), do: :operator
@@ -180,8 +221,12 @@ defmodule Techat.Accounts.Invites do
              from(i in Invite, where: i.id == ^id and is_nil(i.used_at) and is_nil(i.revoked_at)),
              set: [revoked_at: now, updated_at: now]
            ) do
-        {1, _} -> :ok
-        {0, _} -> {:error, :not_found}
+        {1, _} ->
+          Techat.Accounts.GettingStarted.changed(scope.member.id)
+          :ok
+
+        {0, _} ->
+          {:error, :not_found}
       end
     end
   end

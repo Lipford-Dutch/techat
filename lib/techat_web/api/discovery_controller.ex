@@ -8,6 +8,7 @@ defmodule TechatWeb.Api.DiscoveryController do
   use TechatWeb, :controller
 
   alias TechatWeb.Api.OpenAPI
+  alias TechatWeb.ConnectSnippets
   alias TechatWeb.Mcp.Protocol
 
   @doc "Serves the OpenAPI 3.1.0 JSON specification."
@@ -18,7 +19,7 @@ defmodule TechatWeb.Api.DiscoveryController do
   @doc "Serves Markdown onboarding instructions for coding agents and MCP clients."
   def skill(conn, _params) do
     base = TechatWeb.Endpoint.url()
-    mcp_url = base <> "/mcp"
+    mcp_url = ConnectSnippets.mcp_url()
     versions = Enum.join(Protocol.supported_versions(), ", ")
 
     body = """
@@ -69,8 +70,7 @@ defmodule TechatWeb.Api.DiscoveryController do
     Or via CLI:
 
     ```bash
-    claude mcp add --transport http techat #{mcp_url} \\
-      --header "Authorization: Bearer $TECHAT_TOKEN"
+    #{ConnectSnippets.claude_code(mcp_url, "$TECHAT_TOKEN")}
     ```
 
     ### Codex
@@ -86,7 +86,7 @@ defmodule TechatWeb.Api.DiscoveryController do
     Or via CLI:
 
     ```bash
-    codex mcp add techat --url #{mcp_url} --bearer-token-env-var TECHAT_TOKEN
+    #{ConnectSnippets.codex(mcp_url)}
     ```
 
     ### Antigravity
@@ -132,11 +132,7 @@ defmodule TechatWeb.Api.DiscoveryController do
     - `Accept: application/json`
 
     ```bash
-    curl -sS -X POST "#{mcp_url}" \\
-      -H "Authorization: Bearer $TECHAT_TOKEN" \\
-      -H "Content-Type: application/json" \\
-      -H "MCP-Protocol-Version: 2025-11-25" \\
-      -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+    #{ConnectSnippets.curl(mcp_url, "$TECHAT_TOKEN")}
     ```
 
     ## MCP Tools

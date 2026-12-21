@@ -121,6 +121,8 @@ defmodule TechatWeb.UploadsWithM3Test do
       assert has_element?(view, "#direct-link-#{direct.id} #{src}")
 
       {:ok, picker, _} = live(sam_conn, ~p"/direct/new")
+      assert has_element?(picker, "#person-#{rae.id} #{src}")
+      picker |> element("#start-group") |> render_click()
       assert has_element?(picker, "#choice-#{rae.id} #{src}")
     end
   end

@@ -1,12 +1,17 @@
 defmodule TechatWeb.SignInLive do
-  @moduledoc "Sign in with email and password. The form posts to `MemberSessionController`."
+  @moduledoc """
+  Sign in with email and password. The form posts to
+  `MemberSessionController`; a refusal comes back as the `:refusal` flash
+  and shows above the button, with the email kept.
+  """
   use TechatWeb, :live_view
 
   @impl true
   def mount(_params, _session, socket) do
     email = Phoenix.Flash.get(socket.assigns.flash, :email)
+    refusal = Phoenix.Flash.get(socket.assigns.flash, :refusal)
     form = to_form(%{"email" => email}, as: "member")
-    {:ok, assign(socket, form: form, page_title: "Sign in")}
+    {:ok, assign(socket, form: form, refusal: refusal, page_title: "Sign in")}
   end
 
   @impl true
@@ -22,7 +27,7 @@ defmodule TechatWeb.SignInLive do
           autocomplete="username"
           spellcheck="false"
           required
-          phx-mounted={JS.focus()}
+          phx-mounted={!@refusal && JS.focus()}
         />
         <.input
           field={@form[:password]}
@@ -30,7 +35,9 @@ defmodule TechatWeb.SignInLive do
           label="Password"
           autocomplete="current-password"
           required
+          phx-mounted={@refusal && JS.focus()}
         />
+        <.form_refusal id="sign-in-refusal" message={@refusal} />
         <.button variant="primary" class="btn btn-primary w-full">Sign in</.button>
       </.form>
       <p class="text-meta font-medium text-ink-muted">

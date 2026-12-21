@@ -474,6 +474,7 @@ defmodule Techat.Accounts.Agents do
 
   defp announce_changed(owner_id) when is_integer(owner_id) do
     Phoenix.PubSub.broadcast(Techat.PubSub, Events.member_topic(owner_id), :agents_changed)
+    Techat.Accounts.GettingStarted.changed(owner_id)
   end
 
   defp announce_changed(_), do: :ok

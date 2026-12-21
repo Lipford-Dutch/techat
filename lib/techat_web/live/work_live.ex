@@ -140,6 +140,10 @@ defmodule TechatWeb.WorkLive do
 
       <p :if={@requests == []} id="no-work" class="text-body text-ink-muted">
         {empty_message(@tab)}
+        <%= if @sidebar.agents == [] and @current_scope.member.role != "guest" do %>
+          <.link id="no-work-add-agent" navigate={~p"/agents?add=1"} class="text-primary underline">Add an agent</.link>
+          to ask one to start work.
+        <% end %>
       </p>
 
       <ol

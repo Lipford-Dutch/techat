@@ -1,7 +1,9 @@
 defmodule TechatWeb.NewDirectLive do
   @moduledoc """
-  "New direct message": pick one to seven other people and open the
-  conversation with them, the one that already exists or a new one.
+  "New direct message": each person is a row whose "Message" button opens
+  the one-to-one conversation with them at once (the one that exists or a
+  new one). "Start a group" shows checkboxes to pick two to seven people
+  for a group conversation.
   """
   use TechatWeb, :live_view
 
@@ -13,6 +15,8 @@ defmodule TechatWeb.NewDirectLive do
      assign(socket,
        page_title: "New direct message",
        choices: Chat.list_direct_choices(socket.assigns.current_scope),
+       owner?: Techat.Accounts.Admin.owner?(socket.assigns.current_scope),
+       group?: false,
        error: nil
      )}
   end
@@ -33,9 +37,64 @@ defmodule TechatWeb.NewDirectLive do
         <h1 class="text-title font-semibold">New direct message</h1>
       </:header>
       <p :if={@choices == []} id="no-choices" class="text-body text-ink-muted">
-        Nobody else is here yet. Invite someone first.
+        Nobody else is here yet.
+        <%= if @owner? do %>
+          <.link navigate={~p"/members"} class="text-primary underline">Invite someone</.link>.
+        <% else %>
+          An owner can invite someone.
+        <% end %>
       </p>
-      <form :if={@choices != []} id="new-direct-form" phx-submit="start" class="space-y-4">
+      <section :if={@choices != [] and !@group?} aria-labelledby="direct-people-heading">
+        <h2 id="direct-people-heading" class="sr-only">People</h2>
+        <ul id="direct-people" class="divide-y divide-line">
+          <li
+            :for={member <- @choices}
+            id={"person-#{member.id}"}
+            class="flex items-center gap-3 px-2 py-2"
+          >
+            <.presence_avatar
+              member={member}
+              status={TechatWeb.PresenceHook.status(@presence, member.id)}
+            />
+            <span class="min-w-0 flex-1 truncate text-body" title={member.name}>
+              {member.name}
+            </span>
+            <.role_badge member={member} only="guest" />
+            <button
+              type="button"
+              class="btn btn-sm"
+              phx-click="message"
+              phx-value-id={member.id}
+              phx-disable-with="Opening…"
+            >
+              Message<span class="sr-only">{member.name}</span>
+            </button>
+          </li>
+        </ul>
+        <p
+          :if={@error}
+          id="new-direct-error"
+          class="text-meta font-medium text-error"
+          role="alert"
+        >
+          {@error}
+        </p>
+        <button
+          :if={length(@choices) > 1}
+          id="start-group"
+          type="button"
+          class="btn btn-sm mt-4"
+          phx-click="group"
+        >
+          <.icon name="hero-user-group" class="size-4" /> Start a group
+        </button>
+      </section>
+      <form
+        :if={@choices != [] and @group?}
+        id="new-direct-form"
+        phx-submit="start"
+        class="space-y-4"
+      >
         <fieldset class="min-w-0 space-y-2">
           <legend class="text-body font-semibold">
             Who is in it (up to {Chat.direct_max_members() - 1} people besides you)
@@ -64,13 +123,25 @@ defmodule TechatWeb.NewDirectLive do
         <p :if={@error} id="new-direct-error" class="text-meta font-medium text-error" role="alert">
           {@error}
         </p>
-        <.button variant="primary" phx-disable-with="Opening…">Open direct message</.button>
+        <div class="flex flex-wrap gap-2">
+          <.button variant="primary" phx-disable-with="Opening…">Open group message</.button>
+          <button type="button" class="btn" phx-click="ungroup">Cancel</button>
+        </div>
       </form>
     </Layouts.app>
     """
   end
 
   @impl true
+  def handle_event("message", %{"id" => id}, socket) when is_binary(id),
+    do: open(socket, [id])
+
+  def handle_event("group", _params, socket),
+    do: {:noreply, assign(socket, group?: true, error: nil)}
+
+  def handle_event("ungroup", _params, socket),
+    do: {:noreply, assign(socket, group?: false, error: nil)}
+
   def handle_event("start", params, socket) do
     ids =
       case params do
@@ -78,14 +149,20 @@ defmodule TechatWeb.NewDirectLive do
         _ -> []
       end
 
+    open(socket, ids)
+  end
+
+  # A hand-made event with an unknown name or a wrong shape changes nothing.
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  # `Techat.Chat.start_direct/2` checks who may be in it (a guest's rules
+  # included) and finds the conversation that already exists.
+  defp open(socket, ids) do
     case Chat.start_direct(socket.assigns.current_scope, ids) do
       {:ok, room} -> {:noreply, push_navigate(socket, to: ~p"/rooms/#{room.slug}")}
       {:error, reason} -> {:noreply, assign(socket, error: refusal(reason))}
     end
   end
-
-  # A hand-made event with an unknown name or a wrong shape changes nothing.
-  def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   defp refusal(:no_members), do: "Choose at least one person."
 

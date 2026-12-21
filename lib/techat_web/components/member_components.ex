@@ -235,6 +235,22 @@ defmodule TechatWeb.MemberComponents do
   def tint(id) when is_integer(id), do: Enum.at(@tints, rem(id, length(@tints)))
   def tint(_), do: hd(@tints)
 
+  @doc """
+  Why a signed-out form (sign in, setup, an invite, a reset link) was
+  refused, as one sentence directly above its submit button, read out at
+  once (`role="alert"`). Renders nothing without a message.
+  """
+  attr :id, :string, required: true
+  attr :message, :string, default: nil
+
+  def form_refusal(assigns) do
+    ~H"""
+    <p :if={@message} id={@id} class="mb-3 text-body font-medium text-error" role="alert">
+      {@message}
+    </p>
+    """
+  end
+
   @doc "The name, email and password fields for setup and invites."
   attr :form, Phoenix.HTML.Form, required: true
 

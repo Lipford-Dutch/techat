@@ -609,7 +609,9 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
     test "starting one with the same person twice, even at once, opens one conversation",
          %{sam_conn: sam_conn, rae_conn: rae_conn, sam: sam, rae: rae} do
       {:ok, sam_view, _} = live(sam_conn, ~p"/direct/new")
+      sam_view |> element("#start-group") |> render_click()
       {:ok, rae_view, _} = live(rae_conn, ~p"/direct/new")
+      rae_view |> element("#start-group") |> render_click()
 
       results =
         [{sam_view, rae.id}, {rae_view, sam.id}]
@@ -628,6 +630,7 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
 
       # And again later, the same one.
       {:ok, sam_view, _} = live(sam_conn, ~p"/direct/new")
+      sam_view |> element("#start-group") |> render_click()
 
       assert {:error, {:live_redirect, %{to: ^same}}} =
                sam_view
@@ -722,6 +725,7 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
          %{sam_conn: sam_conn, rae_conn: rae_conn, rae: rae} do
       {:ok, rae_view, _} = live(rae_conn, ~p"/profile")
       {:ok, sam_view, _} = live(sam_conn, ~p"/direct/new")
+      sam_view |> element("#start-group") |> render_click()
 
       {:error, {:live_redirect, %{to: "/rooms/" <> slug}}} =
         sam_view
@@ -735,6 +739,7 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
     test "a ninth member is refused and says why", %{sam_conn: sam_conn} do
       others = for n <- 1..8, do: member_fixture(%{"name" => "Person #{n}"})
       {:ok, view, _} = live(sam_conn, ~p"/direct/new")
+      view |> element("#start-group") |> render_click()
 
       html =
         view

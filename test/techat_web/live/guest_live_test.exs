@@ -132,6 +132,9 @@ defmodule TechatWeb.GuestLiveTest do
       refute has_element?(view, "#add-member-form option", "Olive Owner (guest)")
 
       {:ok, view, _} = live(conn, ~p"/direct/new")
+      assert has_element?(view, "#direct-people li", "Gail Guest")
+      assert has_element?(view, "#direct-people .role-badge[data-role=guest]")
+      view |> element("#start-group") |> render_click()
       assert has_element?(view, "#new-direct-form label", "Gail Guest")
       assert has_element?(view, "#new-direct-form .role-badge[data-role=guest]")
       refute has_element?(view, "#new-direct-form .role-badge[data-role=owner]")
@@ -220,7 +223,7 @@ defmodule TechatWeb.GuestLiveTest do
       assert html =~ "Guest invite link"
       [_, token] = Regex.run(~r{/invite\?token=([A-Za-z0-9_-]+)}, html)
       assert %{role: "guest"} = Invites.get_pending(token)
-      assert has_element?(view, "#invites li", "Guest of Client.")
+      assert has_element?(view, "#invites li", "Guest of Client ·")
 
       # The invite page says so.
       {:ok, invite_view, _} = live(build_conn(), ~p"/invite?token=#{token}")
@@ -239,7 +242,7 @@ defmodule TechatWeb.GuestLiveTest do
         )
 
       {:ok, view, _} = live(conn, ~p"/members")
-      assert has_element?(view, "#invites li", "Guest of Client and 1 private room.")
+      assert has_element?(view, "#invites li", "Guest of Client and 1 private room ·")
       refute render(view) =~ "Secret"
     end
 

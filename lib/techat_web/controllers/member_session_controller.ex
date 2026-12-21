@@ -31,10 +31,12 @@ defmodule TechatWeb.MemberSessionController do
     MemberAuth.sign_out_member(conn, endpoint)
   end
 
-  # Keeps the typed email for the form; the password is never sent back.
+  # The refusal shows at the form, above its button, not as a toast
+  # (`:refusal`, which `SignInLive` reads). Keeps the typed email for the
+  # form; the password is never sent back.
   defp failed(conn, email, message) do
     conn
-    |> put_flash(:error, message)
+    |> put_flash(:refusal, message)
     |> put_flash(:email, String.slice(email, 0, 160))
     |> redirect(to: ~p"/sign-in")
   end

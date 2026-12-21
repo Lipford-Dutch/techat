@@ -98,6 +98,9 @@ defmodule Techat.Push.Subscriptions do
           })
         end
       end)
+      |> tap(fn result ->
+        if match?({:ok, _}, result), do: Techat.Accounts.GettingStarted.changed(me)
+      end)
     end
   end
 
@@ -229,6 +232,7 @@ defmodule Techat.Push.Subscriptions do
     with {:ok, id} <- Techat.Accounts.parse_id(id),
          {1, _} <-
            Repo.delete_all(from(s in Subscription, where: s.id == ^id and s.member_id == ^me)) do
+      Techat.Accounts.GettingStarted.changed(me)
       :ok
     else
       _ -> {:error, :not_found}

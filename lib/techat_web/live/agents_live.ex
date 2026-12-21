@@ -7,6 +7,12 @@ defmodule TechatWeb.AgentsLive do
   new token, adds it to rooms they are in or removes it, and revokes it; the
   install's owner may take it out of rooms they can read and revoke it. Every action calls
   `Techat.Accounts.Agents`, which checks who may.
+
+  Right after an agent is added, and on its own page for its owner, the
+  "Connect <name>" panel puts the first steps in one place: the owner's
+  rooms as checkboxes, and the Claude Code, Codex and `curl` commands with
+  this install's address (`TechatWeb.ConnectSnippets`), holding the token
+  while it is on screen and `YOUR_TOKEN` after.
   """
   use TechatWeb, :live_view
 
@@ -29,6 +35,8 @@ defmodule TechatWeb.AgentsLive do
      |> assign(
        page_title: "Agents",
        new_token: nil,
+       new_agent: nil,
+       panel_tab: "claude",
        agent: nil,
        photo_error: nil,
        focus_add?: false
@@ -58,7 +66,8 @@ defmodule TechatWeb.AgentsLive do
     {:noreply,
      socket
      |> assign(agent: nil, page_title: "Agents", focus_add?: params["add"] == "1")
-     |> load_list()}
+     |> load_list()
+     |> load_panel()}
   end
 
   defp load_list(socket) do
@@ -82,7 +91,6 @@ defmodule TechatWeb.AgentsLive do
   defp load_agent(socket, agent) do
     scope = socket.assigns.current_scope
     rooms = Agents.list_agent_rooms(scope, agent)
-    in_ids = MapSet.new(rooms, & &1.id)
     states = Agents.states_for([agent], scope)
     connectors = Agents.owner_connectors_by_ids([agent.owner_id])
 
@@ -99,11 +107,43 @@ defmodule TechatWeb.AgentsLive do
       page_title: agent.name,
       own?: Agents.own?(scope, agent),
       agent_rooms: rooms,
-      addable_rooms: Enum.reject(Chat.list_my_rooms(scope), &MapSet.member?(in_ids, &1.id)),
       rename_form: to_form(Agents.change_agent(%{"name" => agent.name}), as: :agent),
       starters: Techat.Work.list_starters(scope, agent),
       starter_choices: Techat.Work.starter_choices(scope, agent)
     )
+    |> load_panel()
+  end
+
+  # The agent the "Connect" panel is for: the one just added on `/agents`,
+  # or on its own page the agent itself, for its owner, while it is active
+  # and not a room alert endpoint. With it, its rooms as checkboxes: every
+  # room the owner is in, and any other room the agent is still in.
+  defp load_panel(socket) do
+    scope = socket.assigns.current_scope
+
+    agent =
+      case socket.assigns do
+        %{agent: %{} = agent, own?: true, alert_hook: nil} -> agent
+        %{agent: nil, new_agent: %{} = agent} -> agent
+        _ -> nil
+      end
+
+    if agent && is_nil(agent.deactivated_at) do
+      in_rooms = Agents.list_agent_rooms(scope, agent)
+      in_ids = MapSet.new(in_rooms, & &1.id)
+      mine = Chat.list_my_rooms(scope)
+      mine_ids = MapSet.new(mine, & &1.id)
+      others = Enum.reject(in_rooms, &MapSet.member?(mine_ids, &1.id))
+
+      rooms =
+        (mine ++ others)
+        |> Enum.sort_by(&{String.downcase(&1.name), &1.id})
+        |> Enum.map(&{&1, MapSet.member?(in_ids, &1.id)})
+
+      assign(socket, panel_agent: agent, panel_rooms: rooms)
+    else
+      assign(socket, panel_agent: nil, panel_rooms: [])
+    end
   end
 
   defp reload(socket) do
@@ -169,6 +209,13 @@ defmodule TechatWeb.AgentsLive do
         <.button variant="primary" phx-disable-with="Adding…">Add agent</.button>
       </.form>
       <.one_time_token :if={@new_token} token={@new_token} />
+      <.connect_panel
+        :if={@panel_agent}
+        agent={@panel_agent}
+        rooms={@panel_rooms}
+        token={@new_token}
+        tab={@panel_tab}
+      />
     </section>
 
     <section aria-labelledby="mine-heading" class="space-y-2">
@@ -316,6 +363,13 @@ defmodule TechatWeb.AgentsLive do
     </div>
 
     <%= if is_nil(@agent.deactivated_at) do %>
+      <.connect_panel
+        :if={@panel_agent}
+        agent={@panel_agent}
+        rooms={@panel_rooms}
+        token={@new_token}
+        tab={@panel_tab}
+      />
       <p
         :if={@alert_hook}
         id="alert-agent-note"
@@ -390,18 +444,14 @@ defmodule TechatWeb.AgentsLive do
       </section>
 
       <section
-        :if={is_nil(@alert_hook)}
+        :if={is_nil(@alert_hook) and !@own?}
         aria-labelledby="agent-rooms-heading"
         class="space-y-3 border-t border-line pt-6"
       >
         <h2 id="agent-rooms-heading" class="text-author font-semibold">Rooms</h2>
         <p class="text-meta font-medium text-ink-muted">
-          <%= if @own? do %>
-            The agent reads and posts only in these rooms. You can add it to rooms you are in.
-          <% else %>
-            As the owner of this install you can take it out of rooms you can read. Only its
-            owner adds it to rooms.
-          <% end %>
+          As the owner of this install you can take it out of rooms you can read. Only its
+          owner adds it to rooms.
         </p>
         <p :if={@agent_rooms == []} id="no-agent-rooms" class={empty_state_class()}>
           It is in no room yet.
@@ -423,20 +473,6 @@ defmodule TechatWeb.AgentsLive do
             </button>
           </li>
         </ul>
-        <form
-          :if={@own? and @addable_rooms != []}
-          id="add-room-form"
-          phx-submit="add_room"
-          class="flex flex-wrap items-end gap-2"
-        >
-          <div class="min-w-0 flex-1">
-            <.field_label for="add-room-select">Add to a room</.field_label>
-            <select id="add-room-select" name="room_id" class="select w-full">
-              <option :for={room <- @addable_rooms} value={room.id}>{room.name}</option>
-            </select>
-          </div>
-          <button type="submit" class="btn btn-sm">Add</button>
-        </form>
       </section>
 
       <section
@@ -484,6 +520,7 @@ defmodule TechatWeb.AgentsLive do
 
       <section
         :if={is_nil(@alert_hook)}
+        id="agent-tokens"
         aria-labelledby="token-heading"
         class="space-y-3 border-t border-line pt-6"
       >
@@ -553,6 +590,125 @@ defmodule TechatWeb.AgentsLive do
     """
   end
 
+  attr :agent, :map, required: true
+  attr :rooms, :list, required: true
+  attr :token, :string, default: nil
+  attr :tab, :string, required: true
+
+  # "Connect <name>": its rooms, then the command for its client. Ticking a
+  # room adds the agent at once; unticking asks first, as Remove does.
+  defp connect_panel(assigns) do
+    assigns =
+      assign(assigns, tabs: TechatWeb.ConnectSnippets.tabs(assigns.token || "YOUR_TOKEN"))
+
+    ~H"""
+    <section
+      id="connect-panel"
+      aria-labelledby="connect-heading"
+      class="space-y-4 rounded-md border border-line bg-base-200 p-4"
+    >
+      <h2 id="connect-heading" class="text-author font-semibold">Connect {@agent.name}</h2>
+      <div class="space-y-2">
+        <h3 class="text-body font-semibold">1. Rooms</h3>
+        <p class="text-meta font-medium text-ink-muted">
+          It reads and posts only in the rooms you tick. You can add it to rooms you are in.
+        </p>
+        <p :if={@rooms == []} id="connect-no-rooms" class="text-body text-ink-muted">
+          You are in no room yet.
+          <.link navigate={~p"/rooms"} class="text-primary underline">Browse rooms</.link>
+        </p>
+        <fieldset :if={@rooms != []} id="connect-rooms" class="space-y-1">
+          <legend class="sr-only">Rooms {@agent.name} is in</legend>
+          <label
+            :for={{room, in?} <- @rooms}
+            id={"connect-room-#{room.id}"}
+            class="flex min-w-0 items-center gap-2 text-body"
+          >
+            <input
+              type="checkbox"
+              class="checkbox checkbox-sm"
+              checked={in?}
+              phx-click={if in?, do: "remove_room", else: "add_room"}
+              phx-value-room_id={room.id}
+              phx-value-room-id={room.id}
+              data-confirm={
+                in? && "Take #{@agent.name} out of #{room.name}? It can no longer read or post there."
+              }
+            />
+            <span class="min-w-0 truncate">{room.name}</span>
+          </label>
+        </fieldset>
+      </div>
+
+      <div class="space-y-2">
+        <h3 class="text-body font-semibold">2. Connect</h3>
+        <div role="group" aria-label="Client" class="flex flex-wrap gap-1">
+          <button
+            :for={{key, label, _snippet} <- @tabs}
+            id={"connect-tab-#{key}"}
+            type="button"
+            class={["btn btn-sm", if(@tab == key, do: "btn-primary", else: "btn-ghost")]}
+            aria-pressed={to_string(@tab == key)}
+            phx-click="panel_tab"
+            phx-value-tab={key}
+          >
+            {label}
+          </button>
+        </div>
+        <div :for={{key, label, snippet} <- @tabs} :if={@tab == key} class="space-y-2">
+          <label for={"connect-snippet-#{key}"} class="text-meta font-medium">
+            {snippet_hint(key)}
+          </label>
+          <textarea
+            id={"connect-snippet-#{key}"}
+            readonly
+            wrap="off"
+            rows={snippet |> String.split("\n") |> length()}
+            aria-label={"#{label} command"}
+            class="textarea block w-full resize-none overflow-x-auto bg-base-100 text-code font-mono"
+          >{snippet}</textarea>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              id="connect-copy"
+              type="button"
+              class="btn btn-sm"
+              phx-click={
+                JS.dispatch("techat:copy", to: "#connect-snippet-#{key}")
+                |> JS.show(to: "#connect-copied")
+              }
+            >
+              Copy
+            </button>
+            <span
+              id="connect-copied"
+              class="hidden text-meta font-medium text-success"
+              aria-live="polite"
+            >
+              Copied.
+            </span>
+          </div>
+        </div>
+        <p :if={@token} id="connect-token-note" class="text-meta font-medium text-ink-muted">
+          The command holds the token. Keep it out of files you commit.
+        </p>
+        <p :if={!@token} id="connect-token-note" class="text-meta font-medium text-ink-muted">
+          Put the agent's token where it says YOUR_TOKEN. If the first one is lost, add a token
+          under <.link
+            navigate={~p"/agents/#{@agent.id}" <> "#agent-tokens"}
+            class="text-primary underline"
+          >Tokens and access</.link>.
+        </p>
+      </div>
+    </section>
+    """
+  end
+
+  defp snippet_hint("claude"), do: "Run this where you use Claude Code."
+  defp snippet_hint("codex"), do: "Run this where you use Codex."
+
+  defp snippet_hint("curl"),
+    do: "Any MCP client: this lists techat's tools, to check the address and token."
+
   attr :token, :string, required: true
 
   # The one-time pattern of docs/DESIGN.md section 6, for a token.
@@ -602,9 +758,14 @@ defmodule TechatWeb.AgentsLive do
       {:ok, agent, token} ->
         {:noreply,
          socket
-         |> assign(new_token: token, add_form: to_form(Agents.change_agent(), as: :agent))
-         |> put_flash(:info, "#{agent.name} was added. Copy its token below.")
-         |> load_list()}
+         |> assign(
+           new_token: token,
+           new_agent: agent,
+           add_form: to_form(Agents.change_agent(), as: :agent)
+         )
+         |> put_flash(:info, "#{agent.name} was added. Copy its token, then connect it below.")
+         |> load_list()
+         |> load_panel()}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, add_form: to_form(changeset, as: :agent))}
@@ -672,6 +833,46 @@ defmodule TechatWeb.AgentsLive do
       when event in ["new_token", "add_token", "add_room", "remove_room"],
       do: {:noreply, socket}
 
+  def handle_event("panel_tab", %{"tab" => tab}, socket) when tab in ~w(claude codex curl),
+    do: {:noreply, assign(socket, panel_tab: tab)}
+
+  # On `/agents`, the rooms of the agent just added, from its panel.
+  def handle_event("add_room", %{"room_id" => room_id}, %{assigns: %{agent: nil}} = socket) do
+    case socket.assigns.new_agent do
+      %{} = a ->
+        case Agents.add_to_room(socket.assigns.current_scope, a.id, room_id) do
+          {:ok, room} ->
+            {:noreply,
+             socket |> put_flash(:info, "#{a.name} was added to #{room.name}.") |> load_panel()}
+
+          {:error, _} ->
+            {:noreply,
+             socket
+             |> put_flash(:error, "That room cannot take this agent. Reload the page.")
+             |> load_panel()}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("remove_room", %{"room-id" => room_id}, %{assigns: %{agent: nil}} = socket) do
+    case socket.assigns.new_agent do
+      %{} = a ->
+        case Agents.remove_from_room(socket.assigns.current_scope, a.id, room_id) do
+          {:ok, room} ->
+            {:noreply, socket |> put_flash(:info, "#{a.name} left #{room.name}.") |> load_panel()}
+
+          {:error, _} ->
+            {:noreply, load_panel(socket)}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
   def handle_event(event, params, %{assigns: %{agent: %{} = agent}} = socket)
       when event in ["new_token", "add_token"] do
     scope = socket.assigns.current_scope
@@ -712,7 +913,9 @@ defmodule TechatWeb.AgentsLive do
 
       {:error, _} ->
         {:noreply,
-         put_flash(socket, :error, "That room cannot take this agent. Reload the page.")}
+         socket
+         |> put_flash(:error, "That room cannot take this agent. Reload the page.")
+         |> reload()}
     end
   end
 
@@ -722,7 +925,7 @@ defmodule TechatWeb.AgentsLive do
         {:noreply, socket |> put_flash(:info, "#{a.name} left #{room.name}.") |> reload()}
 
       {:error, _} ->
-        {:noreply, socket}
+        {:noreply, reload(socket)}
     end
   end
 
@@ -801,7 +1004,8 @@ defmodule TechatWeb.AgentsLive do
   @impl true
   def handle_info(msg, socket)
       when msg in [:questions_changed, :agents_changed] or elem(msg, 0) == :work_changed do
-    {:noreply, if(socket.assigns.agent, do: reload(socket), else: load_list(socket))}
+    {:noreply,
+     if(socket.assigns.agent, do: reload(socket), else: socket |> load_list() |> load_panel())}
   end
 
   def handle_info(_message, socket), do: {:noreply, socket}

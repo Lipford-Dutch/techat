@@ -69,6 +69,13 @@ defmodule TechatWeb.QuestionsLive do
       <p :if={@questions == [] and @page == 1} id="no-questions" class="text-body text-ink-muted">
         Nothing is waiting on you. When an agent asks you a question, it shows here until you
         answer it in its thread.
+        <%= if @sidebar.agents == [] and @current_scope.member.role != "guest" do %>
+          <.link
+            id="no-questions-add-agent"
+            navigate={~p"/agents?add=1"}
+            class="text-primary underline"
+          >Add an agent</.link> to put one to work.
+        <% end %>
       </p>
       <ol id="questions" class="space-y-2" aria-label="Questions waiting on you">
         <li

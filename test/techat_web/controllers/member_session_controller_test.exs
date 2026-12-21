@@ -45,7 +45,7 @@ defmodule TechatWeb.MemberSessionControllerTest do
 
     for conn <- [wrong_password, unknown_email] do
       assert redirected_to(conn) == "/sign-in"
-      assert Phoenix.Flash.get(conn.assigns.flash, :error) == @invalid
+      assert Phoenix.Flash.get(conn.assigns.flash, :refusal) == @invalid
       refute get_session(conn, :member_token)
     end
   end
@@ -62,7 +62,7 @@ defmodule TechatWeb.MemberSessionControllerTest do
     for _ <- 1..10, do: sign_in(conn, "sam@example.com", "not the password")
     conn = sign_in(conn, "sam@example.com", valid_member_password())
 
-    assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "Too many sign-in attempts"
+    assert Phoenix.Flash.get(conn.assigns.flash, :refusal) =~ "Too many sign-in attempts"
     refute get_session(conn, :member_token)
   end
 
@@ -74,7 +74,7 @@ defmodule TechatWeb.MemberSessionControllerTest do
       Techat.Accounts.Admin.deactivate_member(Techat.Accounts.Scope.for_member(owner), member.id)
 
     conn = sign_in(conn, "sam@example.com", valid_member_password())
-    assert Phoenix.Flash.get(conn.assigns.flash, :error) == @invalid
+    assert Phoenix.Flash.get(conn.assigns.flash, :refusal) == @invalid
   end
 
   test "behind a trusted proxy, limits use the forwarded client address", %{conn: conn} do
