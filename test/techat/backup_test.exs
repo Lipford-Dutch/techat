@@ -509,6 +509,7 @@ defmodule Techat.BackupTest do
     end
 
     defp refused(ctx, archive, pattern) do
+      settle(ctx.dir)
       before = listing(ctx.dir)
       assert {:error, reason} = Backup.restore(archive, ctx.dir, force: true)
       assert reason =~ pattern
@@ -593,6 +594,7 @@ defmodule Techat.BackupTest do
       archive = craft(ctx, base(ctx) ++ [{"uploads/ab/cd/" <> String.duplicate("ef", 16), big}])
       assert File.stat!(archive).size < 1_000_000
 
+      settle(ctx.dir)
       before = listing(ctx.dir)
 
       assert {:error, reason} =
