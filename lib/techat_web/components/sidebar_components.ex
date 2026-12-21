@@ -244,13 +244,14 @@ defmodule TechatWeb.SidebarComponents do
           ]}
         >
           <.avatar member={agent} size="small" decorative />
-          <span class="min-w-0 flex-1 truncate">{agent.name}<span :if={word} class="sr-only">,</span></span>
+          <span class="min-w-0 flex-1 truncate" aria-hidden={not is_nil(word)}>{agent.name}</span>
           <span
             :if={word}
             class={[
               "inline-flex shrink-0 items-center gap-1 text-meta font-medium",
               agent_state_text_class(state.kind)
             ]}
+            aria-hidden="true"
           >
             <span
               class={["size-1.5 shrink-0 rounded-full", agent_state_dot_class(state.kind)]}
@@ -258,6 +259,7 @@ defmodule TechatWeb.SidebarComponents do
             ></span>
             <span>{word}</span>
           </span>
+          <span :if={word} class="sr-only">{agent.name}, {word}</span>
         </.link>
       </li>
     </ul>
