@@ -87,6 +87,31 @@ defmodule Techat.Search do
   end
 
   @doc """
+  The first `in:` filter in `text` that names no room the member may read,
+  as they typed it (without `#` or quotes), or nil when every one names a
+  room or there is none. A search with such a filter finds nothing, and the
+  page, the HTTP API and the MCP `search` tool all say so in words
+  (`no_such_room/1`) rather than answer with an empty list.
+  """
+  def missing_room(%Scope{} = scope, text) when is_binary(text) do
+    case Query.parse(text) do
+      {:ok, %{filters: filters}} ->
+        filters
+        |> Enum.filter(&String.starts_with?(&1, "in:"))
+        |> Enum.map(&Query.room_filter/1)
+        |> Enum.find(&is_nil(resolve_room(scope, &1)))
+
+      _ ->
+        nil
+    end
+  end
+
+  def missing_room(_scope, _text), do: nil
+
+  @doc "The sentence for an `in:` filter that names no room the member may read."
+  def no_such_room(name), do: ~s(No room named "#{name}".)
+
+  @doc """
   Finds a readable room matching an `in:` filter value by slug or name
   (case-insensitive, preferring a slug match). Returns `nil` when none matches.
   """

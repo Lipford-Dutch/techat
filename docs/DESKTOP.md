@@ -112,8 +112,10 @@ There is no updater inside the app. To update, download the new installer
 from the releases page and install it over the old app; your server list
 and the local workspace are kept. The new app's server migrates the local
 workspace's database forward the first time it opens it. A migrated
-workspace cannot be opened by an older app, so do not go back to an older
-version after updating (back the data folder up first if you might).
+workspace cannot be opened by an older app: its server stops at once with
+"This data folder was last opened by a newer techat…", naming both
+versions, and changes nothing. So do not go back to an older version after
+updating (back the data folder up first if you might).
 
 ## Remote servers
 

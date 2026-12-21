@@ -90,14 +90,18 @@ defmodule TechatWeb.MemberAuth do
   end
 
   @doc """
-  The session `/setup` mounts with: whether the request came from this
-  machine (`TechatWeb.RemoteIp.local?/1`), so no setup code is asked, and
-  the client address, which counts guesses at the code. Read from the
-  first HTTP request and signed into the page, so the socket cannot change it.
+  The session `/setup` mounts with: whether no setup code is asked, and
+  the client address, which counts guesses at the code. No code is asked
+  only when whoever started the server opted in (`TECHAT_LOCAL_SETUP=true`,
+  as the desktop app and development do) and the request came from this
+  machine (`TechatWeb.RemoteIp.local?/1`). Read from the first HTTP request
+  and signed into the page, so the socket cannot change it.
   """
   def setup_session(conn) do
     %{
-      "setup_local" => TechatWeb.RemoteIp.local?(conn),
+      "setup_local" =>
+        Application.get_env(:techat, :local_setup, false) == true and
+          TechatWeb.RemoteIp.local?(conn),
       "setup_address" => conn.remote_ip |> :inet.ntoa() |> to_string()
     }
   end

@@ -3,7 +3,7 @@ defmodule Techat.UploadsTest do
 
   alias Techat.{Chat, Uploads}
   alias Techat.Accounts.{Admin, Scope}
-  alias Techat.Uploads.{Storage, Upload}
+  alias Techat.Uploads.{FileType, Storage, Upload}
 
   setup do
     owner = owner_fixture()
@@ -59,6 +59,91 @@ defmodule Techat.UploadsTest do
 
       assert {0, :stdio, text} = Techat.Release.outcome(["uploads", "strip"])
       assert text == "Removed metadata from 0 stored images."
+    end
+  end
+
+  describe "the size an old photo is shown at" do
+    # A photo stored whole before stripping, with the coded size on its row.
+    defp stored_sideways(member, content, type) do
+      {:ok, name} = Storage.put_binary(content)
+      now = DateTime.utc_now(:second)
+
+      Repo.insert!(%Upload{
+        stored_name: name,
+        original_name: "old",
+        content_type: type,
+        size: byte_size(content),
+        width: 300,
+        height: 200,
+        kind: "attachment",
+        uploader_id: member.id,
+        inserted_at: now,
+        updated_at: now
+      })
+    end
+
+    defp seg(marker, payload), do: <<0xFF, marker, byte_size(payload) + 2::16, payload::binary>>
+
+    defp tiff(orientation) do
+      IO.iodata_to_binary([
+        <<"II", 42::little-16, 8::little-32, 2::little-16>>,
+        <<0x0112::little-16, 3::little-16, 1::little-32, orientation::little-16, 0::16>>,
+        <<0x8825::little-16, 4::little-16, 1::little-32, 40::little-32>>,
+        <<0::little-32, "GPS 51.5N">>
+      ])
+    end
+
+    defp portrait_jpeg(orientation) do
+      IO.iodata_to_binary([
+        <<0xFF, 0xD8>>,
+        seg(0xE1, "Exif\0\0" <> tiff(orientation)),
+        seg(0xC0, <<8, 200::16, 300::16, 1, 1, 0x11, 0>>),
+        seg(0xDA, <<1, 1, 0, 0, 63, 0>>),
+        <<0x12, 0x34, 0xFF, 0xD9>>
+      ])
+    end
+
+    defp portrait_webp(orientation) do
+      chunk = fn fourcc, data ->
+        pad = if rem(byte_size(data), 2) == 1, do: <<0>>, else: <<>>
+        <<fourcc::binary, byte_size(data)::little-32, data::binary, pad::binary>>
+      end
+
+      body =
+        chunk.("VP8X", <<0x08, 0, 0, 0, 299::little-24, 199::little-24>>) <>
+          chunk.("VP8L", <<0x2F, 1, 2, 3>>) <> chunk.("EXIF", tiff(orientation))
+
+      <<"RIFF", byte_size(body) + 4::little-32, "WEBP", body::binary>>
+    end
+
+    test "uploads strip stores the displayed size of a photo turned a quarter", %{sam: sam} do
+      jpeg = stored_sideways(sam, portrait_jpeg(6), "image/jpeg")
+      webp = stored_sideways(sam, portrait_webp(8), "image/webp")
+      # Orientation 3 is upside down: the same width and height.
+      flipped = stored_sideways(sam, portrait_jpeg(3), "image/jpeg")
+
+      assert {:ok, %{changed: 3}} = Uploads.strip_stored()
+
+      for upload <- [jpeg, webp] do
+        upload = Repo.get!(Upload, upload.id)
+        assert {upload.width, upload.height} == {200, 300}
+        refute File.read!(Uploads.path(upload)) =~ "GPS"
+      end
+
+      assert %{width: 300, height: 200} = Repo.get!(Upload, flipped.id)
+      assert {:ok, %{changed: 0}} = Uploads.strip_stored()
+    end
+
+    test "a new WebP photo keeps its orientation and stores its displayed size",
+         %{sam: sam, general: general} do
+      file = temp_file(portrait_webp(6), "portrait.webp")
+      {:ok, message} = Chat.create_message(scope(sam), general, %{"body" => "photo"}, [file])
+      [upload] = Repo.all(from(u in Upload, where: u.message_id == ^message.id))
+
+      assert {upload.content_type, upload.width, upload.height} == {"image/webp", 200, 300}
+      stored = File.read!(Uploads.path(upload))
+      refute stored =~ "GPS"
+      assert FileType.detect_binary(stored) == {"image/webp", 200, 300}
     end
   end
 

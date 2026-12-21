@@ -314,7 +314,16 @@ defmodule TechatWeb.Api.MessagesTest do
       message_fixture(sam, other, "quokka elsewhere")
       m = message_fixture(sam, g, "quokka here")
 
-      assert %{"results" => []} = json!(get_api(token, "/api/search?q=in:#{other.slug}"), 200)
+      # A room the agent may not read is named as one that does not exist.
+      for q <- ["in:#{other.slug}", ~s(private in:"Nope Room")] do
+        conn = get_api(token, "/api/search?" <> URI.encode_query(%{"q" => q}))
+
+        assert %{"error" => %{"code" => "no_such_room", "message" => message}} =
+                 json!(conn, 422)
+
+        assert message in [~s(No room named "#{other.slug}".), ~s(No room named "Nope Room".)]
+      end
+
       assert %{"results" => [_]} = json!(get_api(token, "/api/search?q=in:general%20quokka"), 200)
       body = json!(get_api(token, "/api/search?q=quokka"), 200)
       assert [%{"id" => id, "room" => "general", "url" => url}] = body["results"]

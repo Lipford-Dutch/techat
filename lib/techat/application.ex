@@ -21,6 +21,9 @@ defmodule Techat.Application do
 
   @impl true
   def start(_type, _args) do
+    # Before anything is written or migrated: a database a newer techat has
+    # migrated stops the start with one sentence and exit status 1.
+    refuse_newer_database()
     TechatWeb.RemoteIp.configure(Application.get_env(:techat, :trusted_proxies))
     # No token or signing secret ever reaches a log line.
     Techat.LogRedact.install()
@@ -131,6 +134,17 @@ defmodule Techat.Application do
     if message =
          Techat.Backup.Staging.swept_message(Techat.Backup.Staging.sweep(Techat.Data.dir!())),
        do: Logger.warning(message)
+  end
+
+  defp refuse_newer_database do
+    case Techat.SchemaCheck.check() do
+      :ok ->
+        :ok
+
+      {:error, sentence} ->
+        IO.puts(:stderr, sentence)
+        System.halt(1)
+    end
   end
 
   defp child_module({module, _opts}), do: module

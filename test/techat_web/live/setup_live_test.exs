@@ -71,6 +71,36 @@ defmodule TechatWeb.SetupLiveTest do
       refute code_field?(html)
     end
 
+    # A production server, which nobody opted in: a TCP forwarder on the
+    # host (ssh -R, socat) connects from loopback with no header, so the
+    # machine itself must give the code too.
+    test "without TECHAT_LOCAL_SETUP the machine itself is asked for the code", %{conn: conn} do
+      Application.put_env(:techat, :local_setup, false)
+      on_exit(fn -> Application.put_env(:techat, :local_setup, true) end)
+      code = Techat.Accounts.SetupCode.new!()
+
+      for address <- [{127, 0, 0, 1}, {0, 0, 0, 0, 0, 0, 0, 1}] do
+        {:ok, _view, html} = live(from(conn, address), ~p"/setup")
+        assert code_field?(html)
+        assert html =~ "techatctl owner"
+      end
+
+      conn = from(conn, {127, 0, 0, 1})
+      {:ok, view, _html} = live(conn, ~p"/setup")
+      attrs = valid_member_attributes(%{"name" => "Loop Owner", "email" => "loop@example.com"})
+
+      assert view
+             |> form("#setup-form", member: attrs, setup: %{"code" => ""})
+             |> render_submit() =~ "That setup code is not right."
+
+      assert Repo.all(Member) == []
+
+      form = form(view, "#setup-form", member: attrs, setup: %{"code" => code})
+      render_submit(form)
+      follow_trigger_action(form, conn)
+      assert [%Member{role: "owner", name: "Loop Owner"}] = Repo.all(Member)
+    end
+
     test "another address must give the code the server printed", %{conn: conn} do
       code = Techat.Accounts.SetupCode.new!()
       conn = from(conn, {203, 0, 113, 9})
@@ -107,9 +137,14 @@ defmodule TechatWeb.SetupLiveTest do
       assert code_field?(html)
     end
 
-    test "a forwarded request from this machine still needs the code, proxy trusted or not",
+    test "a forwarded request from this machine still needs the code, proxy trusted or not, opted in or not",
          %{conn: conn} do
-      for header <- ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"] do
+      on_exit(fn -> Application.put_env(:techat, :local_setup, true) end)
+
+      for local_setup <- [true, false],
+          header <- ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"] do
+        Application.put_env(:techat, :local_setup, local_setup)
+
         conn =
           build_conn()
           |> from({127, 0, 0, 1})

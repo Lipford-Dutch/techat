@@ -24,8 +24,7 @@ defmodule TechatWeb.Api.ConnectorAuth do
   def authenticate_connector(conn, _opts) do
     with [header] <- get_req_header(conn, "authorization"),
          true <- byte_size(header) <= @header_max,
-         [scheme, token] <- String.split(header, " ", parts: 2),
-         "bearer" <- String.downcase(scheme),
+         {:ok, token} <- Techat.Bearer.token(header),
          {:ok, connector} <- Techat.Work.authenticate_connector(token, machine(conn)) do
       conn
       |> put_resp_header("x-connector-features", @features)

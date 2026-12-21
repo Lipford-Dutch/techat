@@ -15,12 +15,24 @@ in `docs/PLAN.md` section 3 working, with the three scripts below passing.
 ```bash
 eval "$(mise activate bash)"          # Erlang, Elixir and Go as pinned in mise.toml
 bash scripts/accept.sh                # the gate (format, warnings as errors, mix test, the connector's go vet and test) and the live checks; needs no Docker and no browser
-bash scripts/browser-check.sh         # 53 checks in headless Chromium through Playwright for Python (uvx); builds what it needs
+bash scripts/browser-check.sh         # every page in headless Chromium through Playwright for Python (uvx); builds what it needs. The count grows each release: run it and read the "ok" lines, or grep -c '^@check(' scripts/browser_check.py
 bash scripts/docker-check.sh          # builds the image and checks the release, techatctl, backup and restore; needs Docker
-mix test path/to/file_test.exs        # one file; tests are not async (SQLite has one writer)
+mix test path/to/file_test.exs        # one file; see "Async tests" below
 cd connector && go test -race ./...   # the connector alone
+(cd desktop/src-tauri && cargo test)  # the desktop app's Rust tests
 NO_MKDOCS_2_WARNING=1 uvx --with-requirements requirements-docs.txt mkdocs build --strict -d "$(mktemp -d)"   # the docs site
 ```
+
+Async tests: a handful of test files say `async: true` (`grep -rl
+"async: true" test`). Each tests pure functions (Markdown, names, file
+types and metadata, search parsing, push encryption, times, HTML helpers)
+and touches no database, except `error_json_test.exs`, which renders JSON
+and only starts a sandbox it never writes. Everything that writes is sync:
+SQLite has one writer, and each test's sandbox holds its write lock until it
+is rolled back after the test, so `config/test.exs` sets a long
+`busy_timeout`. A few tests (`owner_race_test.exs`, `removal_test.exs`,
+`search/migration_test.exs`) write outside the sandbox on purpose and clean up
+after themselves.
 
 Run it by hand on a scratch install, never on real data:
 
@@ -32,6 +44,28 @@ mix techat.agent add --owner olive@example.com --name "Claude"     # prints only
 mix phx.server
 ```
 
+Other commands a reviewer needs, each beside its `techatctl` twin in a
+release (`techatctl help` lists them): `mix techat.setup_code` (a new
+first-run code while there is no owner), `mix techat.invite`, `mix
+techat.reset_link --email E`, `mix techat.members list | deactivate |
+reactivate | owner | member --email E`, `mix techat.token add --owner E
+--name N [--scopes read,write,admin,start_agents]`, `mix techat.outbound
+status | pause | resume`, `mix techat.uploads.strip`, `mix techat.backup
+FILE`, `mix techat.restore FILE`. Development and the tests set up from this
+machine with no setup code; a release asks everyone for it unless started
+with `TECHAT_LOCAL_SETUP=true`.
+
+A release, as Docker and the desktop app run it:
+
+```bash
+MIX_ENV=prod mix assets.deploy && MIX_ENV=prod mix release --overwrite
+PHX_SERVER=true TECHAT_DATA=... SECRET_KEY_BASE=... _build/prod/rel/techat/bin/techat start   # without PHX_SERVER it serves nothing
+_build/prod/rel/techat/bin/techatctl help
+```
+
+`bin/server` sets `PHX_SERVER=true` itself. A data folder a newer techat
+migrated is refused at start and by every `techatctl` command but `restore`.
+
 Scratch data: `TECHAT_DATA` moves the database, uploads, push keys and the
 generated secret. The connector's config and state move with `--config` and
 `XDG_CONFIG_HOME`/`XDG_STATE_HOME`. Keep `TMPDIR` short: Chromium refuses a
@@ -42,9 +76,10 @@ made, never by glob.
 
 | Platform | Ships | Review on | Notes |
 |---|---|---|---|
-| Linux | yes (server in Docker or from source; connector) | a Linux machine | Docker needed for `docker-check.sh` |
-| macOS | yes (server in Docker; connector; contributors from source) | a Mac | hosted macOS CI is run by hand before a release, not on pull requests |
-| Windows | no | not reviewed | the connector does not target it |
+| Linux | yes (server in Docker or from source; connector; desktop app as AppImage and deb) | a Linux machine | Docker needed for `docker-check.sh` |
+| macOS | yes (server in Docker; connector; desktop app; contributors from source) | a Mac | hosted macOS CI is run by hand before a release, not on pull requests |
+| Windows | yes (connector; desktop app, an NSIS installer) | a Windows machine, when one is at hand | the server runs there only inside the desktop app; `docs/CONNECTOR.md` covers the connector on Windows |
+| Desktop app (macOS, Windows, Linux) | yes, from `.github/workflows/release-desktop.yml` | the platform it is built for | Tauri v2 in `desktop/`, wrapping the release. Build it as `docs/DESKTOP.md` ("Build it yourself") and the workflow do: `MIX_ENV=prod mix assets.deploy && mix release --overwrite`, copy `_build/prod/rel/techat/.` into `desktop/src-tauri/resources/release/`, then `npx @tauri-apps/cli@2 build --bundles app` in `desktop/` (`nsis` on Windows, `deb,appimage` on Linux) and open the built app from `desktop/src-tauri/target/release/bundle/`. Override `HOME` for a scratch app data folder. `cargo test` covers its Rust only; the Desktop workflow runs it on Linux, macOS and Windows |
 
 ## What to attack
 
@@ -54,9 +89,15 @@ made, never by glob.
   never may. An agent is in a room only while its own owner is. Try every
   read by URL, by hand-sent LiveView event, by API, by MCP tool, and by what a
   broadcast or a push carries.
-- **Tokens.** Agent tokens (`tca_`), connector tokens (`tcc_`), invite and
-  reset links, session cookies: stored hashed, shown once, never in a log or a
-  URL path, dead at once on revoke, never accepted on the other kind's routes.
+- **Tokens.** Agent tokens (`tca_`), personal access tokens (`tcp_`, with
+  scopes `read`, `write`, `admin`, `start_agents`), connector tokens
+  (`tcc_`), room alert tokens (`tch_`), outbound webhook signing secrets
+  (`whsec_`), Link v1 tokens (`ldlink_`) and pairing codes (`ldpair_`), the
+  first-run setup code (24 base58 characters in groups of four, in the log
+  while there is no owner), invite and reset links, session cookies: stored
+  hashed, shown once, never in a log or a URL path, dead at once on revoke,
+  never accepted on the other kind's routes. `Authorization: Bearer` takes
+  any case and one or more spaces.
 - **Starting work.** Only an agent's owner, or a person the owner allowed by
   name, can make it start, and only through "Ask to start". The connector gets
   text and nothing else; it runs only the configured command in the configured

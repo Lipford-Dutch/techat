@@ -463,6 +463,7 @@ defmodule TechatWeb.Mcp.Tools do
 
   defp run("search", scope, args) do
     with {:ok, room} <- search_room(scope, args["room"]),
+         nil <- no_such_room(scope, args["query"]),
          {:ok, found} <- Search.search(scope, args["query"], room: room, page: args["page"] || 1) do
       shaped = Enum.map(found.results, &JSON.message(&1, &1.room.slug))
 
@@ -502,6 +503,14 @@ defmodule TechatWeb.Mcp.Tools do
           "\n\nNext time call check_mentions with after=#{next}." <> more
 
       {:ok, text, %{mentions: shaped, after: next, more: more?}}
+    end
+  end
+
+  # The sentence the search page shows, as the tool's text.
+  defp no_such_room(scope, query) do
+    case Search.missing_room(scope, query) do
+      nil -> nil
+      name -> {:error, Search.no_such_room(name)}
     end
   end
 

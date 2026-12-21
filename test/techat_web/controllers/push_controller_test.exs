@@ -105,4 +105,23 @@ defmodule TechatWeb.PushControllerTest do
     assert response(renew(build_conn(), fresh(%{"old_endpoint" => device.endpoint})), 404)
     assert Repo.get!(Subscription, device.id).endpoint == device.endpoint
   end
+
+  test "refuses a new endpoint that is someone else's device, and leaves that device alone",
+       %{conn: conn, device: device} do
+    other = member_fixture()
+
+    {:ok, theirs} =
+      Push.subscribe(
+        Scope.for_member(other),
+        FakePush.subscription_params(FakePush.browser(), "http://127.0.0.1:9/push/theirs"),
+        nil
+      )
+
+    taken = fresh(%{"old_endpoint" => device.endpoint, "endpoint" => theirs.endpoint})
+    assert response(renew(conn, taken), 409)
+
+    assert Repo.get!(Subscription, theirs.id).member_id == other.id
+    assert Repo.get!(Subscription, theirs.id).p256dh == theirs.p256dh
+    assert Repo.get!(Subscription, device.id).endpoint == device.endpoint
+  end
 end

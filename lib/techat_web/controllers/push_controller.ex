@@ -13,7 +13,8 @@ defmodule TechatWeb.PushController do
   must be `application/json`, which another site cannot send without a
   preflight. A form, `text/plain` or any other body is refused with 415
   before it is read (`TechatWeb.Api.Parsers`). It only ever changes a
-  device of the member signed in.
+  device of the member signed in: a new endpoint that is already another
+  member's device is refused with 409, and that device is left alone.
   """
   use TechatWeb, :controller
 
@@ -38,6 +39,7 @@ defmodule TechatWeb.PushController do
           {:ok, _device} -> send_resp(conn, 204, "")
           {:error, :not_found} -> send_resp(conn, 404, "")
           {:error, :too_fast} -> send_resp(conn, 429, "")
+          {:error, :endpoint_taken} -> send_resp(conn, 409, "")
           {:error, _reason} -> send_resp(conn, 400, "")
         end
     end

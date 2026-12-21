@@ -3,6 +3,10 @@ import Config
 # The data folder when TECHAT_DATA is unset: data/ in the repo (git-ignored).
 config :techat, default_data_dir: Path.expand("../data", __DIR__)
 
+# A development server listens on loopback only, so /setup from this
+# machine asks for no setup code (TECHAT_LOCAL_SETUP overrides it).
+config :techat, :local_setup, true
+
 # Configure your database. Its file lives in the data folder (see Techat.Data).
 config :techat, Techat.Repo,
   pool_size: 5,

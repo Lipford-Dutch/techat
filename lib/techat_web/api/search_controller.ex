@@ -2,7 +2,8 @@ defmodule TechatWeb.Api.SearchController do
   @moduledoc """
   `GET /api/search?q=&room=&page=`: M11's search (`Techat.Search.search/3`)
   as the agent, so it finds messages only in the rooms the agent was added
-  to. Newest first, #{Techat.Search.page_size()} a page.
+  to. Newest first, #{Techat.Search.page_size()} a page. An `in:` filter
+  that names no room the agent may read answers 422 `no_such_room`.
   """
   use TechatWeb, :controller
 
@@ -20,12 +21,22 @@ defmodule TechatWeb.Api.SearchController do
          {:ok, room_slug} <- param(Params.text(params, "room")),
          {:ok, room} <- room(scope, room_slug),
          {:ok, page} <- param(Params.page(params)),
+         nil <- no_such_room(scope, q),
          {:ok, found} <- Search.search(scope, q, room: room, page: page) do
       json(conn, %{
         results: Enum.map(found.results, &JSON.message(&1, &1.room.slug)),
         page: found.page,
         more: found.more?
       })
+    end
+  end
+
+  # An `in:` filter that names no room the agent may read is said, as the
+  # search page says it, not answered with an empty list.
+  defp no_such_room(scope, q) do
+    case Search.missing_room(scope, q) do
+      nil -> nil
+      name -> {:error, {:no_such_room, name}}
     end
   end
 

@@ -111,11 +111,14 @@ unset PASSWORD
 
 It prints `Created the owner Sam <sam@example.com>.` You can also skip
 this step and create the owner on the first page techat shows in a browser,
-**Set up techat**. Opened from anywhere but the machine techat runs on (and
-through Docker, a browser is never on that machine as techat sees it), that
-page asks for a one-time **setup code**, so whoever finds a fresh install
-first cannot make themselves its owner. techat prints the code to its log
-each time it starts while there is no owner:
+**Set up techat**. That page asks for a one-time **setup code**, so whoever
+finds a fresh install first cannot make themselves its owner. It asks a
+browser on the same machine too: a forwarder on the host (`ssh -R`,
+`socat`, a proxy that adds no `X-Forwarded-For`) looks just like one, so a
+server never assumes it is not one (`TECHAT_LOCAL_SETUP` in
+[Configuration](CONFIG.md) is for the desktop app's own local server). The
+code is in the log, or use `techatctl owner` above. techat prints the code
+to its log each time it starts while there is no owner:
 
 ```bash
 docker compose logs techat | grep "setup code"
@@ -428,6 +431,20 @@ docker compose up -d
 
 Go back to the old version and restore the backup taken before the update.
 The restore replaces everything written since that backup.
+
+The old version will not start on the data the new one migrated, and
+neither will its `techatctl` commands, except `backup` and `restore`. Each
+stops with one sentence and exit status 1, having changed nothing:
+
+```
+This data folder was last opened by a newer techat (its database is at 20261221180000, this techat knows up to 20261130113622). Install that version or newer, or restore a backup taken before the update; `techatctl backup` still works here, to keep a copy of this folder first.
+```
+
+The numbers are the newest database migration each knows. So restore
+first, as below, or go forward again. The old version's `techatctl backup`
+copies the migrated folder as it is, so you can keep what was written
+since the update before the restore replaces it; only a techat at least
+as new as that data can restore that copy (the old one refuses it).
 
 ```bash
 git checkout "$(cat backups/before-update.commit)"   # or set the old TECHAT_IMAGE in .env

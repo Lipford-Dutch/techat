@@ -562,6 +562,58 @@ defmodule Techat.PushTest do
                )
     end
 
+    test "a browser profile two people share hands its one endpoint to whoever turned it on last",
+         %{sam: sam, lee: lee} do
+      browser = FakePush.browser()
+      endpoint = "https://push.example.com/shared-profile"
+      put_push_config(allow_loopback: false, resolver: &fake_dns/1)
+
+      {:ok, first} = Push.subscribe(scope(sam), FakePush.subscription_params(browser, endpoint))
+      {:ok, second} = Push.subscribe(scope(lee), FakePush.subscription_params(browser, endpoint))
+
+      refute Repo.get(Subscription, first.id)
+      assert Repo.get!(Subscription, second.id).member_id == lee.id
+      assert [%{endpoint: ^endpoint}] = Push.list_devices(scope(lee))
+      assert Push.list_devices(scope(sam)) == []
+    end
+
+    test "another person's endpoint sent with other keys is refused and their device stays",
+         %{sam: sam, lee: lee} do
+      endpoint = "https://push.example.com/someone-elses"
+      put_push_config(allow_loopback: false, resolver: &fake_dns/1)
+
+      {:ok, sams} =
+        Push.subscribe(scope(sam), FakePush.subscription_params(FakePush.browser(), endpoint))
+
+      assert {:error, :endpoint_taken} =
+               Push.subscribe(
+                 scope(lee),
+                 FakePush.subscription_params(FakePush.browser(), endpoint)
+               )
+
+      kept = Repo.get!(Subscription, sams.id)
+      assert {kept.member_id, kept.p256dh, kept.auth} == {sam.id, sams.p256dh, sams.auth}
+      assert Push.list_devices(scope(lee)) == []
+    end
+
+    test "a person's own endpoint sent with new keys replaces their device", %{lee: lee} do
+      endpoint = "https://push.example.com/own"
+      put_push_config(allow_loopback: false, resolver: &fake_dns/1)
+
+      {:ok, old} =
+        Push.subscribe(scope(lee), FakePush.subscription_params(FakePush.browser(), endpoint))
+
+      browser = FakePush.browser()
+      {:ok, new} = Push.subscribe(scope(lee), FakePush.subscription_params(browser, endpoint))
+
+      refute Repo.get(Subscription, old.id)
+
+      assert [%{id: id, p256dh: p256dh}] =
+               Push.list_devices(scope(lee)) |> Enum.map(&Repo.get!(Subscription, &1.id))
+
+      assert {id, p256dh} == {new.id, browser.public}
+    end
+
     test "an endpoint inside the network is refused again when sent to",
          %{sam: sam, lee: lee, general: general} do
       browser = FakePush.browser()

@@ -252,6 +252,14 @@ defmodule TechatWeb.Api.ConnectorTest do
       assert cerror!(get_api(nil, "/api/connector/work/0"), 401)
       assert cerror!(get_api("tcc_" <> String.duplicate("1", 43), "/api/connector/work/0"), 401)
       assert cerror!(get_api(ct, "/api/connector/work/0"), 404)
+
+      # More than one space after the scheme is the same token (RFC 7235).
+      conn =
+        build_conn()
+        |> put_req_header("authorization", "Bearer   " <> ct)
+        |> get("/api/connector/work/0")
+
+      assert cerror!(conn, 404)
     end
 
     test "a revoked connector, or one whose person was deactivated, is refused",

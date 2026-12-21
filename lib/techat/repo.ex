@@ -8,13 +8,18 @@ defmodule Techat.Repo do
   unless a `:database` is given when it starts: a second, unnamed repo on
   another file, as backup and restore use (`Techat.Backup.Database`).
   When the repo starts on a database not yet in WAL mode, one connection
-  switches it before the pool opens.
+  switches it before the pool opens; one a newer techat has migrated is
+  refused first (`Techat.SchemaCheck`).
   """
   @impl true
   def init(context, config) do
     path = config[:database] || Techat.Data.database_path!()
 
     if context == :supervisor do
+      # The app's own database, which a newer techat may have migrated:
+      # refused before anything writes to it (`Techat.SchemaCheck`). A
+      # second repo on another file (backup and restore) checks its own.
+      if is_nil(config[:database]), do: Techat.SchemaCheck.check!(path)
       writable!(Path.dirname(path))
       prepare_wal(path)
     end

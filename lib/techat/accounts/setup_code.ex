@@ -1,9 +1,10 @@
 defmodule Techat.Accounts.SetupCode do
   @moduledoc """
-  The one-time code that first run asks for when `/setup` is opened from
-  anywhere but this machine (`TechatWeb.RemoteIp.local?/1`), so whoever
-  reaches a fresh install first through a tunnel or a published port
-  cannot make themselves its owner.
+  The one-time code that first run asks for on `/setup`, so whoever
+  reaches a fresh install first through a tunnel, a forwarder or a
+  published port cannot make themselves its owner. Only a server started
+  with `TECHAT_LOCAL_SETUP=true` (the desktop app's own, and development)
+  asks none of a browser on this machine (`TechatWeb.RemoteIp.local?/1`).
 
   A code is 24 random base58 characters (about 140 bits), shown in groups
   of four. Only its SHA-256 hash is kept, in `instance_settings`

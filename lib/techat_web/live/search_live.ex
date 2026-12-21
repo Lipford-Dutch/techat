@@ -399,7 +399,7 @@ defmodule TechatWeb.SearchLive do
   defp result_count(1), do: "1 result"
   defp result_count(n), do: "#{n} results"
 
-  defp empty_text(_query, missing) when is_binary(missing), do: ~s(No room named "#{missing}".)
+  defp empty_text(_query, missing) when is_binary(missing), do: Search.no_such_room(missing)
   defp empty_text("", nil), do: "No messages match those filters."
 
   defp empty_text(query, nil),

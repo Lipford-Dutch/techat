@@ -672,9 +672,10 @@ code blocks and tables use the full available width.
   vertically centred auth card (`max-w-sm`, `rounded-xl border border-line
   bg-base-100 p-6 shadow-xs`) with the heading in `display`. A link that no
   longer works (used, expired, revoked) is a plain page saying so and what to
-  do, never an error page. Set up techat opened from another machine leads
-  with a **Setup code** field and one `meta` line in `ink-muted` saying where
-  the code is, the commands in `code`.
+  do, never an error page. Set up techat on a server (anything but the
+  desktop app's local workspace) leads with a **Setup code** field and one
+  `meta` line in `ink-muted` saying where the code is and that `techatctl
+  owner` can create the owner instead, the commands in `code`.
 - **One-time links (M1):** an invite or reset link is shown once, in a
   read-only `code` field with a Copy button, on `surface-200`, with the
   line "This is the only time the link is shown." An agent's token (M6)

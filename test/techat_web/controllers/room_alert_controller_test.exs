@@ -198,6 +198,14 @@ defmodule TechatWeb.RoomAlertControllerTest do
       ])
 
     assert %{"message_id" => _} = json_response(conn2, 201)
+
+    # RFC 7235 allows more than one space after the scheme.
+    conn3 =
+      alert(build_conn(), ctx.hook.id, %{"title" => "Spaced"}, [
+        {"authorization", "Bearer  " <> ctx.token}
+      ])
+
+    assert %{"message_id" => _} = json_response(conn3, 201)
   end
 
   test "a webhook-id over 200 characters is refused with 422", ctx do

@@ -14,6 +14,9 @@ defmodule TechatWeb.Api.FallbackController do
   def call(conn, {:error, {:bad_param, field}}),
     do: Errors.bad_request(conn, "#{field} has the wrong type or value. See docs/AGENTS-API.md.")
 
+  def call(conn, {:error, {:no_such_room, name}}),
+    do: Errors.send_error(conn, 422, "no_such_room", Techat.Search.no_such_room(name))
+
   def call(conn, {:error, :bad_cursor}),
     do: Errors.bad_request(conn, "before and after take a message id.")
 

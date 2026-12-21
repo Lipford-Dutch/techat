@@ -95,6 +95,26 @@ document.addEventListener("securitypolicyviolation", e =>
   console.error(`CSP violation: ${e.violatedDirective} blocked ${e.blockedURI}`))
 """
 
+# Whether a LiveView navigation is under way: LiveView says so with
+# phx:page-loading-start and -stop, and the page-load bar (topbar, a fixed
+# <canvas> on <body>) shows 300 ms into one. axe/2 waits for it to end.
+NAVIGATION_WATCH = """
+window.__techatNavigating = false;
+window.addEventListener("phx:page-loading-start", () => { window.__techatNavigating = true; });
+window.addEventListener("phx:page-loading-stop", () => { window.__techatNavigating = false; });
+"""
+
+# A settled page: no navigation under way, no page-load bar on screen, and
+# the main LiveView (when the page has one) connected.
+SETTLED = """() => {
+  if (window.__techatNavigating === true) return false;
+  const bar = [...document.querySelectorAll("body > canvas")]
+    .some(c => getComputedStyle(c).display !== "none");
+  if (bar) return false;
+  const main = document.querySelector("[data-phx-main]");
+  return !main || main.classList.contains("phx-connected");
+}"""
+
 # Requests to the app go straight to it, never through a proxy from the environment.
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -113,6 +133,7 @@ class Run:
         context.set_default_timeout(TIMEOUT_MS)
         context.on("request", self.watch_request)
         context.add_init_script(CSP_LISTENER)
+        context.add_init_script(NAVIGATION_WATCH)
 
     def watch(self, page, who):
         self.pages.setdefault(who, []).append(page)
@@ -818,6 +839,12 @@ def fast_mention(run):
     # Ada's page offers the members it was drawn with: draw it again with Kai in.
     page = run.owner.goto("/rooms/fast-mention")
     turns = [(page, "@Kai", "@Kai Moss "), (kai, "@Ada", "@Ada Owner ")]
+    # The posting limit (30 in any 10 seconds) counts the current and the
+    # previous 10-second window, so it looks back up to 20 seconds. Ada's
+    # posts in the checks just before this one could share that span with
+    # her 20 here, and the 31st is refused: its text stays in the box, the
+    # "@Kai" typed after it follows a digit and opens no list. Let them pass.
+    page.wait_for_timeout(21_000)
     for i in range(40):
         page, typed, picked = turns[i % 2]
         box = page.locator("#composer-body")
@@ -827,6 +854,8 @@ def fast_mention(run):
         box.press("Enter")
         # The box is read-only while the send is on its way; type the moment it is not.
         expect(box).to_be_editable()
+        refused = page.locator("#composer-error").inner_text()
+        ensure(refused.strip() == "", f"round {i}: the send was refused: {refused.strip()}")
         box.press_sequentially(typed)
         options.first.wait_for()
         box.press("Enter")
@@ -2139,6 +2168,9 @@ def accessibility_tree(run):
 def axe(page, where):
     """Fails on anything axe-core finds. It is handed to the page by the
     browser's debugger, which the Content-Security-Policy does not stop."""
+    # Not while a page is still loading: the page-load bar is a <canvas>
+    # outside every landmark, and on a loaded machine it is on screen.
+    page.wait_for_function(SETTLED)
     if not page.evaluate("() => !!window.axe"):
         page.evaluate(AXE.read_text())
     # What is still fading in would be read at half its contrast.
