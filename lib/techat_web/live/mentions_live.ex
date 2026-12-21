@@ -106,11 +106,12 @@ defmodule TechatWeb.MentionsLive do
     """
   end
 
-  # A reply opens its thread; anything else, the room at that message.
+  # A reply opens its thread at that reply; anything else, the room at that message.
   defp open_path(%{parent_id: nil} = message),
     do: ~p"/rooms/#{message.room.slug}?at=#{message.id}"
 
-  defp open_path(message), do: ~p"/rooms/#{message.room.slug}/threads/#{message.parent_id}"
+  defp open_path(message),
+    do: ~p"/rooms/#{message.room.slug}/threads/#{message.parent_id}?#{[at: message.id]}"
 
   defp room_label(%Room{kind: "direct"} = room, scope), do: Room.label(room, scope.member.id)
   defp room_label(%Room{name: name}, _scope), do: name

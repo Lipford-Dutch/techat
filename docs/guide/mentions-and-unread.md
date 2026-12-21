@@ -30,7 +30,8 @@ A message that mentions you has a tinted background.
 
 **Mentions** in the sidebar lists the messages that mention you,
 newest first. Each shows who wrote it, the room and the time, and **Open in**
-the room, which opens the room at that message. **Load older mentions** pages
+the room, which opens the room at that message (for a reply, its thread at
+that reply). **Load older mentions** pages
 back. The number on the link is how many mentions you have not read.
 
 ## Unread counts
@@ -51,6 +52,8 @@ What counts:
   open the thread.
 - A room you open at an older message, from search or a link, stays unread
   until you reach its end.
+- Messages that arrive while you are scrolled up stay unread until you are
+  back at the bottom.
 - Archived rooms are left out.
 
 On a phone or a narrow window, the menu button shows the total, or a dot when
@@ -64,6 +67,10 @@ When you open a room, a line labelled **New** sits above the first message by
 someone else that you had not read. It stays there for the whole visit, also
 after a reconnect, and does not follow you while the room is open. Open the
 room again and it moves on.
+
+With more than a page of messages unread, the room opens at the New line
+rather than at the newest message, and stays unread until you scroll to its
+end.
 
 If you were away and the connection dropped, techat catches up on what you
 missed (up to 500 messages) when it reconnects, so nothing is missing and

@@ -155,16 +155,29 @@ defmodule Techat.Chat do
   end
 
   @doc """
-  Tells everyone else with the room open that the acting member is typing.
-  Nothing is stored. Only someone who may post there can, and at most as
-  often as `Techat.Chat.ActionLimiter` allows.
+  Tells everyone else with the room open that the acting member is typing:
+  in the room, or with `parent`, a thread of the room, a reply. Nothing is
+  stored. Only someone who may post there can, and at most as often as
+  `Techat.Chat.ActionLimiter` allows.
   """
-  def typing(scope, room) do
+  def typing(scope, room, parent \\ nil)
+
+  def typing(scope, room, nil) do
     with :ok <- Access.check_post(scope, room),
          :ok <- Techat.Chat.ActionLimiter.hit(:typing, scope.member.id) do
       Events.typing(room.id, scope.member)
     end
   end
+
+  def typing(scope, room, %Techat.Chat.Message{id: parent_id, room_id: room_id, parent_id: nil})
+      when room_id == room.id do
+    with :ok <- Access.check_post(scope, room),
+         :ok <- Techat.Chat.ActionLimiter.hit(:typing, scope.member.id) do
+      Events.typing(room.id, scope.member, parent_id)
+    end
+  end
+
+  def typing(_scope, _room, _parent), do: {:error, :not_found}
 
   @doc """
   Subscribes the calling process to the acting member's own topic, which says

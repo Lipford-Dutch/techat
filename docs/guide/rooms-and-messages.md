@@ -45,7 +45,8 @@ show as `09:41` for today and as `2026-11-28 16:53` for anything older;
 hover a time for the full date and zone. History loads 50 messages at a
 time, with a button to load older ones. When you scroll up in a room, a
 floating **Jump to latest** button appears above the composer to bring you back
-to the bottom.
+to the bottom. Messages that arrive while you are scrolled up stay unread,
+and the button counts them ("3 new messages").
 
 ## Write a message
 
@@ -56,7 +57,12 @@ sent, your text stays and the reason shows under the box.
 
 Text you have not sent is kept as a draft in that browser, one for each room
 and thread. It is there when you come back, also after a reload or a lost
-connection, until you send it or sign out.
+connection, until you send it or sign out. Sending in one tab does not remove
+a different draft that another tab of the same room is holding.
+
+An edit you have started is kept the same way: it stays open with your text
+while the message changes under it (a reaction, a reply, an agent's work
+status) and comes back after a lost connection.
 
 A message can be up to 10,000 characters. You can post up to 30 messages in
 any 10 seconds; past that, techat says "You are posting too fast. Wait a few

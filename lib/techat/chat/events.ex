@@ -76,14 +76,15 @@ defmodule Techat.Chat.Events do
   end
 
   @doc false
-  # Tells everyone else with the room open that this member is typing.
-  def typing(room_id, member) do
-    Phoenix.PubSub.broadcast_from(
-      @pubsub,
-      self(),
-      typing_topic(room_id),
-      {:typing, member.id, member.name}
-    )
+  # Tells everyone else with the room open that this member is typing: in
+  # the room, or a reply in the thread of `parent_id`.
+  def typing(room_id, member, parent_id \\ nil) do
+    event =
+      if parent_id,
+        do: {:thread_typing, parent_id, member.id, member.name},
+        else: {:typing, member.id, member.name}
+
+    Phoenix.PubSub.broadcast_from(@pubsub, self(), typing_topic(room_id), event)
   end
 
   @doc false

@@ -81,7 +81,7 @@ defmodule TechatWeb.ThreadComponents do
         title={Times.full(@message.last_reply_at, @zone)}
         class="font-medium text-ink-muted"
       >
-        {Times.short(@message.last_reply_at, @zone, DateTime.utc_now())}
+        {Times.dated(@message.last_reply_at, @zone)}
       </time>
     </.link>
     """
@@ -168,6 +168,7 @@ defmodule TechatWeb.ThreadComponents do
         id="thread-scroller"
         class="min-h-0 flex-1 overflow-y-auto px-2 py-2"
         phx-hook=".ThreadScroller"
+        data-thread={@thread.parent.id}
         data-at={@thread.focus}
       >
         <ol id="thread-parent" aria-label="Thread parent">
@@ -299,6 +300,13 @@ defmodule TechatWeb.ThreadComponents do
         agents={@startable}
         error={@chooser.error}
       />
+      <p
+        id="thread-typing"
+        class="min-h-4 px-4 pb-1 text-meta font-medium text-ink-muted"
+        aria-live="polite"
+      >
+        {TechatWeb.RoomLive.typing_text(@thread.typing)}
+      </p>
       <.thread_composer
         :if={@can_post}
         startable={Enum.map(@startable, & &1.id)}
@@ -348,9 +356,12 @@ defmodule TechatWeb.ThreadComponents do
     <script :type={Phoenix.LiveView.ColocatedHook} name=".ThreadScroller">
       // Opens at the newest reply (or the one a search result named, marked
       // for a moment) and follows new ones while you are at the bottom; older
-      // replies loaded above keep your place.
+      // replies loaded above keep your place. Another thread, or another
+      // reply named, in the same panel opens the same way.
       export default {
-        mounted() {
+        mounted() { this.open() },
+        open() {
+          this.shown = `${this.el.dataset.thread}:${this.el.dataset.at || ""}`
           const target = this.el.dataset.at && document.getElementById(`thread-reply-${this.el.dataset.at}`)
           if (target) {
             target.scrollIntoView({block: "center"})
@@ -371,6 +382,7 @@ defmodule TechatWeb.ThreadComponents do
           this.anchor = first && {id: first.id, bottom: first.getBoundingClientRect().bottom}
         },
         updated() {
+          if (this.shown !== `${this.el.dataset.thread}:${this.el.dataset.at || ""}`) return this.open()
           const anchor = this.anchor && document.getElementById(this.anchor.id)
           if (this.atBottom) this.el.scrollTop = this.el.scrollHeight
           else if (anchor) this.el.scrollTop += anchor.getBoundingClientRect().bottom - this.anchor.bottom
@@ -423,6 +435,7 @@ defmodule TechatWeb.ThreadComponents do
           placeholder="Reply in thread"
           phx-hook="TechatWeb.ComposerComponents.Composer"
           data-typing="true"
+          data-typing-event="thread_typing"
           data-mention-box="thread-mention-box"
           data-members={JSON.encode!(@members)}
           data-search={to_string(@search)}

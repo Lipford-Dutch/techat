@@ -559,6 +559,19 @@ scope = Scope.for_member(Repo.get_by!(Member, email: "ada@example.com"))
 for i <- 1..120, do: {:ok, _} = Chat.create_message(scope, room, %{"body" => "History message #{i}"})
 """
 
+# 120 messages by Ada in a room Lee has joined and never read.
+SEED_BACKLOG = """
+Application.put_env(:techat, Techat.Chat.PostLimiter, per_member: 1000)
+Techat.Release.start()
+alias Techat.{Chat, Repo}
+alias Techat.Accounts.{Member, Scope}
+ada = Scope.for_member(Repo.get_by!(Member, email: "ada@example.com"))
+lee = Scope.for_member(Repo.get_by!(Member, email: "lee@example.com"))
+{:ok, room} = Chat.create_room(ada, %{"name" => "Backlog", "kind" => "open"})
+{:ok, _} = Chat.join_room(lee, room.id)
+for i <- 1..120, do: {:ok, _} = Chat.create_message(ada, room, %{"body" => "Backlog message #{i}"})
+"""
+
 # Message 100 of 700: too far back (more than 500) to load up to the newest.
 SEED_FAR_BACK = """
 Techat.Release.start()
@@ -628,11 +641,17 @@ def history_no_yank(run):
     after = top_of(page, anchor)
     ensure(abs(after - before) < 2, f"a new message moved the view {after - before:.0f}px")
     expect(message_by_text(page, "a message while you read")).not_to_be_in_viewport()
+    # It stays unread until the bottom is on screen again.
+    badge = sidebar_link(page, "/rooms/history").locator("[id^=unread-]")
+    expect(badge).to_contain_text("1")
+    page.locator(SCROLLER).evaluate("el => { el.scrollTop = el.scrollHeight }")
+    expect(badge).to_have_count(0)
 
 
 @check("history: a link to a message far back opens there, and a reconnect does not move it")
 def history_far_back(run):
     target_id = mix_run(SEED_FAR_BACK).strip().splitlines()[-1]
+    run.state["far_back"] = target_id
     # A full page load: the browser joins holding the page as first rendered.
     page = run.owner.goto(f"/rooms/far-back?at={target_id}")
     target = page.locator(f"#message-{target_id}")
@@ -703,6 +722,62 @@ def read_on_focus(run):
     expect(page).not_to_have_title(re.compile(r"^\("))
 
 
+def scroll_to_end(page, badge):
+    """Scrolls the list down until the room's badge goes (its end was seen)."""
+    deadline = time.monotonic() + 10
+    while badge.count() and time.monotonic() < deadline:
+        page.locator(SCROLLER).evaluate("el => { el.scrollTop = el.scrollHeight }")
+        page.wait_for_timeout(100)
+    expect(badge).to_have_count(0)
+
+
+@check("unread: a room with 120 unread opens at the New line and stays unread until its end")
+def unread_backlog(run):
+    mix_run(SEED_BACKLOG)
+    page = run.lee.goto("/rooms/general")
+    badge = sidebar_link(page, "/rooms/backlog").locator("[id^=unread-]")
+    expect(badge).to_contain_text("99+")
+    sidebar_link(page, "/rooms/backlog").click()
+    page.wait_for_url(re.compile("/rooms/backlog$"))
+    connected(page)
+    expect(page.locator("#new-line")).to_be_in_viewport()
+    expect(page.locator("#messages > li", has=page.locator("#new-line"))).to_contain_text("Backlog message 1")
+    ensure(not at_bottom(page), "the room opened at its end")
+    # Longer than the page waits to write what it read.
+    page.wait_for_timeout(3500)
+    expect(badge).to_contain_text("99+")
+    scroll_to_end(page, badge)
+
+
+@check("unread: messages that arrive while scrolled up stay unread; the pill counts them")
+def unread_scrolled_up(run):
+    page = run.lee.page
+    badge = sidebar_link(page, "/rooms/backlog").locator("[id^=unread-]")
+    pill = page.locator("#jump-to-latest")
+    page.locator(SCROLLER).evaluate("el => { el.scrollTop = 0 }")
+    expect(pill).to_be_visible()
+    expect(pill).to_have_text("Jump to latest")
+    owner = run.owner.goto("/rooms/backlog")
+    for n in range(1, 4):
+        post(owner, f"while Lee reads back {n}")
+    expect(pill).to_have_text("3 new messages")
+    expect(badge).to_contain_text("3")
+    pill.click()
+    expect(message_by_text(page, "while Lee reads back 3")).to_be_in_viewport()
+    expect(badge).to_have_count(0)
+    expect(pill).to_be_hidden()
+    expect(pill).to_have_text("Jump to latest")
+    # On a page of older messages the pill loads the newest.
+    run.lee.goto(f"/rooms/far-back?at={run.state['far_back']}")
+    expect(page.locator("#room-not-latest")).to_be_attached()
+    page.locator(SCROLLER).evaluate("el => { el.scrollTop = 0 }")
+    expect(pill).to_be_visible()
+    pill.click()
+    page.wait_for_url(re.compile("/rooms/far-back$"))
+    expect(page.locator("#room-not-latest")).to_have_count(0)
+    expect(message_by_text(page, "Far back 700")).to_be_in_viewport()
+
+
 @check("mentions: @ opens the list, arrows and Enter pick, the chip renders, the count rises")
 def mentions(run):
     page = run.owner.goto(ROOM)
@@ -727,6 +802,44 @@ def mentions(run):
     chip = message_by_text(page, "please look").locator(".mention")
     expect(chip).to_have_text("@Kai Moss")
     expect(run.kai.page.locator("#mentions-count")).to_contain_text("1")
+
+
+@check("mentions: '@Kai' or '@Ada' and Enter straight after a send picks the name, 40 rounds running")
+def fast_mention(run):
+    # A room of its own, so the 40 messages leave the check room's history
+    # alone. Two people take turns, so neither posts fast enough to be
+    # refused, and not Lee, whose typing signals the typing check counts on.
+    page = run.owner.goto("/rooms/new")
+    page.get_by_label("Name").fill("Fast mention")
+    page.get_by_role("button", name="Create room").click()
+    page.wait_for_url(re.compile("/rooms/fast-mention$"))
+    connected(page)
+    kai = join(run.kai, "/rooms/fast-mention")
+    # Ada's page offers the members it was drawn with: draw it again with Kai in.
+    page = run.owner.goto("/rooms/fast-mention")
+    turns = [(page, "@Kai", "@Kai Moss "), (kai, "@Ada", "@Ada Owner ")]
+    for i in range(40):
+        page, typed, picked = turns[i % 2]
+        box = page.locator("#composer-body")
+        options = page.locator("#mention-box-list [role=option]")
+        box.click()
+        box.fill(f"fast round {i}")
+        box.press("Enter")
+        # The box is read-only while the send is on its way; type the moment it is not.
+        expect(box).to_be_editable()
+        box.press_sequentially(typed)
+        options.first.wait_for()
+        box.press("Enter")
+        expect(box).to_have_value(picked)
+        expect(message_by_text(page, f"fast round {i}")).to_have_count(1)
+        box.fill("")
+    for page, _, _ in turns:
+        half = page.locator("#messages > li .message-body", has_text=re.compile(r"^\s*@(Kai|Ada)\s*$"))
+        ensure(half.count() == 0, "a half-typed mention was posted")
+    # Twenty posts each count against Ada's and Kai's posting and typing
+    # limits for two of their 10-second windows: let those pass, so the
+    # checks after this one are not refused as too fast.
+    page.wait_for_timeout(21_000)
 
 
 @check("direct message: start one; it appears for the other person")
@@ -1254,8 +1367,19 @@ def ask_to_start(run):
     expect(status).to_have_attribute("data-status", "queued")
     _, work = api(run, "GET", "/api/connector/work?wait=0", connector)
     claim = {"claim": work["claim"]}
+    # An edit open on the message keeps its form and text through the
+    # status change that redraws it.
+    message = message_by_text(page, "run the tests")
+    message.locator("button[phx-click=edit]").click()
+    edit = message.locator("textarea[id^=edit-body-]")
+    expect(edit).to_be_focused()
+    edit.press("End")
+    edit.press_sequentially(" again")
     api(run, "POST", f"/api/connector/work/{work['id']}/started", connector, claim)
     expect(status).to_have_attribute("data-status", "started")
+    expect(edit).to_have_value("@Builder run the tests again")
+    edit.press("Escape")
+    expect(edit).to_have_count(0)
     api(run, "POST", f"/api/connector/work/{work['id']}/finished", connector, {**claim, "exit_status": 0})
     expect(status).to_have_attribute("data-status", "finished")
 
@@ -1386,6 +1510,18 @@ def drafts(run):
     expect(box).to_have_value("")
     page = run.lee.goto(ROOM)
     expect(box).to_have_value("")
+    # Sending in one tab leaves the draft another tab of the room holds.
+    other = run.lee.new_page()
+    run.lee.goto(ROOM, other)
+    box.fill("sent from the first tab")
+    other.locator("#composer-body").fill("kept in the other tab")
+    box.press("Enter")
+    expect(message_by_text(page, "sent from the first tab")).to_have_count(1)
+    expect(box).to_have_value("")
+    other.close()
+    page = run.lee.goto(ROOM)
+    expect(box).to_have_value("kept in the other tab")
+    box.fill("")
     # A thread has its own.
     _, thread = run.state["thread"]
     reply = page.locator("#thread-composer-body")

@@ -29,8 +29,10 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 // Sent each time a LiveView joins: the browser's time zone, so times show in
 // the viewer's zone; the newest message the page already holds, so a room
 // that reconnects is sent what it missed and nothing twice; whether that is
-// the room's newest (not a page of older ones); and whether the window has
-// focus, so a room opened in the background is not marked read.
+// the room's newest (not a page of older ones); whether the window has
+// focus, so a room opened in the background is not marked read; whether the
+// list is at its bottom, so what arrived while scrolled up stays unread; and
+// which messages have an edit open, so the edit comes back.
 // The Phoenix socket also calls this, with no element, for its own connect
 // parameters: then only the CSRF token, which the session needs.
 const connectParams = el => {
@@ -46,6 +48,8 @@ const connectParams = el => {
     // put after a reconnect, and whether the room has been seen to its end.
     new_line_id: el.querySelector("#message-scroller")?.dataset.newLine ?? null,
     caught_up: el.querySelector("#message-scroller")?.dataset.caughtUp ?? null,
+    at_bottom: el.querySelector("#message-scroller")?.atBottom ?? null,
+    editing: Array.from(el.querySelectorAll("#messages textarea[id^=edit-body-]"), t => t.id.slice(10)),
   }
 }
 // The message lists of a room and a thread are logs (role="log") that a
@@ -359,10 +363,13 @@ if (process.env.NODE_ENV === "development") {
 
 
 // When the thread panel closes, focus goes back to the message it came from:
-// its thread line, else its "Reply in thread" action.
+// its thread line, else its "Reply in thread" action. A thread opened from
+// elsewhere (Threads, Mentions, a search result, a link) whose message is not
+// on the page gives it to the composer, else to the page's main region.
 window.addEventListener("phx:thread:closed", e => {
   const id = e.detail.id
-  const target = document.getElementById(`thread-link-${id}`) || document.getElementById(`reply-in-thread-${id}`)
+  const target = document.getElementById(`thread-link-${id}`) || document.getElementById(`reply-in-thread-${id}`) ||
+    document.getElementById("composer-body") || document.getElementById("main")
   if (target) target.focus()
 })
 
