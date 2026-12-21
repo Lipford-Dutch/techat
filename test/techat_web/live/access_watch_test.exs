@@ -88,6 +88,14 @@ defmodule TechatWeb.AccessWatchTest do
   end
 
   describe "a stale owner page" do
+    # The page under test closes by redirecting. Under load its process can
+    # exit before the test proxy has unlinked the test, so the test traps
+    # exits and judges by `assert_redirect` (seen once on macOS CI).
+    setup do
+      Process.flag(:trap_exit, true)
+      :ok
+    end
+
     test "Members and Connections refuse every event and close", %{} do
       _other = owner_fixture()
       owner = owner_fixture()
