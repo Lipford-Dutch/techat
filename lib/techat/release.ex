@@ -314,7 +314,7 @@ defmodule Techat.Release do
           {:ok, public_url("/reset-password?token=#{token}")}
 
         {:error, :deactivated} ->
-          {:error, "#{email} is deactivated. Reactivate them first: techatctl members reactivate --email #{email}"}
+          {:error, "#{email} is deactivated, so no link was made; reactivate them first."}
       end
     end
   end
@@ -369,12 +369,12 @@ defmodule Techat.Release do
 
         {:error, :last_owner} ->
           {:error,
-           "#{member_label(person)} is the last active owner, so nothing was changed. " <>
-             "Make someone else an owner first: techatctl members owner --email EMAIL"}
+           "#{member_label(person)} is the last active owner, so nothing was changed; " <>
+             "make someone else an owner first."}
 
         {:error, :deactivated} ->
           {:error,
-           "#{member_label(person)} is deactivated, so nothing was changed. Reactivate them first."}
+           "#{member_label(person)} is deactivated, so nothing was changed; reactivate them first."}
 
         {:error, _} ->
           {:error, "Nothing was changed."}
