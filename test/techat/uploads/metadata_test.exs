@@ -246,8 +246,8 @@ defmodule Techat.Uploads.MetadataTest do
     defp do_parse_webp(<<>>, acc), do: Enum.reverse(acc)
 
     defp do_parse_webp(<<fourcc::binary-size(4), len::little-32, rest::binary>>, acc) do
-      padded = len + rem(len, 2)
-      <<data::binary-size(len), _pad::binary-size(padded - len), rest::binary>> = rest
+      pad = rem(len, 2)
+      <<data::binary-size(^len), _pad::binary-size(^pad), rest::binary>> = rest
       do_parse_webp(rest, [{fourcc, data} | acc])
     end
 
