@@ -12,7 +12,7 @@ beside the room (over the room on a narrow screen). Type in the box that says
 
 Under a message that has replies, one line opens its thread: the latest
 replier's picture, the count ("1 reply", "3 replies"), who replied last and
-when, with the date. The count leaves out removed replies. While someone
+when. The count leaves out removed replies. While someone
 types a reply, "Sam is typing" shows above the thread's own box, only for
 people with that thread open.
 

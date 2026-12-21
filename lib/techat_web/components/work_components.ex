@@ -22,6 +22,7 @@ defmodule TechatWeb.WorkComponents do
   attr :message, :map, required: true
   attr :viewer_id, :integer, required: true
   attr :zone, :string, required: true
+  attr :clock, :atom, default: :h24
   attr :dom, :string, default: "", doc: ~s(an id prefix: "" in the room, "thread-" in the panel)
 
   @doc "The status lines of a message's work requests; nothing when it has none."
@@ -36,7 +37,7 @@ defmodule TechatWeb.WorkComponents do
         data-status={r.status}
         class="flex flex-wrap items-center gap-x-1 gap-y-0.5"
       >
-        <.state r={r} zone={@zone} />
+        <.state r={r} zone={@zone} clock={@clock} />
         <span class="text-meta font-medium text-ink-muted">· work request for</span>
         <TechatWeb.MemberComponents.agent_badge member={r.agent} />
         <button
@@ -56,6 +57,7 @@ defmodule TechatWeb.WorkComponents do
 
   attr :r, :map, required: true
   attr :zone, :string, required: true
+  attr :clock, :atom, default: :h24
 
   @doc """
   The state itself (`.work-status` and `.work-status--<status>` in the
@@ -70,7 +72,7 @@ defmodule TechatWeb.WorkComponents do
     ]}>
       <.icon name={icon_name(@r.status)} class="size-3.5 shrink-0" />
       <span class="sr-only">Work request:</span>
-      {state_text(@r, DateTime.utc_now(:second), @zone)}
+      {state_text(@r, DateTime.utc_now(:second), @zone, @clock)}
     </span>
     """
   end
@@ -79,27 +81,29 @@ defmodule TechatWeb.WorkComponents do
   defp requests(_message), do: []
 
   @doc "The state word with its reason or what it waits for, in the viewer's time zone."
-  def state_text(%Request{status: "queued", connector_quiet?: true} = r, now, _zone) do
+  def state_text(request, now, zone, clock \\ :h24)
+
+  def state_text(%Request{status: "queued", connector_quiet?: true} = r, now, _zone, _clock) do
     age = queued_age(r.inserted_at, now)
     "queued#{age}, waiting for #{owner_name(r)}'s connector"
   end
 
-  def state_text(%Request{status: "queued"} = r, now, _zone) do
+  def state_text(%Request{status: "queued"} = r, now, _zone, _clock) do
     "queued#{queued_age(r.inserted_at, now)}"
   end
 
-  def state_text(%Request{status: status, reason: reason}, _now, _zone)
+  def state_text(%Request{status: status, reason: reason}, _now, _zone, _clock)
       when status in ["failed", "cancelled"] and is_binary(reason),
       do: "#{status}: #{reason}"
 
-  def state_text(%Request{status: "started"} = r, now, zone) do
+  def state_text(%Request{status: "started"} = r, now, zone, clock) do
     on = if r.machine, do: " on #{r.machine}", else: ""
 
     cond do
       not is_nil(r.progress_at) and
           (not is_nil(r.silent_warned_at) or
              DateTime.diff(now, r.progress_at) >= Timeouts.silent_warning_seconds()) ->
-        "started#{on}; no word since #{Times.short(r.progress_at, zone, now)}"
+        "started#{on}; no word since #{Times.short(r.progress_at, zone, clock, now)}"
 
       r.progress ->
         "started#{on}: #{r.progress}"
@@ -109,7 +113,7 @@ defmodule TechatWeb.WorkComponents do
     end
   end
 
-  def state_text(%Request{status: status}, _now, _zone), do: status
+  def state_text(%Request{status: status}, _now, _zone, _clock), do: status
 
   defp queued_age(nil, _now), do: ""
 

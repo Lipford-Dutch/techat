@@ -166,14 +166,18 @@ defmodule TechatWeb.MemberComponents do
   """
   attr :at, :any, required: true, doc: "a DateTime, or nil when it never was"
   attr :zone, :string, required: true
+  attr :clock, :atom, default: :h24
 
   def last_active(assigns) do
     ~H"""
     <span :if={is_nil(@at)}>Not active yet</span>
     <span :if={@at}>
       Last active
-      <time datetime={TechatWeb.Times.iso(@at)} title={TechatWeb.Times.full(@at, @zone)}>
-        {TechatWeb.Times.short(@at, @zone)}
+      <time
+        datetime={TechatWeb.Times.iso(@at)}
+        title={TechatWeb.Times.full(@at, @zone, @clock)}
+      >
+        {TechatWeb.Times.short(@at, @zone, @clock)}
       </time>
     </span>
     """

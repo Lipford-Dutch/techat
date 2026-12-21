@@ -15,11 +15,15 @@ defmodule TechatWeb.ProfileLive do
   @impl true
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
-    zone = if connected?(socket), do: Times.zone((get_connect_params(socket) || %{})["time_zone"])
+
+    {zone, clock} =
+      if connected?(socket),
+        do: Times.from_connect_params(get_connect_params(socket)),
+        else: Times.from_connect_params(nil)
 
     {:ok,
      socket
-     |> assign(page_title: "Profile", zone: zone || "Etc/UTC")
+     |> assign(page_title: "Profile", zone: zone, clock: clock)
      |> assign(name_form: to_form(Accounts.change_name(scope)))
      |> assign(password_form: to_form(%{}, as: "password"), photo_error: nil)
      |> assign(connector_form: to_form(Work.change_connector(), as: :connector))
@@ -220,7 +224,13 @@ defmodule TechatWeb.ProfileLive do
               <p class="truncate text-body font-semibold">{c.name}</p>
               <p class="text-meta font-medium text-ink-muted">
                 <%= if c.last_seen_at do %>
-                  Last checked in {Times.full(c.last_seen_at, @zone)}
+                  Last checked in
+                  <time
+                    datetime={Times.iso(c.last_seen_at)}
+                    title={Times.full(c.last_seen_at, @zone, @clock)}
+                  >
+                    {Times.short(c.last_seen_at, @zone, @clock)}
+                  </time>
                   <span :if={c.machine}>
                     from {c.machine}
                   </span>
@@ -322,7 +332,13 @@ defmodule TechatWeb.ProfileLive do
               <p class="text-meta font-medium text-ink-muted">
                 {scope_words(t.scopes)} ·
                 <%= if t.last_used_at do %>
-                  Last used {Times.full(t.last_used_at, @zone)}
+                  Last used
+                  <time
+                    datetime={Times.iso(t.last_used_at)}
+                    title={Times.full(t.last_used_at, @zone, @clock)}
+                  >
+                    {Times.short(t.last_used_at, @zone, @clock)}
+                  </time>
                 <% else %>
                   Not used yet.
                 <% end %>

@@ -41,6 +41,7 @@ const connectParams = el => {
   return {
     _csrf_token: csrfToken,
     time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    hour_cycle: Intl.DateTimeFormat(undefined, {hour: "numeric"}).resolvedOptions().hourCycle,
     last_message_id: ids.length > 0 ? Math.max(...ids) : null,
     following: !el.querySelector("#room-not-latest"),
     focused: document.hasFocus() && !document.hidden,

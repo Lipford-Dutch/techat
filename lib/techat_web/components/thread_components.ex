@@ -46,6 +46,7 @@ defmodule TechatWeb.ThreadComponents do
   attr :room, :map, required: true
   attr :message, :map, required: true
   attr :zone, :string, required: true
+  attr :clock, :atom, default: :h24
 
   def thread_footer(assigns) do
     ~H"""
@@ -78,10 +79,10 @@ defmodule TechatWeb.ThreadComponents do
       <time
         :if={@message.last_reply_at}
         datetime={Times.iso(@message.last_reply_at)}
-        title={Times.full(@message.last_reply_at, @zone)}
+        title={Times.full(@message.last_reply_at, @zone, @clock)}
         class="font-medium text-ink-muted"
       >
-        {Times.dated(@message.last_reply_at, @zone)}
+        {Times.short(@message.last_reply_at, @zone, @clock)}
       </time>
     </.link>
     """
@@ -106,6 +107,7 @@ defmodule TechatWeb.ThreadComponents do
     doc: "the room's name, or a direct message's other members"
 
   attr :zone, :string, required: true
+  attr :clock, :atom, default: :h24
   attr :viewer_id, :integer, required: true
   attr :can_post, :boolean, required: true
   attr :members, :list, default: [], doc: "who `@` offers in the reply box (M3)"
@@ -176,6 +178,8 @@ defmodule TechatWeb.ThreadComponents do
             id={"thread-parent-#{@thread.parent.id}"}
             entry={%{message: @thread.parent, day: nil, head?: true}}
             zone={@zone}
+            clock={@clock}
+            show_date
           >
             <.message
               message={@thread.parent}
@@ -204,6 +208,7 @@ defmodule TechatWeb.ThreadComponents do
                   message={message}
                   viewer_id={@viewer_id}
                   zone={@zone}
+                  clock={@clock}
                   dom="thread-"
                 />
               </:footer>
@@ -236,7 +241,14 @@ defmodule TechatWeb.ThreadComponents do
           aria-label="Replies"
         >
           <ol id="thread-replies" phx-update="stream">
-            <.message_group :for={{dom_id, entry} <- @replies} id={dom_id} entry={entry} zone={@zone}>
+            <.message_group
+              :for={{dom_id, entry} <- @replies}
+              id={dom_id}
+              entry={entry}
+              zone={@zone}
+              clock={@clock}
+              show_date
+            >
               <.message
                 message={entry.message}
                 viewer_id={@viewer_id}

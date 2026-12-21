@@ -13,11 +13,14 @@ defmodule TechatWeb.WorkLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    zone = if connected?(socket), do: Times.zone(get_connect_params(socket)["time_zone"])
+    {zone, clock} =
+      if connected?(socket),
+        do: Times.from_connect_params(get_connect_params(socket)),
+        else: Times.from_connect_params(nil)
 
     {:ok,
      socket
-     |> assign(page_title: "Work", zone: zone || "Etc/UTC", work_listener: true)
+     |> assign(page_title: "Work", zone: zone, clock: clock, work_listener: true)
      |> assign(page: 1, requests: [], more?: false)}
   end
 
@@ -54,7 +57,7 @@ defmodule TechatWeb.WorkLive do
       </p>
       <ol id="work-requests" class="divide-y divide-line" aria-label="Work requests">
         <li :for={r <- @requests} id={"work-#{r.id}"} class="grid grid-cols-1 gap-1 py-3">
-          <p><WorkComponents.state r={r} zone={@zone} /></p>
+          <p><WorkComponents.state r={r} zone={@zone} clock={@clock} /></p>
           <p class="text-body break-words">{r.title}</p>
           <div class="flex flex-wrap items-baseline gap-x-2 text-meta font-medium text-ink-muted">
             <.member_name member={r.agent} class="text-meta font-semibold text-base-content" />
@@ -62,8 +65,11 @@ defmodule TechatWeb.WorkLive do
               asked by {r.requester.name}
             </span>
             <span class="min-w-0 max-w-full truncate" title={r.room.name}>in {r.room.name}</span>
-            <time datetime={Times.iso(r.inserted_at)} title={Times.full(r.inserted_at, @zone)}>
-              {Times.short(r.inserted_at, @zone, DateTime.utc_now())}
+            <time
+              datetime={Times.iso(r.inserted_at)}
+              title={Times.full(r.inserted_at, @zone, @clock)}
+            >
+              {Times.short(r.inserted_at, @zone, @clock)}
             </time>
           </div>
           <div class="flex flex-wrap gap-2">

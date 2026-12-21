@@ -38,7 +38,7 @@ defmodule TechatWeb.RoomLive do
     case Chat.get_room(scope, slug) do
       {:ok, room} ->
         connect = if connected?(socket), do: get_connect_params(socket) || %{}, else: %{}
-        zone = if connected?(socket), do: Times.zone(connect["time_zone"])
+        {zone, clock} = Times.from_connect_params(connect)
 
         if connected?(socket) do
           Phoenix.PubSub.subscribe(Techat.PubSub, "links")
@@ -51,7 +51,7 @@ defmodule TechatWeb.RoomLive do
 
         {:ok,
          socket
-         |> assign(zone: zone || "Etc/UTC", composer_error: nil, editing: %{})
+         |> assign(zone: zone, clock: clock, composer_error: nil, editing: %{})
          |> assign(composer: to_form(Chat.change_message(), as: :message))
          |> assign(
            chooser: nil,
@@ -376,6 +376,7 @@ defmodule TechatWeb.RoomLive do
         presence={@presence}
         agents_active={@agents_active}
         zone={@zone}
+        clock={@clock}
         viewer_id={@current_scope.member.id}
         member?={@member?}
         can_post?={@can_post?}
@@ -399,7 +400,7 @@ defmodule TechatWeb.RoomLive do
             <span :if={p.preview["progress"]}>{p.preview["progress"]["done"]} of {p.preview[
               "progress"
             ]["total"]} done</span>
-            · as of <.link_time iso={p.preview["as_of"]} zone={@zone} />
+            · as of <.link_time iso={p.preview["as_of"]} zone={@zone} clock={@clock} />
           </span>
           <button
             :if={c && @can_post?}
@@ -433,7 +434,7 @@ defmodule TechatWeb.RoomLive do
           <summary class="cursor-pointer">Cairn activity ({length(@links.activity)})</summary>
           <p :for={a <- @links.activity}>
             <a href={a["url"]} rel="noreferrer" class="text-primary">{a["body"]}</a>
-            · <.link_time iso={a["occurred_at"]} zone={@zone} />
+            · <.link_time iso={a["occurred_at"]} zone={@zone} clock={@clock} />
           </p>
         </details>
         <button
@@ -515,6 +516,7 @@ defmodule TechatWeb.RoomLive do
                 id={dom_id}
                 entry={entry}
                 zone={@zone}
+                clock={@clock}
                 viewer_id={@current_scope.member.id}
               >
                 <.message
@@ -572,8 +574,13 @@ defmodule TechatWeb.RoomLive do
                       viewer_id={@current_scope.member.id}
                       can_react={@can_post?}
                     />
-                    <.work_status message={message} viewer_id={@current_scope.member.id} zone={@zone} />
-                    <.thread_footer room={@room} message={message} zone={@zone} />
+                    <.work_status
+                      message={message}
+                      viewer_id={@current_scope.member.id}
+                      zone={@zone}
+                      clock={@clock}
+                    />
+                    <.thread_footer room={@room} message={message} zone={@zone} clock={@clock} />
                   </:footer>
                 </.message>
               </.message_group>
@@ -650,6 +657,7 @@ defmodule TechatWeb.RoomLive do
           room={@room}
           label={@room_label}
           zone={@zone}
+          clock={@clock}
           viewer_id={@current_scope.member.id}
           can_post={@can_post?}
           members={mention_choices(@room_members, @current_scope.member.id)}
@@ -798,6 +806,7 @@ defmodule TechatWeb.RoomLive do
   attr :presence, :map, required: true
   attr :agents_active, :map, required: true, doc: "when each agent was last active, by id"
   attr :zone, :string, required: true
+  attr :clock, :atom, default: :h24
   attr :viewer_id, :integer, required: true
   attr :member?, :boolean, required: true
   attr :can_post?, :boolean, required: true
@@ -909,7 +918,8 @@ defmodule TechatWeb.RoomLive do
                 <div :if={agent?(member)} class="min-w-0">
                   <.member_name member={member} />
                   <p class="text-meta font-medium text-ink-muted">
-                    agent · <.last_active at={@agents_active[member.id]} zone={@zone} />
+                    agent ·
+                    <.last_active at={@agents_active[member.id]} zone={@zone} clock={@clock} />
                   </p>
                 </div>
                 <.member_name :if={not agent?(member)} member={member} />
@@ -1792,30 +1802,19 @@ defmodule TechatWeb.RoomLive do
 
   attr :iso, :string, default: nil
   attr :zone, :string, required: true
+  attr :clock, :atom, default: :h24
 
   defp link_time(assigns) do
-    dt =
-      case assigns.iso do
-        iso when is_binary(iso) ->
-          case DateTime.from_iso8601(iso) do
-            {:ok, dt, _} -> dt
-            _ -> nil
-          end
-
-        _ ->
-          nil
-      end
-
-    assigns = assign(assigns, :dt, dt)
+    assigns = assign(assigns, :dt, Times.parse_iso(assigns.iso))
 
     ~H"""
     <time
       :if={@dt}
       datetime={Times.iso(@dt)}
-      title={Times.full(@dt, @zone)}
+      title={Times.full(@dt, @zone, @clock)}
       class="tabular-nums"
     >
-      {Times.short(@dt, @zone)}
+      {Times.short(@dt, @zone, @clock)}
     </time>
     """
   end

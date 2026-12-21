@@ -20,11 +20,15 @@ defmodule TechatWeb.NotificationsLive do
   @impl true
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
-    zone = if connected?(socket), do: Times.zone((get_connect_params(socket) || %{})["time_zone"])
+
+    {zone, clock} =
+      if connected?(socket),
+        do: Times.from_connect_params(get_connect_params(socket)),
+        else: Times.from_connect_params(nil)
 
     {:ok,
      socket
-     |> assign(page_title: "Notifications", zone: zone || "Etc/UTC")
+     |> assign(page_title: "Notifications", zone: zone, clock: clock)
      |> assign(public_key: Push.public_key(), device_state: "checking", endpoint: nil)
      |> assign(device_error: nil, renaming: nil, rename_form: nil)
      |> assign_devices()
@@ -123,9 +127,23 @@ defmodule TechatWeb.NotificationsLive do
               </span>
             </div>
             <p class="flex flex-wrap gap-x-3 text-meta font-medium text-ink-muted">
-              <span>Added {Times.short(device.inserted_at, @zone)}</span>
+              <span>
+                Added
+                <time
+                  datetime={Times.iso(device.inserted_at)}
+                  title={Times.full(device.inserted_at, @zone, @clock)}
+                >
+                  {Times.short(device.inserted_at, @zone, @clock)}
+                </time>
+              </span>
               <span :if={device.last_used_at}>
-                Last used {Times.short(device.last_used_at, @zone)}
+                Last used
+                <time
+                  datetime={Times.iso(device.last_used_at)}
+                  title={Times.full(device.last_used_at, @zone, @clock)}
+                >
+                  {Times.short(device.last_used_at, @zone, @clock)}
+                </time>
               </span>
               <span :if={!device.last_used_at}>Not used yet</span>
             </p>

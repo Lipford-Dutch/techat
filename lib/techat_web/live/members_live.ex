@@ -13,8 +13,12 @@ defmodule TechatWeb.MembersLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    zone = if connected?(socket), do: Times.zone((get_connect_params(socket) || %{})["time_zone"])
-    {:ok, assign(socket, page_title: "Members", new_link: nil, zone: zone || "Etc/UTC")}
+    {zone, clock} =
+      if connected?(socket),
+        do: Times.from_connect_params(get_connect_params(socket)),
+        else: Times.from_connect_params(nil)
+
+    {:ok, assign(socket, page_title: "Members", new_link: nil, zone: zone, clock: clock)}
   end
 
   @impl true
@@ -165,13 +169,13 @@ defmodule TechatWeb.MembersLive do
             <span class="text-body">
               Made <time
                 datetime={Times.iso(invite.inserted_at)}
-                title={Times.full(invite.inserted_at, @zone)}
-              >{Times.short(invite.inserted_at, @zone)}</time>,
+                title={Times.full(invite.inserted_at, @zone, @clock)}
+              >{Times.short(invite.inserted_at, @zone, @clock)}</time>,
               works until
               <time
                 datetime={Times.iso(invite.expires_at)}
-                title={Times.full(invite.expires_at, @zone)}
-              >{Times.short(invite.expires_at, @zone)}</time>
+                title={Times.full(invite.expires_at, @zone, @clock)}
+              >{Times.short(invite.expires_at, @zone, @clock)}</time>
             </span>
             <.button
               phx-click="revoke"

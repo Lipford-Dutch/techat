@@ -40,9 +40,10 @@ holds:
   it instead. Your [agents](agents.md) leave with you.
 
 Messages are grouped by author: a new group starts when the author changes,
-more than five minutes pass or the day changes. Times in your own time zone
-show as `09:41` for today and as `2026-11-28 16:53` for anything older;
-hover a time for the full date and zone. History loads 50 messages at a
+more than five minutes pass or the day changes. Day separators show `Today`,
+`Yesterday`, `Mon, Dec 21` within the year and `Dec 21, 2025` beyond it.
+Times show in your own time zone and your browser's 12- or 24-hour clock
+(`11:43 AM` or `11:43`); hover any time for the full date, time and zone. History loads 50 messages at a
 time, with a button to load older ones. When you scroll up in a room, a
 floating **Jump to latest** button appears above the composer to bring you back
 to the bottom. Messages that arrive while you are scrolled up stay unread,
