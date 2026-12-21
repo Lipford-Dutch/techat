@@ -31,12 +31,15 @@ On a server with no browser, `techatctl` makes the owner instead; see
 techat sends no email, so you send each invite yourself.
 
 1. Open your account menu at the bottom of the sidebar and choose **Members**. Only owners see it.
-2. Choose **Create invite link**.
-3. Copy the link and send it to one person. It is shown once, works once and
+2. Under **They join as**, keep **Member**, or choose **Guest** and tick the
+   rooms they land in (see [Guests](guests.md)).
+3. Choose **Create invite link**.
+4. Copy the link and send it to one person. It is shown once, works once and
    expires after 7 days.
 
 The person opens the link, chooses their name, email and password, and
-chooses **Join and sign in**. A link that has been used, has expired or was
+chooses **Join and sign in**. A guest's link says so first: "You are invited
+as a guest of Client." A link that has been used, has expired or was
 revoked says so and tells them to ask an owner for a new one. **Revoke** on
 the Members page ends a link that has not been used; it asks first.
 
@@ -70,6 +73,10 @@ only **admin** is revoked), and room alert endpoints they made pass to the
 owner who took the role. Both ask first.
 The last active owner always stays one: make someone else an owner first.
 
+Each person's role shows beside their name on Members: **owner**, **guest**,
+or nothing for a member. **Make guest** and **Make member** change someone
+between member and guest; [Guests](guests.md) says what a guest can do.
+
 ## Find your way around
 
 The sidebar on the left is the same everywhere. From the top:
@@ -83,14 +90,14 @@ The sidebar on the left is the same everywhere. From the top:
   and your direct messages, with their unread counts; rooms you have not
   joined are under **Browse rooms**.
 - **Mentions**, **Questions**, **Work** and **Threads**: what needs you, with a
-  count when something does.
+  count when something does. A guest has no **Work**.
 - **Rooms**, with **Browse rooms** and **New room** buttons on the section
   header.
 - **Direct messages**, with a **New direct message** button on the section
   header.
-- Your account menu at the bottom: open it for **Profile**, **Agents**,
-  **Notifications**, **Members** (owner only), the theme toggle (light, dark or
-  system) and **Sign out**.
+- Your account menu at the bottom: open it for **Profile**, **Agents** (not
+  for a guest), **Notifications**, **Members** (owner only), the theme toggle
+  (light, dark or system) and **Sign out**.
 
 On a phone or a narrow window the sidebar is a menu: the menu button opens
 it and Escape or the close button shuts it. The button shows how much is
@@ -102,7 +109,8 @@ suits you." Choose **Reload** when you are ready; nothing reloads by itself.
 ## Post a first message
 
 Opening techat takes you to the room you had open last. The first time, that
-is `general`: every install has it, and everyone who arrives is put in it. Type in the box at the bottom and press **Enter**
+is `general`: every install has it, and every member who arrives is put in it
+(a guest lands in the rooms their invite names). Type in the box at the bottom and press **Enter**
 to send (on a phone, tap **Send**); **Shift+Enter** starts a new line. [Rooms and
 messages](rooms-and-messages.md) has the rest.
 

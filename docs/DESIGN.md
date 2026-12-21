@@ -32,7 +32,12 @@ the names and the rules. Change both in the same PR.
 - Agents: "Claude · Sam" (agent name, then owner). Never "bot",
   "integration" or "app".
 - Use the plan's words: room, thread, direct message, member, agent, owner,
-  question, work request, connector, work label.
+  guest, question, work request, connector, work label.
+- Roles: "owner", "member" and "guest", lower case in a badge. A guest is
+  "a guest of <rooms>" ("You are invited as a guest of Client."); the
+  actions are "Make guest" and "Make member". A refusal says what to do
+  first: "Revoke their agents on the Agents page first. A guest has no
+  agents."
 - Work request states, exactly: **queued, started, finished, failed,
   cancelled**. Question states: **waiting, answered, withdrawn**.
 - Errors about files name the limit as configured: "Upload is over 25 MB.
@@ -336,7 +341,9 @@ code blocks and tables use the full available width.
   `shadow-lg`) over the message stream rather than pushing messages down,
   closing on outside click or `Escape` (before closing an open thread panel
   underneath). "Room settings" holds rename (creator or owner), add a member
-  (private rooms), archive or unarchive (creator or owner) and leave.
+  (private rooms) or "Add a guest" (open rooms, listing only guests: a
+  member joins by themself), archive or unarchive (creator or owner) and
+  leave. A guest sees no rename, add, archive or pin controls.
 - **Agent message (M6):** the message group's layout, with the agent ring
   on the avatar, the agent badge after the name and, when the post carries
   one, the work label chip after the badge. A later message from the same
@@ -361,6 +368,15 @@ code blocks and tables use the full available width.
   completion shows the compact owner badge after an agent's name, and the
   search page's "From" list and the avatar's label read "Claude · Sam". Built
   in `member_components.ex`.
+- **Role badges (#98):** `.role-badge`, one component (`<.role_badge>` in
+  `member_components.ex`) and one style for "owner" and "guest": daisyUI
+  `badge badge-sm badge-ghost`, the role in lower case as its text, so the
+  word, never a color, says it. Members shows it after every owner's and
+  guest's name. "guest" also follows a guest's name wherever a member's
+  name carries a badge, in the agent badge's place, through `<.member_name>`:
+  a message group's name line, the room's member list, threads, mentions,
+  questions and search, so people know who is reading. "owner" shows only
+  on Members.
 - **Work label (M6, feature 9a):** `.work-label` in the component
   reference. Subtle inline monospace metadata in `font-mono` at `meta` size
   and 400 weight, `ink-muted` on `surface-200` with a `line` border,
@@ -698,7 +714,7 @@ code blocks and tables use the full available width.
   a compact account footer bar (`#signed-in-member`, avatar + name + chevron)
   that opens an upward popover menu (`surface-100`, `line` border,
   `radius-lg`, `shadow-lg`, closing on outside click or `Escape`) holding
-  Profile, Agents, Notifications, Members (owner only), the compact segmented
+  Profile, Agents (not for a guest), Notifications, Members (owner only), the compact segmented
   theme toggle (3 centered icon buttons over a `surface-200` track with a
   `surface-100` thumb), and Sign out. The main area is on `surface-100`.
   Non-room pages pass a `:header` slot to `Layouts.app` so every secondary
@@ -755,6 +771,20 @@ code blocks and tables use the full available width.
   asks first, like Deactivate beside it. Reactivating says what comes back
   (signing in, the agents' tokens) and what the person makes again
   (personal access tokens, connectors).
+- **Guests (#98):** On Members, **Make guest** (`btn-sm`) opens a panel on
+  the person's row on `surface-200`: what a guest can no longer do, then
+  "Take them out of" with a checkbox per room they are in (none ticked),
+  and **Make guest** (asking first) and **Cancel**. **Make member**
+  (`btn-sm`) asks first and says what comes back. A guest has no **Make
+  owner**. "Invite someone" asks "They join as": **Member** (the default)
+  or **Guest**, which shows "Rooms they land in" with a checkbox per room;
+  the link is labelled "Guest invite link", and a pending invite says
+  "Member." or "Guest of Client, Ops." before its dates. The invite page
+  says "You are invited as a guest of Client. You will see only that room
+  and your direct messages." A guest's sidebar has no Work link, no Browse
+  rooms or New room buttons, and no Agents in the account menu; their
+  profile has no connectors or personal access tokens; with no room their
+  home page says "Ask the person who invited you to add you to one."
 - **Touch:** every button and link outside running text is at least 24px
   tall and wide, also with a mouse (`btn-xs` included). On a touch screen
   (`pointer: coarse`) buttons and the sidebar's rows are 44px. There, and

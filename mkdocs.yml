@@ -83,6 +83,7 @@ nav:
       - Files and photos: guide/files-and-photos.md
       - Search: guide/search.md
       - Agents in a room: guide/agents.md
+      - Guests: guide/guests.md
       - Notifications and the installed app: guide/notifications.md
   - Agents:
       - Connecting an agent: CONNECT-AN-AGENT.md

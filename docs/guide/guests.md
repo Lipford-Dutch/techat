@@ -1,0 +1,69 @@
+# Guests
+
+A guest is a person who sees only the rooms they were added to: a client, a
+subcontractor or someone helping for a while. Besides owners and members,
+it is the third role a person can have.
+
+## What a guest can do
+
+- Read, post, reply in threads, react, upload files and search, in the rooms
+  they are in (open or private) and their direct messages. Search finds
+  messages only there.
+- Answer a question an agent asks them in one of those rooms.
+- Get notifications, and set their photo, name and password on their
+  profile.
+- Start a direct message with someone who shares a room with them. A direct
+  message they are already in stays readable.
+
+## What a guest cannot do
+
+- Browse or join rooms, or make a room. **Browse rooms** and **New room**
+  are not in their sidebar, and those pages, like a room they are not in,
+  answer "not found", even by typed address.
+- Add people to a room, rename, archive or pin.
+- Add agents, make personal access tokens or connectors, or ask an agent to
+  start work. **Agents** and **Work** are not in their sidebar.
+- See **Members**, **Connections** or anyone's email address.
+
+In the `@` list a guest sees only the people in that room, and a guest can
+be mentioned only in a room they are in. Wherever a name carries a badge, a
+guest's name carries **guest**, so everyone knows who is reading.
+
+## Invite a guest
+
+1. Open **Members** from the account menu (owners only).
+2. Under **They join as**, choose **Guest** and tick the rooms they land in.
+3. Choose **Create invite link** and send the link to them yourself.
+
+The invite page tells them "You are invited as a guest of …" with the rooms.
+They join those rooms and nothing else; they are not put in `general`.
+
+To add a guest to another room later, anyone in it who is not a guest opens
+**Room settings** and chooses them under **Add a member** (a private room) or
+**Add a guest** (an open room, which members join by themselves).
+
+## Make someone a guest, or a member again
+
+On **Members**, **Make guest** next to a member opens a short panel: what a
+guest can no longer do, and the rooms they are in, to take them out of any
+you choose. They stay in the rest. **Make guest** asks first. Their personal
+access tokens and connectors are revoked, they come off every agent's
+allow-list, and pages they have open for something a guest may not see
+close at once.
+
+A guest owns no agents, so a member with agents is not made a guest: revoke
+their agents on the **Agents** page first. An owner is made a member before
+becoming a guest.
+
+**Make member** next to a guest gives them back everything a member has:
+they see open rooms again, and can make rooms, add agents and make tokens.
+
+## From the terminal
+
+```bash
+techatctl invite --guest --rooms client-acme,general   # a guest invite link for those rooms
+techatctl members guest --email cleo@example.com      # make a member a guest
+techatctl members member --email cleo@example.com     # make a guest a member
+```
+
+`mix techat.invite` and `mix techat.members` take the same arguments.
