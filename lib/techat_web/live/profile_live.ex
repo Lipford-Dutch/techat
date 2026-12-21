@@ -178,10 +178,21 @@ defmodule TechatWeb.ProfileLive do
                 </span>
               </p>
               <p class="text-meta font-medium text-ink-muted">
-                Signed in {Times.full(session.signed_in_at, @zone)} · Last active {Times.full(
-                  session.last_active_at,
-                  @zone
-                )}<span :if={session.notifications?}> · Gets notifications</span>
+                Signed in
+                <time
+                  datetime={Times.iso(session.signed_in_at)}
+                  title={Times.full(session.signed_in_at, @zone, @clock)}
+                >
+                  {Times.short(session.signed_in_at, @zone, @clock)}
+                </time>
+                · Last active
+                <time
+                  datetime={Times.iso(session.last_active_at)}
+                  title={Times.full(session.last_active_at, @zone, @clock)}
+                >
+                  {Times.short(session.last_active_at, @zone, @clock)}
+                </time>
+                <span :if={session.notifications?}>· Gets notifications</span>
               </p>
             </div>
             <button
