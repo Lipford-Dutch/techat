@@ -152,8 +152,8 @@ out of it):
 | `techatctl search rebuild` | Rebuilds the search index |
 | `techatctl push-keys [--rotate]` | Prints the push public key; `--rotate` makes a new pair and removes every device, so each person turns notifications on again |
 | `techatctl backup FILE` | Backs up everything; `-` writes to standard output |
-| `techatctl restore FILE [--force] [--keep-connections]` | Restores a backup; `-` reads standard input. Stop techat first. Outbound webhooks are paused afterwards unless `--keep-connections` |
-| `techatctl outbound status \| pause \| resume` | The instance id, and whether outbound webhooks are paused; pauses or resumes them |
+| `techatctl restore FILE [--force] [--keep-connections]` | Restores a backup; `-` reads standard input. Stop techat first. Outbound webhooks and push notifications are paused afterwards unless `--keep-connections` |
+| `techatctl outbound status \| pause \| resume` | The instance id, and whether outbound webhooks and push notifications are paused; pauses or resumes both |
 | `techatctl token add --owner EMAIL --name NAME [--scopes ...]` | Makes a personal access token and prints it, once; `token list`, `token rotate ID` and `token revoke ID` take `--owner EMAIL` too |
 | `techatctl migrate` | Runs the database migrations (techat also runs them at each start) |
 | `techatctl version` | Prints the version of techat this is, like `1.0.0` |
@@ -505,8 +505,9 @@ refuses to replace existing data without `--force`. What it replaces is
 moved to `/data/before-restore-<time>/`, never deleted. Restored files are
 readable by the techat user only.
 
-A restore pauses outbound webhooks, so a restored copy never sends into the
-apps the original talks to. An owner sees a note on **Connections**
+A restore pauses outbound webhooks and push notifications, so a restored
+copy never sends into the apps the original talks to, nor notifies the
+phones and computers of the original's members. An owner sees a note on **Connections**
 (`/admin`) and resumes them there or with `techatctl outbound resume`. Pass
 `--keep-connections` when this copy replaces the original. See [Webhooks
 and room alerts](WEBHOOKS.md#a-restore-pauses-outbound-webhooks).

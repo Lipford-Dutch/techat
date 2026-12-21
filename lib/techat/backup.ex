@@ -188,7 +188,7 @@ defmodule Techat.Backup do
   `force: true`. Everything is checked and the database migrated in the
   staging folder first; then what it replaces moves, not deleted, into
   `before-restore-<time>/` in the folder, and the restored files move in.
-  The restored database has outbound webhooks paused
+  The restored database has outbound webhooks and push paused
   (`Techat.Instance.pause_outbound/1`) unless `keep_connections: true`.
   Restored files are readable by their owner only, whatever modes the
   archive gave them.
@@ -373,8 +373,9 @@ defmodule Techat.Backup do
       {:error, "its database could not be brought up to date (#{Exception.message(error)})"}
   end
 
-  # A restored copy sends no outbound webhooks until an owner resumes them
-  # (`Techat.Instance`), so a staging copy never fires into sibling apps;
+  # A restored copy sends no outbound webhooks and no push notifications
+  # until an owner resumes them (`Techat.Instance`), so a staging copy never
+  # fires into sibling apps or onto the original's devices;
   # `keep_connections: true` leaves the restored setting as it was.
   defp pause_outbound(db, opts) do
     if opts[:keep_connections] == true, do: {:ok, false}, else: pause_restored(db)

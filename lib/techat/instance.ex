@@ -7,10 +7,11 @@ defmodule Techat.Instance do
       characters), made by the migration that added the table. It names this
       install to sibling apps (`/.well-known/techat.json`) and in every
       outbound webhook, and says nothing about anyone.
-    * `outbound_paused`: when `"true"`, techat sends no outbound webhooks.
-      `techatctl restore` sets it, so a restored or staging copy never fires
-      live webhooks into the apps the original talks to, until an owner
-      resumes them on `/admin` or with `techatctl outbound resume`.
+    * `outbound_paused`: when `"true"`, techat sends no outbound webhooks
+      and no push notifications. `techatctl restore` sets it, so a restored
+      or staging copy never fires live webhooks into the apps the original
+      talks to, nor notifies the original's devices, until an owner resumes
+      them on `/admin` or with `techatctl outbound resume`.
   """
 
   import Ecto.Query, warn: false

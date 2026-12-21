@@ -9,6 +9,9 @@ defmodule Techat.Push do
   slow or dead push service never delays or fails the action: deciding in
   `Techat.Push.Dispatch`, sending, fairly per person, in
   `Techat.Push.Outbox`.
+
+  Push is outbound: while `Techat.Instance` has outbound deliveries paused
+  (a restore pauses them), nothing is sent.
   """
 
   alias Techat.Chat.{Message, Room}
@@ -48,8 +51,9 @@ defmodule Techat.Push do
 
   @doc """
   Sends a test notification to one of the acting person's devices: `:ok`
-  once it is on its way, `{:error, :not_found}` for anyone else's device, or
-  `{:error, :too_fast}` past the per-member limit.
+  once it is on its way, `{:error, :not_found}` for anyone else's device,
+  `{:error, :too_fast}` past the per-member limit, or `{:error, :paused}`
+  while outbound deliveries are paused (`Techat.Instance`).
   """
   def send_test(scope, id) do
     with {:ok, device} <- Subscriptions.get(scope, id),

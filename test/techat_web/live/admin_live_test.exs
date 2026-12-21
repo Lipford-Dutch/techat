@@ -32,13 +32,18 @@ defmodule TechatWeb.AdminLiveTest do
       refute Instance.outbound_paused?()
 
       view |> element("#pause-outbound") |> render_click()
-      assert has_element?(view, "#outbound-paused", "Outbound webhooks are paused.")
+
+      assert has_element?(
+               view,
+               "#outbound-paused",
+               "Outbound webhooks and push notifications are paused."
+             )
     end
 
     test "the banner appears when a pause happens elsewhere", %{conn: conn} do
       {:ok, view, _} = live(conn, ~p"/admin")
       Instance.pause_outbound("manual")
-      assert render(view) =~ "Outbound webhooks are paused."
+      assert render(view) =~ "Outbound webhooks and push notifications are paused."
     end
 
     test "adds a webhook, shows its secret once, and removes it", %{conn: conn, scope: scope} do

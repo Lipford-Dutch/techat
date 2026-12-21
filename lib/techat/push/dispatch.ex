@@ -19,6 +19,11 @@ defmodule Techat.Push.Dispatch do
   - at most one push per conversation per person in 30 seconds
     (`Techat.Push.Throttle`).
 
+  Nothing is sent while outbound deliveries are paused
+  (`Techat.Instance.outbound_paused?/0`, which a restore turns on): a
+  restored or staging copy has the same keys and devices as the original,
+  and would otherwise notify real phones.
+
   What passes is queued for sending in `Techat.Push.Outbox`, which sends to
   each person in turn. Past 10,000 events waiting here, a new one is
   dropped and counted there.
@@ -61,8 +66,17 @@ defmodule Techat.Push.Dispatch do
     :ok
   end
 
-  @doc "Queues a test notification for one device, past every rule."
+  @doc """
+  Queues a test notification for one device, past every rule but the
+  pause: `{:error, :paused}` while outbound deliveries are paused.
+  """
   def start_test(subscription) do
+    if Techat.Instance.outbound_paused?(),
+      do: {:error, :paused},
+      else: queue_test(subscription)
+  end
+
+  defp queue_test(subscription) do
     conversation = {:test, subscription.id}
 
     Outbox.enqueue(subscription.member_id, %{
@@ -92,8 +106,10 @@ defmodule Techat.Push.Dispatch do
   def handle_cast({:event, actor_id, targets_fun}, state) do
     outcome =
       try do
+        paused? = Techat.Instance.outbound_paused?()
+
         for target <- targets_fun.(), target.member_id != actor_id do
-          {target.member_id, target.kind, decide(target)}
+          {target.member_id, target.kind, if(paused?, do: :paused, else: decide(target))}
         end
       rescue
         error ->

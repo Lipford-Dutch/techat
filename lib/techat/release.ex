@@ -41,8 +41,8 @@ defmodule Techat.Release do
     backup FILE                         back up the data folder to FILE (- for standard output)
     restore FILE [--force] [--keep-connections]
                                         restore a backup (- for standard input); stop techat first.
-                                        Outbound webhooks are paused afterwards unless --keep-connections
-    outbound status | pause | resume    outbound webhook deliveries, and the instance id
+                                        Outbound webhooks and push are paused afterwards unless --keep-connections
+    outbound status | pause | resume    outbound webhooks and push notifications, and the instance id
     token add --owner EMAIL --name NAME [--scopes read,write,admin,start_agents]
                                         a personal access token; prints only the token
     token list --owner EMAIL            id, name, scopes and last use of a person's tokens
@@ -484,8 +484,9 @@ defmodule Techat.Release do
   end
 
   @doc """
-  Outbound webhook deliveries: `:status` prints the instance id and whether
-  they are paused; `:pause` and `:resume` change that.
+  Outbound deliveries, webhooks and push notifications: `:status` prints
+  the instance id and whether they are paused; `:pause` and `:resume`
+  change that.
   """
   def outbound(action) do
     start()
@@ -500,9 +501,14 @@ defmodule Techat.Release do
 
     state =
       cond do
-        not status.paused -> "Outbound webhooks are on."
-        status.reason == "restore" -> "Outbound webhooks are paused since a restore."
-        true -> "Outbound webhooks are paused."
+        not status.paused ->
+          "Outbound webhooks and push notifications are on."
+
+        status.reason == "restore" ->
+          "Outbound webhooks and push notifications are paused since a restore."
+
+        true ->
+          "Outbound webhooks and push notifications are paused."
       end
 
     {:ok, "Instance #{Techat.Instance.instance_id()}\n#{state}"}
@@ -598,7 +604,7 @@ defmodule Techat.Release do
 
   @doc """
   Restores the backup `file`, or standard input for `-`, into the data
-  folder. Outbound webhooks are paused in the restored copy unless
+  folder. Outbound webhooks and push are paused in the restored copy unless
   `keep_connections`.
   """
   def restore(file, force, keep_connections \\ false) do
@@ -624,7 +630,8 @@ defmodule Techat.Release do
                  "Rebuilt the search index (#{summary.messages_indexed} messages).",
                kept && "What it replaced is in #{kept}.",
                summary[:outbound_paused] &&
-                 "Outbound webhooks are paused, so this copy sends nothing to other apps. " <>
+                 "Outbound webhooks and push notifications are paused, so this copy sends " <>
+                   "nothing to other apps or to anyone's devices. " <>
                    "An owner resumes them on /admin or with: techatctl outbound resume"
              ])
           |> lines()

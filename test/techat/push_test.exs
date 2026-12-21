@@ -956,6 +956,23 @@ defmodule Techat.PushTest do
     end
   end
 
+  describe "a paused install" do
+    test "sends no push, a test included, until outbound is resumed",
+         %{sam: sam, lee: lee, general: general, push: push} do
+      {device, _} = FakePush.subscribe(push, lee)
+      Techat.Instance.pause_outbound("restore")
+
+      post(sam, general, "@Lee are you there?")
+      assert [{_, :mentions, :paused}] = done()
+      assert Push.send_test(scope(lee), device.id) == {:error, :paused}
+      refute_receive {:push_request, _}, 200
+
+      Techat.Instance.resume_outbound()
+      post(sam, general, "@Lee now?")
+      assert [{_, :mentions, {:sent, [201]}}] = done()
+    end
+  end
+
   test "direct alerts respect mentions and mute", %{sam: sam, lee: lee, push: push} do
     FakePush.subscribe(push, lee)
     {:ok, dm} = Chat.start_direct(scope(sam), [lee.id])

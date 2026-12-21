@@ -419,11 +419,12 @@ code blocks and tables use the full available width.
   pattern) and Revoke (`btn-error btn-outline`, asking first). An owner also
   sees Admin, unchecked, between Write and Start agents.
 - **Connections (v1.1):** `/admin`, owners only, "Connections" (arrows) in
-  the account section under Members. When outbound webhooks are paused, a
+  the account section under Members. When outbound webhooks and push
+  notifications are paused (one switch pauses both), a
   calm `base-200` note leads the page (a pause icon in `ink-muted`, one
   `body` sentence saying why, and a `btn-primary` Resume); never `error` or
   `warning` colors, since a paused copy is working as intended. Then "This
-  install" with the instance id in `code` and "Pause outbound webhooks"
+  install" with the instance id in `code` and "Pause webhooks and push"
   (`btn-sm`); "Outbound webhooks" (name, URL, room `select` with "Every open
   room", event checkboxes in `code`, "Allow private addresses" checkbox) with
   the signing secret once in the one-time pattern, then each webhook with

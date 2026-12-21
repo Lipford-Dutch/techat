@@ -524,6 +524,9 @@ defmodule TechatWeb.NotificationsLive do
     do:
       "techat's notification keys changed after this page was loaded. Reload the page and turn notifications on again."
 
+  defp refusal(:paused),
+    do: "Notifications are paused on this install. An owner resumes them on Connections."
+
   defp refusal(:too_fast), do: "You are doing that too often. Wait a minute and try again."
   defp refusal(:not_found), do: "That device is not one of yours."
 
