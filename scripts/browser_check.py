@@ -1953,6 +1953,46 @@ def installed_app(run):
     ensure(scope == run.base + "/", f"the service worker's scope is {scope}")
 
 
+# The page's badge calls, stubbed so they can be read back.
+STUB_BADGE = """
+Object.defineProperty(navigator, "setAppBadge",
+  {configurable: true, value: n => { window.__badge = n; return Promise.resolve() }})
+Object.defineProperty(navigator, "clearAppBadge",
+  {configurable: true, value: () => { window.__badge = 0; return Promise.resolve() }})
+"""
+
+
+def signed_in_page(person, path):
+    """A new page of `person` at `path`, signing in again if an earlier check signed them out."""
+    page = person.new_page()
+    page.goto(path)
+    if "/sign-in" in page.url:
+        page.get_by_label("Email").fill(person.email)
+        page.get_by_label("Password").fill(PASSWORD)
+        page.get_by_role("button", name="Sign in").click()
+        page.wait_for_url(lambda url: "/sign-in" not in url)
+        page.goto(path)
+    connected(page)
+    return page
+
+
+@check("installed app: the page sets the app badge to the unread total and clears it once read")
+def app_badge(run):
+    page = signed_in_page(run.lee, "/threads")
+    page.add_init_script(STUB_BADGE)
+    page.reload()
+    connected(page)
+    post(run.owner.goto(ROOM), "Badge check")
+    page.wait_for_function(
+        "() => { const n = Number(document.querySelector('#app-badge').dataset.count);"
+        " return n > 0 && window.__badge === n }")
+    run.lee.goto(ROOM, page)
+    message_by_text(page, "Badge check").wait_for()
+    page.wait_for_function(
+        "() => window.__badge === Number(document.querySelector('#app-badge').dataset.count)")
+    page.close()
+
+
 class PushStandIn:
     """A stand-in push service on a loopback port: answers 201 to every POST
     and keeps what it was sent. The app may send to it only because the
@@ -2052,6 +2092,41 @@ def notifications(run):
     page.close()
 
 
+@check("notifications: on Every message, a plain message from another person is pushed (stand-in service)")
+def every_message(run):
+    context = run.lee.context
+    context.add_init_script(STUB_PUSH % json.dumps(run.push.endpoint))
+    context.grant_permissions(["notifications"])
+    page = signed_in_page(run.lee, "/settings/notifications")
+    page.locator("#turn-on").click()
+    expect(page.locator("#device-state")).to_contain_text("Notifications are on for this device")
+
+    run.lee.goto(ROOM, page)
+    bell = page.locator("#room-notifications summary")
+    bell.click()
+    page.locator("#notification-level-everything").click()
+    expect(bell).to_have_attribute("aria-label", "Room notifications: Every message")
+    expect(page.locator("#sidebar .level-indicator[data-level=everything]")).to_have_count(1)
+
+    # Lee looks at another page, so the room is not in front of them.
+    for other in context.pages:
+        if other.url.endswith(ROOM):
+            run.lee.goto("/settings/notifications", other)
+    before = len(run.push.received)
+    post(run.owner.goto(ROOM), "Every message check: no mention here")
+    run.push.wait_for(before + 1)
+
+    run.lee.goto(ROOM, page)
+    bell.click()
+    page.locator("#notification-level-all").click()
+    expect(bell).to_have_attribute("aria-label", "Room notifications: Default")
+    run.lee.goto("/settings/notifications", page)
+    confirm(page, page.locator("#devices > li").get_by_role("button", name="Remove"))
+    expect(page.locator("#no-devices")).to_be_visible()
+    context.clear_permissions()
+    page.close()
+
+
 # A page whose session ended goes to sign-in within this many seconds,
 # rather than LiveView's 5 to 10 second reload after "Connection lost".
 SESSION_END_S = 3
@@ -2075,6 +2150,32 @@ def sign_out_elsewhere(run):
     other.wait_for_url(re.compile(r"/sign-in$"))
     sent_to_sign_in(page, started)
     other.close()
+
+
+IPHONE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15"
+             " (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1")
+
+
+@check("session end: a second browser shows under Signed-in devices; Sign out sends it to sign-in within 3 s")
+def signed_in_devices(run):
+    context = run.browser.new_context(base_url=run.base, viewport={"width": 390, "height": 844},
+                                      user_agent=IPHONE_UA)
+    run.watch_context(context)
+    phone = context.new_page()
+    run.watch(phone, "owner-phone")
+    sign_in(run, phone, run.owner)
+    run.owner.goto(ROOM, phone)
+
+    page = run.owner.goto("/profile")
+    row = page.locator("#sessions > li", has_text="Safari on iPhone")
+    expect(row).to_have_count(1)
+    expect(page.locator("#sessions > li", has_text="This device")).to_have_count(1)
+    expect(page.locator("#sessions > li", has_text="This device").get_by_role("button")).to_have_count(0)
+    started = time.monotonic()
+    confirm(page, row.get_by_role("button", name=re.compile("^Sign out")))
+    sent_to_sign_in(phone, started)
+    expect(page.locator("#sessions > li", has_text="Safari on iPhone")).to_have_count(0)
+    context.close()
 
 
 @check("session end: deactivation sends the person's open page to sign-in within 3 s")
