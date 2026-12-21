@@ -72,7 +72,7 @@ defmodule TechatWeb.QuickSwitcherComponents do
     >
       <div class="modal-box mx-auto mt-[10vh] w-full max-w-md rounded-xl border border-line bg-base-100 p-0 shadow-lg sm:mt-0">
         <h2 id="quick-switcher-title" class="sr-only">Jump to a room or direct message</h2>
-        <div class="flex items-center gap-2 border-b border-line px-3">
+        <div class="flex items-center gap-2 rounded-t-xl border-b border-line px-3 transition-[border-color,box-shadow] duration-150 focus-within:border-primary focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary/15">
           <.icon name="hero-magnifying-glass" class="size-4 shrink-0 text-ink-muted" />
           <input
             id="quick-switcher-q"
@@ -85,7 +85,7 @@ defmodule TechatWeb.QuickSwitcherComponents do
             placeholder="Jump to a room or direct message"
             autocomplete="off"
             spellcheck="false"
-            class="min-w-0 flex-1 border-0 bg-transparent py-3 text-body outline-none focus-visible:outline-none"
+            class="field-in-ring min-w-0 flex-1 border-0 bg-transparent py-3 text-body outline-none focus-visible:outline-none"
           />
         </div>
         <div

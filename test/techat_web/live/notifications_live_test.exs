@@ -238,6 +238,22 @@ defmodule TechatWeb.NotificationsLiveTest do
   test "the four kinds and show text are saved", %{sam_conn: conn, sam: sam} do
     {:ok, view, _html} = live(conn, ~p"/settings/notifications")
 
+    for label <- [
+          "Mentions",
+          "Direct messages",
+          "Questions",
+          "Work requests",
+          "Show message text"
+        ] do
+      assert has_element?(view, "#settings-form label span.text-body", label)
+    end
+
+    assert has_element?(
+             view,
+             "#settings-form label span.text-meta.text-ink-muted",
+             "Someone mentions you with @."
+           )
+
     view
     |> form("#settings-form",
       settings: %{

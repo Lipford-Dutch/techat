@@ -73,7 +73,7 @@ defmodule TechatWeb.ComposerComponents do
           data-draft={@draft}
           enterkeyhint="enter"
           aria-describedby="composer-help composer-error"
-          class="max-h-60 min-h-[2.25rem] flex-1 resize-none bg-transparent px-1 py-1.5 text-body outline-none focus-visible:outline-none"
+          class="field-in-ring max-h-60 min-h-[2.25rem] flex-1 resize-none bg-transparent px-1 py-1.5 text-body outline-none focus-visible:outline-none"
         >{Phoenix.HTML.Form.normalize_value("textarea", @form[:body].value)}</textarea>
         <button
           :if={@startable != []}

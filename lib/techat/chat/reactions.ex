@@ -15,22 +15,23 @@ defmodule Techat.Chat.Reactions do
   alias Techat.Repo
   alias Techat.Chat.{Access, Events, Message, Reaction}
 
-  # Key, the word a screen reader and the tooltip use, and the icon. The
-  # order here is the order on screen. Keys are stored: never rename one.
+  # Key and the word a screen reader and the tooltip use. The order here is the
+  # order on screen. Keys are stored: never rename one. Icons live in
+  # `TechatWeb.ReactionComponents` so Tailwind scans their class names.
   @palette [
-    {"check", "Done", "hero-check-micro"},
-    {"thumbs_up", "Agree", "hero-hand-thumb-up-micro"},
-    {"eyes", "Looking", "hero-eye-micro"},
-    {"heart", "Thanks", "hero-heart-micro"},
-    {"celebrate", "Celebrate", "hero-sparkles-micro"},
-    {"question", "Question", "hero-question-mark-circle-micro"}
+    {"check", "Done"},
+    {"thumbs_up", "Agree"},
+    {"eyes", "Looking"},
+    {"heart", "Thanks"},
+    {"celebrate", "Celebrate"},
+    {"question", "Question"}
   ]
 
   @keys Enum.map(@palette, &elem(&1, 0))
 
-  @doc "The palette, in order, as `%{key, label, icon}` maps."
+  @doc "The palette, in order, as `%{key, label}` maps."
   def palette,
-    do: Enum.map(@palette, fn {key, label, icon} -> %{key: key, label: label, icon: icon} end)
+    do: Enum.map(@palette, fn {key, label} -> %{key: key, label: label} end)
 
   @doc "The stored keys, in palette order."
   def keys, do: @keys
@@ -105,7 +106,7 @@ defmodule Techat.Chat.Reactions do
 
   @doc """
   What to draw under a message: one entry per palette key someone used, in
-  palette order, as `%{key, label, icon, count, mine?, members}`. `members`
+  palette order, as `%{key, label, count, mine?, members}`. `members`
   are who reacted, oldest first.
   """
   def summary(%Message{reactions: reactions}, viewer_id) when is_list(reactions) do

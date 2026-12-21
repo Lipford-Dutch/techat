@@ -200,9 +200,10 @@ code blocks and tables use the full available width.
   current level. Muted rooms show a crossed bell in place of the unread
   badge. Mentions counts only messages that mention the reader.
   “Pinned (N)” appears only with pins. Keep the list to five links with
-  Unpin alongside each for people who can post. On small screens the
-  Members button keeps its accessible name and shows just the icon when
-  pins are present.
+  Unpin alongside each for people who can post. When the header is narrow
+  (such as on a phone or beside an open thread panel), Room settings and
+  Members collapse to icons with their accessible names and tooltips so the
+  room title stays visible.
 - **Room list (M2):** in the sidebar under "Rooms", each room by name in
   `body`, `#` before an open room and a lock before a private one (with the
   text "Private room:" for screen readers). Rows use compact `py-1.5` padding
@@ -662,7 +663,10 @@ code blocks and tables use the full available width.
   account menu, Members, Room settings). They are not ARIA menus, which
   promise arrow keys, so they carry no `menu` or `menuitem` role.
 - **Focus:** 2px `brand` ring on every focusable control, never removed.
-  `app.css` sets it once for `:focus-visible`; do not override `outline`.
+  `app.css` sets it once for `:focus-visible`; do not override `outline`,
+  with one stated exception: a text box inside a container that draws the
+  ring itself (`.field-in-ring`, used in the room composer, thread composer
+  and quick switcher).
 - **Icon-only buttons** (the theme toggle, the composer's attach) carry
   an `aria-label` that says what they do.
 - **Icons:** Heroicons (MIT), which Phoenix 1.8 already ships.

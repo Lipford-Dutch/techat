@@ -665,7 +665,18 @@ defmodule TechatWeb.RoomLiveTest do
 
     assert has_element?(tab, "span[title=Muted]")
     refute has_element?(peer, "#room-pins")
+
+    assert has_element?(
+             view,
+             ~s(button[phx-click=pin][aria-label="Pin"][title="Pin"] .hero-bookmark)
+           )
+
     view |> element("button[phx-click=pin]") |> render_click()
+
+    assert has_element?(
+             view,
+             ~s(button[phx-click=unpin][aria-label="Unpin"][title="Unpin"] .hero-bookmark-solid)
+           )
 
     assert has_element?(
              peer,
