@@ -31,10 +31,24 @@ defmodule Techat.Webhooks do
 
   @doc "Every webhook, newest first, for an active owner; else `[]`."
   def list_webhooks(scope) do
-    if Admin.owner?(scope),
-      do: Repo.all(from(w in Webhook, order_by: [desc: w.id], preload: :room)),
-      else: []
+    if Admin.owner?(scope) do
+      from(w in Webhook, order_by: [desc: w.id], preload: [:room, :created_by])
+      |> Repo.all()
+      |> Enum.map(&%{&1 | broken_reason: broken_reason(&1)})
+    else
+      []
+    end
   end
+
+  @doc "Why this webhook is skipped right now (for `/admin`), or nil when healthy."
+  def broken_reason(%Webhook{room: %Room{kind: "private"} = room} = webhook) do
+    if creator_can_read?(webhook, room),
+      do: nil,
+      else:
+        "The owner who made this webhook can no longer read this private room, so nothing is sent. Remove it or rejoin the room."
+  end
+
+  def broken_reason(_webhook), do: nil
 
   @doc "A changeset for the add form."
   def change_webhook(attrs \\ %{}) do
@@ -186,13 +200,23 @@ defmodule Techat.Webhooks do
   end
 
   # Webhooks for this event and room: the room itself, or any open room.
+  # A webhook for a private room stops sending when its creator loses access.
   defp matching(type, room) do
     from(w in Webhook,
-      where: w.room_id == ^room.id or (is_nil(w.room_id) and ^(room.kind == "open"))
+      where: w.room_id == ^room.id or (is_nil(w.room_id) and ^(room.kind == "open")),
+      preload: [:created_by]
     )
     |> Repo.all()
-    |> Enum.filter(&(type in &1.events))
+    |> Enum.filter(&(type in &1.events and creator_can_read?(&1, room)))
   end
+
+  defp creator_can_read?(_webhook, %Room{kind: "open"}), do: true
+
+  defp creator_can_read?(%Webhook{created_by: %Member{} = creator}, %Room{kind: "private"} = room) do
+    Access.check_read(Scope.for_member(creator), room) == :ok
+  end
+
+  defp creator_can_read?(_webhook, _room), do: false
 
   @doc false
   def encode(type, data) do

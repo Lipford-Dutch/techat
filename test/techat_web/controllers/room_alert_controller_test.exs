@@ -183,4 +183,64 @@ defmodule TechatWeb.RoomAlertControllerTest do
   test "the agent made for an endpoint has no token of its own", ctx do
     assert {:ok, []} = Techat.Accounts.Agents.list_tokens(ctx.scope, ctx.hook.agent_id)
   end
+
+  test "bearer scheme is accepted in any case", ctx do
+    conn =
+      alert(build_conn(), ctx.hook.id, %{"title" => "Lower"}, [
+        {"authorization", "bearer " <> ctx.token}
+      ])
+
+    assert %{"message_id" => _} = json_response(conn, 201)
+
+    conn2 =
+      alert(build_conn(), ctx.hook.id, %{"title" => "Upper"}, [
+        {"authorization", "BEARER " <> ctx.token}
+      ])
+
+    assert %{"message_id" => _} = json_response(conn2, 201)
+  end
+
+  test "a webhook-id over 200 characters is refused with 422", ctx do
+    long_id = "msg_" <> String.duplicate("a", 200)
+    {raw, headers} = signed(ctx.secret, @onq, id: long_id)
+
+    assert %{"error" => %{"code" => "invalid", "message" => msg}} =
+             json_response(alert(build_conn(), ctx.hook.id, raw, headers), 422)
+
+    assert msg =~ "200"
+  end
+
+  test "concurrent retries with the same webhook-id post once", ctx do
+    {raw, headers} = signed(ctx.secret, @onq, id: "msg_concurrent_retry")
+
+    results =
+      1..4
+      |> Enum.map(fn _ ->
+        Task.async(fn -> alert(build_conn(), ctx.hook.id, raw, headers) end)
+      end)
+      |> Enum.map(&Task.await/1)
+
+    statuses = Enum.map(results, & &1.status) |> Enum.sort()
+    assert Enum.count(statuses, &(&1 == 201)) == 1
+    assert Enum.count(statuses, &(&1 == 200)) == 3
+    assert Repo.aggregate(from(m in Message, where: m.room_id == ^ctx.room.id), :count) == 1
+  end
+
+  test "a broken endpoint (creator left room or agent revoked) answers 409 with why", ctx do
+    {:ok, _} = Techat.Chat.leave_room(ctx.scope, ctx.room.id)
+    {raw, headers} = signed(ctx.secret, @onq)
+
+    assert %{"error" => %{"code" => "endpoint_broken", "message" => msg}} =
+             json_response(alert(build_conn(), ctx.hook.id, raw, headers), 409)
+
+    assert msg =~ "no longer in the room"
+
+    {:ok, _} = Techat.Accounts.Agents.revoke_agent(ctx.scope, ctx.hook.agent_id)
+    {raw2, headers2} = signed(ctx.secret, @onq)
+
+    assert %{"error" => %{"code" => "endpoint_broken", "message" => msg2}} =
+             json_response(alert(build_conn(), ctx.hook.id, raw2, headers2), 409)
+
+    assert msg2 =~ "revoked"
+  end
 end

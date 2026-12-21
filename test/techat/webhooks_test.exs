@@ -302,5 +302,19 @@ defmodule Techat.WebhooksTest do
       assert Jason.decode!(r3.body)["data"]["work"]["status"] == "finished"
       refute_receive {:push_request, _}, 50
     end
+
+    test "a webhook for a private room stops sending after its creator leaves the room", ctx do
+      sam = member_fixture(%{name: "Sam"})
+      room = room_fixture(ctx.owner, %{"name" => "hiring", "kind" => "private"})
+      {:ok, _} = Techat.Chat.add_member(ctx.scope, room.id, sam.id)
+      add(ctx.scope, ctx.service, %{"room_id" => room.id, "events" => ["message.created"]})
+
+      {:ok, _} = Techat.Chat.create_message(Scope.for_member(sam), room, %{"body" => "Before"})
+      assert_receive {:push_request, _}
+
+      {:ok, _} = Techat.Chat.leave_room(ctx.scope, room.id)
+      {:ok, _} = Techat.Chat.create_message(Scope.for_member(sam), room, %{"body" => "After"})
+      refute_receive {:push_request, _}, 50
+    end
   end
 end

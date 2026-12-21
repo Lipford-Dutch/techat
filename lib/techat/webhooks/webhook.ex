@@ -21,6 +21,7 @@ defmodule Techat.Webhooks.Webhook do
     field :last_error, :string
     field :last_attempt_at, :utc_datetime
     field :last_success_at, :utc_datetime
+    field :broken_reason, :string, virtual: true
     belongs_to :room, Techat.Chat.Room
     belongs_to :created_by, Techat.Accounts.Member
 

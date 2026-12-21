@@ -235,6 +235,13 @@ defmodule TechatWeb.AdminLive do
                     Nothing sent yet.
                 <% end %>
               </p>
+              <p
+                :if={w.broken_reason}
+                class="flex items-center gap-1 text-meta font-semibold text-error"
+              >
+                <.icon name="hero-exclamation-triangle-micro" class="size-3.5 shrink-0" />
+                <span>Skipped: {w.broken_reason}</span>
+              </p>
             </div>
             <div class="flex gap-2">
               <button
@@ -316,6 +323,13 @@ defmodule TechatWeb.AdminLive do
                 <% else %>
                   No alerts yet.
                 <% end %>
+              </p>
+              <p
+                :if={h.broken_reason}
+                class="flex items-center gap-1 text-meta font-semibold text-error"
+              >
+                <.icon name="hero-exclamation-triangle-micro" class="size-3.5 shrink-0" />
+                <span>Broken: {h.broken_reason}</span>
               </p>
             </div>
             <button

@@ -387,4 +387,33 @@ defmodule TechatWeb.AgentsUITest do
     assert :error = Agents.authenticate(first)
     assert {:ok, _} = Agents.authenticate(second)
   end
+
+  test "room alert agents are labelled on /agents and have no token or room controls", %{
+    owner_conn: conn,
+    owner: owner
+  } do
+    ops = room_fixture(owner, %{"name" => "ops"})
+
+    {:ok, hook, _} =
+      Techat.RoomAlerts.add_hook(scope(owner), %{"name" => "onq alerts", "room_id" => "#{ops.id}"})
+
+    {:ok, list_view, _} = live(conn, ~p"/agents")
+
+    assert has_element?(
+             list_view,
+             "#agent-#{hook.agent_id}",
+             "Room alert endpoint for #ops; manage on Connections"
+           )
+
+    {:ok, detail_view, _html} = live(conn, ~p"/agents/#{hook.agent_id}")
+
+    assert has_element?(
+             detail_view,
+             "#alert-agent-note",
+             "Room alert endpoint for #ops; manage on Connections"
+           )
+    refute has_element?(detail_view, "#add-token")
+    refute has_element?(detail_view, "#agent-rooms")
+    refute has_element?(detail_view, "#revoke-agent")
+  end
 end
