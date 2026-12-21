@@ -571,6 +571,29 @@ def markdown(run):
     ensure("noopener" in rel and "noreferrer" in rel, f"the link's rel is {rel!r}")
 
 
+@check("rooms: code blocks and text share the single --measure width")
+def reading_measure(run):
+    page = run.owner.page
+    long_line = "Measure check " + "word " * 40
+    post(page, f"{long_line}\n\n```elixir\nx = 1 + 2\n```")
+    item = message_by_text(page, "Measure check").last
+    widths = item.evaluate(
+        """el => {
+            const col = el.querySelector('.message-measure');
+            const pre = el.querySelector('.message-body pre');
+            return {
+                col: col ? col.getBoundingClientRect().width : 0,
+                pre: pre ? pre.getBoundingClientRect().width : 0,
+            };
+        }"""
+    )
+    ensure(widths["col"] > 0 and widths["pre"] > 0, f"missing measure or code block: {widths}")
+    ensure(
+        abs(widths["pre"] - widths["col"]) <= 1.0,
+        f"code block width ({widths['pre']}) != text column width ({widths['col']})",
+    )
+
+
 @check("rooms: no shortcut fires while the confirm dialog is open (/ stays put)")
 def slash_in_dialog(run):
     page = run.owner.page
@@ -1057,6 +1080,24 @@ def direct_message(run):
     run.lee.goto(ROOM)
 
 
+@check("direct message: closing hides it from the sidebar; a new message brings it back")
+def direct_message_close_and_return(run):
+    other = run.lee.page
+    row = other.locator("#direct-list li", has_text="Ada Owner")
+    expect(row).to_have_count(1)
+    row.hover()
+    row.get_by_role("button", name="Close this conversation").click()
+    expect(other.locator("#direct-list li", has_text="Ada Owner")).to_have_count(0)
+    # Ada is still on the DM page from direct_message(); posting brings it back for Lee.
+    post(run.owner.page, "waking the direct message")
+    reopened = other.locator("#direct-list li", has_text="Ada Owner")
+    expect(reopened).to_have_count(1)
+    # Read the message so Lee's unread count returns to zero for later checks.
+    reopened.get_by_role("link").click()
+    expect(message_by_text(other, "waking the direct message")).to_have_count(1)
+    run.lee.goto(ROOM)
+
+
 def kai_status(run):
     return run.owner.page.locator("#room-members li", has_text="Kai Moss").locator("[data-status]")
 
@@ -1432,6 +1473,24 @@ def header_popovers(run):
     page.keyboard.press("Escape")
 
 
+@check("room header: a pinned message shows its Pinned label and plain-text entry in Pinned")
+def pinned_label_and_popover(run):
+    page = run.owner.goto(ROOM)
+    post(page, "**Pinned bold** and [a link](https://example.test/pin)")
+    item = message_by_text(page, "Pinned bold").last
+    item.hover()
+    item.get_by_role("button", name="Pin").click()
+    expect(item.locator(".pinned-label")).to_contain_text("Pinned")
+    page.locator("#room-pins > summary").click()
+    pins = page.locator("#room-pins")
+    expect(pins).to_contain_text("Pinned bold and a link")
+    expect(pins).to_contain_text("Ada Owner")
+    text = pins.inner_text()
+    ensure("**" not in text and "[" not in text, f"raw Markdown in Pinned popover: {text!r}")
+    pins.get_by_role("button", name="Unpin").first.click()
+    expect(item.locator(".pinned-label")).to_have_count(0)
+
+
 @check("room header: Cancel in the confirm dialog keeps Room settings open, focus on Leave room")
 def confirm_cancel_in_popover(run):
     page = run.owner.goto(ROOM)
@@ -1767,6 +1826,27 @@ def phone(run):
         _, thread = run.state["thread"]
         for path in (thread, "/search?q=dropped", "/agents", "/settings/notifications", "/profile"):
             person.goto(path)
+            no_sideways_overflow(page, path)
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 800})
+
+
+@check("phone (390px): one header bar on a room and on Work, and the menu opens the drawer")
+def phone_single_header(run):
+    person = run.lee
+    page = person.page
+    page.set_viewport_size({"width": 390, "height": 844})
+    try:
+        for path in (ROOM, "/work"):
+            person.goto(path)
+            headers = page.evaluate(
+                "() => Array.from(document.querySelectorAll('header')).filter(h => h.getBoundingClientRect().height > 0).length"
+            )
+            ensure(headers == 1, f"{path}: expected 1 visible header at 390px, found {headers}")
+            page.locator("#sidebar-open").click()
+            expect(page.locator("#sidebar")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(page.locator("#sidebar")).to_be_hidden()
             no_sideways_overflow(page, path)
     finally:
         page.set_viewport_size({"width": 1280, "height": 800})

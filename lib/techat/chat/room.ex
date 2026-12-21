@@ -9,10 +9,12 @@ defmodule Techat.Chat.Room do
   import Ecto.Changeset
 
   @slug_max 40
+  @topic_max 200
 
   schema "rooms" do
     field :name, :string
     field :slug, :string
+    field :topic, :string
     field :kind, :string, default: "open"
     field :join_by_default, :boolean, default: false
     field :archived_at, :utc_datetime
@@ -31,15 +33,49 @@ defmodule Techat.Chat.Room do
     |> validate_inclusion(:kind, ~w(open private), message: "Choose open or private.")
   end
 
-  @doc "A changeset for a new name. The slug stays."
+  @doc "A changeset for a room's name and optional one-line topic. The slug stays."
   def rename_changeset(room, attrs) do
     room
-    |> cast(attrs, [:name])
+    |> cast(attrs, [:name, :topic])
     |> validate_name()
+    |> validate_topic()
   end
 
   # The same rule as a member's display name (Techat.Names).
   defp validate_name(changeset), do: Techat.Names.validate(changeset, :name)
+
+  # Optional one-line plain text, up to 200 characters. Blank clears the topic to nil.
+  defp validate_topic(changeset) do
+    changeset
+    |> update_change(:topic, &normalize_topic/1)
+    |> validate_length(:topic,
+      max: @topic_max,
+      message: "Use #{@topic_max} characters or fewer."
+    )
+    |> validate_length(:topic,
+      max: @topic_max * 4,
+      count: :bytes,
+      message: "This topic is too long to save. Use fewer or simpler characters."
+    )
+    |> validate_change(:topic, fn :topic, topic ->
+      if not String.valid?(topic) or topic =~ ~r/[[:cntrl:]\p{Zl}\p{Zp}]/u do
+        [{:topic, "Keep the topic on one line with no control characters."}]
+      else
+        []
+      end
+    end)
+  end
+
+  defp normalize_topic(value) when is_binary(value) do
+    if String.valid?(value) do
+      trimmed = value |> Techat.Names.strip_direction_marks() |> String.trim()
+      if trimmed == "", do: nil, else: trimmed
+    else
+      value
+    end
+  end
+
+  defp normalize_topic(other), do: other
 
   @doc """
   The slug for a name: lowercase letters, digits and hyphens, at most

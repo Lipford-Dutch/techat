@@ -14,6 +14,7 @@ defmodule TechatWeb.Api.JSON do
     %{
       slug: room.slug,
       name: room.name,
+      topic: room.topic,
       kind: room.kind,
       archived: not is_nil(room.archived_at)
     }

@@ -11,7 +11,7 @@ defmodule Techat.Chat.Messages do
 
   import Ecto.Query, warn: false
   alias Techat.Repo
-  alias Techat.Chat.{Access, Events, Mentions, Message, PostLimiter, Room, Threads}
+  alias Techat.Chat.{Access, Direct, Events, Mentions, Message, PostLimiter, Room, Threads}
   alias Techat.Uploads
   alias Techat.Search.Index
 
@@ -205,6 +205,7 @@ defmodule Techat.Chat.Messages do
              &insert_message(scope, room, changeset, attrs, &1, after_insert)
            ) do
       message = Repo.preload(message, @preload)
+      Direct.unhide_direct(room)
       Events.message(:message_created, message)
       Events.activity(room.id, :created, message)
       Techat.Push.message_created(room, message)

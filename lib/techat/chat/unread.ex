@@ -52,7 +52,7 @@ defmodule Techat.Chat.Unread do
           m.author_id != ^me and is_nil(m.deleted_at),
       left_join: mn in Mention,
       on: mn.message_id == m.id and mn.member_id == ^me,
-      where: ms.member_id == ^me,
+      where: ms.member_id == ^me and is_nil(ms.hidden_at),
       where:
         ms.notification_level in ["everything", "all"] or
           (ms.notification_level == "mentions" and not is_nil(mn.id)),
@@ -87,7 +87,7 @@ defmodule Techat.Chat.Unread do
           m.author_id != ^me and is_nil(m.deleted_at),
       left_join: mn in Mention,
       on: mn.message_id == m.id and mn.member_id == ^me,
-      where: ms.member_id == ^me,
+      where: ms.member_id == ^me and is_nil(ms.hidden_at),
       where:
         ms.notification_level in ["everything", "all"] or
           (ms.notification_level == "mentions" and not is_nil(mn.id)),

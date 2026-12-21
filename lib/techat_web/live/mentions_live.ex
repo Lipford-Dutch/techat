@@ -107,35 +107,37 @@ defmodule TechatWeb.MentionsLive do
           :for={{dom_id, %{message: message} = row} <- @streams.mentions}
           id={dom_id}
           data-new={row.new? && "true"}
-          class="space-y-1 rounded-md bg-base-100 px-3 py-3 transition-colors duration-150 hover:bg-base-200/70"
+          class="rounded-md bg-base-100 px-3 py-3 transition-colors duration-150 hover:bg-base-200/70"
         >
-          <div class="flex flex-wrap items-baseline gap-x-2">
-            <span :if={row.new?} class="mention-new text-meta font-medium text-primary">New</span>
-            <.member_name member={message.author} class="text-author font-semibold" />
-            <span
-              class="min-w-0 max-w-full truncate text-meta font-medium text-ink-muted"
-              title={room_label(message.room, @current_scope)}
+          <div class="message-measure space-y-1">
+            <div class="flex flex-wrap items-baseline gap-x-2">
+              <span :if={row.new?} class="mention-new text-meta font-medium text-primary">New</span>
+              <.member_name member={message.author} class="text-author font-semibold" />
+              <span
+                class="min-w-0 max-w-full truncate text-meta font-medium text-ink-muted"
+                title={room_label(message.room, @current_scope)}
+              >
+                in {room_label(message.room, @current_scope)}
+              </span>
+              <time
+                datetime={Times.iso(message.inserted_at)}
+                title={Times.full(message.inserted_at, @zone, @clock)}
+                class="text-meta font-medium text-ink-muted"
+              >
+                {Times.short(message.inserted_at, @zone, @clock)}
+              </time>
+            </div>
+            <TechatWeb.MessageComponents.message_body message={message} scope="mention" />
+            <.link
+              navigate={open_path(message)}
+              phx-click={row.new? && "open"}
+              phx-value-id={message.id}
+              class="block max-w-full truncate text-meta font-medium text-primary underline pointer-coarse:py-1"
+              title={"Open in #{room_label(message.room, @current_scope)}"}
             >
-              in {room_label(message.room, @current_scope)}
-            </span>
-            <time
-              datetime={Times.iso(message.inserted_at)}
-              title={Times.full(message.inserted_at, @zone, @clock)}
-              class="text-meta font-medium text-ink-muted"
-            >
-              {Times.short(message.inserted_at, @zone, @clock)}
-            </time>
+              Open in {room_label(message.room, @current_scope)}
+            </.link>
           </div>
-          <TechatWeb.MessageComponents.message_body message={message} scope="mention" />
-          <.link
-            navigate={open_path(message)}
-            phx-click={row.new? && "open"}
-            phx-value-id={message.id}
-            class="block max-w-full truncate text-meta font-medium text-primary underline pointer-coarse:py-1"
-            title={"Open in #{room_label(message.room, @current_scope)}"}
-          >
-            Open in {room_label(message.room, @current_scope)}
-          </.link>
         </li>
       </ol>
       <p :if={@more?} class="text-center">

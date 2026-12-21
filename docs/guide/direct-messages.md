@@ -35,8 +35,12 @@ shows others a guest only when they share a room.
 Everything else is as in a room: [Markdown](rooms-and-messages.md#markdown),
 editing and removing, [threads](threads.md), [files](files-and-photos.md),
 [mentions](mentions-and-unread.md) and [search](search.md). Direct messages
-are listed in the sidebar under **Direct messages**, each with the first other
-person's picture and an unread count, which includes replies in its threads.
+are listed in the sidebar under **Direct messages**, sorted by their last
+message newest first (one with no message sorts by when it was started), each
+with the first other person's picture and an unread count, which includes
+replies in its threads. Hover or focus a row to **Close** a conversation from
+your sidebar; closing changes nothing for the other people, and it returns as
+soon as a new message arrives or you open it again from **New direct message**.
 
 ## Who is here
 

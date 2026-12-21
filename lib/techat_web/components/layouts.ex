@@ -85,15 +85,7 @@ defmodule TechatWeb.Layouts do
   slot :aside, doc: "a panel beside the main area of a `fill` page (the thread panel)"
 
   def app(assigns) do
-    unread = Map.get(assigns.sidebar, :total, 0)
-    questions = Map.get(assigns.sidebar, :questions, 0)
-
-    assigns =
-      assign(assigns,
-        unread: unread,
-        menu_label: menu_label(unread, questions, assigns.threads_unread),
-        waiting?: questions > 0 or assigns.threads_unread > 0
-      )
+    assigns = assign(assigns, :unread, Map.get(assigns.sidebar, :total, 0))
 
     ~H"""
     <.skip_link />
@@ -411,36 +403,6 @@ defmodule TechatWeb.Layouts do
       </nav>
 
       <div class="flex min-w-0 flex-1 flex-col">
-        <header class="flex items-center gap-2 border-b border-line bg-base-200 px-4 py-2 lg:hidden">
-          <button
-            id="sidebar-open"
-            type="button"
-            class="btn btn-ghost btn-sm btn-square relative"
-            phx-click={open_sidebar()}
-            aria-controls="sidebar"
-            aria-expanded="false"
-            aria-label={@menu_label}
-          >
-            <.icon name="hero-bars-3" class="size-5" />
-            <span
-              :if={@unread > 0}
-              id="menu-unread"
-              class="absolute -top-1 -right-2 inline-grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] leading-none font-semibold tabular-nums text-primary-content"
-              aria-hidden="true"
-            >
-              {if @unread > 99, do: "99+", else: @unread}
-            </span>
-            <span
-              :if={@unread == 0 and @waiting?}
-              id="menu-dot"
-              class="absolute top-0 right-0 size-2.5 rounded-full border-2 border-base-200 bg-primary"
-              aria-hidden="true"
-            ></span>
-          </button>
-          <span class="inline-flex items-center gap-2 text-title font-semibold">
-            <.logo_mark class="size-6" /> techat
-          </span>
-        </header>
         <div
           :if={@update_ready}
           id="update-ready"
@@ -474,9 +436,21 @@ defmodule TechatWeb.Layouts do
         <main :if={!@fill} id="main" tabindex="-1" class="flex-1 bg-base-100">
           <header
             :if={@header != []}
-            class="flex min-h-14 items-center justify-between gap-3 border-b border-line bg-base-100 px-4 sm:px-6"
+            class="flex min-h-14 items-center gap-2 border-b border-line bg-base-100 px-4 sm:px-6"
           >
-            {render_slot(@header)}
+            <.menu_button sidebar={@sidebar} threads_unread={@threads_unread} />
+            <div class="flex min-w-0 flex-1 items-center justify-between gap-3">
+              {render_slot(@header)}
+            </div>
+          </header>
+          <header
+            :if={@header == []}
+            class="flex min-h-14 items-center gap-2 border-b border-line bg-base-100 px-4 lg:hidden"
+          >
+            <.menu_button sidebar={@sidebar} threads_unread={@threads_unread} />
+            <span class="inline-flex items-center gap-2 text-title font-semibold">
+              <.logo_mark class="size-6" /> techat
+            </span>
           </header>
           <div class="px-4 py-6 sm:px-6">
             <div class="mx-auto max-w-3xl space-y-6">
@@ -570,6 +544,53 @@ defmodule TechatWeb.Layouts do
         destroyed() { window.removeEventListener("keydown", this.onKey) }
       }
     </script>
+    """
+  end
+
+  @doc """
+  The menu button for the phone drawer, shown below 1024px at the left of
+  each page's header bar with its unread count or waiting dot.
+  """
+  attr :sidebar, :map, required: true
+  attr :threads_unread, :integer, default: 0
+
+  def menu_button(assigns) do
+    unread = Map.get(assigns.sidebar, :total, 0)
+    questions = Map.get(assigns.sidebar, :questions, 0)
+
+    assigns =
+      assign(assigns,
+        unread: unread,
+        menu_label: menu_label(unread, questions, assigns.threads_unread),
+        waiting?: questions > 0 or assigns.threads_unread > 0
+      )
+
+    ~H"""
+    <button
+      id="sidebar-open"
+      type="button"
+      class="btn btn-ghost btn-sm btn-square relative shrink-0 lg:hidden"
+      phx-click={open_sidebar()}
+      aria-controls="sidebar"
+      aria-expanded="false"
+      aria-label={@menu_label}
+    >
+      <.icon name="hero-bars-3" class="size-5" />
+      <span
+        :if={@unread > 0}
+        id="menu-unread"
+        class="absolute -top-1 -right-2 inline-grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] leading-none font-semibold tabular-nums text-primary-content"
+        aria-hidden="true"
+      >
+        {if @unread > 99, do: "99+", else: @unread}
+      </span>
+      <span
+        :if={@unread == 0 and @waiting?}
+        id="menu-dot"
+        class="absolute top-0 right-0 size-2.5 rounded-full border-2 border-base-100 bg-primary"
+        aria-hidden="true"
+      ></span>
+    </button>
     """
   end
 

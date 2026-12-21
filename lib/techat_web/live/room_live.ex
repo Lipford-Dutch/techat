@@ -62,6 +62,7 @@ defmodule TechatWeb.RoomLive do
            chooser: nil,
            cairn: nil,
            sending_cairn?: false,
+           members_error: nil,
            links: Techat.Link.Rooms.state(room)
          )
          |> MessageFiles.allow(:files)
@@ -113,6 +114,7 @@ defmodule TechatWeb.RoomLive do
 
     members = Chat.list_room_members(scope, room)
     can_post? = Chat.can_post?(scope, room)
+    full_member? = Techat.Chat.Access.full_member?(scope)
 
     socket
     |> assign(
@@ -122,8 +124,9 @@ defmodule TechatWeb.RoomLive do
       page_title: label,
       member?: Chat.member?(scope, room),
       can_post?: can_post?,
+      full_member?: full_member?,
       # A guest posts, replies and reacts, but does not pin or send to Cairn.
-      can_pin?: can_post? and Techat.Chat.Access.full_member?(scope),
+      can_pin?: can_post? and full_member?,
       can_manage?: Chat.can_manage?(scope, room),
       addable: Chat.list_addable_members(scope, room),
       room_members: members,
@@ -423,6 +426,8 @@ defmodule TechatWeb.RoomLive do
       fill
     >
       <.room_header
+        sidebar={@sidebar}
+        threads_unread={@sidebar_threads_unread}
         level={Map.get(@sidebar.levels, @room.id, "all")}
         pins={@pins}
         room={@room}
@@ -437,7 +442,9 @@ defmodule TechatWeb.RoomLive do
         can_post?={@can_post?}
         can_pin?={@can_pin?}
         can_manage?={@can_manage?}
+        full_member?={@full_member?}
         addable={@addable}
+        members_error={@members_error}
         rename_form={@rename_form}
       />
 
@@ -718,6 +725,7 @@ defmodule TechatWeb.RoomLive do
           clock={@clock}
           viewer_id={@current_scope.member.id}
           can_post={@can_post?}
+          can_pin={@can_pin?}
           members={mention_choices(@room_members, @current_scope.member.id)}
           search={search_completion?(@room_members)}
           upload={@uploads.reply_files}
@@ -953,6 +961,8 @@ defmodule TechatWeb.RoomLive do
   defp step_path(:notifications), do: ~p"/settings/notifications" <> "#this-device"
   defp step_path(:install), do: ~p"/settings/notifications" <> "#install"
 
+  attr :sidebar, :map, required: true
+  attr :threads_unread, :integer, required: true
   attr :room, :map, required: true
   attr :label, :string, required: true
   attr :members, :list, required: true
@@ -965,7 +975,9 @@ defmodule TechatWeb.RoomLive do
   attr :can_post?, :boolean, required: true
   attr :can_pin?, :boolean, required: true
   attr :can_manage?, :boolean, required: true
+  attr :full_member?, :boolean, required: true
   attr :addable, :list, required: true
+  attr :members_error, :string, default: nil
   attr :pins, :list, required: true
   attr :level, :string, required: true
   attr :rename_form, :any, required: true
@@ -1004,22 +1016,52 @@ defmodule TechatWeb.RoomLive do
   defp level_icon(_level), do: "hero-bell-mini"
 
   defp room_header(assigns) do
+    member_ids = MapSet.new(assigns.members, & &1.id)
+
+    addable_agents =
+      if assigns.can_post? and assigns.room.kind != "direct" do
+        assigns.sidebar
+        |> Map.get(:agents, [])
+        |> Enum.map(&elem(&1, 0))
+        |> Enum.reject(&MapSet.member?(member_ids, &1.id))
+      else
+        []
+      end
+
+    assigns = assign(assigns, :addable_agents, addable_agents)
+
     ~H"""
     <%!-- Below 640px the popovers hang from the header's right edge, not
          their button's, so a narrow phone does not push them off the left. --%>
-    <header class="@container relative flex min-h-14 items-center justify-between gap-3 border-b border-line px-4 @[520px]:px-6">
-      <h1 id="room-title" class="flex min-w-0 flex-1 items-center gap-2 text-title font-semibold">
-        <span :if={@room.kind == "open"} class="shrink-0 text-ink-muted" aria-hidden="true">#</span>
-        <span :if={@room.kind == "private"} class="shrink-0 text-ink-muted">
-          <.icon name="hero-lock-closed-mini" class="size-4" />
-          <span class="sr-only">Private room:</span>
-        </span>
-        <span :if={@room.kind == "direct"} class="sr-only">Direct message with</span>
-        <span class="truncate">{@label}</span>
-        <span :if={@room.archived_at} class="badge badge-ghost shrink-0 text-meta font-medium">
-          archived
-        </span>
-      </h1>
+    <header class="@container relative flex min-h-14 items-center justify-between gap-2 border-b border-line bg-base-100 px-4 @[520px]:px-6">
+      <div class="flex min-w-0 flex-1 items-center gap-2">
+        <Layouts.menu_button sidebar={@sidebar} threads_unread={@threads_unread} />
+        <div class="flex min-w-0 flex-1 items-baseline gap-2.5">
+          <h1
+            id="room-title"
+            class="flex min-w-0 shrink items-center gap-2 text-title font-semibold"
+          >
+            <span :if={@room.kind == "open"} class="shrink-0 text-ink-muted" aria-hidden="true">#</span>
+            <span :if={@room.kind == "private"} class="shrink-0 text-ink-muted">
+              <.icon name="hero-lock-closed-mini" class="size-4" />
+              <span class="sr-only">Private room:</span>
+            </span>
+            <span :if={@room.kind == "direct"} class="sr-only">Direct message with</span>
+            <span class="truncate">{@label}</span>
+            <span :if={@room.archived_at} class="badge badge-ghost shrink-0 text-meta font-medium">
+              archived
+            </span>
+          </h1>
+          <p
+            :if={@room.kind != "direct" and @room.topic}
+            id="room-topic"
+            title={@room.topic}
+            class="hidden min-w-0 flex-1 truncate text-meta font-medium text-ink-muted sm:block"
+          >
+            {@room.topic}
+          </p>
+        </div>
+      </div>
 
       <div class="flex shrink-0 items-center gap-1.5">
         <button
@@ -1035,22 +1077,38 @@ defmodule TechatWeb.RoomLive do
           <summary class="btn btn-ghost btn-sm list-none text-ink-muted">
             Pinned ({length(@pins)})
           </summary>
-          <ul class="absolute right-4 top-full z-20 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-line bg-base-100 p-3 shadow-lg sm:right-0">
-            <li :for={pin <- @pins} class="flex items-center gap-2">
+          <ul class="absolute right-4 top-full z-20 mt-1.5 w-80 max-w-[calc(100vw-2rem)] divide-y divide-line rounded-lg border border-line bg-base-100 p-3 shadow-lg sm:right-0">
+            <li
+              :for={pin <- @pins}
+              id={"pin-#{pin.id}"}
+              class="flex items-start gap-2 py-2 first:pt-0 last:pb-0"
+            >
               <.link
                 navigate={~p"/rooms/#{@room.slug}?at=#{pin.id}"}
-                class="min-w-0 flex-1 truncate py-2 text-primary hover:underline"
+                class="min-w-0 flex-1 space-y-0.5 hover:underline"
               >
-                {if pin.body == "",
-                  do: Enum.map_join(pin.uploads, ", ", & &1.original_name),
-                  else: pin.body}
+                <span class="block truncate text-body text-primary">
+                  {Techat.Chat.Pins.preview(pin)}
+                </span>
+                <span class="block truncate text-meta font-medium text-ink-muted">
+                  {TechatWeb.MemberComponents.label(pin.author)} ·
+                  <time
+                    datetime={Times.iso(pin.inserted_at)}
+                    title={Times.full(pin.inserted_at, @zone, @clock)}
+                  >
+                    {Times.short(pin.inserted_at, @zone, @clock)}
+                  </time>
+                </span>
               </.link>
               <button
                 :if={@can_pin?}
-                class="btn btn-ghost btn-xs"
+                type="button"
+                class="btn btn-ghost btn-xs shrink-0"
                 phx-click="unpin"
                 phx-value-id={pin.id}
-              >Unpin</button>
+              >
+                Unpin
+              </button>
             </li>
           </ul>
         </details>
@@ -1121,6 +1179,79 @@ defmodule TechatWeb.RoomLive do
                 </span>
               </li>
             </ul>
+
+            <div
+              :if={
+                (@room.kind in ["private", "open"] and @can_post? and @addable != []) or
+                  (@room.kind == "open" and is_nil(@room.archived_at) and @full_member?) or
+                  (@can_post? and @room.kind != "direct" and @addable_agents != []) or
+                  @members_error
+              }
+              class="mt-3 space-y-3 border-t border-line pt-3"
+            >
+              <form
+                :if={@room.kind in ["private", "open"] and @can_post? and @addable != []}
+                id="add-member-form"
+                phx-submit="add_member"
+                class="flex flex-wrap items-end gap-2"
+              >
+                <label class="min-w-0 flex-1">
+                  <span class={field_label_class()}>
+                    {if @room.kind == "open", do: "Add a guest", else: "Add people"}
+                  </span>
+                  <select name="member_id" class="select select-sm w-full">
+                    <option :for={member <- @addable} value={member.id}>
+                      {if member.role == "guest", do: "#{member.name} (guest)", else: member.name}
+                    </option>
+                  </select>
+                </label>
+                <button type="submit" class="btn btn-sm">Add</button>
+              </form>
+
+              <div
+                :if={@room.kind == "open" and is_nil(@room.archived_at) and @full_member?}
+                id="open-room-join-note"
+                class="flex flex-wrap items-center justify-between gap-2"
+              >
+                <p class="text-meta font-medium text-ink-muted">
+                  Anyone can join from Browse rooms.
+                </p>
+                <button
+                  id="copy-room-link"
+                  type="button"
+                  class="btn btn-ghost btn-xs"
+                  data-copy-link={~p"/rooms/#{@room.slug}"}
+                  aria-label="Copy link"
+                  title="Copy link"
+                >
+                  <.icon name="hero-link-micro" class="size-3.5" /> Copy link
+                </button>
+              </div>
+
+              <form
+                :if={@can_post? and @room.kind != "direct" and @addable_agents != []}
+                id="add-agent-form"
+                phx-submit="add_agent"
+                class="flex flex-wrap items-end gap-2"
+              >
+                <label class="min-w-0 flex-1">
+                  <span class={field_label_class()}>Add one of your agents</span>
+                  <select name="agent_id" class="select select-sm w-full">
+                    <option :for={agent <- @addable_agents} value={agent.id}>{agent.name}</option>
+                  </select>
+                </label>
+                <button type="submit" class="btn btn-sm">Add</button>
+              </form>
+
+              <p
+                :if={@members_error}
+                id="members-popover-error"
+                role="alert"
+                class="text-meta font-medium text-error"
+              >
+                {@members_error}
+              </p>
+            </div>
           </div>
         </details>
 
@@ -1149,32 +1280,18 @@ defmodule TechatWeb.RoomLive do
                 for={@rename_form}
                 id="rename-form"
                 phx-submit="rename"
-                class="flex flex-wrap items-end gap-2"
+                class="space-y-2"
               >
-                <div class="min-w-0 flex-1">
-                  <.input field={@rename_form[:name]} type="text" label="Room name" required />
-                </div>
-                <button type="submit" class="btn btn-sm mb-2">Rename</button>
+                <.input field={@rename_form[:name]} type="text" label="Room name" required />
+                <.input
+                  field={@rename_form[:topic]}
+                  type="text"
+                  label="Topic"
+                  maxlength="200"
+                  placeholder="Optional one-line topic"
+                />
+                <button type="submit" class="btn btn-sm">Save</button>
               </.form>
-
-              <form
-                :if={@room.kind in ["private", "open"] and @can_post? and @addable != []}
-                id="add-member-form"
-                phx-submit="add_member"
-                class="flex flex-wrap items-end gap-2"
-              >
-                <label class="min-w-0 flex-1">
-                  <span class="label mb-1">
-                    {if @room.kind == "open", do: "Add a guest", else: "Add a member"}
-                  </span>
-                  <select name="member_id" class="select w-full">
-                    <option :for={member <- @addable} value={member.id}>
-                      {if member.role == "guest", do: "#{member.name} (guest)", else: member.name}
-                    </option>
-                  </select>
-                </label>
-                <button type="submit" class="btn btn-sm">Add</button>
-              </form>
 
               <div class="flex flex-wrap gap-2">
                 <button
@@ -1592,10 +1709,11 @@ defmodule TechatWeb.RoomLive do
 
   def handle_event("rename", params, socket) do
     attrs = FormParams.fields(params, "room")
+    old = socket.assigns.room
 
-    case Chat.rename_room(socket.assigns.current_scope, socket.assigns.room.id, attrs) do
+    case Chat.rename_room(socket.assigns.current_scope, old.id, attrs) do
       {:ok, room} ->
-        {:noreply, socket |> assign_room(room) |> put_flash(:info, "Room renamed.")}
+        {:noreply, socket |> assign_room(room) |> put_flash(:info, rename_flash(old, room))}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, rename_form: to_form(changeset, as: :room))}
@@ -1618,11 +1736,34 @@ defmodule TechatWeb.RoomLive do
       {:ok, member} ->
         {:noreply,
          socket
+         |> assign(members_error: nil)
          |> assign_room(socket.assigns.room)
          |> put_flash(:info, "#{member.name} was added to the room.")}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, refusal(reason))}
+        {:noreply, assign(socket, members_error: refusal(reason))}
+    end
+  end
+
+  def handle_event("add_agent", %{"agent_id" => agent_id}, socket) do
+    %{current_scope: scope, room: room} = socket.assigns
+
+    case Techat.Accounts.Agents.add_to_room(scope, agent_id, room.id) do
+      {:ok, _room} ->
+        {:noreply,
+         socket
+         |> assign(members_error: nil)
+         |> assign_room(room)
+         |> put_flash(:info, "Agent added to the room.")}
+
+      {:error, :archived} ->
+        {:noreply, assign(socket, members_error: refusal(:archived))}
+
+      {:error, :not_joined} ->
+        {:noreply, assign(socket, members_error: refusal(:not_joined))}
+
+      {:error, _} ->
+        {:noreply, assign(socket, members_error: "That agent cannot be added to this room.")}
     end
   end
 
@@ -1715,6 +1856,19 @@ defmodule TechatWeb.RoomLive do
     case fun.(socket.assigns.current_scope, socket.assigns.room.id) do
       {:ok, room} -> {:noreply, socket |> assign_room(room) |> put_flash(:info, done)}
       {:error, reason} -> {:noreply, put_flash(socket, :error, refusal(reason))}
+    end
+  end
+
+  defp rename_flash(old, room) do
+    name_changed? = room.name != old.name
+    topic_changed? = room.topic != old.topic
+
+    cond do
+      name_changed? and topic_changed? -> "Room name and topic saved."
+      name_changed? -> "Room renamed."
+      topic_changed? and is_nil(room.topic) -> "Topic removed."
+      topic_changed? -> "Topic saved."
+      true -> "Room settings saved."
     end
   end
 

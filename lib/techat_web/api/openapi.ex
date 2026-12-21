@@ -604,10 +604,15 @@ defmodule TechatWeb.Api.OpenAPI do
     %{
       "Room" => %{
         "type" => "object",
-        "required" => ["slug", "name", "kind", "archived"],
+        "required" => ["slug", "name", "topic", "kind", "archived"],
         "properties" => %{
           "slug" => %{"type" => "string"},
           "name" => %{"type" => "string"},
+          "topic" => %{
+            "type" => ["string", "null"],
+            "maxLength" => 200,
+            "description" => "Optional one-line plain-text topic, or null when unset."
+          },
           "kind" => %{"type" => "string", "enum" => ["open", "private", "direct"]},
           "archived" => %{"type" => "boolean"}
         }

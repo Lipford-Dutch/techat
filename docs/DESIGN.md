@@ -118,8 +118,10 @@ class, for example `text-title font-semibold`.
 | `code` | `text-code font-mono` | Mono | 13 / 20px | 400 | Code in Markdown messages, work labels |
 
 Timestamps (`<time>`) and unread count badges use `tabular-nums` so digits align
-cleanly. Message prose (`p`, `ul`, `ol`, `blockquote`) is capped at `72ch` while
-code blocks and tables use the full available width.
+cleanly. Message text, lists, quotes, code blocks, tables, attachments, question
+cards and work lines share one maximum width (`--measure`, `44rem`) in rooms,
+the thread panel, Search and Mentions; the message's hover wash still spans the
+full row.
 
 ## 5. Space and shape
 
@@ -230,11 +232,16 @@ code blocks and tables use the full available width.
   follows the level (`bell-alert`, `bell`, `at-symbol`, `bell-slash`) and
   its accessible name says it in those words: "Room notifications: Every
   message". Mentions only counts only messages that mention the reader.
-  “Pinned (N)” appears only with pins. Keep the list to five links with
-  Unpin alongside each for people who can post. When the header is narrow
-  (such as on a phone or beside an open thread panel), Room settings and
-  Members collapse to icons with their accessible names and tooltips so the
-  room title stays visible.
+  “Pinned (N)” appears only with pins: each pin shows its plain-text first
+  line (through `Techat.Search.PlainText`, cut to about 80 characters, never
+  raw Markdown), then the author and date in `meta`, linking to `?at=<id>`,
+  with Unpin alongside each for people who can post. A pinned message also
+  carries a small "Pinned" label (bookmark icon and word, `meta`, `ink-muted`)
+  on its name line after the time, in the room and in the thread panel, and a
+  thread's parent can be pinned or unpinned from the thread panel's toolbar.
+  When the header is narrow (such as on a phone or beside an open thread
+  panel), Room settings and Members collapse to icons with their accessible
+  names and tooltips so the room title stays visible.
 - **Room list (M2):** in the sidebar under "Rooms", each room by name in
   `body`, `#` before an open room and a lock before a private one (with the
   text "Private room:" for screen readers). Rows use compact `py-1.5` padding
@@ -301,17 +308,21 @@ code blocks and tables use the full available width.
   collapses with "Show more" as in a room. "Load older mentions" pages back.
   Empty, it says how a mention happens.
 - **Direct messages (M3):** a sidebar section, "Direct messages", under the
-  rooms: each conversation with the `small` (24px) avatar of the first other
-  member (with presence), the other members' names (sorted, joined by commas)
-  and an unread badge; "New direct message" sits as a compact `+` icon trigger
-  on the "Direct messages" section header row, opening a page with one row
-  per person (avatar and presence, name, guest badge, and a `btn-sm`
-  **Message** that opens or makes the one-to-one conversation at once).
-  Under the list, **Start a group** (`btn-sm`, user-group icon) swaps in
-  checkboxes for up to seven other people and **Open group message**
-  (`btn-primary`) with **Cancel** (#92). The room page
-  of a direct message has the names as its title (with "Direct message with"
-  for screen readers), no settings, and "Message <names>" in the composer.
+  rooms, sorted by last message newest first (one with no message sorts by
+  when it was started): each conversation with the `small` (24px) avatar of
+  the first other member (with presence), the other members' names (sorted,
+  joined by commas), an unread badge, and a "Close" control shown on hover
+  and on keyboard focus ("Close this conversation") that hides the
+  conversation from your sidebar until a new message arrives or you open it
+  again from New direct message; "New direct message" sits as a compact `+`
+  icon trigger on the "Direct messages" section header row, opening a page
+  with one row per person (avatar and presence, name, guest badge, and a
+  `btn-sm` **Message** that opens or makes the one-to-one conversation at
+  once). Under the list, **Start a group** (`btn-sm`, user-group icon) swaps
+  in checkboxes for up to seven other people and **Open group message**
+  (`btn-primary`) with **Cancel** (#92). The room page of a direct message
+  has the names as its title (with "Direct message with" for screen readers),
+  no settings, and "Message <names>" in the composer.
 - **Agents in the sidebar (#93):** a third sidebar section (never for a guest), "Agents", under
   "Direct messages", with the same header shape as "Rooms": the word, an
   "All agents" icon link (`/agents`) and a `+` icon link (`/agents?add=1`,
@@ -343,18 +354,24 @@ code blocks and tables use the full available width.
   reply shows the same line above that thread panel's composer
   (`#thread-typing`), only where that thread is open, never by the room's.
 - **Room header (M2):** a single-line 56px (`min-h-14`) horizontal bar with a
-  `line` border below: on the left, `#` for an open room or a lock for a
-  private room, the truncated room name in `title`, and an "archived" badge
-  when archived. On the right, a compact `Join room` button (when not a
-  member of an open, active room), plus `Members (n)` and `Room settings`
-  `btn-ghost btn-sm` triggers (no native disclosure triangles). Each opens a
-  right-aligned floating popover (`surface-100`, `line` border, `radius-lg`,
-  `shadow-lg`) over the message stream rather than pushing messages down,
-  closing on outside click or `Escape` (before closing an open thread panel
-  underneath). "Room settings" holds rename (creator or owner), add a member
-  (private rooms) or "Add a guest" (open rooms, listing only guests: a
-  member joins by themself), archive or unarchive (creator or owner) and
-  leave. A guest sees no rename, add, archive or pin controls.
+  `line` border below: on the left, below 1024px the phone menu button (with
+  its unread count), then `#` for an open room or a lock for a private room,
+  the truncated room name in `title`, an optional one-line plain-text topic
+  (up to 200 characters, in `ink-muted`, truncated with full text in `title`,
+  hidden below 640px, never on direct messages), and an "archived" badge when
+  archived. On the right, a compact `Join room` button (when not a member of
+  an open, active room), plus `Pinned (n)`, room notifications, `Members (n)`
+  and `Room settings` `btn-ghost btn-sm` triggers (no native disclosure
+  triangles). Each opens a right-aligned floating popover (`surface-100`,
+  `line` border, `radius-lg`, `shadow-lg`) over the message stream rather
+  than pushing messages down, closing on outside click or `Escape` (before
+  closing an open thread panel underneath). "Members" ends with "Add people"
+  in a private room, "Anyone can join from Browse rooms." with a "Copy link"
+  button (and "Add a guest" when guests can be added) in an open room, and
+  "Add one of your agents" in any room you may post in (errors show as a
+  sentence in the popover). "Room settings" holds name and topic ("Topic",
+  Save; creator or owner), archive or unarchive (creator or owner) and leave.
+  A guest sees no rename, topic, add, archive or pin controls.
 - **Agent message (M6):** the message group's layout, with the agent ring
   on the avatar, the agent badge after the name and, when the post carries
   one, the work label chip after the badge. A later message from the same
@@ -797,9 +814,11 @@ code blocks and tables use the full available width.
   "techat 1.3.0" (the running version) in `meta` `ink-muted`. The main area is on `surface-100`.
   Non-room pages pass a `:header` slot to `Layouts.app` so every secondary
   page opens with the same single-line 56px (`min-h-14`) horizontal bar
-  (`border-b border-line bg-base-100 px-4 sm:px-6`) holding the page's `<h1>`
+  (`border-b border-line bg-base-100 px-4 sm:px-6`) holding, below 1024px,
+  the menu button (with its unread count) at its left, then the page's `<h1>`
   in `title` and any right-aligned primary action (such as "New room" on
-  Browse rooms). Paginated lists use the shared `<.pagination>` component
+  Browse rooms). There is no separate stacked phone bar above it. Paginated
+  lists use the shared `<.pagination>` component
   (`btn btn-ghost btn-sm border border-line` links with an optional
   `tabular-nums` page indicator). Destructive or irreversible actions marked
   with `data-confirm` open a shared styled modal dialog (`#confirm-dialog`,

@@ -16,6 +16,7 @@ defmodule Techat.Chat.Membership do
     field :notification_level, :string, default: "all"
     field :last_viewed_at, :utc_datetime_usec
     field :last_read_message_id, :integer
+    field :hidden_at, :utc_datetime
 
     timestamps(type: :utc_datetime)
   end

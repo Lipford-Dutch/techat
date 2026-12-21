@@ -36,6 +36,7 @@ defmodule TechatWeb.RoomsSidebar do
      |> load_counts()
      |> load_questions()
      |> load_agents()
+     |> attach_hook(:rooms_sidebar_events, :handle_event, &handle_event/3)
      |> attach_hook(:rooms_sidebar, :handle_info, &handle_info/2)
      |> attach_hook(:rooms_sidebar_title, :handle_params, &handle_params/3)}
   end
@@ -153,6 +154,15 @@ defmodule TechatWeb.RoomsSidebar do
     assign(socket, page_title: title, title_base: base, title_set: title)
   end
 
+  ## Events
+
+  defp handle_event("close_direct", %{"id" => id}, socket) do
+    _ = Chat.close_direct(socket.assigns.current_scope, id)
+    {:halt, socket |> load_rooms() |> load_counts()}
+  end
+
+  defp handle_event(_event, _params, socket), do: {:cont, socket}
+
   ## Live updates. `:halt` stops a message here, so the LiveView never sees it.
 
   defp handle_info(:rooms_changed, socket) do
@@ -234,6 +244,7 @@ defmodule TechatWeb.RoomsSidebar do
     me = socket.assigns.current_scope.member.id
     mentioned? = me in signal.mention_ids
     in_room? = Map.get(signal, :in_room, true)
+    socket = bump_direct(socket, signal.room_id)
 
     cond do
       socket.assigns.sidebar.levels[signal.room_id] == "muted" or
@@ -287,4 +298,14 @@ defmodule TechatWeb.RoomsSidebar do
   end
 
   defp direct?(socket, room_id), do: Enum.any?(socket.assigns.sidebar.direct, &(&1.id == room_id))
+
+  defp bump_direct(socket, room_id) do
+    case Enum.split_with(socket.assigns.sidebar.direct, &(&1.id == room_id)) do
+      {[room], rest} ->
+        assign(socket, :sidebar, Map.put(socket.assigns.sidebar, :direct, [room | rest]))
+
+      _ ->
+        socket
+    end
+  end
 end

@@ -69,6 +69,7 @@ defmodule Techat.Chat do
 
   defdelegate start_direct(scope, member_ids), to: Direct
   defdelegate list_my_direct(scope), to: Direct
+  defdelegate close_direct(scope, room_id), to: Direct
   defdelegate list_direct_choices(scope), to: Direct
   defdelegate room_label(scope, room), to: Direct
   defdelegate direct_max_members, to: Direct, as: :max_members

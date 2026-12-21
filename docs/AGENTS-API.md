@@ -146,7 +146,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" "$TECHAT/api/skill.md"
 
 ```bash
 curl -sS -H "Authorization: Bearer $TOKEN" "$TECHAT/api/rooms"
-# {"rooms":[{"slug":"general","name":"general","kind":"open","archived":false}]}
+# {"rooms":[{"slug":"general","name":"general","topic":null,"kind":"open","archived":false}]}
 ```
 
 ### Read a room: `GET /api/rooms/:room/messages`
