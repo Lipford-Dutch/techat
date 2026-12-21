@@ -184,6 +184,7 @@ defmodule Techat.Work.Queue do
               progress: nil,
               progress_kind: nil,
               progress_at: nil,
+              silent_warned_at: nil,
               updated_at: now
             ],
             inc: [hand_outs: 1]
@@ -394,7 +395,13 @@ defmodule Techat.Work.Queue do
           where: r.claim_hash == ^ConnectorToken.digest(claim)
         )
 
-      set = [progress: message, progress_kind: kind, progress_at: now, updated_at: now]
+      set = [
+        progress: message,
+        progress_kind: kind,
+        progress_at: now,
+        silent_warned_at: nil,
+        updated_at: now
+      ]
 
       set =
         if connector.machine, do: Keyword.put(set, :machine, connector.machine), else: set

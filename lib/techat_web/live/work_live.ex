@@ -54,7 +54,7 @@ defmodule TechatWeb.WorkLive do
       </p>
       <ol id="work-requests" class="divide-y divide-line" aria-label="Work requests">
         <li :for={r <- @requests} id={"work-#{r.id}"} class="grid grid-cols-1 gap-1 py-3">
-          <p><WorkComponents.state r={r} /></p>
+          <p><WorkComponents.state r={r} zone={@zone} /></p>
           <p class="text-body break-words">{r.title}</p>
           <div class="flex flex-wrap items-baseline gap-x-2 text-meta font-medium text-ink-muted">
             <.member_name member={r.agent} class="text-meta font-semibold text-base-content" />

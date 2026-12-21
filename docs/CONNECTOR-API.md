@@ -314,8 +314,12 @@ heartbeat. Body: `{"claim": "<the claim>", "message": "Running tests",
   "message": "Running tests", "at": "2026-11-30T21:09:00Z"}`. It replaces
   the request's previous line (`progress`, above), records when
   (`progress.at`), and shows in the request's status line ("started on
-  omarchy: Running tests"). The time limits are unchanged: a request
-  started and not finished within 12 hours still fails.
+  omarchy: Running tests"). Once a connector has sent one progress line
+  for a request, it must keep sending at least every few minutes: after
+  three progress intervals (3 minutes) of silence the status line reads
+  "started on omarchy; no word since HH:MM", and after 30 minutes of
+  silence the request fails. Connectors that never send progress keep the
+  12-hour limit only.
 - `409` with `work`, as for `finished`, when the request is not `started`
   (for one cancelled while it ran, `work.status` is `cancelled`) or the
   claim is not the current one. Stop sending progress for it.

@@ -36,6 +36,7 @@ defmodule Techat.Work.Timeouts do
     expire_queued(now)
     expire_hand_outs(now)
     expire_silent(now)
+    warn_silent(now)
     expire_started(now)
     Requests.recheck(Request)
     :ok
@@ -101,6 +102,32 @@ defmodule Techat.Work.Timeouts do
       on = if request.machine, do: " on #{request.machine}", else: ""
       reason = "no word from the connector#{on} for 30 minutes"
       Requests.close(request, ["started"], "failed", reason)
+    end)
+  end
+
+  # Re-announces each progress-reporting started request once when it crosses
+  # the silence threshold so open room and Work pages redraw live.
+  defp warn_silent(now) do
+    cutoff = DateTime.add(now, -silent_warning_seconds())
+
+    from(r in Request,
+      where:
+        r.status == "started" and not is_nil(r.progress_at) and
+          r.progress_at <= ^cutoff and is_nil(r.silent_warned_at)
+    )
+    |> Repo.all()
+    |> Enum.each(fn request ->
+      {count, _} =
+        Repo.update_all(
+          from(r in Request,
+            where:
+              r.id == ^request.id and r.status == "started" and
+                r.progress_at == ^request.progress_at and is_nil(r.silent_warned_at)
+          ),
+          set: [silent_warned_at: now]
+        )
+
+      if count == 1, do: Events.announce(Repo.get!(Request, request.id), webhook?: false)
     end)
   end
 

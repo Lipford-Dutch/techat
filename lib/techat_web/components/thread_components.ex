@@ -202,6 +202,7 @@ defmodule TechatWeb.ThreadComponents do
                 <TechatWeb.WorkComponents.work_status
                   message={message}
                   viewer_id={@viewer_id}
+                  zone={@zone}
                   dom="thread-"
                 />
               </:footer>
@@ -266,6 +267,7 @@ defmodule TechatWeb.ThreadComponents do
                   <TechatWeb.WorkComponents.work_status
                     message={message}
                     viewer_id={@viewer_id}
+                    zone={@zone}
                     dom="thread-"
                   />
                 </:footer>
