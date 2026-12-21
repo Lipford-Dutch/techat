@@ -11,7 +11,7 @@ defmodule Techat.Chat.Mentions do
   import Ecto.Query, warn: false
   alias Techat.Repo
   alias Techat.Accounts.{Member, Scope}
-  alias Techat.Chat.{Access, Membership, Mention, Message}
+  alias Techat.Chat.{Access, Membership, Mention, Message, Room, ThreadFollow}
 
   @page_size 50
   # The most members whose names a message is checked against, by name.
@@ -274,6 +274,140 @@ defmodule Techat.Chat.Mentions do
 
       {:ok, Enum.take(messages, @page_size), length(messages) > @page_size}
     end
+  end
+
+  @doc """
+  One message that mentions the member, as the mentions page lists it, or
+  `{:error, :not_found}` (not a mention of theirs, removed, or in a room
+  they no longer read). For a mention that has just arrived.
+  """
+  def get_mention(%Scope{} = scope, id) do
+    with {:ok, id} <- Techat.Accounts.parse_id(id),
+         %Message{} = message <- Repo.one(from(m in mentions_query(scope), where: m.id == ^id)) do
+      {:ok, message}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  # The messages that mention the member, in rooms they belong to and may
+  # read, not removed, with what the page shows preloaded.
+  defp mentions_query(%Scope{member: %Member{id: me}} = scope) do
+    from(m in Message,
+      join: mn in Mention,
+      on: mn.message_id == m.id and mn.member_id == ^me,
+      join: r in subquery(Access.readable_rooms(scope)),
+      on: r.id == m.room_id,
+      join: ms in Membership,
+      on: ms.room_id == m.room_id and ms.member_id == ^me,
+      where: is_nil(m.deleted_at),
+      preload: [author: :owner, mentions: :member, room: :members]
+    )
+  end
+
+  @doc """
+  Of these message ids, those that mention the member and that they have
+  not read: past their read mark in the room, or, for a reply only in a
+  direct message's thread, past their mark in that thread (the same rule
+  the sidebar's Mentions count follows, `Techat.Chat.Unread`).
+  """
+  def unread_ids(%Scope{} = scope, ids) when is_list(ids) do
+    ids = Enum.filter(ids, &is_integer/1)
+
+    if ids == [] do
+      MapSet.new()
+    else
+      from([m] in unread_query(scope), where: m.id in ^ids, select: m.id)
+      |> Repo.all()
+      |> MapSet.new()
+    end
+  end
+
+  def unread_ids(_scope, _ids), do: MapSet.new()
+
+  @doc """
+  Marks read every mention the member has not read: each room up to its
+  newest unread mention, and each direct message's thread with an unread
+  mention in it. The sidebar's Mentions count goes to zero.
+  """
+  def mark_all_read(%Scope{} = scope) do
+    scope |> unread_query() |> mark(scope)
+  end
+
+  def mark_all_read(_scope), do: :ok
+
+  @doc """
+  Marks one mention read, as opening it does: its room up to that message,
+  or, for a reply only in a direct message's thread, that thread. Nothing
+  happens for a message that is not an unread mention of the member.
+  """
+  def mark_read(%Scope{} = scope, id) do
+    case Techat.Accounts.parse_id(id) do
+      {:ok, id} -> from([m] in unread_query(scope), where: m.id == ^id) |> mark(scope)
+      _ -> :ok
+    end
+  end
+
+  def mark_read(_scope, _id), do: :ok
+
+  defp mark(query, scope) do
+    rows =
+      from([m, _mn, r] in query,
+        select: {m.room_id, m.id, m.parent_id, r.kind, m.also_in_room}
+      )
+      |> Repo.all()
+
+    {threads, rooms} = Enum.split_with(rows, &thread_only_direct?/1)
+
+    rooms
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.each(fn {room_id, ids} ->
+      Techat.Chat.Unread.mark_read(scope, %Room{id: room_id}, Enum.max(ids))
+    end)
+
+    threads
+    |> Enum.map(&elem(&1, 2))
+    |> Enum.uniq()
+    |> Enum.each(fn parent_id ->
+      case Repo.get(Message, parent_id) do
+        %Message{} = parent -> Techat.Chat.Threads.mark_thread_read(scope, parent)
+        nil -> :ok
+      end
+    end)
+
+    :ok
+  end
+
+  # A reply only in its thread, in a direct message: read in its thread.
+  defp thread_only_direct?({_room_id, _id, parent_id, kind, also_in_room}),
+    do: kind == "direct" and not is_nil(parent_id) and also_in_room not in [true, 1]
+
+  # Mentions of the member by someone else that they have not read; the
+  # bindings are the message, the mention, the room, the membership and
+  # the thread follow.
+  defp unread_query(%Scope{member: %Member{id: me}} = scope) do
+    thread_only =
+      dynamic([m, _mn, r], r.kind == "direct" and not is_nil(m.parent_id) and not m.also_in_room)
+
+    unread =
+      dynamic(
+        [m, _mn, _r, ms, f],
+        (^thread_only and not is_nil(f.member_id) and m.id > f.last_read_reply_id) or
+          (not (^thread_only) and m.id > coalesce(ms.last_read_message_id, 0))
+      )
+
+    from(m in Message,
+      join: mn in Mention,
+      on: mn.message_id == m.id and mn.member_id == ^me,
+      join: r in subquery(Access.readable_rooms(scope)),
+      on: r.id == m.room_id,
+      join: ms in Membership,
+      on: ms.room_id == m.room_id and ms.member_id == ^me,
+      left_join: f in ThreadFollow,
+      on: f.parent_id == m.parent_id and f.member_id == ^me and f.following,
+      where: is_nil(m.deleted_at) and m.author_id != ^me,
+      where: ^unread
+    )
   end
 
   @doc """
