@@ -12,6 +12,7 @@ defmodule Techat.Push.Subscriptions do
   alias Techat.Push.{Endpoint, Settings, Subscription}
 
   @max_per_person 10
+  @endpoint_max_bytes 2_048
   # A run of failed sends this long removes the device.
   @failing_for_seconds 7 * 24 * 60 * 60
 
@@ -101,6 +102,71 @@ defmodule Techat.Push.Subscriptions do
   end
 
   def subscribe(_scope, _attrs, _session_token), do: {:error, :not_found}
+
+  @doc """
+  Swaps one of the acting person's devices to the subscription a browser
+  renewed it with (its service worker's `pushsubscriptionchange`), keeping
+  its name and session. `attrs` is what `subscribe/3` takes, plus
+  `"old_endpoint"` when the browser still knows it; without it, the device
+  `session_token` turned on is the one renewed. `{:ok, subscription}`, or
+  `{:error, reason}` as for `subscribe/3`, `:not_found` when there is no
+  such device.
+  """
+  def renew(%Scope{member: %Member{kind: "person", id: me}} = scope, session_token, attrs)
+      when is_map(attrs) do
+    with true <- Techat.Chat.Access.active?(scope) || {:error, :not_found},
+         %Subscription{} = device <- renewed_device(me, session_token, attrs["old_endpoint"]),
+         {:ok, endpoint, p256dh, auth} <- parse(attrs),
+         true <- attrs["key"] == Techat.Push.public_key() || {:error, :stale_key},
+         {:ok, _} <- Endpoint.check(endpoint),
+         :ok <- Techat.Chat.ActionLimiter.hit(:push, me) do
+      Repo.transact(fn ->
+        Repo.delete_all(
+          from(s in Subscription, where: s.endpoint == ^endpoint and s.id != ^device.id)
+        )
+
+        device
+        |> Ecto.Changeset.change(
+          endpoint: endpoint,
+          p256dh: p256dh,
+          auth: auth,
+          failing_since: nil,
+          failures: 0
+        )
+        |> Repo.update()
+      end)
+    else
+      nil -> {:error, :not_found}
+      error -> error
+    end
+  end
+
+  def renew(_scope, _session_token, _attrs), do: {:error, :not_found}
+
+  defp renewed_device(member_id, _session_token, old_endpoint)
+       when is_binary(old_endpoint) and byte_size(old_endpoint) <= @endpoint_max_bytes do
+    Repo.one(
+      from(s in Subscription, where: s.member_id == ^member_id and s.endpoint == ^old_endpoint)
+    )
+  end
+
+  defp renewed_device(member_id, session_token, nil) when is_binary(session_token) do
+    case Techat.Accounts.session_token_id(member_id, session_token) do
+      nil ->
+        nil
+
+      session_id ->
+        Repo.one(
+          from(s in Subscription,
+            where: s.member_id == ^member_id and s.session_token_id == ^session_id,
+            order_by: [desc: s.id],
+            limit: 1
+          )
+        )
+    end
+  end
+
+  defp renewed_device(_member_id, _session_token, _old_endpoint), do: nil
 
   defp session_id(_member_id, nil), do: {:ok, nil}
 

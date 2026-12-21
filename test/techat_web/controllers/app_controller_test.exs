@@ -53,16 +53,19 @@ defmodule TechatWeb.AppControllerTest do
 
   # The service worker cannot run here (there is no JavaScript engine in the
   # test suite), so what it may do is checked from its text: it listens for
-  # push and notificationclick only, caches nothing, and opens only the
-  # address its same-origin check returns.
-  test "the service worker handles push and notificationclick and nothing else" do
+  # push, notificationclick and pushsubscriptionchange only, caches
+  # nothing, opens only the address its same-origin check returns, and
+  # fetches only /push/renew, once.
+  test "the service worker handles push, notificationclick and a renewal and nothing else" do
     sw = File.read!(@sw_path)
     listeners = Regex.scan(~r/addEventListener\("([a-z]+)"/, sw, capture: :all_but_first)
-    assert listeners == [["push"], ["notificationclick"]]
+    assert listeners == [["push"], ["notificationclick"], ["pushsubscriptionchange"]]
+    assert length(Regex.scan(~r/fetch\(/, sw)) == 1
+    assert sw =~ ~s{await fetch("/push/renew", {}
+    assert sw =~ ~s{credentials: "same-origin"}
 
     for word <- [
           "caches.",
-          "fetch(",
           "importScripts",
           "eval(",
           "skipWaiting",
