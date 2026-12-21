@@ -657,6 +657,15 @@ code blocks and tables use the full available width.
   read-only `code` field with a Copy button, on `surface-200`, with the
   line "This is the only time the link is shown." An agent's token (M6)
   uses the same pattern: "This is the only time the token is shown."
+- **Owners:** Members lists each person's actions on their row. **Make
+  owner** (`btn-sm`) and **Remove owner** (`btn-error btn-outline`) both
+  ask first and say what changes: "Sam will be able to invite and
+  deactivate people, manage connections and make others owners." An owner
+  sees **Remove owner** on their own row only while another owner is
+  active; the last active owner has none. **Revoke** on a pending invite
+  asks first, like Deactivate beside it. Reactivating says what comes back
+  (signing in, the agents' tokens) and what the person makes again
+  (personal access tokens, connectors).
 - **Touch:** every button and link outside running text is at least 24px
   tall and wide, also with a mouse (`btn-xs` included). On a touch screen
   (`pointer: coarse`) buttons and the sidebar's rows are 44px. There, and

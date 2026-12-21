@@ -127,7 +127,9 @@ defmodule Techat.ReleaseTest do
       second_token = URI.decode_query(URI.parse(second).query)["token"]
 
       assert {:ok, _} =
-               Techat.Accounts.reset_password(second_token, %{"password" => "a brand new password"})
+               Techat.Accounts.reset_password(second_token, %{
+                 "password" => "a brand new password"
+               })
 
       assert {:error, :invalid_link} =
                Techat.Accounts.reset_password(second_token, %{"password" => "another password!!"})

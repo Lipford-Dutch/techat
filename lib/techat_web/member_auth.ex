@@ -176,7 +176,6 @@ defmodule TechatWeb.MemberAuth do
 
   defp owner_removed(_message, socket), do: {:cont, socket}
 
-
   defp sign_in_or_setup do
     if Accounts.setup_needed?(), do: ~p"/setup", else: ~p"/sign-in"
   end

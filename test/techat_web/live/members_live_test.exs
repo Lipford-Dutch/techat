@@ -130,7 +130,7 @@ defmodule TechatWeb.MembersLiveTest do
       owners = Repo.all(from m in Member, where: m.role == "owner" and is_nil(m.deactivated_at))
       assert length(owners) == 1
     end
-  
+
     test "Revoke on an invite asks first", %{conn: conn, owner: owner} do
       {invite, _token} = invite_fixture(owner)
       {:ok, view, _} = live(conn, ~p"/members")
@@ -216,5 +216,4 @@ defmodule TechatWeb.MembersLiveTest do
       assert Process.alive?(view.pid)
     end
   end
-
 end

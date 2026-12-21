@@ -182,6 +182,7 @@ defmodule Techat.Accounts.AdminTest do
 
         # Put the survivor back as `owner` and the other as a member for the next round.
         [survivor] = active_owners()
+
         Repo.update_all(from(m in Member, where: m.id in ^[owner.id, second.id]),
           set: [role: "member"]
         )

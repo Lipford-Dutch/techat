@@ -114,7 +114,7 @@ defmodule TechatWeb.MembersLive do
                   data-confirm={"Make #{member.name} an owner? #{member.name} will be able to invite and deactivate people, manage connections and make others owners."}
                   class="btn btn-sm"
                 >
-                  Make owner<span class="sr-only"> {member.name}</span>
+                  Make owner<span class="sr-only">{member.name}</span>
                 </.button>
                 <.button
                   :if={member.role == "owner" and (member.deactivated_at || @owner_count > 1)}
