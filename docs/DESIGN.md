@@ -211,9 +211,17 @@ code blocks and tables use the full available width.
   replaced by one line saying why ("This room is archived, so it is
   read-only." or "Join this room to post in it." with a Join button). Built
   in `composer_components.ex`.
-- **Room header:** The bell opens three choices with a check beside the
-  current level. Muted rooms show a crossed bell in place of the unread
-  badge. Mentions counts only messages that mention the reader.
+- **Room header:** The bell opens the room's notification levels, each a
+  row with its name in `body` and one line under it in `meta` `ink-muted`,
+  and a `brand` check beside the current one (`aria-pressed`): **Every
+  message** ("Notify me about every message here."), **Default** ("Notify
+  me about mentions and questions. Show everything as unread."),
+  **Mentions only** ("Only mentions and questions count as unread.") and
+  **Muted** ("Nothing, except a question to you or the result of work you
+  asked for."). A direct message has no Every message. The bell's icon
+  follows the level (`bell-alert`, `bell`, `at-symbol`, `bell-slash`) and
+  its accessible name says it in those words: "Room notifications: Every
+  message". Mentions only counts only messages that mention the reader.
   “Pinned (N)” appears only with pins. Keep the list to five links with
   Unpin alongside each for people who can post. When the header is narrow
   (such as on a phone or beside an open thread panel), Room settings and
@@ -224,7 +232,11 @@ code blocks and tables use the full available width.
   text "Private room:" for screen readers). Rows use compact `py-1.5` padding
   and `size-4` icons. The room on screen is on `surface-300` with
   `aria-current="page"`. With no rooms it reads "You are in no rooms yet." in
-  `meta` `ink-muted`. "Browse rooms" and "New room" sit as compact icon
+  `meta` `ink-muted`. A room or direct message on a level other than
+  Default has a small `ink-muted` mark after its name (`.level-indicator`,
+  `size-4`, its words as `title` and for screen readers): `bell-alert` for
+  Every message, `at-symbol` for Mentions only, `bell-slash` for Muted.
+  One component, `<.level_indicator>`. "Browse rooms" and "New room" sit as compact icon
   triggers on the "Rooms" section header row (with `aria-label`, `title` and
   `sr-only` text). Built in `room_list_components.ex`.
 - **Unread (M3):** sidebar room and direct message names are `ink-muted`;
@@ -505,7 +517,9 @@ code blocks and tables use the full available width.
   semibold, a `badge-primary` "This device" for this one, "Added …" and
   "Last used …" (or "Not used yet") in `meta` `ink-muted`, then "Rename"
   (`btn btn-sm`, opening a name field with Save and Cancel) and "Remove"
-  (`btn-error btn-outline btn-sm`, asking first). "What to send" is four
+  (`btn-error btn-outline btn-sm`, asking first). "What to send" opens with
+  one `body` line, "Each room has its own level: open the bell at the top
+  of a room.", then is four
   checkboxes, Mentions, Direct messages, Questions, Work requests, and
   "Show message text", each with what it means under it in `meta`
   `ink-muted`, and "Save choices".
@@ -519,6 +533,18 @@ code blocks and tables use the full available width.
   three PNG icons (`icon-maskable.png` as `maskable`), and `surface-100` of
   the light theme as its background and theme color; the page carries
   `theme-color` for light and dark from the same token.
+  Its icon's badge is the unread total the sidebar counts, set by the page
+  whenever it changes and by the service worker from each push, cleared at
+  zero; nothing where the system has no badge.
+- **Signed-in devices (v1.3):** on the profile, after Password, "Signed-in
+  devices": one row per session, newest activity first, divided by `line`
+  rules like the connectors: the device in `body` semibold ("Chrome on
+  macOS", "Safari on iPhone", "techat desktop app", else "A browser"), a
+  `badge-primary` "This device" on the one in use, then in `meta`
+  `ink-muted` "Signed in <time> · Last active <time>" and "· Gets
+  notifications" when a push device belongs to it. Every other row has
+  **Sign out** (`btn-sm`, asking first); under the list, **Sign out
+  everywhere else** (`btn-sm`, asking first) while there is another.
 - **Upload preview (M5):** under a message or reply, after its text
   (`.upload` and `.upload--image` in `docs/design/components-reference.css`).
   An image (PNG, JPEG, GIF, WebP) is a 240 by 150px box (`space-1` above,

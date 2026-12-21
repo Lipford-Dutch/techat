@@ -91,6 +91,18 @@ Nothing is sent:
 - about a room (or thread) you have open in front of you, in a focused
   window, right then.
 
+A room's level (the bell at the top of the room) decides too. **Every
+message** sends a notification of each message in the room's list by
+someone else, with no switch of its own; **Default** sends the kinds above;
+**Mentions only** sends mentions and questions; **Muted** sends only a
+question to the person and the result of work they asked for. A direct
+message has no **Every message**: it notifies each message already.
+
+Each notification also carries the person's unread total, and the service
+worker puts it on the installed app's icon (`navigator.setAppBadge`), as the
+open page does whenever the total changes; it clears the badge at zero.
+Where a system has no badge, nothing happens.
+
 Several messages in one conversation close together make one notification:
 at most one push per conversation per person in 30 seconds, and the next one
 says how many it stands for ("4 new messages. Latest: …"). It replaces the
