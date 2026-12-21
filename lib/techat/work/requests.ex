@@ -13,6 +13,7 @@ defmodule Techat.Work.Requests do
   alias Techat.Work.{Connector, Events, Request, Rules, Starter}
 
   @page_size 30
+  @done_page_size 50
   @title_max 80
   # A connector that has not asked for work within this long is quiet.
   @quiet_after_seconds 120
@@ -21,6 +22,9 @@ defmodule Techat.Work.Requests do
 
   @doc "How many requests one page of the Work page holds."
   def page_size, do: @page_size
+
+  @doc "How many finished/cancelled requests one Done page holds."
+  def done_page_size, do: @done_page_size
 
   ## Asking
 
@@ -215,6 +219,27 @@ defmodule Techat.Work.Requests do
 
   def cancel(_scope, _id), do: {:error, :not_found}
 
+  @doc """
+  Retries a failed work request by making a new request for the same
+  message and agent through `ask_to_start/3`, so every rule (room access,
+  one open request per agent and message, rate limit) applies.
+  """
+  def retry(%Scope{member: %Member{id: me}} = scope, id) do
+    with true <- Access.active?(scope) || {:error, :not_found},
+         {:ok, id} <- Techat.Accounts.parse_id(id),
+         %Request{status: "failed"} = request <-
+           Repo.get(Request, id) |> Repo.preload(:agent) || {:error, :not_found},
+         true <-
+           (request.requester_id == me or request.agent.owner_id == me) || {:error, :not_found} do
+      ask_to_start(scope, request.message_id, request.agent_id)
+    else
+      %Request{} -> {:error, :not_failed}
+      error -> error
+    end
+  end
+
+  def retry(_scope, _id), do: {:error, :not_found}
+
   @doc false
   # Ends an open request in one conditional update, from one of `from`
   # statuses only, and announces it. `:stale` when it was no longer there.
@@ -283,6 +308,105 @@ defmodule Techat.Work.Requests do
   end
 
   def list_requests(_scope, _page), do: {[], false}
+
+  @doc """
+  Counts of visible work requests for each tab (`:open`, `:failed`, `:done`),
+  optionally filtered to one `agent_id`.
+  """
+  def tab_counts(scope, opts \\ [])
+
+  def tab_counts(%Scope{member: %Member{id: me}} = scope, opts) do
+    if Access.active?(scope) do
+      agent_id = Keyword.get(opts, :agent_id)
+
+      by_status =
+        visible_query(me, agent_id)
+        |> group_by([r], r.status)
+        |> select([r], {r.status, count(r.id)})
+        |> Repo.all()
+        |> Map.new()
+
+      %{
+        open: Map.get(by_status, "queued", 0) + Map.get(by_status, "started", 0),
+        failed: Map.get(by_status, "failed", 0),
+        done: Map.get(by_status, "finished", 0) + Map.get(by_status, "cancelled", 0)
+      }
+    else
+      %{open: 0, failed: 0, done: 0}
+    end
+  end
+
+  def tab_counts(_scope, _opts), do: %{open: 0, failed: 0, done: 0}
+
+  @doc """
+  Lists work requests for one tab (`"open"`, `"failed"`, or `"done"`), newest
+  first, returning `{requests, more?}`. Supports `:agent_id` and `:limit`
+  (default #{@done_page_size} for `"done"`, 200 for `"open"` and `"failed"`).
+  """
+  def list_tab(scope, tab, opts \\ [])
+
+  def list_tab(%Scope{member: %Member{id: me}} = scope, tab, opts) do
+    if Access.active?(scope) do
+      statuses = tab_statuses(tab)
+      agent_id = Keyword.get(opts, :agent_id)
+      default_limit = if tab == "done", do: @done_page_size, else: 200
+      limit = max(Keyword.get(opts, :limit, default_limit), 1)
+
+      rows =
+        visible_query(me, agent_id)
+        |> where([r], r.status in ^statuses)
+        |> order_by([r], desc: r.id)
+        |> limit(^(limit + 1))
+        |> preload([:room, :requester, agent: :owner])
+        |> Repo.all()
+        |> with_quiet()
+
+      {Enum.take(rows, limit), length(rows) > limit}
+    else
+      {[], false}
+    end
+  end
+
+  def list_tab(_scope, _tab, _opts), do: {[], false}
+
+  @doc """
+  Returns the agent for a `/work?agent=ID` filter when the acting person
+  owns it or has a visible work request for it; else `nil`.
+  """
+  def filter_agent(%Scope{member: %Member{id: me}} = scope, id) do
+    with true <- Access.active?(scope),
+         {:ok, agent_id} <- Techat.Accounts.parse_id(id),
+         %Member{kind: "agent"} = agent <- Repo.get(Member, agent_id) |> Repo.preload(:owner),
+         true <-
+           agent.owner_id == me or
+             Repo.exists?(visible_query(me, agent_id)) do
+      agent
+    else
+      _ -> nil
+    end
+  end
+
+  def filter_agent(_scope, _id), do: nil
+
+  defp visible_query(me, nil) do
+    from(r in Request,
+      join: a in Member,
+      on: a.id == r.agent_id,
+      where: r.requester_id == ^me or a.owner_id == ^me
+    )
+  end
+
+  defp visible_query(me, agent_id) when is_integer(agent_id) do
+    from(r in Request,
+      join: a in Member,
+      on: a.id == r.agent_id,
+      where: (r.requester_id == ^me or a.owner_id == ^me) and r.agent_id == ^agent_id
+    )
+  end
+
+  defp tab_statuses("failed"), do: ["failed"]
+  defp tab_statuses("done"), do: ["finished", "cancelled"]
+  defp tab_statuses(_open), do: ["queued", "started"]
 
   @doc false
   # The preload for a message's `work_requests` (see `Message.shown/0`):

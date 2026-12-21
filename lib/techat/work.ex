@@ -23,8 +23,13 @@ defmodule Techat.Work do
   defdelegate post_and_ask(scope, room, attrs, files \\ []), to: Requests
   defdelegate startable_agents(scope, room), to: Requests
   defdelegate cancel(scope, id), to: Requests
+  defdelegate retry(scope, id), to: Requests
   defdelegate list_requests(scope, page \\ 1), to: Requests
+  defdelegate tab_counts(scope, opts \\ []), to: Requests
+  defdelegate list_tab(scope, tab, opts \\ []), to: Requests
+  defdelegate filter_agent(scope, id), to: Requests
   defdelegate page_size, to: Requests
+  defdelegate done_page_size, to: Requests
 
   @doc "True when the member owns the agent or is on its allow-list."
   def may_start?(%Techat.Accounts.Scope{member: member}, agent),

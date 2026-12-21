@@ -276,7 +276,7 @@ defmodule TechatWeb.WorkUITest do
     test "lists your requests and your agents', newest first, live",
          %{sam_conn: conn, lee_conn: lee_conn, sam: sam, lee: lee, general: g, agent: agent} do
       {:ok, view, html} = live(lee_conn, ~p"/work")
-      assert html =~ "No work requests yet"
+      assert html =~ "Nothing is running or queued."
 
       {:ok, _} = Work.allow_starter(scope(sam), agent.id, lee.id)
       request = request_fixture(lee, g, agent, "Lee's request")
@@ -285,6 +285,9 @@ defmodule TechatWeb.WorkUITest do
       {:ok, sam_view, _} = live(conn, ~p"/work")
       assert has_element?(sam_view, "#work-#{request.id}", "asked by Lee")
       sam_view |> element("#work-cancel-#{request.id}") |> render_click()
+      refute has_element?(view, "#work-#{request.id}")
+      assert has_element?(view, "#work-tab-done", "(1)")
+      view |> element("#work-tab-done") |> render_click()
       assert has_element?(view, "#work-#{request.id}", "cancelled")
       assert render_hook(view, "cancel_work", %{"id" => [1]}) =~ "Work"
     end
@@ -292,6 +295,166 @@ defmodule TechatWeb.WorkUITest do
     test "is not stored", %{sam_conn: conn} do
       conn = get(conn, ~p"/work")
       assert get_resp_header(conn, "cache-control") |> hd() =~ "no-store"
+    end
+
+    test "tabs with counts, URL addresses, agent filter, and ended duration", %{
+      sam_conn: conn,
+      sam: sam,
+      general: g,
+      agent: agent
+    } do
+      {other_agent, _} = agent_fixture(sam, %{name: "Codex", rooms: [g]})
+      {connector, _} = connector_fixture(sam)
+
+      # One open (queued), one failed, one finished with 4-minute runtime, plus one for other_agent
+      open_req = request_fixture(sam, g, agent, "Still queued")
+      failed_req = request_fixture(sam, g, agent, "Failing job")
+      done_req = request_fixture(sam, g, agent, "Finished job")
+      other_req = request_fixture(sam, g, other_agent, "Codex job")
+
+      {:ok, _, c1} = Work.take(connector, 0, [agent.id])
+      {:ok, _} = Work.report_started(connector, open_req.id, c1)
+      # Re-read: take picks oldest queued; let's transition failed_req and done_req explicitly
+      now = DateTime.utc_now(:second)
+
+      Repo.update!(
+        Ecto.Changeset.change(failed_req,
+          status: "failed",
+          reason: "ended with exit status 2",
+          started_at: DateTime.add(now, -300),
+          ended_at: DateTime.add(now, -60)
+        )
+      )
+
+      Repo.update!(
+        Ecto.Changeset.change(done_req,
+          status: "finished",
+          started_at: DateTime.add(now, -240),
+          ended_at: now
+        )
+      )
+
+      # Default tab is Open: 2 open (open_req + other_req), 1 failed, 1 done
+      {:ok, view, _} = live(conn, ~p"/work")
+      assert has_element?(view, "#work-tab-open[aria-current=page]", "(2)")
+      assert has_element?(view, "#work-tab-failed", "(1)")
+      assert has_element?(view, "#work-tab-done", "(1)")
+      assert has_element?(view, "#work-#{open_req.id}")
+      assert has_element?(view, "#work-#{other_req.id}")
+      refute render(view) =~ "ran 4 minutes"
+
+      # Switch to Failed tab via click -> URL updates to /work?tab=failed
+      view |> element("#work-tab-failed") |> render_click()
+      assert_patch(view, ~p"/work?tab=failed")
+      assert has_element?(view, "#work-#{failed_req.id}", "ran 4 minutes")
+      refute has_element?(view, "#work-#{open_req.id}")
+
+      # Switch to Done tab -> URL updates to /work?tab=done
+      view |> element("#work-tab-done") |> render_click()
+      assert_patch(view, ~p"/work?tab=done")
+      assert has_element?(view, "#work-#{done_req.id}", "ran 4 minutes")
+
+      # Direct load with ?tab=failed&agent=ID filters both list and counts
+      {:ok, filtered, _} = live(conn, ~p"/work?tab=failed&agent=#{agent.id}")
+      assert has_element?(filtered, "#work-agent-filter", "Claude")
+      assert has_element?(filtered, "#work-tab-open", "(1)")
+      assert has_element?(filtered, "#work-tab-failed[aria-current=page]", "(1)")
+      assert has_element?(filtered, "#work-tab-done", "(1)")
+      assert has_element?(filtered, "#work-#{failed_req.id}")
+
+      # Clear agent filter
+      filtered |> element("#work-clear-agent") |> render_click()
+      assert_patch(filtered, ~p"/work?tab=failed")
+      assert has_element?(filtered, "#work-tab-open", "(2)")
+
+      # Empty tab messages
+      {:ok, empty_view, _} = live(conn, ~p"/work?tab=failed&agent=#{other_agent.id}")
+      assert has_element?(empty_view, "#no-work", "Nothing has failed.")
+      empty_view |> element("#work-tab-done") |> render_click()
+      assert has_element?(empty_view, "#no-work", "Nothing has finished yet.")
+    end
+
+    test "Retry on a failed row: allowed, open-request rule, and refused", %{
+      sam_conn: sam_conn,
+      lee_conn: lee_conn,
+      sam: sam,
+      lee: lee,
+      general: g,
+      agent: agent
+    } do
+      {:ok, _} = Work.allow_starter(scope(sam), agent.id, lee.id)
+      failed = request_fixture(lee, g, agent, "Flaky build")
+      now = DateTime.utc_now(:second)
+
+      Repo.update!(
+        Ecto.Changeset.change(failed,
+          status: "failed",
+          reason: "ended with exit status 1",
+          started_at: DateTime.add(now, -60),
+          ended_at: now
+        )
+      )
+
+      # Owner retries -> queues a new request for the same message
+      {:ok, sam_view, _} = live(sam_conn, ~p"/work?tab=failed")
+      assert has_element?(sam_view, "#work-retry-#{failed.id}", "Retry")
+      sam_view |> element("#work-retry-#{failed.id}") |> render_click()
+      assert has_element?(sam_view, "#work-tab-open", "(1)")
+      assert length(Repo.all(Request)) == 2
+
+      # Retrying again while an open request exists for the same agent & message is refused
+      html = sam_view |> element("#work-retry-#{failed.id}") |> render_click()
+      assert html =~ "That agent already has a request for this message."
+      assert length(Repo.all(Request)) == 2
+
+      # Remove Lee's starter permission -> Lee does not see Retry, and hand-sent event is refused
+      :ok = Work.remove_starter(scope(sam), agent.id, lee.id)
+      {:ok, lee_view, _} = live(lee_conn, ~p"/work?tab=failed")
+      refute has_element?(lee_view, "#work-retry-#{failed.id}")
+
+      html = render_hook(lee_view, "retry_work", %{"id" => Integer.to_string(failed.id)})
+      assert html =~ "Only Sam can start Claude · Sam. Ask Sam to allow you."
+      assert length(Repo.all(Request)) == 2
+    end
+
+    test "Done tab pages 50 at a time with Load older", %{
+      sam_conn: conn,
+      sam: sam,
+      general: g,
+      agent: agent
+    } do
+      message = message_fixture(sam, g, "Batch work")
+      now = DateTime.utc_now(:second)
+
+      requests =
+        for i <- 1..55 do
+          %Request{
+            agent_id: agent.id,
+            requester_id: sam.id,
+            room_id: g.id,
+            message_id: message.id,
+            thread_id: message.id,
+            title: "Job #{i}",
+            text: "Job #{i}",
+            status: "finished",
+            started_at: DateTime.add(now, -120),
+            ended_at: now
+          }
+          |> Repo.insert!()
+        end
+
+      oldest = hd(requests)
+      newest = List.last(requests)
+
+      {:ok, view, _} = live(conn, ~p"/work?tab=done")
+      assert has_element?(view, "#work-tab-done", "(55)")
+      assert has_element?(view, "#work-#{newest.id}")
+      refute has_element?(view, "#work-#{oldest.id}")
+      assert has_element?(view, "#load-older-work", "Load older")
+
+      view |> element("#load-older-work") |> render_click()
+      assert has_element?(view, "#work-#{oldest.id}")
+      refute has_element?(view, "#load-older-work")
     end
   end
 

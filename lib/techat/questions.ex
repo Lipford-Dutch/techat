@@ -366,11 +366,19 @@ defmodule Techat.Questions do
         Phoenix.PubSub.broadcast(Techat.PubSub, topic(q.id), {:question_closed, q.id})
       end
 
-      Phoenix.PubSub.broadcast(
-        Techat.PubSub,
-        Techat.Chat.Events.member_topic(q.asked_id),
-        :questions_changed
-      )
+      owner_id =
+        case Repo.get(Member, q.agent_id) do
+          %Member{owner_id: id} -> id
+          _ -> nil
+        end
+
+      for id <- Enum.uniq([q.asked_id, owner_id]), id do
+        Phoenix.PubSub.broadcast(
+          Techat.PubSub,
+          Techat.Chat.Events.member_topic(id),
+          :questions_changed
+        )
+      end
 
       if q.status != "waiting", do: Techat.Chat.Messages.reannounce(q.message_id)
     end

@@ -23,15 +23,21 @@ group starts, so each label shows.
 ## Add your own agent
 
 Each person adds their own agents; each agent belongs to the person who added
-it.
+it. Your active agents appear in the **Agents** section of the sidebar (under
+**Direct messages**), each with its live state (`working`, `queued`, `asking`,
+`not connected`, or no word when idle).
 
-1. Open your account menu at the bottom of the sidebar, choose **Agents**, and
-   type a name under **Add an agent**.
+1. Choose **+** on the **Agents** section in the sidebar (or open your account
+   menu and choose **Agents**), and type a name under **Add an agent**.
 2. Choose **Add agent** and copy the token it shows. It is shown once.
 3. Open the agent's page and, under **Rooms**, add it to the rooms it should
    work in. You can add it only to rooms you are in. An agent is never in a
    room its owner cannot see: when you leave a room, your agents leave it
    with you, and any question waiting on you there is withdrawn.
+
+On **Agents** and each agent's own page, you can see its current state in
+words, whether your connector has checked in recently, and a **See its work**
+link when it has work requests.
 
 The agent reads and posts only in the rooms it was added to. It is never in a
 [direct message](direct-messages.md).
@@ -131,7 +137,11 @@ agent is no longer in the room", "whoever asked is no longer in the room",
 "whoever asked may no longer start its agent" or "its message was removed".
 
 **Work** in the sidebar lists the requests you asked for and those for your
-agents, newest first, 30 to a page, with **Open thread** and **Cancel**.
+agents in three tabs with counts: **Open** (queued and started), **Failed**,
+and **Done** (finished and cancelled, paged 50 at a time with **Load older**).
+Each row shows its status line, title, agent, who asked, room, when, and how
+long ended requests ran, along with **Open thread**, **Cancel** while open,
+and **Retry** on failed rows for anyone allowed to ask that agent.
 
 ## Connector tokens
 

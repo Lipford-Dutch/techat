@@ -42,6 +42,10 @@ defmodule TechatWeb.Layouts do
 
   attr :current_room_id, :integer, default: nil, doc: "the room on screen, marked in the sidebar"
 
+  attr :current_agent_id, :integer,
+    default: nil,
+    doc: "the agent on screen, marked in the sidebar"
+
   attr :current_page, :atom,
     default: nil,
     doc:
@@ -230,6 +234,38 @@ defmodule TechatWeb.Layouts do
               presence={@presence}
               viewer_id={@current_scope.member.id}
               current_room_id={@current_room_id}
+            />
+          </section>
+
+          <section aria-labelledby="agents-heading">
+            <div class="flex items-center justify-between gap-1 px-2">
+              <p id="agents-heading" class="text-meta font-medium text-ink-muted">Agents</p>
+              <div class="flex items-center gap-0.5">
+                <.link
+                  id="all-agents-link"
+                  navigate={~p"/agents"}
+                  class="inline-flex size-6 items-center justify-center rounded-md text-ink-muted hover:bg-base-300 hover:text-base-content"
+                  aria-label="All agents"
+                  title="All agents"
+                >
+                  <.icon name="hero-squares-2x2-micro" class="size-4" />
+                  <span class="sr-only">All agents</span>
+                </.link>
+                <.link
+                  id="add-agent-link"
+                  navigate={~p"/agents?add=1"}
+                  class="inline-flex size-6 items-center justify-center rounded-md text-ink-muted hover:bg-base-300 hover:text-base-content"
+                  aria-label="Add an agent"
+                  title="Add an agent"
+                >
+                  <.icon name="hero-plus-micro" class="size-4" />
+                  <span class="sr-only">Add an agent</span>
+                </.link>
+              </div>
+            </div>
+            <.agent_list
+              agents={Map.get(@sidebar, :agents, [])}
+              current_agent_id={@current_agent_id}
             />
           </section>
         </div>
