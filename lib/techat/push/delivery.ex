@@ -26,17 +26,38 @@ defmodule Techat.Push.Delivery do
     keys = Keys.load!()
     subject = subject()
     devices = Subscriptions.for_member(member_id)
+    badge = if devices != [], do: unread_total(member_id)
 
     for job <- jobs do
       devices =
         if job[:device_id], do: Enum.filter(devices, &(&1.id == job.device_id)), else: devices
 
-      payload = job[:payload] || Payload.build(job.target, job.count, job.show_text)
+      payload = job[:payload] || Payload.build(job.target, job.count, job.show_text, badge)
       results = deliver(devices, payload, keys, subject)
       report({:push_sent, member_id, job.conversation, results})
     end
 
     :ok
+  end
+
+  # The member's unread total, as the sidebar counts it, for the app's
+  # badge; nil when it cannot be had, and the badge is then left alone.
+  defp unread_total(member_id) do
+    case Techat.Repo.get(Techat.Accounts.Member, member_id) do
+      %Techat.Accounts.Member{} = member ->
+        member
+        |> Techat.Accounts.Scope.for_member()
+        |> Techat.Chat.unread_counts()
+        |> Map.values()
+        |> Enum.sum_by(& &1.messages)
+
+      nil ->
+        nil
+    end
+  rescue
+    error ->
+      Logger.warning("The unread total for a push failed: " <> Exception.message(error))
+      nil
   end
 
   defp deliver(devices, payload, keys, subject) do

@@ -1,6 +1,7 @@
 defmodule TechatWeb.ProfileLive do
   @moduledoc """
-  A member's own profile: their photo, their name, their password, their
+  A member's own profile: their photo, their name, their password, the
+  devices they are signed in on (each can be signed out), their
   connectors (programs on their own machines that start their agents) and
   their personal access tokens (for their own scripts and tools, through
   the HTTP API and MCP). Each token is shown once.
@@ -10,7 +11,7 @@ defmodule TechatWeb.ProfileLive do
   alias TechatWeb.{FormParams, Times}
 
   alias Techat.{Accounts, Uploads, Work}
-  alias Techat.Accounts.{PersonalToken, PersonalTokens}
+  alias Techat.Accounts.{MemberToken, PersonalToken, PersonalTokens}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -30,6 +31,7 @@ defmodule TechatWeb.ProfileLive do
      |> assign(connectors: Work.list_connectors(scope), new_connector_token: nil)
      |> assign(pat_form: to_form(PersonalTokens.change_token(), as: :pat))
      |> assign(pats: PersonalTokens.list_tokens(scope), new_pat: nil)
+     |> assign_sessions()
      |> allow_upload(:photo,
        accept: :any,
        max_entries: 1,
@@ -158,6 +160,63 @@ defmodule TechatWeb.ProfileLive do
           />
           <.button variant="primary" phx-disable-with="Saving…">Change password</.button>
         </.form>
+      </section>
+
+      <section aria-labelledby="sessions-heading" class="space-y-3 border-t border-line pt-6">
+        <h2 id="sessions-heading" class="text-title font-semibold">Signed-in devices</h2>
+        <ul id="sessions" class="divide-y divide-line">
+          <li
+            :for={session <- @sessions}
+            id={"session-#{session.id}"}
+            class="flex flex-wrap items-center gap-3 py-2"
+          >
+            <div class="min-w-0 flex-1">
+              <p class="flex flex-wrap items-center gap-2 text-body font-semibold">
+                <span class="truncate">{MemberToken.device_name(session.user_agent)}</span>
+                <span :if={session.current?} class="badge badge-primary text-meta font-medium">
+                  This device
+                </span>
+              </p>
+              <p class="text-meta font-medium text-ink-muted">
+                Signed in
+                <time
+                  datetime={Times.iso(session.signed_in_at)}
+                  title={Times.full(session.signed_in_at, @zone, @clock)}
+                >
+                  {Times.short(session.signed_in_at, @zone, @clock)}
+                </time>
+                · Last active
+                <time
+                  datetime={Times.iso(session.last_active_at)}
+                  title={Times.full(session.last_active_at, @zone, @clock)}
+                >
+                  {Times.short(session.last_active_at, @zone, @clock)}
+                </time>
+                <span :if={session.notifications?}>· Gets notifications</span>
+              </p>
+            </div>
+            <button
+              :if={!session.current?}
+              type="button"
+              class="btn btn-sm"
+              phx-click="sign_out_session"
+              phx-value-id={session.id}
+              data-confirm={"Sign out #{MemberToken.device_name(session.user_agent)}? Its pages close and it stops getting notifications."}
+            >
+              Sign out<span class="sr-only">{MemberToken.device_name(session.user_agent)}</span>
+            </button>
+          </li>
+        </ul>
+        <button
+          :if={Enum.any?(@sessions, &(!&1.current?))}
+          id="sign-out-others"
+          type="button"
+          class="btn btn-sm"
+          phx-click="sign_out_other_sessions"
+          data-confirm="Sign out everywhere else? Every other device's pages close and they stop getting notifications."
+        >
+          Sign out everywhere else
+        </button>
       </section>
 
       <section aria-labelledby="connectors-heading" class="space-y-3 border-t border-line pt-6">
@@ -404,6 +463,7 @@ defmodule TechatWeb.ProfileLive do
          socket
          |> assign(current_scope: %{scope | member: member})
          |> assign(password_form: to_form(%{}, as: "password"))
+         |> assign_sessions()
          |> put_flash(:info, "Password changed. Your other sessions have ended.")}
 
       {:error, changeset} ->
@@ -458,6 +518,33 @@ defmodule TechatWeb.ProfileLive do
          socket
          |> assign(current_scope: %{scope | member: member}, photo_error: nil)
          |> put_flash(:info, "Photo removed.")}
+
+      {:error, _} ->
+        {:noreply, socket}
+    end
+  end
+
+  ## Signed-in devices
+
+  def handle_event("sign_out_session", %{"id" => id}, socket) do
+    %{current_scope: scope, session_token: token} = socket.assigns
+
+    case Accounts.sign_out_session(scope, id, token) do
+      :ok ->
+        {:noreply, socket |> assign_sessions() |> put_flash(:info, "That device is signed out.")}
+
+      {:error, _} ->
+        {:noreply, assign_sessions(socket)}
+    end
+  end
+
+  def handle_event("sign_out_other_sessions", _params, socket) do
+    %{current_scope: scope, session_token: token} = socket.assigns
+
+    case Accounts.sign_out_other_sessions(scope, token) do
+      {:ok, _count} ->
+        {:noreply,
+         socket |> assign_sessions() |> put_flash(:info, "You are signed out everywhere else.")}
 
       {:error, _} ->
         {:noreply, socket}
@@ -584,6 +671,7 @@ defmodule TechatWeb.ProfileLive do
         {:noreply,
          socket
          |> assign(pats: PersonalTokens.list_tokens(scope), new_pat: nil)
+         |> assign_sessions()
          |> put_flash(:info, "The token is revoked. It no longer works.")}
 
       {:error, _} ->
@@ -593,6 +681,11 @@ defmodule TechatWeb.ProfileLive do
 
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp assign_sessions(socket) do
+    %{current_scope: scope} = socket.assigns
+    assign(socket, :sessions, Accounts.list_sessions(scope, socket.assigns[:session_token]))
+  end
 
   # The form's fields, with scopes always a list of strings: none checked
   # sends no key at all, and a hand-made event may send anything.

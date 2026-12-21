@@ -101,10 +101,56 @@ unread](mentions-and-unread.md). techat sends no email.
 
 ## Choose alerts for one room
 
-Open the bell in a room or direct message. **All** keeps your usual push
-settings and unread counts. **Mentions** counts only messages that mention
-you and lets through alerts for mentions and questions addressed to you.
-**Muted** turns off push alerts and hides the room’s unread badge. A crossed
-bell marks it in the sidebar. At every level, a question an agent asks you and
-the result of work you asked for still notify you. These choices apply across your devices.
+Each room has its own level, and the kinds above apply within it. Open the
+bell at the top of a room and choose one of four:
+
+| Level | Push notifications | Unread |
+|---|---|---|
+| **Every message** | every message in the room by someone else | everything |
+| **Default** | mentions and questions to you | everything |
+| **Mentions only** | mentions and questions to you | only messages that mention you |
+| **Muted** | nothing, except a question to you or the result of work you asked for | nothing |
+
+A question to you notifies you at every level, but under **Mentions only**
+and **Muted** it does not add to the room's unread count; it counts under
+**Questions** in the sidebar.
+
+**Every message** sends a notification for each message in the room's list
+(a reply only in its thread notifies only when it mentions you), under the
+same rules as the rest: nothing while you have the room open, and messages
+close together make one notification. It needs no switch under **What to
+send**: choosing the level is the choice, and in such a room a mention or a
+question comes through even with its own switch off.
+
+A direct message already notifies each message, so its bell has three
+levels: **Default** (every message), **Mentions only** (only mentions count
+as unread and notify) and **Muted**.
+
+In the sidebar a room on any level but **Default** has a small mark after its
+name: a bell with lines for **Every message**, `@` for **Mentions only** and a
+crossed bell for **Muted**. These choices apply across your devices.
 Changing the level leaves your reading position alone.
+
+## The app's badge
+
+When techat is installed, its icon shows how many messages you have not
+read, the same total as the sidebar and the tab's title. It goes when
+everything is read. A notification brings the new total with it, so the
+badge stays right while techat is closed. Some systems show no badge, or
+show it only after you allow it (on an iPhone, under Notifications in
+Settings); techat works the same without it.
+
+## Signed-in devices
+
+**Profile** lists each device you are signed in on: first the one you are
+using, marked **This device**, then the rest, most recently active first.
+Each row says what the device is ("Chrome on macOS", "Safari on iPhone",
+"techat desktop app", or "A browser" when techat cannot tell), when it
+signed in, when it was last active (to within a few minutes), and **Gets
+notifications** when notifications are on there. A device signed in before
+techat kept this shows what it is after its next visit.
+
+**Sign out** beside a device asks first, then signs it out: its open pages go
+to the sign-in page and it stops getting notifications. **Sign out everywhere
+else** does that for every device but this one. Changing your password does
+it too.

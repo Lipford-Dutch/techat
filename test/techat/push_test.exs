@@ -92,7 +92,9 @@ defmodule Techat.PushTest do
                "body" => "Can you look at the build, @Lee?",
                "url" => "/rooms/general?at=#{message.id}",
                "tag" => "room-#{general.id}",
-               "icon" => "/images/icon-192.png"
+               "icon" => "/images/icon-192.png",
+               # Lee's unread total, for the installed app's badge.
+               "unread" => 1
              }
 
       assert byte_size(Jason.encode!(payload)) < 3_000

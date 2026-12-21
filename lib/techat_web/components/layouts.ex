@@ -69,6 +69,7 @@ defmodule TechatWeb.Layouts do
 
     ~H"""
     <.skip_link />
+    <span id="app-badge" phx-hook="AppBadge" data-count={@unread} hidden></span>
     <div class={["flex", if(@fill, do: "h-dvh", else: "min-h-screen")]}>
       <div
         id="sidebar-backdrop"
@@ -201,7 +202,7 @@ defmodule TechatWeb.Layouts do
             </div>
             <.room_list rooms={@rooms} current_room_id={@current_room_id} counts={@sidebar.counts}>
               <:badge :let={room}>
-                <.muted_indicator :if={@sidebar[:levels][room.id] == "muted"} />
+                <.level_indicator level={@sidebar[:levels][room.id]} />
                 <.unread_badge
                   id={"unread-#{room.id}"}
                   count={get_in(@sidebar.counts, [room.id, :messages]) || 0}

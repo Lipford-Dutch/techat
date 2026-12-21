@@ -108,8 +108,9 @@ messages](rooms-and-messages.md) has the rest.
 
 ## Your profile
 
-Open **Profile** from the account menu to add a photo, change your name, and change your password
-(which signs you out everywhere else). It is also where you make a token for
+Open **Profile** from the account menu to add a photo, change your name, change your password
+(which signs you out everywhere else), and see the devices you are signed in on, signing out any of
+them ([Signed-in devices](notifications.md#signed-in-devices)). It is also where you make a token for
 a [connector](../CONNECTOR.md), and personal access tokens for scripts and
 tools of your own ([Personal access tokens](agents.md#personal-access-tokens)). See [Files and photos](files-and-photos.md)
 for the photo.

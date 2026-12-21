@@ -188,7 +188,7 @@ defmodule TechatWeb.SidebarComponents do
             size="small"
           />
           <span class="min-w-0 flex-1 truncate">{Room.label(room, @viewer_id)}</span>
-          <.muted_indicator :if={@levels[room.id] == "muted"} />
+          <.level_indicator level={@levels[room.id]} />
           <.unread_badge
             count={get_in(@counts, [room.id, :messages]) || 0}
             mentions={get_in(@counts, [room.id, :mentions]) || 0}
@@ -199,11 +199,25 @@ defmodule TechatWeb.SidebarComponents do
     """
   end
 
-  def muted_indicator(assigns) do
+  @doc """
+  A room's notification level after its name, when it is not Default: a
+  bell-alert for Every message, an at-symbol for Mentions only, a crossed
+  bell for Muted, each with its words for screen readers and as a title.
+  """
+  attr :level, :string, default: nil
+
+  def level_indicator(assigns) do
+    assigns = assign(assigns, :shown, level_mark(assigns.level))
+
     ~H"""
-    <span class="inline-flex text-ink-muted" title="Muted">
-      <.icon name="hero-bell-slash-mini" class="size-4" />
-      <span class="sr-only">Muted</span>
+    <span
+      :if={@shown}
+      class="level-indicator inline-flex text-ink-muted"
+      data-level={@level}
+      title={elem(@shown, 1)}
+    >
+      <.icon name={elem(@shown, 0)} class="size-4" />
+      <span class="sr-only">{elem(@shown, 1)}</span>
     </span>
     """
   end
@@ -277,4 +291,9 @@ defmodule TechatWeb.SidebarComponents do
 
   defp agent_state_dot_class(kind) when kind in [:working, :queued, :asking], do: "bg-warning"
   defp agent_state_dot_class(_), do: "bg-ink-muted"
+
+  defp level_mark("everything"), do: {"hero-bell-alert-mini", "Every message"}
+  defp level_mark("mentions"), do: {"hero-at-symbol-mini", "Mentions only"}
+  defp level_mark("muted"), do: {"hero-bell-slash-mini", "Muted"}
+  defp level_mark(_level), do: nil
 end

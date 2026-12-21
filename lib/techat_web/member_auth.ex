@@ -18,7 +18,8 @@ defmodule TechatWeb.MemberAuth do
 
   @doc "Starts a new session for the member and sends them on."
   def sign_in_member(conn, member) do
-    token = Accounts.generate_session_token(member)
+    user_agent = conn |> get_req_header("user-agent") |> List.first()
+    token = Accounts.generate_session_token(member, user_agent)
     return_to = get_session(conn, :member_return_to)
 
     conn
@@ -61,10 +62,12 @@ defmodule TechatWeb.MemberAuth do
   @doc "Plug: assigns `current_scope` from the session, nil member when signed out."
   def fetch_current_scope_for_member(conn, _opts) do
     with token when is_binary(token) <- get_session(conn, :member_token),
-         {member, used_at} <- Accounts.get_member_by_session_token(token) do
+         {member, session} <- Accounts.get_member_by_session_token(token) do
+      Accounts.note_session_active(session, conn |> get_req_header("user-agent") |> List.first())
+
       conn
       |> assign(:current_scope, Scope.for_member(member))
-      |> maybe_touch_session(token, used_at)
+      |> maybe_touch_session(token, session.used_at)
     else
       _ -> assign(conn, :current_scope, nil)
     end
@@ -229,8 +232,15 @@ defmodule TechatWeb.MemberAuth do
     |> Phoenix.Component.assign_new(:session_token, fn -> session["member_token"] end)
     |> Phoenix.Component.assign_new(:current_scope, fn ->
       case Accounts.get_member_by_session_token(session["member_token"]) do
-        {member, _used_at} -> Scope.for_member(member)
-        nil -> nil
+        {member, member_session} ->
+          # A page reached by live navigation makes no request of its own.
+          if Phoenix.LiveView.connected?(socket),
+            do: Accounts.note_session_active(member_session)
+
+          Scope.for_member(member)
+
+        nil ->
+          nil
       end
     end)
   end

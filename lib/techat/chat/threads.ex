@@ -299,7 +299,7 @@ defmodule Techat.Chat.Threads do
       left_join: mention in Techat.Chat.Mention,
       on: mention.message_id == r.id and mention.member_id == ^me,
       where:
-        (parent_as(:membership).notification_level == "all" or
+        (parent_as(:membership).notification_level in ["everything", "all"] or
            (parent_as(:membership).notification_level == "mentions" and not is_nil(mention.id))) and
           r.parent_id == parent_as(:parent).id and
           r.id > parent_as(:follow).last_read_reply_id and

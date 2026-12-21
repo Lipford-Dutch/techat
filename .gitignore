@@ -54,3 +54,7 @@ npm-debug.log
 /desktop/src-tauri/target/
 /desktop/src-tauri/gen/
 /desktop/src-tauri/resources/release/
+
+# Python bytecode (the browser check)
+__pycache__/
+*.pyc

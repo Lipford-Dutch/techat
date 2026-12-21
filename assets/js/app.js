@@ -128,6 +128,26 @@ const Popover = {
   },
 }
 
+// The installed app's icon shows the unread total the sidebar counts
+// (`data-count` on `#app-badge`), set whenever it changes and cleared at
+// zero. A browser with no badge, or one that refuses, is left as it is.
+const AppBadge = {
+  mounted() { this.show() },
+  updated() { this.show() },
+  show() {
+    const count = Number.parseInt(this.el.dataset.count, 10)
+    if (!Number.isInteger(count) || count < 0 || count === this.shown) return
+    this.shown = count
+    try {
+      if (count === 0 && typeof navigator.clearAppBadge === "function") {
+        navigator.clearAppBadge().catch(() => {})
+      } else if (count > 0 && typeof navigator.setAppBadge === "function") {
+        navigator.setAppBadge(count).catch(() => {})
+      }
+    } catch (_error) {}
+  },
+}
+
 // Where a WebSocket cannot get through, Phoenix falls back to long polling
 // and remembers that for as long as the tab lives, so one restart of the
 // server could leave a tab polling for days. Here every load tries a
@@ -143,7 +163,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   // unread count and title stay true.
   reconnectWhenHidden: true,
   params: connectParams,
-  hooks: {...colocatedHooks, LiveLog, Popover},
+  hooks: {...colocatedHooks, AppBadge, LiveLog, Popover},
 })
 
 // Show progress bar on live navigation and form submits

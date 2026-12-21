@@ -1,5 +1,6 @@
 // techat's service worker, served at /sw.js. It shows the notifications the
-// server pushes, opens the right page when one is tapped, and tells the
+// server pushes, sets the installed app's badge to the unread total a push
+// carries, opens the right page when one is tapped, and tells the
 // server when the browser renews its push subscription. Nothing else:
 // it caches no pages and no data, because every page is for a signed-in
 // member and is sent with Cache-Control: no-store.
@@ -32,16 +33,35 @@ self.addEventListener("push", event => {
   const tag = typeof data.tag === "string" && data.tag !== "" ? data.tag : undefined
 
   event.waitUntil(
-    self.registration.showNotification(title, {
-      body: typeof data.body === "string" ? data.body : "",
-      icon: "/images/icon-192.png",
-      // A later push for the same conversation replaces this one and alerts again.
-      tag: tag,
-      renotify: tag !== undefined,
-      data: {path: typeof data.url === "string" ? data.url : "/"},
-    })
+    Promise.all([
+      self.registration.showNotification(title, {
+        body: typeof data.body === "string" ? data.body : "",
+        icon: "/images/icon-192.png",
+        // A later push for the same conversation replaces this one and alerts again.
+        tag: tag,
+        renotify: tag !== undefined,
+        data: {path: typeof data.url === "string" ? data.url : "/"},
+      }),
+      setBadge(data.unread),
+    ])
   )
 })
+
+// The installed app's icon shows the unread total the push carries, while
+// the app is closed. Where there is no badge, or it fails, nothing changes.
+function setBadge(count) {
+  if (!Number.isInteger(count) || count < 0) return Promise.resolve()
+  const nav = self.navigator
+  try {
+    if (count === 0 && nav && typeof nav.clearAppBadge === "function") {
+      return nav.clearAppBadge().catch(() => {})
+    }
+    if (count > 0 && nav && typeof nav.setAppBadge === "function") {
+      return nav.setAppBadge(count).catch(() => {})
+    }
+  } catch (_error) {}
+  return Promise.resolve()
+}
 
 self.addEventListener("notificationclick", event => {
   event.notification.close()
