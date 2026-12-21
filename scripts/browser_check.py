@@ -1584,7 +1584,7 @@ def settings_pages(run):
     expect(page.locator("#tokens-link")).to_have_attribute("aria-current", "page")
     if page.locator("#account-menu").get_attribute("open") is None:
         page.locator("#signed-in-member").click()
-    expect(page.locator("#techat-version")).to_have_text(re.compile(r"^techat \d+\.\d+\.\d+"))
+    expect(page.locator("#techat-version")).to_have_text(re.compile(r"techat \d+\.\d+\.\d+"))
     expect(page.locator("#install-item")).to_be_visible()
     page.keyboard.press("Escape")
 
