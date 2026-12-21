@@ -29,6 +29,7 @@ defmodule TechatWeb.ThreadComponents do
     <.link
       id={"reply-in-thread-#{@message.id}"}
       patch={thread_path(@room, @message)}
+      data-key-reply
       class="btn btn-ghost btn-xs btn-square"
       aria-label="Reply in thread"
       title="Reply in thread"
@@ -171,16 +172,20 @@ defmodule TechatWeb.ThreadComponents do
         id="thread-scroller"
         class="min-h-0 flex-1 overflow-y-auto px-2 py-2"
         phx-hook=".ThreadScroller"
+        data-message-keys="thread"
+        data-composer={@can_post && "thread-composer-body"}
         data-thread={@thread.parent.id}
         data-at={@thread.focus}
       >
-        <ol id="thread-parent" aria-label="Thread parent">
+        <ol id="thread-parent" role="feed" aria-label="Thread parent">
           <.message_group
             id={"thread-parent-#{@thread.parent.id}"}
             entry={%{message: @thread.parent, day: nil, head?: true}}
             zone={@zone}
             clock={@clock}
+            viewer_id={@viewer_id}
             show_date
+            keys
           >
             <.message
               message={@thread.parent}
@@ -205,6 +210,7 @@ defmodule TechatWeb.ThreadComponents do
                   ]}
                   phx-click={if message.pinned_at, do: "unpin", else: "pin"}
                   phx-value-id={message.id}
+                  data-key-pin
                   aria-label={if message.pinned_at, do: "Unpin", else: "Pin"}
                   title={if message.pinned_at, do: "Unpin", else: "Pin"}
                 >
@@ -259,14 +265,16 @@ defmodule TechatWeb.ThreadComponents do
           aria-relevant="additions"
           aria-label="Replies"
         >
-          <ol id="thread-replies" phx-update="stream">
+          <ol id="thread-replies" role="feed" aria-label="Replies" phx-update="stream">
             <.message_group
               :for={{dom_id, entry} <- @replies}
               id={dom_id}
               entry={entry}
               zone={@zone}
               clock={@clock}
+              viewer_id={@viewer_id}
               show_date
+              keys
             >
               <.message
                 message={entry.message}

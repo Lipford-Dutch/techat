@@ -1779,6 +1779,39 @@ def theme_toggle(run):
     ensure(theme(page) == ["light", light_bg], f"after a reload the system theme is {theme(page)}")
 
 
+@check("theme: the toggle says which theme is on (aria-pressed), signed in and out")
+def theme_pressed(run):
+    page = run.owner.goto(ROOM)
+
+    def pressed(scope):
+        return [b.get_attribute("aria-pressed") for b in scope.locator("[data-phx-theme]").all()]
+
+    toggle = page.locator("#account-menu").get_by_role("group", name="Theme")
+    theme_button(page, "Use the dark theme").click()
+    expect(toggle.locator("[data-phx-theme=dark]")).to_have_attribute("aria-pressed", "true")
+    ensure(pressed(toggle) == ["false", "false", "true"], f"dark chosen, the toggle says {pressed(toggle)}")
+    page = run.owner.goto(ROOM)
+    toggle = page.locator("#account-menu").get_by_role("group", name="Theme")
+    expect(toggle.locator("[data-phx-theme=dark]")).to_have_attribute("aria-pressed", "true")
+    theme_button(page, "Use the system theme").click()
+    expect(toggle.locator("[data-phx-theme=system]")).to_have_attribute("aria-pressed", "true")
+    ensure(pressed(toggle) == ["true", "false", "false"], f"system chosen, the toggle says {pressed(toggle)}")
+    context = run.browser.new_context(base_url=run.base)
+    run.watch_context(context)
+    try:
+        signed_out = context.new_page()
+        run.watch(signed_out, "signed out")
+        signed_out.goto("/sign-in")
+        connected(signed_out)
+        group = signed_out.get_by_role("group", name="Theme")
+        expect(group.locator("[data-phx-theme=system]")).to_have_attribute("aria-pressed", "true")
+        group.get_by_role("button", name="Use the light theme").click()
+        expect(group.locator("[data-phx-theme=light]")).to_have_attribute("aria-pressed", "true")
+        expect(group.locator("[data-phx-theme=system]")).to_have_attribute("aria-pressed", "false")
+    finally:
+        context.close()
+
+
 @check("theme: a browser that prefers dark gets the dark theme by default")
 def theme_default(run):
     context = run.browser.new_context(base_url=run.base, color_scheme="dark")
@@ -2176,7 +2209,9 @@ TABBABLE = """() => Array.from(document.querySelectorAll(
   'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), textarea, select, summary, [tabindex]'))
   .filter(el => el.tabIndex >= 0 && el.getClientRects().length > 0
     && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[inert], [hidden]')
-    && !el.closest('details:not([open]) > :not(summary)'))
+    && !el.closest('details:not([open]) > :not(summary)')
+    // The message list is one stop: Tab reaches the stop and what is in it only.
+    && !el.closest('#messages > li:not([tabindex="0"])'))
   .map((el, i) => { el.dataset.tabKey = i; return [String(i), el.id || el.outerHTML.slice(0, 100)] })"""
 
 # The focused control: its tag, whether it shows the focus ring (the 2px
@@ -2230,6 +2265,281 @@ def keyboard(run):
            "Tab does not start at the skip link")
     ensure(regions.index("sidebar") < regions.index("main") < regions.index("messages")
            < regions.index("composer"), f"Tab goes through the page as {regions}")
+
+
+# --- the message list by keyboard (#96) -------------------------------------
+
+FOCUSED_MESSAGE = """() => document.activeElement?.closest?.('li[role=article]')?.dataset.messageId ?? null"""
+
+
+def message_focused(page, message_id):
+    """Waits until the message itself (not a control in it) has focus."""
+    try:
+        page.wait_for_function(
+            "id => document.activeElement?.matches?.(`li[role=article][data-message-id='${id}']`)",
+            arg=str(message_id),
+        )
+    except Exception:  # noqa: BLE001 - said in a sentence
+        raise Failure(f"message {message_id} does not have focus; "
+                      f"{page.evaluate('() => document.activeElement?.outerHTML?.slice(0, 160)')}") from None
+
+
+def one_stop(page, items):
+    stops = page.locator(f"{items}[tabindex='0']").count()
+    ensure(stops == 1, f"{items} has {stops} Tab stops, not one")
+
+
+def nothing_happens(page):
+    page.wait_for_timeout(300)  # a navigation or an edit box, had one started, is there by now
+
+
+@check("keyboard: the messages are one Tab stop; Up, Down, Home and End move; Tab goes in and on; Escape returns")
+def message_keys(run):
+    page = run.owner.goto(ROOM)
+    ids = []
+    for i in range(1, 6):
+        post(page, f"keys line {i}")
+        ids.append(message_by_text(page, f"keys line {i}").get_attribute("data-message-id"))
+    run.state["keys"] = ids
+    one_stop(page, "#messages > li")
+    composer = page.locator("#composer-body")
+    composer.focus()
+    # The attach button sits before the box; the next stop back is the list.
+    page.keyboard.press("Shift+Tab")
+    expect(page.locator("#attach-button")).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    message_focused(page, ids[-1])
+    for _ in range(3):
+        page.keyboard.press("ArrowUp")
+    message_focused(page, ids[1])
+    one_stop(page, "#messages > li")
+    item = page.locator(f"#message-{ids[1]}")
+    shown(item.locator(".message-actions"))
+    ensure(item.locator(".group\\/message").evaluate("el => getComputedStyle(el).backgroundColor")
+           != "rgba(0, 0, 0, 0)", "a focused message has no wash")
+    page.keyboard.press("ArrowDown")
+    message_focused(page, ids[2])
+    page.keyboard.press("ArrowUp")
+    # Tab goes into the message's own controls, then out of the list.
+    page.keyboard.press("Tab")
+    inside = page.evaluate(f"() => document.activeElement.closest('#message-{ids[1]}') !== null "
+                           f"&& document.activeElement.id !== 'message-{ids[1]}'")
+    ensure(inside, "Tab from a message did not go into its controls")
+    for _ in range(20):
+        page.keyboard.press("Tab")
+        if page.evaluate(f"() => !document.activeElement.closest('#message-{ids[1]}')"):
+            break
+    ensure(page.evaluate("() => !document.activeElement.closest('#messages')"),
+           "Tab past a message's controls went on into another message")
+    expect(page.locator("#attach-button")).to_be_focused()
+    # Shift+Tab comes back to the message itself, not its last button.
+    page.keyboard.press("Shift+Tab")
+    message_focused(page, ids[1])
+    page.keyboard.press("Escape")
+    expect(composer).to_be_focused()
+    # The list remembers its stop.
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Shift+Tab")
+    message_focused(page, ids[1])
+    page.keyboard.press("End")
+    message_focused(page, ids[-1])
+    page.keyboard.press("Home")
+    message_focused(page, page.locator("#messages > li").first.get_attribute("data-message-id"))
+    page.keyboard.press("End")
+    for _ in range(2):
+        page.keyboard.press("ArrowUp")
+    message_focused(page, ids[2])
+    # A message arriving never moves focus.
+    other = run.lee.goto(ROOM)
+    post(other, "arrives while a message has focus")
+    expect(message_by_text(page, "arrives while a message has focus")).to_have_count(1)
+    page.wait_for_timeout(200)
+    message_focused(page, ids[2])
+    page.keyboard.press("Escape")
+    expect(composer).to_be_focused()
+
+
+@check("keyboard: on a message R replies, E edits your own, P pins, Enter opens its thread; never while typing")
+def message_keys_actions(run):
+    page = run.owner.page
+    ids = run.state["keys"]
+    mine = page.locator(f"#message-{ids[2]}")
+    composer = page.locator("#composer-body")
+    # Typed in the composer, the letters are text.
+    composer.fill("")
+    composer.press_sequentially("rep?")
+    expect(composer).to_have_value("rep?")
+    nothing_happens(page)
+    expect(page.locator("#thread-panel")).to_have_count(0)
+    expect(page.locator("#messages textarea[id^=edit-body-]")).to_have_count(0)
+    expect(page.locator("#shortcuts-dialog")).not_to_have_attribute("open", "")
+    composer.fill("")
+    # E on someone else's message does nothing and says nothing.
+    theirs = message_by_text(page, "arrives while a message has focus")
+    theirs.focus()
+    for key in ("e", "Shift+E", "Alt+p", "Control+e"):
+        page.keyboard.press(key)
+    nothing_happens(page)
+    expect(page.locator("#messages textarea[id^=edit-body-]")).to_have_count(0)
+    expect(theirs.locator(".pinned-label")).to_have_count(0)
+    # E edits your own; keys typed there are text; Escape gives focus back.
+    mine.focus()
+    page.keyboard.press("e")
+    edit = page.locator(f"#edit-body-{ids[2]}")
+    expect(edit).to_be_focused()
+    edit.press("End")
+    edit.press_sequentially(" rp")
+    expect(edit).to_have_value("keys line 3 rp")
+    expect(mine.locator(".pinned-label")).to_have_count(0)
+    expect(page.locator("#thread-panel")).to_have_count(0)
+    edit.press("Escape")
+    expect(edit).to_have_count(0)
+    message_focused(page, ids[2])
+    expect(mine.locator(".message-body")).to_have_text("keys line 3")
+    # P pins, and P again unpins.
+    page.keyboard.press("p")
+    expect(mine.locator(".pinned-label")).to_have_count(1)
+    message_focused(page, ids[2])
+    page.keyboard.press("p")
+    expect(mine.locator(".pinned-label")).to_have_count(0)
+    # R opens the thread with focus in its reply box.
+    page.keyboard.press("r")
+    page.wait_for_url(re.compile(f"/threads/{ids[2]}$"))
+    expect(page.locator("#thread-composer-body")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.locator("#thread-panel")).to_have_count(0)
+    # Enter opens it as a click would, focus in the panel.
+    mine.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_url(re.compile(f"/threads/{ids[2]}$"))
+    ensure(focus_inside(page, "#thread-panel"), "Enter on a message did not move focus into its thread")
+    page.locator("#thread-close").click()
+    expect(page.locator("#thread-panel")).to_have_count(0)
+
+
+@check("keyboard: Up in an empty composer edits your last message; with text it moves the caret")
+def composer_up_edits(run):
+    page = run.owner.page
+    composer = page.locator("#composer-body")
+    post(page, "my last words")
+    last = message_by_text(page, "my last words").get_attribute("data-message-id")
+    composer.fill("")
+    composer.press("ArrowUp")
+    edit = page.locator(f"#edit-body-{last}")
+    expect(edit).to_be_focused()
+    edit.press("Escape")
+    expect(edit).to_have_count(0)
+    expect(composer).to_be_focused()
+    expect(message_by_text(page, "my last words").locator(".message-body")).to_have_text("my last words")
+    composer.fill("some text")
+    composer.press("ArrowUp")
+    nothing_happens(page)
+    expect(page.locator("#messages textarea[id^=edit-body-]")).to_have_count(0)
+    expect(composer).to_be_focused()
+    expect(composer).to_have_value("some text")
+    composer.fill("")
+
+
+@check("keyboard: moving up through history loads older messages and keeps focus where it was")
+def message_keys_history(run):
+    page = run.owner.goto("/rooms/history")
+    items = page.locator("#messages > li")
+    newest = items.last.get_attribute("data-message-id")
+    page.locator("#composer-body").focus()
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Shift+Tab")
+    message_focused(page, newest)
+    loaded = items.count()
+    oldest = items.first.get_attribute("data-message-id")
+    for _ in range(loaded + 40):
+        before = page.evaluate(FOCUSED_MESSAGE)
+        page.keyboard.press("ArrowUp")
+        if items.count() > loaded:
+            break
+    ensure(items.count() > loaded, "moving up to the oldest message loaded no older ones")
+    page.wait_for_timeout(300)
+    now = page.evaluate(FOCUSED_MESSAGE)
+    ensure(now in (oldest, before) or now == page.evaluate(
+        f"() => document.getElementById('message-{oldest}')?.previousElementSibling?.dataset.messageId"),
+        f"focus moved to message {now} as older ones loaded (it was on {before}, the oldest {oldest})")
+    ensure(page.evaluate("() => document.activeElement?.matches('li[role=article]')"),
+           "focus left the messages as older ones loaded")
+    page.keyboard.press("ArrowUp")
+    ensure(page.evaluate(FOCUSED_MESSAGE) != now, "Up did not move on into the older messages")
+
+
+@check("keyboard: a thread's replies are one stop; Escape goes to its box, then closes it; R goes to the box")
+def thread_keys(run):
+    _, path = run.state["thread"]
+    page = run.owner.goto(path)
+    box_ = page.locator("#thread-composer-body")
+    post(page, "a reply to move to", composer="#thread-composer-body")
+    replies = page.locator("#thread-replies > li")
+    newest = replies.last.get_attribute("data-message-id")
+    box_.focus()
+    page.keyboard.press("Shift+Tab")
+    expect(page.locator("#thread-attach-button")).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    message_focused(page, newest)
+    one_stop(page, "#thread-scroller li[role=article]")
+    page.keyboard.press("Home")
+    parent_id, _ = run.state["thread"]
+    message_focused(page, parent_id)
+    page.keyboard.press("ArrowDown")
+    message_focused(page, replies.first.get_attribute("data-message-id"))
+    page.keyboard.press("Escape")
+    expect(box_).to_be_focused()
+    expect(page.locator("#thread-panel")).to_be_visible()
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Shift+Tab")
+    message_focused(page, replies.first.get_attribute("data-message-id"))
+    page.keyboard.press("r")
+    expect(box_).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.locator("#thread-panel")).to_have_count(0)
+
+
+@check("keyboard: ? opens the shortcuts list, Escape puts focus back; the menu offers it above 640px; axe")
+def shortcuts_list(run):
+    page = run.owner.goto(ROOM)
+    dialog = page.locator("#shortcuts-dialog")
+    ids = run.state["keys"]
+    item = page.locator(f"#message-{ids[1]}")
+    item.focus()
+    page.keyboard.press("?")
+    expect(dialog).to_have_attribute("open", "")
+    expect(dialog.get_by_role("heading", name="Keyboard shortcuts")).to_be_visible()
+    ensure(focus_inside(page, "#shortcuts-dialog"), "focus did not move into the shortcuts list")
+    page.keyboard.press("Escape")
+    expect(dialog).not_to_have_attribute("open", "")
+    message_focused(page, ids[1])
+    # From the account menu, and Close.
+    page.locator("#signed-in-member").click()
+    page.locator("#shortcuts-link").click()
+    expect(dialog).to_have_attribute("open", "")
+    dialog.get_by_role("button", name="Close").first.click()
+    expect(dialog).not_to_have_attribute("open", "")
+    expect(page.locator("#signed-in-member")).to_be_focused()
+    try:
+        for scheme, width in (("light", 1280), ("dark", 1280), ("light", 390), ("dark", 390)):
+            page.emulate_media(color_scheme=scheme)
+            page.set_viewport_size({"width": width, "height": 800})
+            item.focus()
+            item.scroll_into_view_if_needed()
+            axe(page, f"a focused message, {scheme}, {width}px")
+            item.focus()
+            page.keyboard.press("?")
+            expect(dialog).to_have_attribute("open", "")
+            axe(page, f"the shortcuts list, {scheme}, {width}px")
+            page.keyboard.press("Escape")
+            expect(dialog).not_to_have_attribute("open", "")
+        page.locator("#sidebar-open").click()
+        page.locator("#signed-in-member").click()
+        expect(page.locator("#shortcuts-link")).to_be_hidden()
+        page.keyboard.press("Escape")
+    finally:
+        page.emulate_media(color_scheme="light")
+        page.set_viewport_size({"width": 1280, "height": 800})
 
 
 @check("installed app: the manifest and its icons resolve; the service worker registers at /")
@@ -2740,6 +3050,37 @@ def long_posts_and_quick_copy(run):
         axe(tpage, "390px long post and code block")
     finally:
         touch_ctx.close()
+
+
+@check("long posts: what a collapsed post hides is not reached by Tab until Show more")
+def collapsed_post_tab(run):
+    page = run.owner.goto(ROOM)
+    lines = "\n\n".join(f"Hidden-link line {i} with enough text to wrap nicely." for i in range(1, 24))
+    post(page, f"{lines}\n\n[a late link](https://example.test/late)")
+    item = message_by_text(page, "Hidden-link line 1 ").last
+    item_id = item.get_attribute("data-message-id")
+    wrap = page.locator(f"#message-body-wrap-{item_id}")
+    expect(wrap).to_have_attribute("data-collapsed", "true")
+    late = wrap.get_by_role("link", name="a late link", include_hidden=True)
+
+    def tab_through():
+        item.focus()
+        reached = []
+        for _ in range(20):
+            page.keyboard.press("Tab")
+            if page.evaluate(f"() => !document.activeElement.closest('#message-{item_id}')"):
+                break
+            reached.append(page.evaluate("() => document.activeElement.textContent.trim()"))
+        return reached
+
+    reached = tab_through()
+    ensure("a late link" not in reached, f"Tab reached a hidden link: {reached}")
+    ensure("Show more" in reached, f"Tab never reached Show more: {reached}")
+    ensure(late.evaluate("el => !!el.closest('[inert]')"), "the hidden link is not inert")
+    wrap.get_by_role("button", name="Show more").click()
+    expect(wrap).to_have_attribute("data-collapsed", "false")
+    reached = tab_through()
+    ensure("a late link" in reached, f"after Show more, Tab did not reach the link: {reached}")
 
 
 @check("axe-core: no accessibility fault on any page, light and dark, wide and narrow")

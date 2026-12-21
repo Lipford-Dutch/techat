@@ -74,9 +74,12 @@ defmodule TechatWeb.MessageComponents do
         class={
           [
             "message-actions absolute -top-3 right-3 z-10 flex gap-1 rounded-md border border-line bg-base-100 p-0.5 opacity-0 shadow-sm transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100",
+            # Keyboard focus on the message, or on a control in it, shows them
+            # as a hover does (message_group_components.ex).
+            "group-focus-visible/item:opacity-100 group-has-[:focus-visible]/item:opacity-100",
             # Without hover a tap shows them; until then a tap goes through
             # them. Full-size for a finger, they sit clear of the text.
-            "[@media(hover:none)]:pointer-events-none [@media(hover:none)]:group-focus-within/message:pointer-events-auto [@media(hover:none)]:group-focus-within/message:opacity-100 pointer-coarse:-top-9"
+            "[@media(hover:none)]:pointer-events-none [@media(hover:none)]:group-focus-within/item:pointer-events-auto [@media(hover:none)]:group-focus-within/item:opacity-100 pointer-coarse:-top-9"
           ]
         }
       >
@@ -96,6 +99,7 @@ defmodule TechatWeb.MessageComponents do
           :if={@own? and @can_post}
           type="button"
           class="btn btn-ghost btn-xs btn-square"
+          data-key-edit
           phx-click={@ev <> "edit"}
           phx-value-id={@message.id}
           aria-label="Edit this message"
@@ -270,6 +274,12 @@ defmodule TechatWeb.MessageComponents do
       // an accessible "Show more" / "Show less" toggle whose expanded state
       // survives LiveView patches by message ID, and adds a Copy button to
       // every <pre><code> block inside the message.
+      // What a collapsed post hides is inert until it is expanded: out of the
+      // Tab order and away from screen readers, so neither reaches a link
+      // nobody can see. Inert rather than expanding when focus enters it:
+      // a screen reader reads without moving focus, so only inert keeps the
+      // hidden part from it, and Tab never jumps the page open. The same
+      // in rooms, threads and Mentions, which all use this body.
       const COLLAPSE_THRESHOLD_PX = 460
       const expandedBodies = new Set()
 
@@ -304,6 +314,29 @@ defmodule TechatWeb.MessageComponents do
         destroyed() {
           this.resizeObserver?.disconnect()
         },
+        // Marks inert every block of the body that starts below what shows,
+        // and every link or button below it inside a block that shows in
+        // part; clears them all when the body is not clipped.
+        hideClipped(clipped) {
+          const body = this.el.querySelector(".message-body")
+          if (!body) return
+          body.querySelectorAll("[data-clipped]").forEach(el => {
+            el.inert = false
+            el.removeAttribute("data-clipped")
+          })
+          if (!clipped || body.clientHeight === 0) return
+          const fold = body.getBoundingClientRect().top + body.clientHeight
+          const candidates = body.querySelectorAll(
+            ":scope > *, a[href], button, input, select, textarea, summary, [tabindex]"
+          )
+          for (const el of candidates) {
+            if (el.closest("[data-clipped]")) continue
+            if (el.getBoundingClientRect().top >= fold - 1) {
+              el.inert = true
+              el.setAttribute("data-clipped", "")
+            }
+          }
+        },
         stateKey() {
           return `${this.el.dataset.scope || "room"}:${this.el.dataset.bodyMessageId}`
         },
@@ -313,6 +346,7 @@ defmodule TechatWeb.MessageComponents do
           if (!body || !toggle) return
           const tall = body.scrollHeight > COLLAPSE_THRESHOLD_PX
           if (!tall) {
+            this.hideClipped(false)
             this.el.removeAttribute("data-collapsed")
             toggle.hidden = true
             toggle.setAttribute("aria-expanded", "false")
@@ -324,6 +358,7 @@ defmodule TechatWeb.MessageComponents do
           toggle.hidden = false
           toggle.setAttribute("aria-expanded", expanded ? "true" : "false")
           toggle.textContent = expanded ? "Show less" : "Show more"
+          this.hideClipped(!expanded)
         },
         enhanceCodeBlocks() {
           const body = this.el.querySelector(".message-body")

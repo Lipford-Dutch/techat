@@ -357,6 +357,17 @@ defmodule TechatWeb.Layouts do
                     <.icon name="hero-arrows-right-left" class="size-4 shrink-0" /> Connections
                   </.link>
                 </li>
+                <%!-- Single keys are out of reach on a touch screen. --%>
+                <li class="hidden sm:block">
+                  <button
+                    id="shortcuts-link"
+                    type="button"
+                    class="sidebar-link w-full"
+                    data-open-shortcuts
+                  >
+                    <.icon name="hero-command-line" class="size-4 shrink-0" /> Keyboard shortcuts
+                  </button>
+                </li>
                 <li :if={help_url()}>
                   <a
                     id="help-link"
@@ -483,6 +494,7 @@ defmodule TechatWeb.Layouts do
         <button type="submit" tabindex="-1">Close</button>
       </form>
     </dialog>
+    <TechatWeb.ShortcutsComponents.shortcuts_dialog />
     <TechatWeb.QuickSwitcherComponents.quick_switcher
       rooms={@rooms}
       direct={Map.get(@sidebar, :direct, [])}
@@ -798,13 +810,23 @@ defmodule TechatWeb.Layouts do
   end
 
   @doc """
-  Provides dark vs light theme toggle based on themes defined in app.css.
-
-  See <head> in root.html.heex which applies the theme before page load.
+  The theme toggle: three buttons in a group (system, light, dark), the one
+  in use `aria-pressed="true"`. `assets/js/theme.js` applies the theme
+  before the page paints; the `.ThemeToggle` hook marks the button in use
+  when the toggle mounts and whenever the theme changes, here or in another
+  tab, and the marks survive the server's patches.
   """
+  attr :id, :string, default: "theme-toggle"
+
   def theme_toggle(assigns) do
     ~H"""
-    <div class="inline-flex rounded-full border border-line bg-base-200 p-0.5">
+    <div
+      id={@id}
+      role="group"
+      aria-label="Theme"
+      phx-hook=".ThemeToggle"
+      class="inline-flex rounded-full border border-line bg-base-200 p-0.5"
+    >
       <div class="relative grid grid-cols-3 items-center">
         <div
           aria-hidden="true"
@@ -812,39 +834,46 @@ defmodule TechatWeb.Layouts do
         />
 
         <button
+          :for={
+            {theme, label, title, icon} <- [
+              {"system", "Use the system theme", "System theme", "hero-computer-desktop-micro"},
+              {"light", "Use the light theme", "Light theme", "hero-sun-micro"},
+              {"dark", "Use the dark theme", "Dark theme", "hero-moon-micro"}
+            ]
+          }
           type="button"
-          class="relative z-10 flex size-7 cursor-pointer items-center justify-center rounded-full text-ink-muted hover:text-base-content"
+          class="relative z-10 flex size-7 cursor-pointer items-center justify-center rounded-full text-ink-muted hover:text-base-content aria-pressed:text-base-content"
           phx-click={JS.dispatch("phx:set-theme")}
-          data-phx-theme="system"
-          aria-label="Use the system theme"
-          title="System theme"
+          phx-mounted={JS.ignore_attributes(["aria-pressed"])}
+          data-phx-theme={theme}
+          aria-pressed="false"
+          aria-label={label}
+          title={title}
         >
-          <.icon name="hero-computer-desktop-micro" class="size-4" />
-        </button>
-
-        <button
-          type="button"
-          class="relative z-10 flex size-7 cursor-pointer items-center justify-center rounded-full text-ink-muted hover:text-base-content"
-          phx-click={JS.dispatch("phx:set-theme")}
-          data-phx-theme="light"
-          aria-label="Use the light theme"
-          title="Light theme"
-        >
-          <.icon name="hero-sun-micro" class="size-4" />
-        </button>
-
-        <button
-          type="button"
-          class="relative z-10 flex size-7 cursor-pointer items-center justify-center rounded-full text-ink-muted hover:text-base-content"
-          phx-click={JS.dispatch("phx:set-theme")}
-          data-phx-theme="dark"
-          aria-label="Use the dark theme"
-          title="Dark theme"
-        >
-          <.icon name="hero-moon-micro" class="size-4" />
+          <.icon name={icon} class="size-4" />
         </button>
       </div>
     </div>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".ThemeToggle">
+      // Marks the button of the theme in use: "system" while the page
+      // follows the system, else the theme chosen (theme.js keeps both on <html>).
+      export default {
+        mounted() {
+          this.mark = () => {
+            const root = document.documentElement
+            const using = root.dataset.themeSource === "system" ? "system" : root.dataset.theme
+            this.el.querySelectorAll("[data-phx-theme]").forEach(button =>
+              button.setAttribute("aria-pressed", String(button.dataset.phxTheme === using)))
+          }
+          this.observer = new MutationObserver(this.mark)
+          this.observer.observe(document.documentElement,
+            {attributes: true, attributeFilter: ["data-theme", "data-theme-source"]})
+          this.mark()
+        },
+        updated() { this.mark() },
+        destroyed() { this.observer.disconnect() }
+      }
+    </script>
     """
   end
 end

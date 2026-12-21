@@ -24,6 +24,7 @@ import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/techat"
 import topbar from "../vendor/topbar"
+import {installMessageKeys} from "./message_keys"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 // Sent each time a LiveView joins: the browser's time zone, so times show in
@@ -330,6 +331,9 @@ setInterval(() => {
   clock = Date.now()
   if (slept && !document.hidden) wake()
 }, CLOCK_MS)
+
+// Moving through messages by keyboard (message_keys.js).
+installMessageKeys()
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()
