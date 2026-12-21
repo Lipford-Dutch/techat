@@ -66,7 +66,7 @@ container on that network is trusted with
 
 | Variable | Default | Limit |
 |---|---|---|
-| `TECHAT_MAX_UPLOAD_MB` | `25` | One file attached to a message, in megabytes (a message carries up to 10 files). |
+| `TECHAT_MAX_UPLOAD_MB` | `25` | One file attached to a message, in megabytes (a message carries up to 10 files). An image over 64 MB is stored with its metadata, as stripping reads a file whole. |
 | `TECHAT_MAX_PHOTO_MB` | `5` | A member's photo (PNG, JPEG or WebP). |
 | `TECHAT_MAX_UPLOAD_MB_PER_HOUR` | `500` | Everything one member uploads in any hour, counted when each upload starts. |
 | `TECHAT_MAX_RESTORE_GB` | `100` | The most a restore may unpack, in gigabytes, a whole number from 1 to 100000. |
@@ -88,10 +88,15 @@ stops if more arrives than the backup declared.
 
 Uploaded files and members' photos are kept in `uploads/` in the data
 folder, never among the web server's public files, and served only to
-members who may read them. Uploaded JPEG and PNG images have EXIF, XMP, IPTC,
-comment and text metadata stripped automatically before they are stored (so
-location and camera metadata are removed without re-encoding pixels); other
-files are stored as uploaded. A deactivated member's photo and files stay
+members who may read them. Uploaded JPEG, PNG and WebP images have EXIF, XMP,
+IPTC, comment and text metadata stripped automatically before they are stored
+(so location and camera metadata are removed without re-encoding pixels; a
+JPEG keeps only its orientation); other files are stored as uploaded. HEIC and
+HEIF photos are refused. Stripping reads a file into memory whole, so with
+`TECHAT_MAX_UPLOAD_MB` raised above 64, an image over 64 MB is stored as
+uploaded, metadata included. Files stored before stripping existed (or before
+it covered WebP) are stripped by `techatctl uploads strip`, which says how many
+it changed. A deactivated member's photo and files stay
 available to the members who could already see them.
 
 ## Docker only

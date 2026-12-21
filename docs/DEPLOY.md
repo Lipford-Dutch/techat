@@ -150,6 +150,7 @@ out of it):
 | `techatctl agent list` | Every agent: id, name, owner, active or revoked |
 | `techatctl agent revoke ID` | Revokes an agent |
 | `techatctl search rebuild` | Rebuilds the search index |
+| `techatctl uploads strip` | Removes location, camera and other metadata from JPEG, PNG and WebP files stored before techat removed it on upload; says how many it changed |
 | `techatctl push-keys [--rotate]` | Prints the push public key; `--rotate` makes a new pair and removes every device, so each person turns notifications on again |
 | `techatctl backup FILE` | Backs up everything; `-` writes to standard output |
 | `techatctl restore FILE [--force] [--keep-connections]` | Restores a backup; `-` reads standard input. Stop techat first. Outbound webhooks and push notifications are paused afterwards unless `--keep-connections` |

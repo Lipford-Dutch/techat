@@ -24,6 +24,21 @@ defmodule Techat.Uploads.FileTypeTest do
     assert FileType.detect_binary(lossless) == {"image/webp", 100, 50}
   end
 
+  test "knows an HEIC or HEIF photo, so it can be refused, and not an AVIF" do
+    assert {"image/heic", nil, nil} = FileType.detect_binary(heic())
+    assert {"image/heic", nil, nil} = FileType.detect_binary(heic("heix", ["mif1"]))
+    assert {"image/heic", nil, nil} = FileType.detect_binary(heic("mif1", ["mif1", "heic"]))
+    assert {"image/heic", nil, nil} = FileType.detect_binary(heic("heif", []))
+
+    assert {"application/octet-stream", nil, nil} =
+             FileType.detect_binary(heic("avif", ["mif1", "avif"]))
+
+    assert {"application/octet-stream", nil, nil} =
+             FileType.detect_binary(heic("mif1", ["mif1", "avif"]))
+
+    assert {"application/octet-stream", nil, nil} = FileType.detect_binary(heic("isom", ["mp41"]))
+  end
+
   test "an image whose size cannot be read is still that image" do
     assert FileType.detect_binary(<<0xFF, 0xD8, 0xFF, 0xE0, 0, 200>>) == {"image/jpeg", nil, nil}
     assert FileType.detect_binary(<<0x89, "PNG\r\n", 0x1A, "\n">>) == {"image/png", nil, nil}

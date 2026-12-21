@@ -37,7 +37,7 @@ defmodule TechatWeb.ProfilePhotoTest do
     refute has_element?(view, ~s(img[src^="/photos/"]))
   end
 
-  test "a GIF, an SVG and an oversize image are refused, saying why", %{
+  test "a GIF, an HEIC, an SVG and an oversize image are refused, saying why", %{
     conn: conn,
     member: member
   } do
@@ -46,6 +46,13 @@ defmodule TechatWeb.ProfilePhotoTest do
 
     assert save_photo(view, "a.gif", gif()) =~
              "A GIF cannot be a photo. Use a PNG, JPEG or WebP image."
+
+    assert save_photo(view, "IMG_0001.heic", heic()) =~
+             "iPhone photos in HEIC are not taken yet. Send it as a JPEG."
+
+    # Named as something else, it is still refused by its bytes.
+    assert save_photo(view, "photo.jpg", heic()) =~
+             "iPhone photos in HEIC are not taken yet. Send it as a JPEG."
 
     assert save_photo(view, "a.svg", svg_with_script()) =~
              "This file is not a PNG, JPEG or WebP image. Choose one of those."

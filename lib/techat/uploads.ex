@@ -105,19 +105,37 @@ defmodule Techat.Uploads do
   @doc """
   Reads what each checked file is (`Techat.Uploads.FileType`, at most its
   first 64 KB) and cleans its name. Run after the limits, once per send.
+  An HEIC or HEIF photo is refused, `{:error, :heic}`: its location could
+  not be removed, and most browsers cannot show it.
   """
   def describe_all(files) do
-    {:ok,
-     Enum.map(files, fn file ->
-       {type, width, height} = FileType.detect(file.path)
+    described =
+      Enum.map(files, fn file ->
+        {type, width, height} = FileType.detect(file.path)
 
-       Map.merge(file, %{
-         original_name: FileName.clean(file.name),
-         content_type: type,
-         width: width,
-         height: height
-       })
-     end)}
+        Map.merge(file, %{
+          original_name: FileName.clean(file.name),
+          content_type: type,
+          width: width,
+          height: height
+        })
+      end)
+
+    if Enum.any?(described, &(&1.content_type == "image/heic")),
+      do: {:error, :heic},
+      else: {:ok, described}
+  end
+
+  @doc """
+  True when the browser says a file chosen for upload is an HEIC or HEIF
+  photo, by its type or its name, so it is refused before any of it is sent.
+  """
+  def heic_name_or_type?(name, type) do
+    type = if is_binary(type), do: String.downcase(type), else: ""
+    name = if is_binary(name), do: String.downcase(name), else: ""
+
+    type in ["image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence"] or
+      String.ends_with?(name, [".heic", ".heif"])
   end
 
   @doc """
@@ -168,7 +186,7 @@ defmodule Techat.Uploads do
           {:ok, %{file | size: IO.iodata_length(iodata)} |> Map.put(:stored_name, name)}
         end
 
-      :unchanged ->
+      unchanged when unchanged in [:unchanged, :too_large] ->
         with {:ok, name} <- Storage.put(file.path) do
           {:ok, Map.put(file, :stored_name, name)}
         end
@@ -254,6 +272,57 @@ defmodule Techat.Uploads do
       {:ok, upload}
     else
       _ -> {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Strips metadata from the JPEG, PNG and WebP files stored before
+  stripping existed (or before it covered WebP), in place: each file is
+  rewritten through a temporary file and renamed over the old one, and its
+  row's size updated. A file over `Techat.Uploads.Metadata.max_strip_bytes/0`
+  is left as it is. Safe beside a running server, and safe to run again.
+  Returns `{:ok, %{changed: n, too_large: n}}`.
+  """
+  def strip_stored do
+    uploads =
+      Repo.all(
+        from(u in Upload,
+          where: u.content_type in ^Metadata.stripped_types(),
+          select: %{id: u.id, stored_name: u.stored_name, content_type: u.content_type},
+          order_by: [asc: u.id]
+        )
+      )
+
+    counts =
+      Enum.reduce(uploads, %{changed: 0, too_large: 0}, fn upload, counts ->
+        case strip_one_stored(upload) do
+          :changed -> Map.update!(counts, :changed, &(&1 + 1))
+          :too_large -> Map.update!(counts, :too_large, &(&1 + 1))
+          _ -> counts
+        end
+      end)
+
+    {:ok, counts}
+  end
+
+  defp strip_one_stored(%{stored_name: name} = upload) do
+    with true <- Storage.valid_name?(name),
+         path = Storage.path!(name),
+         {:stripped, iodata} <- Metadata.strip_file(path, upload.content_type) do
+      tmp = path <> "-" <> Base.encode16(:crypto.strong_rand_bytes(4), case: :lower) <> ".tmp"
+
+      with :ok <- File.write(tmp, iodata),
+           :ok <- File.rename(tmp, path) do
+        Repo.update_all(from(u in Upload, where: u.id == ^upload.id),
+          set: [size: IO.iodata_length(iodata)]
+        )
+
+        :changed
+      else
+        _ ->
+          File.rm(tmp)
+          :failed
+      end
     end
   end
 

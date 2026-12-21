@@ -715,6 +715,8 @@ defmodule TechatWeb.AgentsLive do
 
   defp photo_refusal(:photo_gif), do: "A GIF cannot be a photo. Use a PNG, JPEG or WebP image."
 
+  defp photo_refusal(:heic), do: TechatWeb.UploadComponents.heic_refusal()
+
   defp photo_refusal(:photo_not_image),
     do: "This file is not a PNG, JPEG or WebP image. Choose one of those."
 

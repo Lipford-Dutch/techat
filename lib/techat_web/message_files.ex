@@ -33,11 +33,17 @@ defmodule TechatWeb.MessageFiles do
 
   @doc false
   # Counts a file's declared size when its upload starts; the writer refuses
-  # anything larger, so that is the most it can be.
-  def reserve(member_id, %{client_size: size}) when is_integer(size) do
-    case ByteLimiter.reserve(member_id, size) do
-      :ok -> :ok
-      {:error, reason} -> {:error, reason}
+  # anything larger, so that is the most it can be. An HEIC photo is refused
+  # here, by what the browser says it is, before any of it is sent (and by
+  # its bytes again when it is posted, `Techat.Uploads.describe_all/1`).
+  def reserve(member_id, %{client_size: size} = entry) when is_integer(size) do
+    if Uploads.heic_name_or_type?(Map.get(entry, :client_name), Map.get(entry, :client_type)) do
+      {:error, :heic}
+    else
+      case ByteLimiter.reserve(member_id, size) do
+        :ok -> :ok
+        {:error, reason} -> {:error, reason}
+      end
     end
   end
 
@@ -97,6 +103,7 @@ defmodule TechatWeb.MessageFiles do
         :uploads_too_fast,
         :upload_bytes_exceeded,
         :upload_unreadable,
+        :heic,
         :files_pending,
         :external_client_failure
       ]

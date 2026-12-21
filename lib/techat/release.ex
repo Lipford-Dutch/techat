@@ -37,6 +37,7 @@ defmodule Techat.Release do
     agent list                          id, name, owner and state of every agent
     agent revoke ID                     revoke an agent
     search rebuild                      rebuild the search index
+    uploads strip                       remove metadata from images stored before it was removed
     push-keys [--rotate]                print the push public key, or make a new pair
     backup FILE                         back up the data folder to FILE (- for standard output)
     restore FILE [--force] [--keep-connections]
@@ -139,6 +140,7 @@ defmodule Techat.Release do
   defp command(["agent", "list"]), do: list_agents()
   defp command(["agent", "revoke", id]), do: revoke_agent(id)
   defp command(["search", "rebuild"]), do: rebuild_search()
+  defp command(["uploads", "strip"]), do: strip_uploads()
   defp command(["push-keys"]), do: push_keys(false)
   defp command(["push-keys", "--rotate"]), do: push_keys(true)
   defp command(["backup", file]) when file != "", do: backup(file)
@@ -542,6 +544,25 @@ defmodule Techat.Release do
         {:error, _} -> {:error, "No agent has the id #{id}, so nothing was revoked."}
       end
     end
+  end
+
+  @doc """
+  Removes location, camera and other metadata from JPEG, PNG and WebP files
+  stored before techat removed it on upload, and says how many it changed.
+  """
+  def strip_uploads do
+    start()
+    {:ok, %{changed: changed, too_large: too_large}} = Techat.Uploads.strip_stored()
+    images = if changed == 1, do: "image", else: "images"
+
+    skipped =
+      if too_large > 0,
+        do:
+          "\n#{too_large} over #{div(Techat.Uploads.Metadata.max_strip_bytes(), 1_000_000)} MB " <>
+            "#{if too_large == 1, do: "was", else: "were"} left as stored.",
+        else: ""
+
+    {:ok, "Removed metadata from #{changed} stored #{images}." <> skipped}
   end
 
   @doc "Drops and rebuilds the search index."

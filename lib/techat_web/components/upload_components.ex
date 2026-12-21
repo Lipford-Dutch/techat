@@ -147,6 +147,9 @@ defmodule TechatWeb.UploadComponents do
     """
   end
 
+  @doc "What to tell a member who chose an HEIC or HEIF photo, for files and photos alike."
+  def heic_refusal, do: "iPhone photos in HEIC are not taken yet. Send it as a JPEG."
+
   @doc "What to tell a member about a refused file."
   def refusal(:too_large), do: refusal(:upload_too_large)
 
@@ -163,6 +166,8 @@ defmodule TechatWeb.UploadComponents do
     do:
       "Uploads are limited to #{Techat.Uploads.ByteLimiter.max_mb()} MB an hour, " <>
         "and this file would pass it. Wait a while and try again."
+
+  def refusal(:heic), do: heic_refusal()
 
   def refusal(:files_pending), do: "Wait for the files to finish uploading, then send."
 

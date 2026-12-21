@@ -1,6 +1,8 @@
 defmodule Techat.Uploads.MetadataTest do
   use ExUnit.Case, async: true
 
+  import Bitwise
+
   alias Techat.Uploads.{FileType, Metadata}
 
   @png_sig <<0x89, "PNG\r\n", 0x1A, "\n">>
@@ -225,7 +227,109 @@ defmodule Techat.Uploads.MetadataTest do
     end
   end
 
-  describe "non-JPEG/PNG passthrough" do
+  describe "WebP stripping" do
+    defp webp_chunk(fourcc, data) do
+      pad = if rem(byte_size(data), 2) == 1, do: <<0>>, else: <<>>
+      <<fourcc::binary-size(4), byte_size(data)::little-32, data::binary, pad::binary>>
+    end
+
+    defp riff(chunks) do
+      body = IO.iodata_to_binary(chunks)
+      <<"RIFF", byte_size(body) + 4::little-32, "WEBP", body::binary>>
+    end
+
+    defp parse_webp(<<"RIFF", size::little-32, "WEBP", rest::binary>> = whole) do
+      assert size == byte_size(whole) - 8, "RIFF size does not match the file"
+      do_parse_webp(rest, [])
+    end
+
+    defp do_parse_webp(<<>>, acc), do: Enum.reverse(acc)
+
+    defp do_parse_webp(<<fourcc::binary-size(4), len::little-32, rest::binary>>, acc) do
+      padded = len + rem(len, 2)
+      <<data::binary-size(len), _pad::binary-size(padded - len), rest::binary>> = rest
+      do_parse_webp(rest, [{fourcc, data} | acc])
+    end
+
+    # VP8X flags: ICC 0x20, alpha 0x10, EXIF 0x08, XMP 0x04, animation 0x02.
+    defp vp8x(flags, w, h),
+      do: webp_chunk("VP8X", <<flags, 0, 0, 0, w - 1::little-24, h - 1::little-24>>)
+
+    test "strips EXIF and XMP chunks, fixes the RIFF size and clears their VP8X flags" do
+      exif = "Exif\0\0MM\0*GPS 51.5N 0.1W Canon"
+      xmp = "<x:xmpmeta>Author: Sam, GPS</x:xmpmeta>!"
+      image = <<0x2F, 1, 2, 3, 4, 5, 6>>
+
+      original =
+        riff([
+          vp8x(0x20 ||| 0x10 ||| 0x08 ||| 0x04, 300, 200),
+          webp_chunk("ICCP", "an icc profile"),
+          webp_chunk("VP8L", image),
+          webp_chunk("EXIF", exif),
+          webp_chunk("XMP ", xmp)
+        ])
+
+      assert {:stripped, out} = Metadata.strip(original, "image/webp")
+      out = IO.iodata_to_binary(out)
+      chunks = parse_webp(out)
+
+      assert Enum.map(chunks, &elem(&1, 0)) == ["VP8X", "ICCP", "VP8L"]
+      {"VP8X", <<flags, _::binary>>} = hd(chunks)
+      assert flags == (0x20 ||| 0x10)
+      assert {"VP8L", ^image} = List.keyfind(chunks, "VP8L", 0)
+      refute out =~ "GPS"
+      refute out =~ "Sam"
+      assert FileType.detect_binary(out) == {"image/webp", 300, 200}
+
+      # Stripping again changes nothing.
+      assert Metadata.strip(out, "image/webp") == :unchanged
+    end
+
+    test "drops bytes after the RIFF data, and keeps a WebP with no metadata as it is" do
+      plain = riff([webp_chunk("VP8L", <<0x2F, 1, 2, 3, 4>>)])
+      assert Metadata.strip(plain, "image/webp") == :unchanged
+
+      assert {:stripped, out} = Metadata.strip(plain <> "trailing GPS", "image/webp")
+      assert IO.iodata_to_binary(out) == plain
+    end
+
+    test "returns :unchanged for a truncated or malformed WebP" do
+      good = riff([vp8x(0x08, 4, 4), webp_chunk("VP8L", <<0x2F, 1>>), webp_chunk("EXIF", "GPS")])
+
+      assert Metadata.strip(binary_part(good, 0, byte_size(good) - 2), "image/webp") ==
+               :unchanged
+
+      assert Metadata.strip("RIFF....WEBP", "image/webp") == :unchanged
+      assert Metadata.strip(<<"RIFF", 4::little-32, "WEBP">>, "image/webp") == :unchanged
+    end
+  end
+
+  describe "a file on disk" do
+    test "is stripped from the file, and one over the size limit is kept as it is" do
+      dir = Path.join(System.tmp_dir!(), "metadata-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+
+      path = Path.join(dir, "photo.png")
+
+      File.write!(
+        path,
+        IO.iodata_to_binary([
+          @png_sig,
+          png_ihdr(1, 1),
+          png_chunk("tEXt", "GPS"),
+          png_chunk("IEND", "")
+        ])
+      )
+
+      assert {:stripped, out} = Metadata.strip_file(path, "image/png")
+      refute IO.iodata_to_binary(out) =~ "GPS"
+
+      assert Metadata.strip_file(path, "image/png", max_bytes: 10) == :too_large
+    end
+  end
+
+  describe "non-JPEG/PNG/WebP passthrough" do
     test "returns :unchanged for other content types" do
       assert Metadata.strip("plain text", "application/octet-stream") == :unchanged
       assert Metadata.strip("GIF89a...", "image/gif") == :unchanged
