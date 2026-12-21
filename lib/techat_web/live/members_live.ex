@@ -289,7 +289,7 @@ defmodule TechatWeb.MembersLive do
             id={"invite-#{invite.id}"}
             class="flex items-center justify-between gap-3 py-3"
           >
-            <span class="min-w-0 text-body">
+            <span class="min-w-0 text-body break-words">
               <span :if={invite.for_name} class="font-semibold">For {invite.for_name} ·</span>
               <span :if={invite.role == "guest"}>
                 {guest_of(@invite_rooms[invite.id])} ·
@@ -322,7 +322,7 @@ defmodule TechatWeb.MembersLive do
   defp one_time_link(assigns) do
     ~H"""
     <div id={@id} class="space-y-2 rounded-md bg-base-200 p-3">
-      <label for={"#{@id}-url"} class="text-meta font-medium">{@link.label}</label>
+      <label for={"#{@id}-url"} class="block text-meta font-medium break-words">{@link.label}</label>
       <div class="flex gap-2">
         <input
           id={"#{@id}-url"}

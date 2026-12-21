@@ -607,7 +607,9 @@ defmodule TechatWeb.AgentsLive do
       aria-labelledby="connect-heading"
       class="space-y-4 rounded-md border border-line bg-base-200 p-4"
     >
-      <h2 id="connect-heading" class="text-author font-semibold">Connect {@agent.name}</h2>
+      <h2 id="connect-heading" class="text-author font-semibold break-words">
+        Connect {@agent.name}
+      </h2>
       <div class="space-y-2">
         <h3 class="text-body font-semibold">1. Rooms</h3>
         <p class="text-meta font-medium text-ink-muted">
@@ -617,7 +619,7 @@ defmodule TechatWeb.AgentsLive do
           You are in no room yet.
           <.link navigate={~p"/rooms"} class="text-primary underline">Browse rooms</.link>
         </p>
-        <fieldset :if={@rooms != []} id="connect-rooms" class="space-y-1">
+        <fieldset :if={@rooms != []} id="connect-rooms" class="min-w-0 space-y-1">
           <legend class="sr-only">Rooms {@agent.name} is in</legend>
           <label
             :for={{room, in?} <- @rooms}

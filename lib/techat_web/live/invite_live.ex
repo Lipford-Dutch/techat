@@ -43,7 +43,9 @@ defmodule TechatWeb.InviteLive do
     ~H"""
     <Layouts.signed_out :if={@valid?} flash={@flash} title="Join techat">
       <:subtitle>Choose the name others see, and how you sign in.</:subtitle>
-      <p :if={@greeting} id="invite-greeting" class="text-body font-semibold">{@greeting}</p>
+      <p :if={@greeting} id="invite-greeting" class="text-body font-semibold break-words">
+        {@greeting}
+      </p>
       <p :if={@guest_rooms} id="invite-guest" class="text-body">
         You are invited as a guest of {Enum.map_join(@guest_rooms, ", ", & &1.name)}. You will see only {if length(
                                                                                                               @guest_rooms
