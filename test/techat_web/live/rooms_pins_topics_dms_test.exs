@@ -1,0 +1,184 @@
+defmodule TechatWeb.RoomsPinsTopicsDmsTest do
+  use TechatWeb.ConnCase
+
+  import Phoenix.LiveViewTest
+
+  alias Techat.Accounts.{Agents, Scope}
+  alias Techat.Chat
+
+  setup do
+    owner = owner_fixture(%{"name" => "Ada Owner"})
+    sam = member_fixture(%{"name" => "Sam Taylor"})
+    rae = member_fixture(%{"name" => "Rae Lee"})
+    general = Techat.Repo.get_by!(Chat.Room, slug: "general")
+    {:ok, _} = Chat.join_room(Scope.for_member(sam), general.id)
+    {:ok, _} = Chat.join_room(Scope.for_member(rae), general.id)
+
+    %{
+      owner: owner,
+      sam: sam,
+      rae: rae,
+      general: general,
+      owner_conn: sign_in_member(build_conn(), owner),
+      sam_conn: sign_in_member(build_conn(), sam),
+      rae_conn: sign_in_member(build_conn(), rae)
+    }
+  end
+
+  test "pinned label shows in room and thread panel, Pinned list uses plain text, and parent can be pinned from thread panel",
+       %{sam_conn: sam_conn, sam: sam, general: general} do
+    msg = message_fixture(sam, general, "**Bold headline** with [a link](https://example.test)")
+    {:ok, view, _} = live(sam_conn, ~p"/rooms/general/threads/#{msg.id}")
+
+    refute has_element?(view, "#message-#{msg.id} .pinned-label")
+    refute has_element?(view, "#thread-parent-#{msg.id} .pinned-label")
+
+    # Pin from the thread panel's toolbar.
+    view |> element("#thread-pin-#{msg.id}") |> render_click()
+
+    assert has_element?(view, "#message-#{msg.id} .pinned-label", "Pinned")
+    assert has_element?(view, "#thread-parent-#{msg.id} .pinned-label", "Pinned")
+    assert has_element?(view, ~s(#thread-pin-#{msg.id}[aria-label="Unpin"]))
+
+    # Pinned popover lists plain first line (no raw Markdown), author, and date.
+    pin_link_html =
+      view |> element("#room-pins a[href='/rooms/general?at=#{msg.id}']") |> render()
+
+    pin_text = pin_link_html |> LazyHTML.from_fragment() |> LazyHTML.text()
+    assert pin_text =~ "Bold headline with a link"
+    refute pin_text =~ "**"
+    refute pin_text =~ "["
+    assert pin_text =~ "Sam Taylor"
+
+    # Unpin from the thread panel's toolbar.
+    view |> element("#thread-pin-#{msg.id}") |> render_click()
+    refute has_element?(view, "#message-#{msg.id} .pinned-label")
+    refute has_element?(view, "#thread-parent-#{msg.id} .pinned-label")
+    refute has_element?(view, "#room-pins")
+  end
+
+  test "topic can be edited in Room settings and shows in room header and Browse rooms",
+       %{owner_conn: owner_conn, sam_conn: sam_conn, general: general} do
+    {:ok, view, _} = live(owner_conn, ~p"/rooms/general")
+    refute has_element?(view, "#room-topic")
+
+    view
+    |> form("#rename-form", room: %{name: "general", topic: "Release coordination"})
+    |> render_submit()
+
+    assert has_element?(
+             view,
+             ~s(#room-topic[title="Release coordination"]),
+             "Release coordination"
+           )
+
+    {:ok, browse, _} = live(sam_conn, ~p"/rooms")
+    assert has_element?(browse, "#open-room-#{general.id}", "Release coordination")
+  end
+
+  test "Members popover ends with Add people, open-room copy link, Add one of your agents, and inline errors",
+       %{sam_conn: sam_conn, sam: sam, rae: rae, general: general} do
+    sam_scope = Scope.for_member(sam)
+    {:ok, agent, _token} = Agents.add_agent(sam_scope, %{"name" => "Claude"})
+
+    # Open room: open-room note + Copy link + Add one of your agents.
+    {:ok, open_view, _} = live(sam_conn, ~p"/rooms/general")
+
+    assert has_element?(
+             open_view,
+             "#room-members #open-room-join-note",
+             "Anyone can join from Browse rooms."
+           )
+
+    assert has_element?(
+             open_view,
+             ~s(#room-members #copy-room-link[data-copy-link="/rooms/general"]),
+             "Copy link"
+           )
+
+    assert has_element?(open_view, "#room-members #add-agent-form", "Add one of your agents")
+
+    # Add agent from the Members popover.
+    open_view |> element("#add-agent-form") |> render_submit(%{"agent_id" => agent.id})
+    assert has_element?(open_view, "#room-member-#{agent.id}", "Claude")
+    refute has_element?(open_view, "#add-agent-form")
+
+    # Hand-sent invalid agent_id shows error sentence in popover.
+    render_hook(open_view, "add_agent", %{"agent_id" => "999999"})
+    assert has_element?(open_view, "#members-popover-error", "cannot be added")
+
+    # Private room: Add people (in Members popover, not Room settings) + Add one of your agents.
+    priv = room_fixture(sam, name: "Secret", kind: "private")
+    {:ok, priv_view, _} = live(sam_conn, ~p"/rooms/#{priv.slug}")
+    assert has_element?(priv_view, "#room-members #add-member-form", "Add people")
+    refute has_element?(priv_view, "#room-settings #add-member-form")
+    refute has_element?(priv_view, "#room-members #open-room-join-note")
+    assert has_element?(priv_view, "#room-members #add-agent-form", "Add one of your agents")
+
+    # Hand-sent invalid member_id shows error sentence in popover.
+    render_hook(priv_view, "add_member", %{"member_id" => "999999"})
+    assert has_element?(priv_view, "#members-popover-error", "Choose someone from the list.")
+
+    # Valid add_member adds Rae and clears the error.
+    priv_view |> element("#add-member-form") |> render_submit(%{"member_id" => rae.id})
+    assert has_element?(priv_view, "#room-member-#{rae.id}", "Rae Lee")
+    refute has_element?(priv_view, "#members-popover-error")
+    _ = general
+  end
+
+  test "confirmations and visible errors in Browse rooms and Agents page",
+       %{sam_conn: sam_conn, sam: sam, general: general} do
+    sam_scope = Scope.for_member(sam)
+    ops = room_fixture(sam, name: "ops")
+    {:ok, agent, _token} = Agents.add_agent(sam_scope, %{"name" => "Claude"})
+    {:ok, _} = Agents.add_to_room(sam_scope, agent.id, ops.id)
+
+    # Browse rooms: Leave asks first and shows an error on refusal.
+    {:ok, browse, _} = live(sam_conn, ~p"/rooms")
+
+    assert has_element?(
+             browse,
+             ~s(#open-room-#{general.id} button[phx-click="leave"][data-confirm="Leave this room?"])
+           )
+
+    render_click(browse, "leave", %{"id" => "999999"})
+    assert render(browse) =~ "Could not leave that room."
+
+    # Agents page: Remove asks first with exact wording, and refusals show an error.
+    {:ok, agent_view, _} = live(sam_conn, ~p"/agents/#{agent.id}")
+
+    assert has_element?(
+             agent_view,
+             ~s(#agent-room-#{ops.id} button[phx-click="remove_room"][data-confirm="Claude leaves #ops, and its waiting questions there are withdrawn."])
+           )
+
+    render_click(agent_view, "remove_room", %{"room-id" => "999999"})
+    assert render(agent_view) =~ "Could not remove Claude from that room."
+
+    render_click(agent_view, "revoke", %{"id" => "999999"})
+    assert render(agent_view) =~ "Could not revoke that agent."
+  end
+
+  test "closing a direct message hides it from the sidebar and a new message brings it back",
+       %{sam_conn: sam_conn, sam: sam, rae: rae} do
+    {:ok, dm} = Chat.start_direct(Scope.for_member(sam), [rae.id])
+    {:ok, view, _} = live(sam_conn, ~p"/rooms/general")
+
+    assert has_element?(view, "#direct-link-#{dm.id}")
+    assert has_element?(view, ~s(#close-direct-#{dm.id}[aria-label="Close this conversation"]))
+
+    view |> element("#close-direct-#{dm.id}") |> render_click()
+    refute has_element?(view, "#direct-link-#{dm.id}")
+
+    # Rae posts a new message -> DM comes back live.
+    message_fixture(rae, dm, "hello again")
+    assert has_element?(view, "#direct-link-#{dm.id}")
+  end
+
+  test "room and Work pages each render a single phone menu button", %{sam_conn: sam_conn} do
+    for path <- [~p"/rooms/general", ~p"/work", ~p"/rooms"] do
+      {:ok, view, _} = live(sam_conn, path)
+      assert has_element?(view, ~s(button#sidebar-open[aria-controls="sidebar"]))
+    end
+  end
+end

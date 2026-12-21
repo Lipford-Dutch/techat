@@ -8,6 +8,7 @@ defmodule Techat.Chat.Pins do
   alias Techat.Repo
 
   @limit 5
+  @preview_max 80
 
   defp pins(room_id) do
     from m in Message,
@@ -19,9 +20,38 @@ defmodule Techat.Chat.Pins do
       join: r in subquery(Access.readable_rooms(scope)),
       on: r.id == m.room_id,
       order_by: [desc: m.pinned_at],
-      preload: [:uploads]
+      preload: [:uploads, author: :owner]
     )
     |> Repo.all()
+  end
+
+  @doc """
+  The plain-text first line of a pinned message for the Pinned popover:
+  stripped of Markdown through `Techat.Search.PlainText` and cut to about
+  #{@preview_max} characters. A files-only message lists its file names.
+  """
+  def preview(%Message{} = message) do
+    text =
+      case message.body do
+        body when is_binary(body) and body != "" ->
+          Techat.Search.PlainText.from_markdown(body)
+
+        _ ->
+          ""
+      end
+
+    text =
+      if text == "" and is_list(message.uploads) and message.uploads != [] do
+        Enum.map_join(message.uploads, ", ", & &1.original_name)
+      else
+        text
+      end
+
+    if String.length(text) > @preview_max do
+      String.slice(text, 0, @preview_max - 1) <> "…"
+    else
+      text
+    end
   end
 
   def change(scope, id, pin?) do

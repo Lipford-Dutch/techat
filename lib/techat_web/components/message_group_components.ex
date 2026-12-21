@@ -13,6 +13,7 @@ defmodule TechatWeb.MessageGroupComponents do
   """
   use Phoenix.Component
 
+  import TechatWeb.CoreComponents, only: [icon: 1]
   import TechatWeb.MemberComponents, only: [avatar: 1, member_name: 1, work_label: 1]
   alias TechatWeb.Times
 
@@ -93,14 +94,32 @@ defmodule TechatWeb.MessageGroupComponents do
           </time>
         </div>
         <div class="min-w-0 flex-1">
-          <div :if={@entry.head?} class="flex flex-wrap items-baseline gap-x-2">
-            <.member_name member={@message.author} class="text-author font-semibold" />
-            <.work_label :if={@message.work_label} label={@message.work_label} />
-            <time datetime={@iso} title={@full} class="text-meta font-medium text-ink-muted">
-              {@time_label}
-            </time>
+          <div class="message-measure">
+            <div :if={@entry.head?} class="flex flex-wrap items-baseline gap-x-2">
+              <.member_name member={@message.author} class="text-author font-semibold" />
+              <.work_label :if={@message.work_label} label={@message.work_label} />
+              <time datetime={@iso} title={@full} class="text-meta font-medium text-ink-muted">
+                {@time_label}
+              </time>
+              <span
+                :if={not is_nil(@message.pinned_at)}
+                class="pinned-label inline-flex items-center gap-1 text-meta font-medium text-ink-muted"
+              >
+                <.icon name="hero-bookmark-micro" class="size-3.5 shrink-0" />
+                <span>Pinned</span>
+              </span>
+            </div>
+            <div
+              :if={not @entry.head? and not is_nil(@message.pinned_at)}
+              class="mb-0.5 flex items-center"
+            >
+              <span class="pinned-label inline-flex items-center gap-1 text-meta font-medium text-ink-muted">
+                <.icon name="hero-bookmark-micro" class="size-3.5 shrink-0" />
+                <span>Pinned</span>
+              </span>
+            </div>
+            {render_slot(@inner_block)}
           </div>
-          {render_slot(@inner_block)}
         </div>
       </div>
     </li>

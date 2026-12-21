@@ -171,11 +171,15 @@ defmodule TechatWeb.SidebarComponents do
   def direct_list(assigns) do
     ~H"""
     <ul id="direct-list" class="mt-1 space-y-0.5">
-      <li :for={room <- @direct} id={"direct-link-#{room.id}"}>
+      <li
+        :for={room <- @direct}
+        id={"direct-link-#{room.id}"}
+        class="group/dm relative flex items-center"
+      >
         <.link
           navigate={~p"/rooms/#{room.slug}"}
           class={[
-            "flex items-center gap-2 rounded-md px-2 py-1.5 text-body text-ink-muted hover:bg-base-300 hover:text-base-content",
+            "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 pr-8 pointer-coarse:pr-12 text-body text-ink-muted hover:bg-base-300 hover:text-base-content",
             room.id == @current_room_id && "bg-base-300 text-base-content",
             Map.has_key?(@counts, room.id) && "font-semibold text-base-content"
           ]}
@@ -194,6 +198,17 @@ defmodule TechatWeb.SidebarComponents do
             mentions={get_in(@counts, [room.id, :mentions]) || 0}
           />
         </.link>
+        <button
+          id={"close-direct-#{room.id}"}
+          type="button"
+          phx-click="close_direct"
+          phx-value-id={room.id}
+          aria-label="Close this conversation"
+          title="Close this conversation"
+          class="btn btn-ghost btn-xs btn-square absolute right-1 text-ink-muted opacity-0 hover:text-base-content group-hover/dm:opacity-100 group-focus-within/dm:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+        >
+          <.icon name="hero-x-mark-micro" class="size-3.5" />
+        </button>
       </li>
     </ul>
     """

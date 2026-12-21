@@ -194,6 +194,24 @@ defmodule TechatWeb.ThreadComponents do
                   viewer_id={@viewer_id}
                   scope="thread"
                 />
+                <button
+                  :if={@can_post and is_nil(message.parent_id)}
+                  id={"thread-pin-#{message.id}"}
+                  type="button"
+                  class={[
+                    "btn btn-ghost btn-xs btn-square",
+                    message.pinned_at && "text-primary"
+                  ]}
+                  phx-click={if message.pinned_at, do: "unpin", else: "pin"}
+                  phx-value-id={message.id}
+                  aria-label={if message.pinned_at, do: "Unpin", else: "Pin"}
+                  title={if message.pinned_at, do: "Unpin", else: "Pin"}
+                >
+                  <.icon
+                    name={if message.pinned_at, do: "hero-bookmark-solid", else: "hero-bookmark"}
+                    class="size-4"
+                  />
+                </button>
                 <TechatWeb.WorkComponents.start_action :if={@startable != []} message={message} />
               </:action>
               <:footer :let={message}>

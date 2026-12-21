@@ -52,14 +52,29 @@ defmodule TechatWeb.BrowseRoomsLive do
         <p :if={@rooms == []} class="text-body text-ink-muted">There are no open rooms yet.</p>
         <ul id="open-rooms" class="divide-y divide-line">
           <li :for={room <- @rooms} id={"open-room-#{room.id}"} class="flex items-center gap-3 py-3">
-            <.link
-              navigate={~p"/rooms/#{room.slug}"}
-              class="min-w-0 flex-1 truncate text-body link link-hover pointer-coarse:py-2"
-            >
-              # {room.name}
-            </.link>
+            <div class="min-w-0 flex-1">
+              <.link
+                navigate={~p"/rooms/#{room.slug}"}
+                class="block truncate text-body link link-hover pointer-coarse:py-2"
+              >
+                # {room.name}
+              </.link>
+              <p
+                :if={room.topic}
+                class="truncate text-meta font-medium text-ink-muted"
+                title={room.topic}
+              >
+                {room.topic}
+              </p>
+            </div>
             <%= if MapSet.member?(@joined, room.id) do %>
-              <button type="button" class="btn btn-sm" phx-click="leave" phx-value-id={room.id}>
+              <button
+                type="button"
+                class="btn btn-sm"
+                phx-click="leave"
+                phx-value-id={room.id}
+                data-confirm="Leave this room?"
+              >
                 Leave
               </button>
             <% else %>
@@ -93,6 +108,13 @@ defmodule TechatWeb.BrowseRoomsLive do
             >
               {room.name}
             </.link>
+            <p
+              :if={room.topic}
+              class="truncate text-meta font-medium text-ink-muted"
+              title={room.topic}
+            >
+              {room.topic}
+            </p>
           </li>
         </ul>
       </section>
@@ -113,8 +135,20 @@ defmodule TechatWeb.BrowseRoomsLive do
 
   def handle_event("leave", %{"id" => id}, socket) do
     case Chat.leave_room(socket.assigns.current_scope, id) do
-      {:ok, room} -> {:noreply, socket |> load() |> put_flash(:info, "You left #{room.name}.")}
-      {:error, _} -> {:noreply, load(socket)}
+      {:ok, room} ->
+        {:noreply, socket |> load() |> put_flash(:info, "You left #{room.name}.")}
+
+      {:error, :last_member} ->
+        {:noreply,
+         socket
+         |> load()
+         |> put_flash(:error, "You are the last member. Archive the room instead of leaving it.")}
+
+      {:error, _} ->
+        {:noreply,
+         socket
+         |> load()
+         |> put_flash(:error, "Could not leave that room. Reload the page and try again.")}
     end
   end
 

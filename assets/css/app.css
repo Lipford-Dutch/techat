@@ -94,6 +94,7 @@
 
 /* techat-only tokens, switched with the theme */
 :root, [data-theme="light"] {
+  --measure: 44rem;
   --tc-line: #e2e5ec; --tc-line-strong: #7f8799; --tc-ink-muted: #525a6a;
   --tc-mention-tint: #e6f5f2; --tc-agent-tint: #eaf0fb; --tc-waiting-tint: #fcf1d8;
   --tc-avatar-1: #dfe8f5; --tc-avatar-2: #dceee5; --tc-avatar-3: #f3e1e8;
@@ -222,12 +223,17 @@ a, button, .btn, summary {
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* One reading measure for message text, lists, quotes, code blocks, tables,
+   attachments, question cards and work lines (docs/DESIGN.md section 4).
+   The outer message row still spans the full width for its hover wash. */
+.message-measure {
+  max-width: var(--measure);
+}
+
 /* A message's Markdown (docs/DESIGN.md section 6, "Message body"): links in
-   brand, code in the code style on surface-300, prose capped at 72ch while
-   code blocks and tables use full available width. */
+   brand, code in the code style on surface-300; every block shares --measure. */
 .message-body {
   & > * + * { @apply mt-2; }
-  & p, & ul, & ol, & blockquote { max-width: 72ch; }
   & a { @apply text-primary underline; }
   & code { @apply rounded-sm bg-base-300 px-1 font-mono text-code; }
   & pre { @apply overflow-x-auto rounded-md bg-base-300 p-3; }

@@ -48,7 +48,7 @@ defmodule TechatWeb.Mcp.Tools do
       "name" => "list_rooms",
       "title" => "List rooms",
       "description" =>
-        "The rooms you were added to: slug, name and kind. Call this first to learn where you may read and post; use the slug as `room` in the other tools.",
+        "The rooms you were added to: slug, name, topic and kind. Call this first to learn where you may read and post; use the slug as `room` in the other tools.",
       "annotations" => @read_only_annotations,
       "inputSchema" => %{"type" => "object", "properties" => %{}, "additionalProperties" => false}
     },
@@ -292,7 +292,9 @@ defmodule TechatWeb.Mcp.Tools do
 
         rooms ->
           Enum.map_join(rooms, "\n", fn r ->
-            "#{r.slug}: #{r.name} (#{r.kind}#{if r.archived, do: ", archived, read-only"})"
+            topic = if r.topic, do: " — #{r.topic}", else: ""
+
+            "#{r.slug}: #{r.name} (#{r.kind}#{if r.archived, do: ", archived, read-only"})#{topic}"
           end)
       end
 

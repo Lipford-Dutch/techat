@@ -405,6 +405,20 @@ defmodule TechatWeb.ThreadPanel do
       else: {:halt, socket}
   end
 
+  # The parent was pinned or unpinned; the room's list and header also hear it.
+  defp handle_info({:pins_changed, id}, socket) do
+    if open?(socket, id) do
+      %{current_scope: scope, room: room} = socket.assigns
+
+      case Chat.get_thread(scope, room, id) do
+        {:ok, parent} -> {:cont, put_thread(socket, parent: parent)}
+        _ -> {:cont, socket}
+      end
+    else
+      {:cont, socket}
+    end
+  end
+
   # The parent's count, latest replier, text or removal changed; the room's
   # list also hears it, so the hook lets it through.
   defp handle_info({event, message}, socket)

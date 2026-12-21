@@ -468,6 +468,7 @@ defmodule TechatWeb.AgentsLive do
               class="btn btn-sm"
               phx-click="remove_room"
               phx-value-room-id={room.id}
+              data-confirm={"#{@agent.name} leaves ##{room.name}, and its waiting questions there are withdrawn."}
             >
               Remove<span class="sr-only"> from {room.name}</span>
             </button>
@@ -795,7 +796,12 @@ defmodule TechatWeb.AgentsLive do
           {:noreply, if(socket.assigns.agent, do: reload(socket), else: load_list(socket))}
 
         {:error, _} ->
-          {:noreply, socket}
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             "Could not revoke that agent. Reload the page and try again."
+           )}
       end
     end
   end
@@ -811,7 +817,8 @@ defmodule TechatWeb.AgentsLive do
         {:noreply, assign(socket, rename_form: to_form(changeset, as: :agent))}
 
       {:error, _} ->
-        {:noreply, socket}
+        {:noreply,
+         put_flash(socket, :error, "Could not rename this agent. Reload the page and try again.")}
     end
   end
 
@@ -825,7 +832,10 @@ defmodule TechatWeb.AgentsLive do
          socket |> assign(new_token: nil) |> reload() |> put_flash(:info, "Token revoked.")}
 
       _ ->
-        {:noreply, reload(socket)}
+        {:noreply,
+         socket
+         |> reload()
+         |> put_flash(:error, "Could not revoke that token. Reload the page and try again.")}
     end
   end
 
@@ -925,7 +935,13 @@ defmodule TechatWeb.AgentsLive do
         {:noreply, socket |> put_flash(:info, "#{a.name} left #{room.name}.") |> reload()}
 
       {:error, _} ->
-        {:noreply, reload(socket)}
+        {:noreply,
+         socket
+         |> put_flash(
+           :error,
+           "Could not remove #{a.name} from that room. Reload the page and try again."
+         )
+         |> reload()}
     end
   end
 

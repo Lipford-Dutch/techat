@@ -21,7 +21,13 @@ defmodule TechatWeb.Mcp.ToolsTest do
 
     assert structured == %{
              "rooms" => [
-               %{"slug" => "general", "name" => "general", "kind" => "open", "archived" => false}
+               %{
+                 "slug" => "general",
+                 "name" => "general",
+                 "topic" => nil,
+                 "kind" => "open",
+                 "archived" => false
+               }
              ]
            }
   end

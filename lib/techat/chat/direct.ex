@@ -13,7 +13,7 @@ defmodule Techat.Chat.Direct do
   import Ecto.Query, warn: false
   alias Techat.Repo
   alias Techat.Accounts.{Member, Scope}
-  alias Techat.Chat.{Access, Events, Membership, Room}
+  alias Techat.Chat.{Access, Events, Membership, Message, Room, Rooms}
 
   @max_members 8
   @list_limit 200
@@ -55,11 +55,14 @@ defmodule Techat.Chat.Direct do
           {:ok, room}
 
         {:ok, {room, :existing}} ->
+          unhide_for_member(room.id, me)
           {:ok, room}
 
         # Another request made it first, between our read and our write.
         {:error, %Ecto.Changeset{}} ->
-          {:ok, Repo.get_by!(Room, direct_key: key)}
+          room = Repo.get_by!(Room, direct_key: key)
+          unhide_for_member(room.id, me)
+          {:ok, room}
 
         error ->
           error
@@ -143,15 +146,37 @@ defmodule Techat.Chat.Direct do
     do: :crypto.strong_rand_bytes(8) |> Base.encode32(case: :lower, padding: false)
 
   @doc """
-  The member's direct messages for the sidebar, with their members, most
-  recently started first, at most #{@list_limit}.
+  The member's direct messages for the sidebar, with their members, sorted by
+  their last message (newest first; one with no message sorts by when it was
+  started), excluding conversations closed by this member, at most #{@list_limit}.
   """
   def list_my_direct(%Scope{} = scope) do
+    latest_messages =
+      from(msg in Message,
+        group_by: msg.room_id,
+        select: %{
+          room_id: msg.room_id,
+          last_at: max(msg.inserted_at),
+          last_id: max(msg.id)
+        }
+      )
+
     from(r in Access.readable_rooms(scope),
       join: m in Membership,
       on: m.room_id == r.id and m.member_id == ^scope.member.id,
-      where: r.kind == "direct",
-      order_by: [desc: r.id],
+      left_join: last in subquery(latest_messages),
+      on: last.room_id == r.id,
+      where: r.kind == "direct" and is_nil(m.hidden_at),
+      order_by: [
+        desc:
+          fragment(
+            "strftime('%Y-%m-%dT%H:%M:%fZ', coalesce(?, ?))",
+            last.last_at,
+            r.inserted_at
+          ),
+        desc_nulls_last: last.last_id,
+        desc: r.id
+      ],
       limit: @list_limit,
       preload: :members
     )
@@ -159,6 +184,65 @@ defmodule Techat.Chat.Direct do
   end
 
   def list_my_direct(_scope), do: []
+
+  @doc """
+  Hides a direct message from the acting member's sidebar only. Closing
+  changes nothing for the other people; the conversation returns when a new
+  message arrives in it or when opened again from New direct message.
+  """
+  def close_direct(%Scope{member: %Member{id: me}} = scope, room_id) do
+    with true <- (Access.person?(scope) and Access.active?(scope)) || {:error, :not_found},
+         {:ok, room} <- Rooms.get_room_by_id(scope, room_id),
+         true <- Room.direct?(room) || {:error, :not_found} do
+      now = DateTime.utc_now(:second)
+
+      Repo.update_all(
+        from(m in Membership, where: m.room_id == ^room.id and m.member_id == ^me),
+        set: [hidden_at: now]
+      )
+
+      Events.rooms_changed(me)
+      {:ok, room}
+    end
+  end
+
+  def close_direct(_scope, _room_id), do: {:error, :not_found}
+
+  @doc false
+  # Brings a closed direct message back to the sidebar for any member who had
+  # closed it, when a new message arrives.
+  def unhide_direct(%Room{kind: "direct", id: room_id}) do
+    hidden_ids =
+      from(m in Membership,
+        where: m.room_id == ^room_id and not is_nil(m.hidden_at),
+        select: m.member_id
+      )
+      |> Repo.all()
+
+    if hidden_ids != [] do
+      Repo.update_all(
+        from(m in Membership, where: m.room_id == ^room_id and m.member_id in ^hidden_ids),
+        set: [hidden_at: nil]
+      )
+
+      Events.rooms_changed(hidden_ids)
+    end
+
+    :ok
+  end
+
+  def unhide_direct(_room), do: :ok
+
+  defp unhide_for_member(room_id, member_id) do
+    {count, _} =
+      from(m in Membership,
+        where: m.room_id == ^room_id and m.member_id == ^member_id and not is_nil(m.hidden_at)
+      )
+      |> Repo.update_all(set: [hidden_at: nil])
+
+    if count > 0, do: Events.rooms_changed(member_id)
+    :ok
+  end
 
   @doc """
   Active people someone may start a direct message with, by name: everyone

@@ -477,7 +477,10 @@ document.addEventListener("click", async e => {
     const url = new URL(path, window.location.origin).href
     await copyToClipboard(url, "Link copied")
     clearTimeout(copyTimers.get(linkBtn))
-    if (!linkBtn.dataset.origHtml) linkBtn.dataset.origHtml = linkBtn.innerHTML
+    if (!linkBtn.dataset.origHtml) {
+      linkBtn.dataset.origHtml = linkBtn.innerHTML
+      linkBtn.dataset.wasSquare = String(linkBtn.classList.contains("btn-square"))
+    }
     linkBtn.dataset.copied = "true"
     linkBtn.classList.remove("btn-square")
     linkBtn.classList.add("px-2", "text-primary")
@@ -488,7 +491,7 @@ document.addEventListener("click", async e => {
       if (!linkBtn.isConnected) return
       delete linkBtn.dataset.copied
       if (linkBtn.dataset.origHtml) linkBtn.innerHTML = linkBtn.dataset.origHtml
-      linkBtn.classList.add("btn-square")
+      if (linkBtn.dataset.wasSquare === "true") linkBtn.classList.add("btn-square")
       linkBtn.classList.remove("px-2", "text-primary")
       linkBtn.setAttribute("aria-label", "Copy link")
       linkBtn.setAttribute("title", "Copy link")
