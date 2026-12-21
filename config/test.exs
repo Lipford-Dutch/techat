@@ -31,7 +31,14 @@ config :techat, Techat.Repo,
   # busy machine that queue can pass DBConnection's default target (50ms)
   # and requests get dropped; let them wait their turn instead.
   queue_target: 5_000,
-  queue_interval: 10_000
+  queue_interval: 10_000,
+  # Each test's sandbox connection holds SQLite's one write lock from its
+  # first write until it is rolled back, and that rollback runs after the
+  # test has ended, as the next test starts on another connection of the
+  # pool. On a loaded machine it can take longer than the driver's default
+  # 2 s wait, and the next test's first insert failed with "Database busy".
+  # A longer wait is a wait, not a failure.
+  busy_timeout: 30_000
 
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
@@ -62,6 +69,12 @@ config :techat, Techat.Search.SearchLimiter, per_member: 1_000_000
 config :techat, Techat.Work.Sweeper, every: :timer.hours(24)
 # Tests start their own access watch, with a short interval and the sandbox.
 config :techat, Techat.Accounts.AccessWatch, every: :timer.hours(24)
+# The upload sweep and the WAL checkpoint run hourly in a server. In tests
+# they would run inside whichever test's sandbox happened to be shared at
+# the time, and the sweep could remove that test's files; the tests call
+# `Techat.Uploads.sweep/1` and `Techat.Checkpointer.checkpoint/0` themselves.
+config :techat, Techat.Uploads.Sweeper, every: :timer.hours(24)
+config :techat, Techat.Checkpointer, every: :timer.hours(24)
 
 # Tests ask agents to start work far faster than a person.
 config :techat, Techat.Chat.ActionLimiter,
