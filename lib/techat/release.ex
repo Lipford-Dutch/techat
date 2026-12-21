@@ -93,8 +93,12 @@ defmodule Techat.Release do
 
   # Every command but these opens the database, so a data folder a newer
   # techat migrated is refused first, in one sentence. `restore` is the way
-  # back from one (a backup taken before the update), so it may run.
-  defp opens_database?([first | _]), do: first not in ["help", "version", "restore"]
+  # back from one (a backup taken before the update), so it may run, and so
+  # may `backup`, so the folder can be kept before a restore replaces it: it
+  # copies the database file and the uploads without this build's schema,
+  # starting neither the repo nor a migration. Restoring that backup with
+  # this build is still refused (`Techat.Backup.Database.check_techat/1`).
+  defp opens_database?([first | _]), do: first not in ["help", "version", "restore", "backup"]
   defp opens_database?([]), do: false
 
   defp command(["owner" | args]) do

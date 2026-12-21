@@ -74,15 +74,17 @@ defmodule Techat.SchemaCheckTest do
              {:error,
               "This data folder was last opened by a newer techat (its database is at #{known + 1}, " <>
                 "this techat knows up to #{known}). Install that version or newer, or restore a " <>
-                "backup taken before the update."}
+                "backup taken before the update; `techatctl backup` still works here, to keep " <>
+                "a copy of this folder first."}
   end
 
-  test "techatctl refuses every command that opens it, but not restore", %{dir: dir, path: path} do
+  test "techatctl refuses every command that opens it, but not backup or restore",
+       %{dir: dir, path: path} do
     migrated_by_newer(path, Database.latest_migration() + 1)
     {:error, sentence} = SchemaCheck.check(path)
 
     with_data(dir, fn ->
-      for command <- [["members", "list"], ["migrate"], ["invite"], ["backup", "-"]] do
+      for command <- [["members", "list"], ["migrate"], ["invite"]] do
         assert Release.outcome(command) == {1, :stderr, sentence}, Enum.join(command, " ")
       end
 
@@ -93,6 +95,32 @@ defmodule Techat.SchemaCheckTest do
     end)
 
     assert SchemaCheck.check(path) == {:error, sentence}
+  end
+
+  test "techatctl backup copies it as it is, and this build refuses to restore that backup",
+       %{dir: dir, path: path, known: known} do
+    migrated_by_newer(path, known + 1)
+    before = File.read!(path)
+    archive = Path.join(Path.dirname(dir), "newer-#{System.unique_integer([:positive])}.tar.gz")
+    on_exit(fn -> File.rm(archive) end)
+
+    with_data(dir, fn ->
+      assert {0, :stdio, text} = Release.outcome(["backup", archive])
+      assert text =~ "Backed up"
+    end)
+
+    assert File.read!(path) == before
+    assert {:error, _} = SchemaCheck.check(path)
+
+    elsewhere = Path.join(dir, "elsewhere")
+    File.mkdir_p!(elsewhere)
+
+    with_data(elsewhere, fn ->
+      assert {1, :stderr, refused} = Release.outcome(["restore", archive])
+      assert refused =~ "newer version of techat"
+    end)
+
+    refute File.exists?(Path.join(elsewhere, "techat.db"))
   end
 
   # The app itself, started as a server starts, in its own OS process.

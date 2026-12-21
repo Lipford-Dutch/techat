@@ -40,7 +40,8 @@ defmodule Techat.SchemaCheck do
   def sentence(version, known) do
     "This data folder was last opened by a newer techat (its database is at #{version}, " <>
       "this techat knows up to #{known}). Install that version or newer, or restore a " <>
-      "backup taken before the update."
+      "backup taken before the update; `techatctl backup` still works here, to keep a copy " <>
+      "of this folder first."
   end
 
   # The newest migration the database has run, or nil when there is no

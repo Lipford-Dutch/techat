@@ -433,15 +433,18 @@ Go back to the old version and restore the backup taken before the update.
 The restore replaces everything written since that backup.
 
 The old version will not start on the data the new one migrated, and
-neither will its `techatctl` commands, except `restore`. Each stops with one
-sentence and exit status 1, having changed nothing:
+neither will its `techatctl` commands, except `backup` and `restore`. Each
+stops with one sentence and exit status 1, having changed nothing:
 
 ```
-This data folder was last opened by a newer techat (its database is at 20261221180000, this techat knows up to 20261130113622). Install that version or newer, or restore a backup taken before the update.
+This data folder was last opened by a newer techat (its database is at 20261221180000, this techat knows up to 20261130113622). Install that version or newer, or restore a backup taken before the update; `techatctl backup` still works here, to keep a copy of this folder first.
 ```
 
 The numbers are the newest database migration each knows. So restore
-first, as below, or go forward again.
+first, as below, or go forward again. The old version's `techatctl backup`
+copies the migrated folder as it is, so you can keep what was written
+since the update before the restore replaces it; only a techat at least
+as new as that data can restore that copy (the old one refuses it).
 
 ```bash
 git checkout "$(cat backups/before-update.commit)"   # or set the old TECHAT_IMAGE in .env
