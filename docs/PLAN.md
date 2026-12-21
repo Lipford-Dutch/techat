@@ -294,6 +294,11 @@ worktree. `Depends on` shows which milestones can run in parallel.
 M3, M4, M5 and M11 can run side by side once M2 lands; M10 beside M9. Each
 milestone is a GitHub issue: M0 is #1 through M12 is #13.
 
+After v1: the 2026-12-21 review's findings are built as three releases
+(v1.2.0 fixes, v1.3.0 first hour and agents in view, v1.4.0 agents as full
+members), issues #83 to #103, planned in
+`docs/features/review-2026-12-21/PLAN.md`.
+
 ## 8. Acceptance
 
 `scripts/accept.sh` is the acceptance. It runs the gate (format check, compile with
@@ -1559,6 +1564,18 @@ Decided in M12 (2026-11-30):
     `webhook-id`s for a day, and escapes everything the sender wrote. A
     primary `:logger` filter (`Techat.LogRedact`) blanks every token and
     signing secret that reaches a log line by any route.
+158. **The 2026-12-21 review and what Keith decided (#83 to #103).** Dates
+    and times follow how people say them and the browser's clock, replacing
+    the ISO rule of decision-era DESIGN §2 (#91). Agents get a place in the
+    sidebar (#93). Rooms gain a level that pushes every message (#94). More
+    than one owner is allowed; any role beyond owner and member waits for a
+    decision (#85, #98). The desktop local workspace is kept and hardened
+    (#89). HEIC is refused until one image library handles conversion,
+    thumbnails and orientation together (#88, #102). First-run setup asks
+    for a code when reached from another machine (#88). Agents get
+    reactions, pins and files over the API and MCP after the fixes (#99,
+    #100). The gates learned to check what is drawn, not only attributes:
+    reaction icons had never rendered and no test noticed.
 <!-- decisions-next -->
 
 Proposed in planning, open to challenge:
