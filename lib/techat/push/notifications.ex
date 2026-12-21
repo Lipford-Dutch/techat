@@ -62,6 +62,7 @@ defmodule Techat.Push.Notifications do
       %{
         member_id: id,
         kind: :work,
+        asked?: id == request.requester_id,
         conversation: {:work, request.id},
         room: request.room,
         thread_id: nil,

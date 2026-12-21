@@ -12,6 +12,9 @@ defmodule Techat.Push.Dispatch do
     event happened);
   - not while they look at that room, or that thread, in a focused window
     (`TechatWeb.Presence.viewing?/3`);
+  - only at the room's notification level, except that a question waiting
+    on them and the result of work they asked for come through at every
+    level;
   - only for a kind they have left on, and only with a device;
   - at most one push per conversation per person in 30 seconds
     (`Techat.Push.Throttle`).
@@ -145,6 +148,11 @@ defmodule Techat.Push.Dispatch do
   defp enabled?, do: Keyword.get(config(), :enabled, true)
 
   defp config, do: Application.get_env(:techat, Techat.Push, [])
+
+  # A question waiting on the person, and the result of work they asked
+  # for, come through at every level: those are what a person is needed for.
+  defp room_enabled?(%{kind: :questions}), do: true
+  defp room_enabled?(%{kind: :work, asked?: true}), do: true
 
   defp room_enabled?(target) do
     case Repo.get_by(Techat.Chat.Membership, room_id: target.room.id, member_id: target.member_id) do
