@@ -404,4 +404,41 @@ defmodule Techat.WorkTest do
                Repo.get!(Request, request.id)
     end
   end
+
+  describe "multi-connector declines" do
+    test "no_mapping or agent_not_configured requeues for another recent connector and fails when all decline",
+         %{sam: sam, general: g, agent: agent} do
+      {_c1, token1} = connector_fixture(sam, "laptop")
+      {_c2, token2} = connector_fixture(sam, "desktop")
+      {:ok, c1} = Work.authenticate_connector(token1, "laptop")
+      {:ok, c2} = Work.authenticate_connector(token2, "desktop")
+
+      request = request_fixture(sam, g, agent)
+
+      # Laptop takes and declines no_mapping -> requeued, not failed.
+      {:ok, taken, claim1} = Work.take(c1, 0)
+      assert taken.id == request.id
+      {:ok, after_decline1} = Work.report_declined(c1, request.id, claim1, "no_mapping")
+      assert after_decline1.status == "queued"
+      assert is_nil(after_decline1.handed_out_at)
+
+      # Laptop does not receive the same request again.
+      assert :none = Work.take(c1, 0)
+
+      # Desktop takes it and can run it.
+      {:ok, taken2, claim2} = Work.take(c2, 0)
+      assert taken2.id == request.id
+      assert {:ok, %{status: "started"}} = Work.report_started(c2, request.id, claim2)
+
+      # Second request: both decline -> fails on the second decline.
+      req2 = request_fixture(sam, g, agent)
+      {:ok, _, cl1} = Work.take(c1, 0)
+      {:ok, %{status: "queued"}} = Work.report_declined(c1, req2.id, cl1, "agent_not_configured")
+      {:ok, _, cl2} = Work.take(c2, 0)
+      {:ok, %{status: "failed", reason: reason}} =
+        Work.report_declined(c2, req2.id, cl2, "no_mapping")
+
+      assert reason =~ "no folder"
+    end
+  end
 end
