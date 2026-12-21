@@ -477,11 +477,20 @@ defmodule TechatWeb.RoomLive do
                     />
                     <button
                       :if={@can_post? and is_nil(message.parent_id)}
-                      class="btn btn-ghost btn-xs"
+                      type="button"
+                      class={[
+                        "btn btn-ghost btn-xs btn-square",
+                        message.pinned_at && "text-primary"
+                      ]}
                       phx-click={if message.pinned_at, do: "unpin", else: "pin"}
                       phx-value-id={message.id}
+                      aria-label={if message.pinned_at, do: "Unpin", else: "Pin"}
+                      title={if message.pinned_at, do: "Unpin", else: "Pin"}
                     >
-                      {if message.pinned_at, do: "Unpin", else: "Pin"}
+                      <.icon
+                        name={if message.pinned_at, do: "hero-bookmark-solid", else: "hero-bookmark"}
+                        class="size-4"
+                      />
                     </button>
                     <button
                       :if={@can_post? and @links.items != []}
@@ -709,7 +718,7 @@ defmodule TechatWeb.RoomLive do
     ~H"""
     <%!-- Below 640px the popovers hang from the header's right edge, not
          their button's, so a narrow phone does not push them off the left. --%>
-    <header class="relative flex min-h-14 items-center justify-between gap-3 border-b border-line px-4 sm:px-6">
+    <header class="@container relative flex min-h-14 items-center justify-between gap-3 border-b border-line px-4 @[520px]:px-6">
       <h1 id="room-title" class="flex min-w-0 flex-1 items-center gap-2 text-title font-semibold">
         <span :if={@room.kind == "open"} class="shrink-0 text-ink-muted" aria-hidden="true">#</span>
         <span :if={@room.kind == "private"} class="shrink-0 text-ink-muted">
@@ -781,9 +790,13 @@ defmodule TechatWeb.RoomLive do
           </div>
         </details>
         <details id="room-members" class="sm:relative" phx-hook="Popover">
-          <summary class="btn btn-ghost btn-sm list-none gap-1.5 font-medium text-ink-muted hover:text-base-content [&::-webkit-details-marker]:hidden">
+          <summary
+            class="btn btn-ghost btn-sm list-none gap-1.5 font-medium text-ink-muted hover:text-base-content [&::-webkit-details-marker]:hidden"
+            title={"Members (#{length(@members)})"}
+          >
             <.icon name="hero-users-micro" class="size-4" />
-            <span class={@pins != [] && "max-sm:sr-only"}>Members ({length(@members)})</span>
+            <span class="hidden @[440px]:inline">Members ({length(@members)})</span>
+            <span class="sr-only @[440px]:hidden">Members ({length(@members)})</span>
           </summary>
           <div
             role="dialog"
@@ -821,10 +834,13 @@ defmodule TechatWeb.RoomLive do
           class="sm:relative"
           phx-hook="Popover"
         >
-          <summary class="btn btn-ghost btn-sm list-none gap-1.5 font-medium text-ink-muted hover:text-base-content [&::-webkit-details-marker]:hidden">
+          <summary
+            class="btn btn-ghost btn-sm list-none gap-1.5 font-medium text-ink-muted hover:text-base-content [&::-webkit-details-marker]:hidden"
+            title="Room settings"
+          >
             <.icon name="hero-cog-6-tooth-micro" class="size-4" />
-            <span class="hidden sm:inline">Room settings</span>
-            <span class="sr-only sm:hidden">Room settings</span>
+            <span class="hidden @[520px]:inline">Room settings</span>
+            <span class="sr-only @[520px]:hidden">Room settings</span>
           </summary>
           <div
             role="dialog"

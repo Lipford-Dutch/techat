@@ -309,15 +309,32 @@ defmodule TechatWeb.NotificationsLive do
   attr :label, :string, required: true
   slot :inner_block, required: true
 
-  # One switch with what it means under it.
+  # One switch with what it means under it, matching Profile's token scopes
+  # (label in `body`, description in `meta`).
   defp kind(assigns) do
+    assigns =
+      assign(assigns,
+        checked: Phoenix.HTML.Form.normalize_value("checkbox", assigns.field.value)
+      )
+
     ~H"""
-    <div>
-      <.input field={@field} type="checkbox" label={@label} />
-      <p class="-mt-2 mb-2 pl-7 text-meta font-medium text-ink-muted">
-        {render_slot(@inner_block)}
-      </p>
-    </div>
+    <label for={@field.id} class="flex items-start gap-3 py-1">
+      <input type="hidden" name={@field.name} value="false" />
+      <input
+        type="checkbox"
+        id={@field.id}
+        name={@field.name}
+        value="true"
+        checked={@checked}
+        class="checkbox checkbox-sm mt-0.5"
+      />
+      <span>
+        <span class="block text-body">{@label}</span>
+        <span class="block text-meta font-medium text-ink-muted">
+          {render_slot(@inner_block)}
+        </span>
+      </span>
+    </label>
     """
   end
 

@@ -167,8 +167,10 @@
   --text-code--line-height: 20px;
 }
 
-/* Focus: a 2px brand ring on every focusable control, never removed. */
-:focus-visible {
+/* Focus: a 2px brand ring on every focusable control, never removed.
+   One stated exception (docs/DESIGN.md section 6, "Focus"): a text box
+   inside a container that draws the ring itself (.field-in-ring). */
+:focus-visible:not(.field-in-ring) {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }

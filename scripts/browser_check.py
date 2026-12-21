@@ -383,6 +383,30 @@ def blank_refused(run):
     box.fill("")
 
 
+@check("composer: focused textarea has no outline of its own while its container shows the ring")
+def composer_focus_ring(run):
+    page = run.owner.page
+    box = page.locator("#composer-body")
+    box.focus()
+    style = box.evaluate("""el => {
+      const cs = getComputedStyle(el)
+      const parent = getComputedStyle(el.parentElement)
+      return {
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: parseFloat(cs.outlineWidth) || 0,
+        parentShadow: parent.boxShadow,
+      }
+    }""")
+    ensure(
+        style["outlineStyle"] == "none" or style["outlineWidth"] == 0,
+        f"composer textarea drew its own outline: {style}",
+    )
+    ensure(
+        style["parentShadow"] not in ("none", ""),
+        f"composer container showed no focus ring: {style}",
+    )
+
+
 @check("rooms: Markdown renders; a link opens in a new tab with rel")
 def markdown(run):
     page = run.owner.page
@@ -425,6 +449,17 @@ def reactions(run):
     picker.click()
     choices = theirs.get_by_role("group", name="Reactions")
     expect(choices.get_by_role("button")).to_have_count(6)
+    has_mask = """el => {
+      const cs = getComputedStyle(el)
+      const mask = cs.maskImage || cs.webkitMaskImage || "none"
+      return mask !== "none" && mask !== ""
+    }"""
+    for i in range(6):
+        btn = choices.get_by_role("button").nth(i)
+        ensure(
+            btn.locator("span").first.evaluate(has_mask),
+            f"reaction palette button {i} icon has no mask-image",
+        )
     # Escape closes the palette and gives focus back to its button.
     other.keyboard.press("Escape")
     expect(choices).to_be_hidden()
@@ -435,6 +470,10 @@ def reactions(run):
     pill = mine.locator(".reaction", has_text="1")
     expect(pill).to_have_attribute("title", f"Agree: {run.lee.name}")
     expect(pill).to_have_attribute("aria-pressed", "false")
+    ensure(
+        pill.locator("span").first.evaluate(has_mask),
+        "reaction pill icon has no mask-image",
+    )
     pill.click()
     expect(mine.locator(".reaction")).to_have_attribute("aria-pressed", "true")
     expect(theirs.locator(".reaction")).to_have_text("2")
@@ -742,6 +781,23 @@ def thread_open(run):
     post(page, "a first reply", composer="#thread-composer-body")
     expect(page.locator("#thread-replies > li", has_text="a first reply")).to_have_count(1)
     expect(run.lee.page.locator(f"#thread-link-{parent_id}")).to_contain_text("1 reply")
+
+
+@check("threads: at 1100px with a thread open the room title stays visible")
+def room_title_with_thread(run):
+    page = run.owner.page
+    old = page.viewport_size
+    try:
+        page.set_viewport_size({"width": 1100, "height": 800})
+        title_text = page.locator("#room-title .truncate")
+        expect(title_text).to_be_visible()
+        rect = box(title_text)
+        ensure(
+            rect["width"] > 0,
+            f"the room title text collapsed at 1100px with a thread open: {rect}",
+        )
+    finally:
+        page.set_viewport_size(old)
 
 
 # Enter pressed while an input method is composing (Japanese, Chinese,
