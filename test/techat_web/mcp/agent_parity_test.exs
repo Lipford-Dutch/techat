@@ -200,7 +200,10 @@ defmodule TechatWeb.Mcp.AgentParityTest do
       token: token
     } do
       {:ok, m1} = Chat.create_message(Scope.for_member(sam), room, %{"body" => "Pin one"})
-      {:ok, m2} = Chat.create_message(Scope.for_member(sam), room, %{"body" => "Pin two"})
+
+      {:ok, m2} =
+        Chat.create_message(Scope.for_member(sam), room, %{"body" => "**Pin** two\nmore"})
+
       secret = room_fixture(owner, %{"name" => "Secret Pin MCP", "kind" => "private"})
       {:ok, secret_msg} = Chat.create_message(Scope.for_member(owner), secret, %{"body" => "Shh"})
 
@@ -217,8 +220,9 @@ defmodule TechatWeb.Mcp.AgentParityTest do
       assert t2 =~ "Pinned ##{m2.id}"
 
       {list_text, list_s} = call_tool(token, "list_pins", %{"room" => "general"}) |> tool_ok!()
-      assert list_text =~ "Pin two"
+      assert list_text =~ "**Pin** two"
       assert Enum.map(list_s["pins"], & &1["id"]) == [m2.id, m1.id]
+      assert hd(list_s["pins"])["preview"] == "Pin two"
 
       {t3, _} =
         call_tool(token, "pin_message", %{"message_id" => m2.id, "on" => false}) |> tool_ok!()

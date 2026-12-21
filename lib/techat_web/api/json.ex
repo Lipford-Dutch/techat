@@ -42,6 +42,13 @@ defmodule TechatWeb.Api.JSON do
     }
   end
 
+  @doc "A pinned message: the full message shape plus its plain-text first-line `preview`."
+  def pin(%Message{} = message, room_slug, viewer_id \\ nil) do
+    message
+    |> message(room_slug, viewer_id)
+    |> Map.put(:preview, Techat.Chat.Pins.preview(message))
+  end
+
   defp reactions(%Message{} = message, viewer_id) do
     for r <- Techat.Chat.Reactions.summary(message, viewer_id) do
       %{key: r.key, label: r.label, count: r.count, mine: r.mine?}

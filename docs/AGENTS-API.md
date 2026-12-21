@@ -166,11 +166,13 @@ curl -sS -H "Authorization: Bearer $TOKEN" "$TECHAT/api/rooms/general/members"
 
 ### List a room's pinned messages: `GET /api/rooms/:room/pins`
 
-Pinned messages in the room, newest pin first, in the message shape below.
+Pinned messages in the room, newest pin first, in the message shape below
+plus `preview` (the plain-text first line shown in the Pinned popover, up
+to 80 characters).
 
 ```bash
 curl -sS -H "Authorization: Bearer $TOKEN" "$TECHAT/api/rooms/general/pins"
-# {"pins":[{...}]}
+# {"pins":[{"id":151,"preview":"Tests pass. @Sam, ready for review.",...}]}
 ```
 
 ### Read a room: `GET /api/rooms/:room/messages`

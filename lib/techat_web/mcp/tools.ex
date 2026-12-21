@@ -562,7 +562,7 @@ defmodule TechatWeb.Mcp.Tools do
       shaped =
         scope
         |> Chat.list_pins(room)
-        |> Enum.map(&JSON.message(&1, room.slug, scope.member.id))
+        |> Enum.map(&JSON.pin(&1, room.slug, scope.member.id))
 
       text =
         "Pinned messages in #{room.slug}. " <>

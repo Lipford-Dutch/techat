@@ -149,7 +149,7 @@ defmodule TechatWeb.Api.OpenAPI do
                 "type" => "object",
                 "required" => ["pins"],
                 "properties" => %{
-                  "pins" => %{"type" => "array", "items" => ref_schema("Message")}
+                  "pins" => %{"type" => "array", "items" => ref_schema("PinnedMessage")}
                 }
               }),
             "401" => ref_response("Unauthorized"),
@@ -903,6 +903,22 @@ defmodule TechatWeb.Api.OpenAPI do
           "id" => %{"type" => "integer"},
           "status" => %{"type" => "string", "enum" => ["waiting", "answered", "withdrawn"]}
         }
+      },
+      "PinnedMessage" => %{
+        "allOf" => [
+          ref_schema("Message"),
+          %{
+            "type" => "object",
+            "required" => ["preview"],
+            "properties" => %{
+              "preview" => %{
+                "type" => "string",
+                "description" =>
+                  "Plain-text first line of the pinned message, up to 80 characters."
+              }
+            }
+          }
+        ]
       },
       "Message" => %{
         "type" => "object",

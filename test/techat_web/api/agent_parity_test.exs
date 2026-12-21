@@ -283,7 +283,9 @@ defmodule TechatWeb.Api.AgentParityTest do
       token: token
     } do
       {:ok, m1} = Chat.create_message(Scope.for_member(sam), room, %{"body" => "First pin"})
-      {:ok, m2} = Chat.create_message(Scope.for_member(sam), room, %{"body" => "Second pin"})
+
+      {:ok, m2} =
+        Chat.create_message(Scope.for_member(sam), room, %{"body" => "**Second** pin\nline two"})
 
       {:ok, reply} =
         Chat.create_message(Scope.for_member(sam), room, %{
@@ -304,10 +306,11 @@ defmodule TechatWeb.Api.AgentParityTest do
       assert %{"id" => id2} = put_api(token, "/api/messages/#{m2.id}/pin") |> json!(200)
       assert id2 == m2.id
 
-      # List pins: newest pin first
+      # List pins: newest pin first, with plain-text preview
       %{"pins" => pins} = get_api(token, "/api/rooms/general/pins") |> json!(200)
       assert Enum.map(pins, & &1["id"]) == [m2.id, m1.id]
       assert hd(pins)["author"]["name"] == "Sam"
+      assert hd(pins)["preview"] == "Second pin"
       assert is_list(hd(pins)["reactions"])
 
       # Unpin m2 (idempotent)

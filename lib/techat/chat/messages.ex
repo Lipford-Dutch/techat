@@ -11,7 +11,19 @@ defmodule Techat.Chat.Messages do
 
   import Ecto.Query, warn: false
   alias Techat.Repo
-  alias Techat.Chat.{Access, ActionLimiter, Direct, Events, Mentions, Message, PostLimiter, Room, Threads}
+
+  alias Techat.Chat.{
+    Access,
+    ActionLimiter,
+    Direct,
+    Events,
+    Mentions,
+    Message,
+    PostLimiter,
+    Room,
+    Threads
+  }
+
   alias Techat.Uploads
   alias Techat.Search.Index
 
