@@ -790,7 +790,10 @@ def fast_mention(run):
     page.get_by_role("button", name="Create room").click()
     page.wait_for_url(re.compile("/rooms/fast-mention$"))
     connected(page)
-    turns = [(page, "@Kai", "@Kai Moss "), (join(run.kai, "/rooms/fast-mention"), "@Ada", "@Ada Owner ")]
+    kai = join(run.kai, "/rooms/fast-mention")
+    # Ada's page offers the members it was drawn with: draw it again with Kai in.
+    page = run.owner.goto("/rooms/fast-mention")
+    turns = [(page, "@Kai", "@Kai Moss "), (kai, "@Ada", "@Ada Owner ")]
     for i in range(40):
         page, typed, picked = turns[i % 2]
         box = page.locator("#composer-body")
