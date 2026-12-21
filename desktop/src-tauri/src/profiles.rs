@@ -207,6 +207,28 @@ pub fn evaluate_navigation(target: &Url, allowed_app_origin: Option<&str>) -> Na
     NavigationDecision::OpenExternal
 }
 
+/// Decides what to do with a request for a new window, which is what a
+/// `target="_blank"` link (every link in a message) makes. The app has one
+/// window, so nothing opens a second one: a link to the server in use opens
+/// in this window, any other `http` or `https` link opens in the default
+/// browser, and everything else is blocked, by the same rules as
+/// `evaluate_navigation`. The launcher never opens from a page.
+pub fn evaluate_new_window(target: &Url, allowed_app_origin: Option<&str>) -> NavigationDecision {
+    if is_bundled_ui_url(target) {
+        return NavigationDecision::Block;
+    }
+    evaluate_navigation(target, allowed_app_origin)
+}
+
+/// A download (an attachment's Download link) is saved only when it comes
+/// from the server in use.
+pub fn download_allowed(source: &Url, allowed_app_origin: Option<&str>) -> bool {
+    match (canonical_http_origin(source), allowed_app_origin) {
+        (Some(origin), Some(allowed)) => origin == allowed,
+        _ => false,
+    }
+}
+
 fn generate_profile_id() -> String {
     let mut bytes = [0u8; 8];
     rand::thread_rng().fill_bytes(&mut bytes);
@@ -713,6 +735,75 @@ mod tests {
             ),
             NavigationDecision::Block
         );
+    }
+
+    #[test]
+    fn new_window_requests_follow_the_navigation_rules() {
+        let allowed = Some("http://127.0.0.1:4000");
+        let check = |raw: &str| evaluate_new_window(&Url::parse(raw).unwrap(), allowed);
+
+        // A link in a message to another site opens in the browser.
+        assert_eq!(
+            check("https://github.com/Lipford-Dutch/techat"),
+            NavigationDecision::OpenExternal
+        );
+        assert_eq!(
+            check("http://example.com/x"),
+            NavigationDecision::OpenExternal
+        );
+        // A link to the server in use stays in this window.
+        assert_eq!(
+            check("http://127.0.0.1:4000/rooms/general?at=12"),
+            NavigationDecision::AllowInWebview
+        );
+        // Another port of this machine is another origin.
+        assert_eq!(
+            check("http://127.0.0.1:4001/"),
+            NavigationDecision::OpenExternal
+        );
+        // Never the launcher, another scheme or a link with a password.
+        assert_eq!(
+            check("tauri://localhost/index.html"),
+            NavigationDecision::Block
+        );
+        assert_eq!(
+            check("http://tauri.localhost/index.html"),
+            NavigationDecision::Block
+        );
+        assert_eq!(check("javascript:alert(1)"), NavigationDecision::Block);
+        assert_eq!(check("file:///etc/passwd"), NavigationDecision::Block);
+        assert_eq!(check("mailto:sam@example.com"), NavigationDecision::Block);
+        assert_eq!(
+            check("https://user:pass@example.com/"),
+            NavigationDecision::Block
+        );
+        // With no server in use, every web link goes to the browser.
+        assert_eq!(
+            evaluate_new_window(&Url::parse("http://127.0.0.1:4000/").unwrap(), None),
+            NavigationDecision::OpenExternal
+        );
+    }
+
+    #[test]
+    fn downloads_come_only_from_the_server_in_use() {
+        let allowed = Some("https://techat.example.org");
+        let ok = |raw: &str, allowed| download_allowed(&Url::parse(raw).unwrap(), allowed);
+        assert!(ok(
+            "https://techat.example.org/uploads/12/report.pdf?download=1",
+            allowed
+        ));
+        assert!(!ok("https://evil.example/report.pdf", allowed));
+        assert!(!ok(
+            "http://techat.example.org/uploads/12/report.pdf",
+            allowed
+        ));
+        assert!(!ok(
+            "https://user:pw@techat.example.org/uploads/12",
+            allowed
+        ));
+        assert!(!ok("blob:https://techat.example.org/1234", allowed));
+        assert!(!ok("data:text/plain,hi", allowed));
+        assert!(!ok("https://techat.example.org/uploads/12", None));
     }
 
     #[test]

@@ -6,7 +6,8 @@ defmodule Techat.RuntimeConfigTest do
 
   @vars ~w(TECHAT_DATA SECRET_KEY_BASE PHX_HOST PHX_SCHEME PORT PHX_SERVER POOL_SIZE
            TECHAT_TRUSTED_PROXIES TECHAT_ALLOWED_ORIGINS TECHAT_MAX_UPLOAD_MB
-           TECHAT_MAX_PHOTO_MB TECHAT_MAX_UPLOAD_MB_PER_HOUR TECHAT_MAX_RESTORE_GB)
+           TECHAT_MAX_PHOTO_MB TECHAT_MAX_UPLOAD_MB_PER_HOUR TECHAT_MAX_RESTORE_GB
+           TECHAT_BIND)
   @secret String.duplicate("s", 64)
 
   setup do
@@ -50,6 +51,56 @@ defmodule Techat.RuntimeConfigTest do
     url = endpoint(config)[:url]
     public = %URI{scheme: url[:scheme], host: url[:host], port: url[:port]}
     TechatWeb.Origins.allowed?(origin, public, config[:techat][:allowed_origins])
+  end
+
+  test "the bind address: every interface by default, TECHAT_BIND when set", ctx do
+    assert endpoint(read(base(ctx)))[:http][:ip] == {0, 0, 0, 0, 0, 0, 0, 0}
+
+    config = read(Map.put(base(ctx), "TECHAT_BIND", " 127.0.0.1 "))
+    assert endpoint(config)[:http][:ip] == {127, 0, 0, 1}
+    assert endpoint(config)[:http][:port] == 4000
+
+    assert endpoint(read(Map.put(base(ctx), "TECHAT_BIND", "::1")))[:http][:ip] ==
+             {0, 0, 0, 0, 0, 0, 0, 1}
+  end
+
+  defmodule Ok do
+    @behaviour Plug
+    def init(opts), do: opts
+    def call(conn, _opts), do: Plug.Conn.send_resp(conn, 200, "ok")
+  end
+
+  # The desktop app sets TECHAT_BIND=127.0.0.1. A server started with the
+  # http options this config makes answers on loopback and refuses a
+  # connection to any other address of this machine.
+  test "with TECHAT_BIND=127.0.0.1 another address of this machine is refused", ctx do
+    other =
+      case :inet.getifaddrs() do
+        {:ok, ifaces} ->
+          for {_name, opts} <- ifaces,
+              {:addr, {a, _, _, _} = addr} <- opts,
+              a != 127,
+              do: addr
+
+        _ ->
+          []
+      end
+
+    if other == [], do: flunk("this machine has no IPv4 address besides loopback")
+
+    http = endpoint(read(Map.put(base(ctx), "TECHAT_BIND", "127.0.0.1")))[:http]
+
+    server =
+      start_supervised!({Bandit, plug: __MODULE__.Ok, ip: http[:ip], port: 0, startup_log: false})
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+
+    assert {:ok, socket} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary], 1000)
+    :gen_tcp.close(socket)
+
+    for addr <- other do
+      assert {:error, _} = :gen_tcp.connect(addr, port, [:binary], 1000), inspect(addr)
+    end
   end
 
   test "on localhost, the socket also takes the loopback spellings on the same port, and only those",
@@ -117,7 +168,10 @@ defmodule Techat.RuntimeConfigTest do
     {"TECHAT_MAX_PHOTO_MB", "five"},
     {"TECHAT_MAX_UPLOAD_MB_PER_HOUR", "0"},
     {"TECHAT_MAX_RESTORE_GB", "0.5"},
-    {"TECHAT_DATA", " "}
+    {"TECHAT_DATA", " "},
+    {"TECHAT_BIND", "localhost"},
+    {"TECHAT_BIND", "127.0.0.1:4000"},
+    {"TECHAT_BIND", "300.0.0.1"}
   ]
 
   for {name, value} <- @bad do

@@ -1,7 +1,7 @@
 [package]
 name = "techat-desktop"
 version = "1.1.0"
-description = "Techat desktop application"
+description = "techat desktop application"
 edition = "2021"
 
 [build-dependencies]

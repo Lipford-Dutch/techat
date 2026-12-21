@@ -1,0 +1,780 @@
+//! The local workspace's files in the app data folder: the port it keeps,
+//! the pid of the server the app started, and the server's rotated log.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub const PORT_FILE: &str = "local-port";
+pub const PID_FILE: &str = "server.pid";
+pub const LOGS_DIR: &str = "logs";
+pub const LOG_FILE: &str = "server.log";
+/// One log file grows to this size before it is rotated.
+pub const LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
+/// Rotated files kept beside `server.log`: `server.log.1` (newest) and on.
+pub const LOG_KEEP: usize = 4;
+
+// ---------------------------------------------------------------------------
+// The port
+// ---------------------------------------------------------------------------
+
+pub fn find_free_port() -> Result<u16, String> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| format!("failed to bind loopback port: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("failed to read bound port: {e}"))?
+        .port();
+    Ok(port)
+}
+
+/// True when nothing answers on `127.0.0.1:port` and it can be bound.
+pub fn port_is_free(port: u16) -> bool {
+    if port == 0 {
+        return false;
+    }
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    if TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
+        return false;
+    }
+    TcpListener::bind(addr).is_ok()
+}
+
+pub fn read_saved_port(path: &Path) -> Option<u16> {
+    let raw = fs::read_to_string(path).ok()?;
+    match raw.trim().parse::<u16>() {
+        Ok(0) | Err(_) => None,
+        Ok(port) => Some(port),
+    }
+}
+
+pub fn save_port(path: &Path, port: u16) -> Result<(), String> {
+    fs::write(path, format!("{port}\n"))
+        .map_err(|e| format!("Could not save the port in {}: {e}.", path.display()))
+}
+
+/// The port for the local workspace: the saved one while it is free, else a
+/// new free one, which is saved for next time.
+pub fn choose_local_port(path: &Path) -> Result<u16, String> {
+    choose_port_with(path, port_is_free, find_free_port)
+}
+
+fn choose_port_with(
+    path: &Path,
+    is_free: impl Fn(u16) -> bool,
+    fresh: impl FnOnce() -> Result<u16, String>,
+) -> Result<u16, String> {
+    if let Some(saved) = read_saved_port(path) {
+        if is_free(saved) {
+            return Ok(saved);
+        }
+    }
+    let port = fresh()?;
+    save_port(path, port)?;
+    Ok(port)
+}
+
+// ---------------------------------------------------------------------------
+// A server left over from a crash or a force-quit
+// ---------------------------------------------------------------------------
+
+pub fn write_pid(path: &Path, pid: u32) {
+    let _ = fs::write(path, format!("{pid}\n"));
+}
+
+pub fn read_pid(path: &Path) -> Option<u32> {
+    let raw = fs::read_to_string(path).ok()?;
+    match raw.trim().parse::<u32>() {
+        Ok(0) | Err(_) => None,
+        Ok(pid) => Some(pid),
+    }
+}
+
+/// Removes the pid file, but only while it still names `pid`: a newer
+/// server's file is left alone.
+pub fn clear_pid(path: &Path, pid: u32) {
+    if read_pid(path) == Some(pid) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// Ends the server a previous run of the app started and left running, as
+/// recorded in the pid file. A process with that pid that is not ours (the
+/// number was reused) is left alone. Returns the pid it ended.
+pub fn end_stale_server(pid_path: &Path, release_dir: &Path) -> Option<u32> {
+    let pid = read_pid(pid_path);
+    let _ = fs::remove_file(pid_path);
+    let pid = pid?;
+    if pid == std::process::id() || !is_our_server(pid, release_dir) {
+        return None;
+    }
+    end_process(pid);
+    Some(pid)
+}
+
+#[cfg(unix)]
+fn is_our_server(pid: u32, release_dir: &Path) -> bool {
+    process_executable(pid)
+        .map(|exe| executable_is_under(&exe, release_dir))
+        .unwrap_or(false)
+}
+
+/// The file a running process executes. Linux: `/proc/<pid>/exe`. macOS:
+/// `ps -o comm=`, which gives the full path the process was started from.
+#[cfg(target_os = "linux")]
+fn process_executable(pid: u32) -> Option<PathBuf> {
+    fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn process_executable(pid: u32) -> Option<PathBuf> {
+    let out = Command::new("ps")
+        .args(["-o", "comm=", "-p", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && path.starts_with('/')).then(|| PathBuf::from(path))
+}
+
+/// True when the executable `exe` lies inside `release_dir`, compared by
+/// whole path components (so `release-other/` is not inside `release/`),
+/// after resolving links. A path that cannot be resolved and climbs with
+/// `..` is never inside.
+pub fn executable_is_under(exe: &Path, release_dir: &Path) -> bool {
+    path_is_inside(exe, release_dir)
+}
+
+/// True when `path` lies inside the folder `dir` (the same rules as
+/// `executable_is_under`). Used for downloads, which are shown only when the
+/// file landed in the Downloads folder.
+pub fn path_is_inside(path: &Path, dir: &Path) -> bool {
+    use std::path::Component;
+    if path.as_os_str().is_empty() || dir.as_os_str().is_empty() {
+        return false;
+    }
+    // Resolve links; a file not there (yet) is resolved through its folder.
+    let resolve = |p: &Path| {
+        fs::canonicalize(p)
+            .ok()
+            .or_else(|| {
+                let parent = fs::canonicalize(p.parent()?).ok()?;
+                Some(parent.join(p.file_name()?))
+            })
+            .unwrap_or_else(|| p.to_path_buf())
+    };
+    let exe = resolve(path);
+    let dir = resolve(dir);
+    let climbs = |p: &Path| {
+        p.components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    };
+    if climbs(&exe) || climbs(&dir) || !exe.is_absolute() {
+        return false;
+    }
+    exe != dir && exe.starts_with(&dir)
+}
+
+/// Windows: the pid the app records is the `cmd.exe` that runs the
+/// release's `bin\techat.bat start` (which then starts `erl.exe`). A process
+/// is ours when its executable lies inside the release folder, or when it is
+/// `cmd.exe` and its command line runs exactly `<release>\bin\techat.bat`
+/// (quoted, so a sibling folder cannot match) with `start`. `exe` and
+/// `command_line` come from `Win32_Process`; case does not matter.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn windows_process_is_ours(exe: &str, command_line: &str, release_dir: &str) -> bool {
+    let norm = |s: &str| s.trim().replace('/', "\\").to_ascii_lowercase();
+    let exe = norm(exe);
+    let line = norm(command_line);
+    let dir = norm(release_dir).trim_end_matches('\\').to_string();
+    if exe.is_empty() || dir.is_empty() {
+        return false;
+    }
+    if exe.starts_with(&format!("{dir}\\")) && !exe[dir.len()..].contains("\\..\\") {
+        return true;
+    }
+    if !exe.ends_with("\\cmd.exe") {
+        return false;
+    }
+    let script = format!("\"{dir}\\bin\\techat.bat\"");
+    match line.find(&script) {
+        Some(at) => line[at + script.len()..].trim_start().starts_with("start"),
+        None => false,
+    }
+}
+
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Asks the process to stop (the BEAM shuts down cleanly on TERM and lets go
+/// of the data folder), then kills it if it is still there after 15 seconds.
+#[cfg(unix)]
+fn end_process(pid: u32) {
+    let signal = |sig: &str| {
+        let _ = Command::new("kill")
+            .args([sig, &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    };
+    signal("-TERM");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        if !process_alive(pid) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    signal("-KILL");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && process_alive(pid) {
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Windows: reads the process's executable and command line from
+/// `Win32_Process` (PowerShell, the pid as a number only) and matches them
+/// with `windows_process_is_ours`.
+#[cfg(target_os = "windows")]
+fn is_our_server(pid: u32, release_dir: &Path) -> bool {
+    let script = format!(
+        "$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; if ($p) {{ $p.ExecutablePath; $p.CommandLine }}"
+    );
+    let Ok(out) = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines = text.lines();
+    let exe = lines.next().unwrap_or("");
+    let command_line = lines.next().unwrap_or("");
+    windows_process_is_ours(exe, command_line, &release_dir.to_string_lossy())
+}
+
+#[cfg(target_os = "windows")]
+fn end_process(pid: u32) {
+    let _ = Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+// ---------------------------------------------------------------------------
+// The server's log
+// ---------------------------------------------------------------------------
+
+/// `server.log`, rotated to `server.log.1` … when it passes `max_bytes`.
+pub struct RotatingLog {
+    path: PathBuf,
+    max_bytes: u64,
+    keep: usize,
+    file: Option<File>,
+    size: u64,
+}
+
+impl RotatingLog {
+    pub fn open(path: &Path, max_bytes: u64, keep: usize) -> io::Result<Self> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new().create(true).append(true).open(path)?;
+        let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+        Ok(Self {
+            path: path.to_path_buf(),
+            max_bytes,
+            keep,
+            file: Some(file),
+            size,
+        })
+    }
+
+    fn numbered(&self, n: usize) -> PathBuf {
+        let mut name = self.path.as_os_str().to_owned();
+        name.push(format!(".{n}"));
+        PathBuf::from(name)
+    }
+
+    /// Moves `server.log` to `server.log.1` (and each older one up a
+    /// number, dropping the oldest), then starts an empty `server.log`.
+    pub fn rotate(&mut self) -> io::Result<()> {
+        self.file = None;
+        if self.keep == 0 {
+            let _ = fs::remove_file(&self.path);
+        } else {
+            let _ = fs::remove_file(self.numbered(self.keep));
+            for n in (1..self.keep).rev() {
+                let from = self.numbered(n);
+                if from.exists() {
+                    fs::rename(&from, self.numbered(n + 1))?;
+                }
+            }
+            if self.path.exists() {
+                fs::rename(&self.path, self.numbered(1))?;
+            }
+        }
+        self.file = Some(
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)?,
+        );
+        self.size = 0;
+        Ok(())
+    }
+
+    pub fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if self.size > 0 && self.size + bytes.len() as u64 > self.max_bytes {
+            self.rotate()?;
+        }
+        let file = self
+            .file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("log file is not open"))?;
+        file.write_all(bytes)?;
+        self.size += bytes.len() as u64;
+        Ok(())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.size == 0
+    }
+}
+
+/// Copies what the server writes on one of its outputs into the log until
+/// the output closes.
+pub fn pump_into_log(mut from: impl Read + Send + 'static, log: Arc<Mutex<RotatingLog>>) {
+    thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        loop {
+            match from.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if let Ok(mut log) = log.lock() {
+                        let _ = log.write_all(&buf[..n]);
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Opens a folder in the system file manager. The path is one argument,
+/// never part of a shell string.
+pub fn open_folder(path: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("open").arg(path).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = Command::new("xdg-open").arg(path).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("explorer")
+            .arg(path)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+}
+
+/// Shows a downloaded file in the system file manager.
+pub fn reveal_file(path: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("open").arg("-R").arg(path).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(dir) = path.parent() {
+            let _ = Command::new("xdg-open").arg(dir).spawn();
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut arg = std::ffi::OsString::from("/select,");
+        arg.push(path.as_os_str());
+        let _ = Command::new("explorer")
+            .arg(arg)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::RngCore;
+    use std::env;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let mut bytes = [0u8; 6];
+        rand::thread_rng().fill_bytes(&mut bytes);
+        let suffix: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let dir = env::temp_dir().join(format!("techat-desktop-test-{label}-{suffix}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_saved_port_is_kept_while_it_is_free() {
+        let dir = temp_dir("port-kept");
+        let path = dir.join(PORT_FILE);
+
+        // First launch: no file, a fresh port is chosen and saved.
+        let first = choose_port_with(&path, |_| true, || Ok(53_817)).unwrap();
+        assert_eq!(first, 53_817);
+        assert_eq!(read_saved_port(&path), Some(53_817));
+
+        // Next launches, while it is free: the same port, no fresh one asked for.
+        for _ in 0..3 {
+            let again = choose_port_with(&path, |p| p == 53_817, || panic!("not needed"));
+            assert_eq!(again.unwrap(), 53_817);
+        }
+
+        // Taken: a fresh one, which is saved and kept from then on.
+        let moved = choose_port_with(&path, |p| p != 53_817, || Ok(53_900)).unwrap();
+        assert_eq!(moved, 53_900);
+        assert_eq!(read_saved_port(&path), Some(53_900));
+        let kept = choose_port_with(&path, |_| true, || panic!("not needed")).unwrap();
+        assert_eq!(kept, 53_900);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_port_something_listens_on_is_not_free() {
+        let busy = TcpListener::bind("127.0.0.1:0").unwrap();
+        let busy_port = busy.local_addr().unwrap().port();
+        assert!(!port_is_free(busy_port));
+        assert!(!port_is_free(0));
+    }
+
+    #[test]
+    fn a_damaged_port_file_is_replaced() {
+        let dir = temp_dir("port-bad");
+        let path = dir.join(PORT_FILE);
+        for bad in ["", "0", "seventy", "70000", "-1"] {
+            fs::write(&path, bad).unwrap();
+            assert_eq!(read_saved_port(&path), None, "{bad:?}");
+            let chosen = choose_port_with(&path, |_| true, || Ok(41_234)).unwrap();
+            assert_eq!(chosen, 41_234);
+            assert_eq!(read_saved_port(&path), Some(41_234));
+        }
+        // The saved port is tried first, and the fresh one only when it is taken.
+        save_port(&path, 50_000).unwrap();
+        assert_eq!(
+            choose_port_with(&path, |p| p == 50_000, || panic!("not needed")).unwrap(),
+            50_000
+        );
+        assert_eq!(
+            choose_port_with(&path, |_| false, || Ok(50_001)).unwrap(),
+            50_001
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_an_executable_inside_the_release_folder_is_ours() {
+        let rel = Path::new("/Applications/techat.app/Contents/Resources/resources/release");
+        let ours = |exe: &str| executable_is_under(Path::new(exe), rel);
+        assert!(ours(
+            "/Applications/techat.app/Contents/Resources/resources/release/erts-17.1.2/bin/beam.smp"
+        ));
+        // A sibling folder whose name starts the same is another folder.
+        assert!(!ours(
+            "/Applications/techat.app/Contents/Resources/resources/release-other/bin/beam.smp"
+        ));
+        assert!(!ours(
+            "/Applications/techat.app/Contents/Resources/resources/releasebin"
+        ));
+        // A path that climbs out with .. is not trusted.
+        assert!(!ours(
+            "/Applications/techat.app/Contents/Resources/resources/release/../release-other/beam.smp"
+        ));
+        assert!(!ours("/bin/sh"));
+        assert!(!ours(""));
+        assert!(!executable_is_under(Path::new("/bin/sh"), Path::new("")));
+    }
+
+    #[test]
+    fn a_download_is_shown_only_inside_the_downloads_folder() {
+        let dir = temp_dir("downloads");
+        let downloads = dir.join("Downloads");
+        fs::create_dir_all(&downloads).unwrap();
+        fs::write(downloads.join("report.pdf"), "x").unwrap();
+        assert!(path_is_inside(&downloads.join("report.pdf"), &downloads));
+        assert!(path_is_inside(
+            &downloads.join("not yet there.pdf"),
+            &downloads
+        ));
+        assert!(!path_is_inside(
+            &dir.join("Downloads-other/report.pdf"),
+            &downloads
+        ));
+        assert!(!path_is_inside(
+            &downloads.join("../secret.txt"),
+            &downloads
+        ));
+        assert!(!path_is_inside(&downloads, &downloads));
+        assert!(!path_is_inside(Path::new("/etc/passwd"), &downloads));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn on_windows_only_cmd_running_the_release_script_is_ours() {
+        let rel = r"C:\Users\Sam\AppData\Local\techat\resources\release";
+        let cmd = r"C:\WINDOWS\system32\cmd.exe";
+        let ours = |exe: &str, line: &str| windows_process_is_ours(exe, line, rel);
+
+        // What Rust's Command starts for a .bat (std's make_bat_command_line),
+        // and the BEAM itself.
+        assert!(ours(
+            cmd,
+            r#"cmd.exe /e:ON /v:OFF /d /c ""C:\Users\Sam\AppData\Local\techat\resources\release\bin\techat.bat" start""#
+        ));
+        assert!(ours(
+            r"c:\users\sam\appdata\local\techat\resources\release\erts-17.1.2\bin\erl.exe",
+            r#""c:\users\sam\appdata\local\techat\resources\release\erts-17.1.2\bin\erl.exe" -boot start"#
+        ));
+        // A cmd.exe running something else, or another folder's script.
+        assert!(!ours(
+            cmd,
+            r#"C:\WINDOWS\system32\cmd.exe /c "C:\build\make.bat""#
+        ));
+        assert!(!ours(
+            cmd,
+            r#"C:\WINDOWS\system32\cmd.exe /d /c ""C:\Users\Sam\AppData\Local\techat\resources\release-other\bin\techat.bat" start""#
+        ));
+        // The script named only as an argument of another program.
+        assert!(!ours(
+            r"C:\Windows\notepad.exe",
+            r#"notepad.exe "C:\Users\Sam\AppData\Local\techat\resources\release\bin\techat.bat""#
+        ));
+        // Another erl.exe, and one in a sibling folder.
+        assert!(!ours(r"C:\Program Files\Erlang\bin\erl.exe", "erl.exe"));
+        assert!(!ours(
+            r"C:\Users\Sam\AppData\Local\techat\resources\release-other\bin\erl.exe",
+            "erl.exe"
+        ));
+        assert!(!ours("", ""));
+    }
+
+    /// Not a test: the stand-in server the stale-server tests start, as a
+    /// copy of this test binary. It sleeps only when they ask it to.
+    #[test]
+    #[ignore]
+    fn stand_in_server() {
+        if env::var_os("TECHAT_TEST_STAND_IN").is_some() {
+            thread::sleep(Duration::from_secs(60));
+        }
+    }
+
+    /// Starts a copy of this test binary at `exe` as a stand-in server,
+    /// detached (its parent shell exits at once), as a server left by an app
+    /// that was killed is. Returns once the process runs `exe`.
+    #[cfg(unix)]
+    fn spawn_orphan_server(exe: &Path) -> u32 {
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::copy(env::current_exe().unwrap(), exe).unwrap();
+        let out = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("\"$1\" local::tests::stand_in_server --exact --ignored >/dev/null 2>&1 & echo $!")
+            .arg("sh")
+            .arg(exe)
+            .env("TECHAT_TEST_STAND_IN", "1")
+            .output()
+            .unwrap();
+        let pid: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        let want = fs::canonicalize(exe).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if process_executable(pid).and_then(|p| fs::canonicalize(p).ok()) == Some(want.clone())
+            {
+                return pid;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the stand-in server did not start");
+    }
+
+    /// A detached process that is not ours but names `arg` on its command line.
+    #[cfg(unix)]
+    fn spawn_orphan_mentioning(arg: &Path) -> u32 {
+        let out = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("/bin/sh -c 'while :; do sleep 1; done' sh \"$1\" >/dev/null 2>&1 & echo $!")
+            .arg("sh")
+            .arg(arg)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+    }
+
+    #[cfg(unix)]
+    fn end_test_process(pid: u32) {
+        let _ = Command::new("kill")
+            .arg("-KILL")
+            .arg(pid.to_string())
+            .status();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_server_from_the_release_is_ended() {
+        let dir = temp_dir("stale");
+        let release = dir.join("release");
+        let pid = spawn_orphan_server(&release.join("erts-17.1.2/bin/beam.smp"));
+        assert!(process_alive(pid));
+        let pid_path = dir.join(PID_FILE);
+        write_pid(&pid_path, pid);
+
+        let started = Instant::now();
+        assert_eq!(end_stale_server(&pid_path, &release), Some(pid));
+        assert!(!pid_path.exists());
+        assert!(!process_alive(pid));
+        // TERM was enough: no wait for the KILL.
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reused_pid_that_is_not_ours_is_left_alone() {
+        let dir = temp_dir("not-ours");
+        let release = dir.join("release");
+        fs::create_dir_all(&release).unwrap();
+        let pid_path = dir.join(PID_FILE);
+
+        // A program in a sibling folder whose name starts the same.
+        let sibling = spawn_orphan_server(&dir.join("release-other/bin/beam.smp"));
+        // A program that only names a file of the release as an argument.
+        let mentions = spawn_orphan_mentioning(&release.join("README.md"));
+        // Anything else.
+        let elsewhere = spawn_orphan_server(&dir.join("elsewhere/bin/beam.smp"));
+
+        for pid in [sibling, mentions, elsewhere] {
+            write_pid(&pid_path, pid);
+            assert_eq!(end_stale_server(&pid_path, &release), None, "pid {pid}");
+            assert!(!pid_path.exists());
+            assert!(process_alive(pid), "pid {pid} still running");
+            end_test_process(pid);
+        }
+
+        // No file, or a damaged one: nothing to do.
+        assert_eq!(end_stale_server(&pid_path, &release), None);
+        fs::write(&pid_path, "not a pid").unwrap();
+        assert_eq!(end_stale_server(&pid_path, &release), None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_pid_file_is_cleared_only_for_its_own_pid() {
+        let dir = temp_dir("pid-clear");
+        let path = dir.join(PID_FILE);
+        write_pid(&path, 4242);
+        clear_pid(&path, 1111);
+        assert_eq!(read_pid(&path), Some(4242));
+        clear_pid(&path, 4242);
+        assert!(!path.exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_log_rotates_by_size_and_keeps_a_few() {
+        let dir = temp_dir("log");
+        let path = dir.join(LOGS_DIR).join(LOG_FILE);
+        let mut log = RotatingLog::open(&path, 10, 2).unwrap();
+        assert!(log.is_empty());
+
+        log.write_all(b"aaaaaaaa").unwrap(); // 8 bytes
+        log.write_all(b"bbbb").unwrap(); // would pass 10: rotates first
+        log.write_all(b"cccccccc").unwrap(); // rotates again
+        log.write_all(b"dddddddd").unwrap(); // and again: "aaaa…" is dropped
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "dddddddd");
+        assert_eq!(
+            fs::read_to_string(dir.join(LOGS_DIR).join("server.log.1")).unwrap(),
+            "cccccccc"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join(LOGS_DIR).join("server.log.2")).unwrap(),
+            "bbbb"
+        );
+        assert!(!dir.join(LOGS_DIR).join("server.log.3").exists());
+
+        // Reopening appends, and counts what is already there.
+        drop(log);
+        let mut log = RotatingLog::open(&path, 10, 2).unwrap();
+        assert!(!log.is_empty());
+        log.write_all(b"e").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "dddddddde");
+
+        // A start rotates explicitly.
+        log.rotate().unwrap();
+        assert!(log.is_empty());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "");
+        assert_eq!(
+            fs::read_to_string(dir.join(LOGS_DIR).join("server.log.1")).unwrap(),
+            "dddddddde"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_single_write_larger_than_the_limit_still_lands() {
+        let dir = temp_dir("log-big");
+        let path = dir.join(LOG_FILE);
+        let mut log = RotatingLog::open(&path, 4, 1).unwrap();
+        log.write_all(b"0123456789").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "0123456789");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_pump_copies_output_into_the_log() {
+        let dir = temp_dir("pump");
+        let path = dir.join(LOG_FILE);
+        let log = Arc::new(Mutex::new(
+            RotatingLog::open(&path, LOG_MAX_BYTES, 1).unwrap(),
+        ));
+        pump_into_log(io::Cursor::new(b"hello from the BEAM\n".to_vec()), log);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline
+            && fs::read_to_string(&path).unwrap_or_default() != "hello from the BEAM\n"
+        {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), "hello from the BEAM\n");
+        let _ = fs::remove_dir_all(dir);
+    }
+}
