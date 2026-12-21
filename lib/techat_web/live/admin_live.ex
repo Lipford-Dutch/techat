@@ -102,10 +102,12 @@ defmodule TechatWeb.AdminLive do
         <.icon name="hero-pause-circle" class="size-5 shrink-0 text-ink-muted" />
         <p class="min-w-0 flex-1 text-body">
           <%= if @outbound.reason == "restore" do %>
-            Outbound webhooks are paused because this copy was restored from a backup.
-            Nothing is sent to other apps until you resume.
+            Outbound webhooks and push notifications are paused because this copy was
+            restored from a backup. Nothing is sent to other apps or to anyone's devices
+            until you resume.
           <% else %>
-            Outbound webhooks are paused. Nothing is sent to other apps until you resume.
+            Outbound webhooks and push notifications are paused. Nothing is sent to other
+            apps or to anyone's devices until you resume.
           <% end %>
         </p>
         <.button id="resume-outbound" phx-click="resume_outbound" variant="primary">
@@ -125,7 +127,7 @@ defmodule TechatWeb.AdminLive do
           phx-click="pause_outbound"
           class="btn btn-sm"
         >
-          Pause outbound webhooks
+          Pause webhooks and push
         </.button>
       </section>
 
@@ -567,12 +569,17 @@ defmodule TechatWeb.AdminLive do
   def handle_event("resume_outbound", _params, socket) do
     Instance.resume_outbound()
 
-    {:noreply, socket |> load() |> put_flash(:info, "Outbound webhooks are on again.")}
+    {:noreply,
+     socket
+     |> load()
+     |> put_flash(:info, "Outbound webhooks and push notifications are on again.")}
   end
 
   def handle_event("pause_outbound", _params, socket) do
     Instance.pause_outbound("manual")
-    {:noreply, socket |> load() |> put_flash(:info, "Outbound webhooks are paused.")}
+
+    {:noreply,
+     socket |> load() |> put_flash(:info, "Outbound webhooks and push notifications are paused.")}
   end
 
   def handle_event("validate_webhook", params, socket) do

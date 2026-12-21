@@ -269,6 +269,23 @@ defmodule TechatWeb.AgentsUITest do
       refute has_element?(view, "#new-token")
     end
 
+    test "an HEIC photo for the agent is refused as it is chosen, with one sentence",
+         %{sam_conn: conn, agent: agent} do
+      {:ok, view, _} = live(conn, ~p"/agents/#{agent.id}")
+
+      input =
+        file_input(view, "#agent-photo-form", :photo, [
+          %{name: "iphone.heic", content: heic(), type: "image/heic"}
+        ])
+
+      render_upload(input, "iphone.heic")
+      assert render(view) =~ "iPhone photos in HEIC are not taken yet. Send it as a JPEG."
+
+      html = view |> form("#agent-photo-form") |> render_submit()
+      assert html =~ "iPhone photos in HEIC are not taken yet. Send it as a JPEG."
+      refute html =~ "This file cannot be a photo."
+    end
+
     test "only rooms the person is in are offered", %{sam_conn: conn, lee: lee, agent: agent} do
       theirs = room_fixture(lee, %{name: "Lee only"})
       {:ok, view, _} = live(conn, ~p"/agents/#{agent.id}")

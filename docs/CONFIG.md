@@ -45,7 +45,12 @@ From a trusted proxy, and only from one, techat reads two headers:
 - `X-Forwarded-Proto: https`: the request is treated as HTTPS.
 
 From any other address both headers are ignored, since anyone could send
-them. Left empty, every client appears to come from the proxy's address,
+them. First run (**Set up techat**) asks no setup code only of a request
+from this machine itself: one whose address, after these headers, is
+loopback, and that carries no `X-Forwarded-For`, `Forwarded`, `X-Real-IP`,
+`CF-Connecting-IP` or `True-Client-IP` header. So a tunnel or proxy on the
+same machine, trusted or not, never makes the internet look local (see
+[Deploying](DEPLOY.md#create-the-owner)). Left empty, every client appears to come from the proxy's address,
 and the sign-in limits then count everyone together. An entry that is not an
 address or a range stops techat at start.
 
@@ -66,7 +71,7 @@ container on that network is trusted with
 
 | Variable | Default | Limit |
 |---|---|---|
-| `TECHAT_MAX_UPLOAD_MB` | `25` | One file attached to a message, in megabytes (a message carries up to 10 files). |
+| `TECHAT_MAX_UPLOAD_MB` | `25` | One file attached to a message, in megabytes (a message carries up to 10 files). An image over 64 MB is stored with its metadata, as stripping reads a file whole. |
 | `TECHAT_MAX_PHOTO_MB` | `5` | A member's photo (PNG, JPEG or WebP). |
 | `TECHAT_MAX_UPLOAD_MB_PER_HOUR` | `500` | Everything one member uploads in any hour, counted when each upload starts. |
 | `TECHAT_MAX_RESTORE_GB` | `100` | The most a restore may unpack, in gigabytes, a whole number from 1 to 100000. |
@@ -88,10 +93,15 @@ stops if more arrives than the backup declared.
 
 Uploaded files and members' photos are kept in `uploads/` in the data
 folder, never among the web server's public files, and served only to
-members who may read them. Uploaded JPEG and PNG images have EXIF, XMP, IPTC,
-comment and text metadata stripped automatically before they are stored (so
-location and camera metadata are removed without re-encoding pixels); other
-files are stored as uploaded. A deactivated member's photo and files stay
+members who may read them. Uploaded JPEG, PNG and WebP images have EXIF, XMP,
+IPTC, comment and text metadata stripped automatically before they are stored
+(so location and camera metadata are removed without re-encoding pixels; a
+JPEG keeps only its orientation); other files are stored as uploaded. HEIC and
+HEIF photos are refused. Stripping reads a file into memory whole, so with
+`TECHAT_MAX_UPLOAD_MB` raised above 64, an image over 64 MB is stored as
+uploaded, metadata included. Files stored before stripping existed (or before
+it covered WebP) are stripped by `techatctl uploads strip`, which says how many
+it changed. A deactivated member's photo and files stay
 available to the members who could already see them.
 
 ## Docker only

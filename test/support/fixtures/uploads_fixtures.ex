@@ -23,6 +23,13 @@ defmodule Techat.UploadsFixtures do
       height - 1::little-24>>
   end
 
+  @doc "The first box of an HEIC (or HEIF) file: `ftyp` with its brands."
+  def heic(major \\ "heic", compatible \\ ["mif1", "heic"]) do
+    brands = Enum.join(compatible)
+    size = 16 + byte_size(brands)
+    <<size::32, "ftyp", major::binary-size(4), 0::32, brands::binary, 0::32, "meta">>
+  end
+
   @doc "An SVG that would run a script if a browser rendered it as a page."
   def svg_with_script do
     ~s{<svg xmlns="http://www.w3.org/2000/svg"><script>alert(document.cookie)</script></svg>}

@@ -4,6 +4,11 @@ defmodule Techat.Push.Subscription do
   service's `endpoint`, the browser's public key (`p256dh`) and `auth`
   secret, a name the person can change, when it was added and last used,
   and the run of failed sends since `failing_since`.
+
+  A device belongs to the session that turned it on (`session_token_id`):
+  the database deletes it with that session, however the session ends.
+  A device saved before sessions were kept here has none, and stays until
+  its browser signs out or every session of its member ends.
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -19,6 +24,7 @@ defmodule Techat.Push.Subscription do
     field :failing_since, :utc_datetime
     field :failures, :integer, default: 0
     belongs_to :member, Techat.Accounts.Member
+    belongs_to :session_token, Techat.Accounts.MemberToken
 
     timestamps(type: :utc_datetime, updated_at: false)
   end

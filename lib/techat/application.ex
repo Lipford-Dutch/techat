@@ -35,6 +35,9 @@ defmodule Techat.Application do
           Techat.Repo,
           {Ecto.Migrator,
            repos: Application.fetch_env!(:techat, :ecto_repos), skip: skip_migrations?()},
+          # While there is no owner, a server prints a new setup code
+          # for /setup from another machine.
+          Techat.Accounts.SetupCode,
           {DNSCluster, query: Application.get_env(:techat, :dns_cluster_query) || :ignore},
           {Phoenix.PubSub, name: Techat.PubSub},
           # Who is here; needs PubSub, so it starts after it.
@@ -69,6 +72,13 @@ defmodule Techat.Application do
       if tool?,
         do: Enum.reject(children, &(child_module(&1) in @server_only)),
         else: children
+
+    # The setup code is printed by a server only: not by a command, and not
+    # in tests or `mix run`, where no endpoint serves.
+    children =
+      if not tool? and Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint),
+        do: children,
+        else: List.delete(children, Techat.Accounts.SetupCode)
 
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options

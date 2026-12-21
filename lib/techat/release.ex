@@ -23,6 +23,7 @@ defmodule Techat.Release do
   Usage: techatctl COMMAND
 
     owner --name NAME --email EMAIL     create the first owner; password on standard input
+    setup-code                          a new one-time code for /setup from another machine
     reset-link --email EMAIL            a one-time password reset link for that person (24 hours)
     invite                              a one-time invite link (7 days)
     members list                        id, name, email, role and state of every person
@@ -37,12 +38,13 @@ defmodule Techat.Release do
     agent list                          id, name, owner and state of every agent
     agent revoke ID                     revoke an agent
     search rebuild                      rebuild the search index
+    uploads strip                       remove metadata from images stored before it was removed
     push-keys [--rotate]                print the push public key, or make a new pair
     backup FILE                         back up the data folder to FILE (- for standard output)
     restore FILE [--force] [--keep-connections]
                                         restore a backup (- for standard input); stop techat first.
-                                        Outbound webhooks are paused afterwards unless --keep-connections
-    outbound status | pause | resume    outbound webhook deliveries, and the instance id
+                                        Outbound webhooks and push are paused afterwards unless --keep-connections
+    outbound status | pause | resume    outbound webhooks and push notifications, and the instance id
     token add --owner EMAIL --name NAME [--scopes read,write,admin,start_agents]
                                         a personal access token; prints only the token
     token list --owner EMAIL            id, name, scopes and last use of a person's tokens
@@ -96,6 +98,7 @@ defmodule Techat.Release do
     with {:ok, %{email: email}} <- options(args, [:email]), do: reset_link(email)
   end
 
+  defp command(["setup-code"]), do: setup_code()
   defp command(["invite"]), do: invite()
   defp command(["members", "list"]), do: list_members()
 
@@ -139,6 +142,7 @@ defmodule Techat.Release do
   defp command(["agent", "list"]), do: list_agents()
   defp command(["agent", "revoke", id]), do: revoke_agent(id)
   defp command(["search", "rebuild"]), do: rebuild_search()
+  defp command(["uploads", "strip"]), do: strip_uploads()
   defp command(["push-keys"]), do: push_keys(false)
   defp command(["push-keys", "--rotate"]), do: push_keys(true)
   defp command(["backup", file]) when file != "", do: backup(file)
@@ -286,16 +290,37 @@ defmodule Techat.Release do
     :ok
   end
 
-  @doc "Creates the first owner, as the `/setup` page does."
+  @doc """
+  Creates the first owner, as the `/setup` page does. The shell is this
+  machine, so no setup code is needed.
+  """
   def create_owner(name, email, password) do
     start()
     attrs = %{"name" => name, "email" => email, "password" => password}
 
-    case Techat.Accounts.create_first_owner(attrs) do
+    case Techat.Accounts.create_first_owner(attrs, :local) do
       {:ok, owner} -> {:ok, "Created the owner #{owner.name} <#{owner.email}>."}
       {:error, :already_set_up} -> {:error, "An owner already exists, so nothing was changed."}
       {:error, changeset} -> {:error, "The owner was not created: #{errors(changeset)}"}
     end
+  end
+
+  @doc """
+  A new one-time setup code, for `/setup` opened from anywhere but this
+  machine while there is no owner. It replaces the code the server printed
+  at start, and works until the server next starts, which prints a new one.
+  The code is the first line, alone; the lines after it say so.
+  """
+  def setup_code do
+    start()
+
+    if Techat.Accounts.setup_needed?(),
+      do:
+        {:ok,
+         Techat.Accounts.SetupCode.new!() <>
+           "\nThis code replaces the one in the log and works until the server next starts; " <>
+           "the server prints a new one to its log at each start while there is no owner."},
+      else: {:error, "This install already has an owner, so no setup code is needed."}
   end
 
   @doc """
@@ -484,8 +509,9 @@ defmodule Techat.Release do
   end
 
   @doc """
-  Outbound webhook deliveries: `:status` prints the instance id and whether
-  they are paused; `:pause` and `:resume` change that.
+  Outbound deliveries, webhooks and push notifications: `:status` prints
+  the instance id and whether they are paused; `:pause` and `:resume`
+  change that.
   """
   def outbound(action) do
     start()
@@ -500,9 +526,14 @@ defmodule Techat.Release do
 
     state =
       cond do
-        not status.paused -> "Outbound webhooks are on."
-        status.reason == "restore" -> "Outbound webhooks are paused since a restore."
-        true -> "Outbound webhooks are paused."
+        not status.paused ->
+          "Outbound webhooks and push notifications are on."
+
+        status.reason == "restore" ->
+          "Outbound webhooks and push notifications are paused since a restore."
+
+        true ->
+          "Outbound webhooks and push notifications are paused."
       end
 
     {:ok, "Instance #{Techat.Instance.instance_id()}\n#{state}"}
@@ -536,6 +567,25 @@ defmodule Techat.Release do
         {:error, _} -> {:error, "No agent has the id #{id}, so nothing was revoked."}
       end
     end
+  end
+
+  @doc """
+  Removes location, camera and other metadata from JPEG, PNG and WebP files
+  stored before techat removed it on upload, and says how many it changed.
+  """
+  def strip_uploads do
+    start()
+    {:ok, %{changed: changed, too_large: too_large}} = Techat.Uploads.strip_stored()
+    images = if changed == 1, do: "image", else: "images"
+
+    skipped =
+      if too_large > 0,
+        do:
+          "\n#{too_large} over #{div(Techat.Uploads.Metadata.max_strip_bytes(), 1_000_000)} MB " <>
+            "#{if too_large == 1, do: "was", else: "were"} left as stored.",
+        else: ""
+
+    {:ok, "Removed metadata from #{changed} stored #{images}." <> skipped}
   end
 
   @doc "Drops and rebuilds the search index."
@@ -598,7 +648,7 @@ defmodule Techat.Release do
 
   @doc """
   Restores the backup `file`, or standard input for `-`, into the data
-  folder. Outbound webhooks are paused in the restored copy unless
+  folder. Outbound webhooks and push are paused in the restored copy unless
   `keep_connections`.
   """
   def restore(file, force, keep_connections \\ false) do
@@ -624,7 +674,8 @@ defmodule Techat.Release do
                  "Rebuilt the search index (#{summary.messages_indexed} messages).",
                kept && "What it replaced is in #{kept}.",
                summary[:outbound_paused] &&
-                 "Outbound webhooks are paused, so this copy sends nothing to other apps. " <>
+                 "Outbound webhooks and push notifications are paused, so this copy sends " <>
+                   "nothing to other apps or to anyone's devices. " <>
                    "An owner resumes them on /admin or with: techatctl outbound resume"
              ])
           |> lines()

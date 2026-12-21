@@ -8,6 +8,11 @@ minutes.
 
 The first time anyone opens techat, it shows **Set up techat**. Fill in:
 
+- **Setup code**: asked only when techat runs on another machine (or in
+  Docker). techat printed it to its log when it started; whoever runs it
+  finds it with `docker compose logs techat`, or makes a new one with
+  `techatctl setup-code`. On the computer techat runs on, as with the
+  desktop app, there is no code to give.
 - **Name**: what others see next to your messages, up to 80 characters. It
   cannot contain a middle dot `·`.
 - **Email**: your sign-in name. techat sends no email, so nothing is

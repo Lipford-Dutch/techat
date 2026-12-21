@@ -2,8 +2,9 @@ defmodule Techat.Uploads.FileType do
   @moduledoc """
   Decides what a file is from its first bytes, never from its name or what
   the browser claimed. Knows the four image types techat shows (PNG, JPEG,
-  GIF and WebP) and reads their width and height from the header; anything
-  else is `application/octet-stream`.
+  GIF and WebP) and reads their width and height from the header. An HEIC
+  or HEIF photo is `image/heic`, so it can be refused (`Techat.Uploads`);
+  anything else is `application/octet-stream`.
 
   Only the first #{div(65_536, 1024)} KB are read. Every parser here matches
   on the rest of the binary it was given (a sub-binary, never a copy) and
@@ -60,9 +61,29 @@ defmodule Techat.Uploads.FileType do
         {w, h} = jpeg_segments(binary_part(data, 2, byte_size(data) - 2), nil)
         {"image/jpeg", w, h}
 
+      <<size::32, "ftyp", major::binary-size(4), _minor::32, rest::binary>>
+      when size >= 16 and size <= 4096 ->
+        compatible = binary_part(rest, 0, min(byte_size(rest), size - 16))
+        if heic?(major, compatible), do: {"image/heic", nil, nil}, else: other()
+
       _ ->
-        {"application/octet-stream", nil, nil}
+        other()
     end
+  end
+
+  defp other, do: {"application/octet-stream", nil, nil}
+
+  # HEIC and HEIF (what an iPhone takes): an ISO media file whose brand is
+  # one of HEIF's. `mif1` and `msf1` are generic image brands that AVIF uses
+  # too, so they count only beside an HEVC brand.
+  @heic_brands ~w(heic heix hevc hevx heim heis hevm hevs heif)
+  @generic_brands ~w(mif1 msf1)
+
+  defp heic?(major, compatible) do
+    brands = for <<brand::binary-size(4) <- compatible>>, do: brand
+
+    major in @heic_brands or
+      (major in @generic_brands and Enum.any?(brands, &(&1 in @heic_brands)))
   end
 
   # Lossy, lossless and extended WebP keep the size in different places.

@@ -126,7 +126,9 @@ defmodule TechatWeb.Router do
   scope "/", TechatWeb do
     pipe_through [:browser]
 
-    live_session :setup, on_mount: [{TechatWeb.MemberAuth, :require_setup}] do
+    live_session :setup,
+      on_mount: [{TechatWeb.MemberAuth, :require_setup}],
+      session: {TechatWeb.MemberAuth, :setup_session, []} do
       live "/setup", SetupLive
     end
 
@@ -139,6 +141,20 @@ defmodule TechatWeb.Router do
 
     post "/sign-in", MemberSessionController, :create
     delete "/sign-out", MemberSessionController, :delete
+  end
+
+  # The service worker renews a push device: the session cookie and this
+  # install's Origin, no CSRF token (`TechatWeb.PushController`).
+  pipeline :push_renew do
+    plug :fetch_session
+    plug :no_store
+    plug :fetch_current_scope_for_member
+  end
+
+  scope "/", TechatWeb do
+    pipe_through [:push_renew]
+
+    post "/push/renew", PushController, :renew
   end
 
   scope "/", TechatWeb do

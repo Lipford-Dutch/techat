@@ -1,7 +1,7 @@
 defmodule Techat.Uploads.Metadata do
   @moduledoc """
-  Pure-Elixir, zero-dependency metadata stripping for uploaded JPEG and PNG
-  images. Removes metadata segments and chunks that commonly carry GPS
+  Pure-Elixir, zero-dependency metadata stripping for uploaded JPEG, PNG
+  and WebP images. Removes metadata segments and chunks that commonly carry GPS
   coordinates, camera details, author names, comments or timestamps while
   keeping image data and color profiles intact without re-encoding pixels.
 
@@ -18,39 +18,67 @@ defmodule Techat.Uploads.Metadata do
     `IEND`, `tRNS`, `gAMA`, `cHRM`, `sRGB`, `iCCP`, `pHYs` and other chunks
     verbatim (so their CRCs remain exact).
 
+  * **WebP:** strips the `EXIF` and `XMP ` chunks, plus any trailing bytes
+    after the RIFF data, then writes the RIFF size again and clears the EXIF
+    and XMP flags of the `VP8X` header. Every other chunk (`VP8 `, `VP8L`,
+    `VP8X`, `ALPH`, `ANIM`, `ANMF`, `ICCP`, unknown ones) is kept verbatim.
+
   Malformed or truncated images, and any other content type, return
   `:unchanged` so a valid file is never corrupted.
+
+  A file is read into memory whole to strip it, so `strip_file/3` leaves a
+  file over #{div(64_000_000, 1_000_000)} MB as it is (`:too_large`); the default upload limit is
+  far below that.
   """
 
   @png_signature <<0x89, "PNG\r\n", 0x1A, "\n">>
   @png_strip_chunks MapSet.new(~w(eXIf tEXt zTXt iTXt tIME))
   @jpeg_strip_markers [0xED, 0xFE]
   @max_ifd_entries 256
+  @max_strip_bytes 64_000_000
+  # VP8X flags: EXIF 0x08 and XMP 0x04, in the first byte of its data.
+  @webp_metadata_flags 0x0C
 
   @doc """
-  Strips metadata from `data` for `"image/jpeg"` or `"image/png"`.
+  Strips metadata from `data` for `"image/jpeg"`, `"image/png"` or
+  `"image/webp"`.
 
   Returns `{:stripped, iodata}` when metadata was removed, or `:unchanged`
-  when there was nothing to remove, the content type is not JPEG/PNG, or the
-  input is not a structurally valid JPEG/PNG.
+  when there was nothing to remove, the content type is not one of those, or
+  the input is not a structurally valid image of its type.
   """
   def strip(data, "image/jpeg") when is_binary(data), do: strip_jpeg(data)
   def strip(data, "image/png") when is_binary(data), do: strip_png(data)
+  def strip(data, "image/webp") when is_binary(data), do: strip_webp(data)
   def strip(_data, _content_type), do: :unchanged
 
+  @doc "The content types `strip/2` strips."
+  def stripped_types, do: ~w(image/jpeg image/png image/webp)
+
+  @doc "The largest file `strip_file/3` reads, in bytes."
+  def max_strip_bytes, do: @max_strip_bytes
+
   @doc """
-  Reads `path` and strips metadata if `content_type` is `"image/jpeg"` or
-  `"image/png"`. Returns `{:stripped, iodata}`, `:unchanged`, or
-  `{:error, reason}` if the file cannot be read.
+  Reads `path` and strips metadata if `content_type` is JPEG, PNG or WebP.
+  Returns `{:stripped, iodata}`, `:unchanged`, `:too_large` for a file over
+  `max_bytes` (#{@max_strip_bytes} by default), which is left as it is
+  rather than read into memory, or `{:error, reason}` if the file cannot be
+  read.
   """
-  def strip_file(path, content_type) when content_type in ["image/jpeg", "image/png"] do
-    case File.read(path) do
-      {:ok, data} -> strip(data, content_type)
-      {:error, reason} -> {:error, reason}
+  def strip_file(path, content_type, opts \\ [])
+
+  def strip_file(path, content_type, opts)
+      when content_type in ["image/jpeg", "image/png", "image/webp"] do
+    max = Keyword.get(opts, :max_bytes, @max_strip_bytes)
+
+    with {:ok, %File.Stat{size: size}} <- File.stat(path),
+         true <- size <= max || :too_large,
+         {:ok, data} <- File.read(path) do
+      strip(data, content_type)
     end
   end
 
-  def strip_file(_path, _content_type), do: :unchanged
+  def strip_file(_path, _content_type, _opts), do: :unchanged
 
   ## EXIF orientation
 
@@ -354,4 +382,50 @@ defmodule Techat.Uploads.Metadata do
   end
 
   defp png_loop(_, _acc, _stripped?), do: :error
+
+  ## WebP
+
+  # RIFF, its size (everything after these eight bytes), "WEBP", chunks.
+  # Each chunk: a FourCC, a little-endian size, the data, and a pad byte
+  # when the size is odd.
+  defp strip_webp(<<"RIFF", size::little-32, "WEBP", _::binary>> = data)
+       when size >= 4 and byte_size(data) >= size + 8 do
+    body = binary_part(data, 12, size - 4)
+    trailing? = byte_size(data) > size + 8
+
+    case webp_loop(body, [], false) do
+      {:ok, chunks, stripped?} when stripped? or trailing? ->
+        chunks = Enum.reverse(chunks)
+        chunks = if stripped?, do: Enum.map(chunks, &clear_vp8x_flags/1), else: chunks
+        new_size = 4 + IO.iodata_length(chunks)
+        {:stripped, [<<"RIFF", new_size::little-32, "WEBP">> | chunks]}
+
+      _ ->
+        :unchanged
+    end
+  end
+
+  defp strip_webp(_), do: :unchanged
+
+  defp webp_loop(<<>>, acc, stripped?), do: {:ok, acc, stripped?}
+
+  defp webp_loop(<<fourcc::binary-size(4), len::little-32, rest::binary>>, acc, stripped?)
+       when byte_size(rest) >= len do
+    padded = min(len + rem(len, 2), byte_size(rest))
+    chunk = <<fourcc::binary, len::little-32, binary_part(rest, 0, padded)::binary>>
+    next = binary_part(rest, padded, byte_size(rest) - padded)
+
+    if fourcc in ["EXIF", "XMP "],
+      do: webp_loop(next, acc, true),
+      else: webp_loop(next, [chunk | acc], stripped?)
+  end
+
+  defp webp_loop(_, _acc, _stripped?), do: :error
+
+  defp clear_vp8x_flags(<<"VP8X", len::little-32, flags, rest::binary>>),
+    do:
+      <<"VP8X", len::little-32, Bitwise.band(flags, Bitwise.bnot(@webp_metadata_flags))::8,
+        rest::binary>>
+
+  defp clear_vp8x_flags(chunk), do: chunk
 end

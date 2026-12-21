@@ -471,13 +471,64 @@ document.addEventListener("click", async e => {
 // The "techat was updated" bar's Reload.
 window.addEventListener("techat:reload", () => window.location.reload())
 
-// Signing out on purpose leaves no unsent drafts on a shared computer.
+// Signing out on purpose leaves no unsent drafts on a shared computer, and
+// no push subscription: this browser stops taking notifications, and the
+// sign-out names its endpoint so the server removes that device too (one
+// saved before devices belonged to a session would otherwise stay). The
+// link's own DELETE is sent here, once the subscription is dealt with, or
+// after two seconds whatever happens.
 document.addEventListener("click", e => {
-  if (!(e.target instanceof Element) || !e.target.closest("#sign-out")) return
+  const link = e.target instanceof Element && e.target.closest("#sign-out")
+  if (!link || e.defaultPrevented) return
+  e.preventDefault()
+  e.stopPropagation()
   try {
     Object.keys(localStorage).filter(k => k.startsWith("techat:draft:")).forEach(k => localStorage.removeItem(k))
   } catch (_error) {}
+  signOut(link)
 }, true)
+
+async function dropPushSubscription() {
+  try {
+    if (!("serviceWorker" in navigator)) return null
+    const registration = await navigator.serviceWorker.getRegistration("/")
+    const subscription = await registration?.pushManager?.getSubscription()
+    if (!subscription) return null
+    const endpoint = subscription.endpoint
+    await subscription.unsubscribe()
+    return endpoint
+  } catch (_error) {
+    return null
+  }
+}
+
+let signingOut = false
+async function signOut(link) {
+  if (signingOut) return
+  signingOut = true
+  // The server closes this page's socket as the session ends; the reload
+  // that would follow must not cut off the sign-out's own navigation.
+  checkingSession = true
+  const endpoint = await Promise.race([
+    dropPushSubscription(),
+    new Promise(resolve => setTimeout(() => resolve(null), 2000)),
+  ])
+  const form = document.createElement("form")
+  form.method = "post"
+  form.action = link.getAttribute("data-to") || link.getAttribute("href")
+  form.style.display = "none"
+  const fields = [["_method", "delete"], ["_csrf_token", link.getAttribute("data-csrf") || ""]]
+  if (typeof endpoint === "string") fields.push(["endpoint", endpoint])
+  for (const [name, value] of fields) {
+    const input = document.createElement("input")
+    input.type = "hidden"
+    input.name = name
+    input.value = value
+    form.appendChild(input)
+  }
+  document.body.appendChild(form)
+  form.submit()
+}
 
 // What covers the page below 1024px keeps Tab inside it: the sidebar drawer,
 // else the thread panel. A dialog or an open menu keeps its own.

@@ -53,6 +53,26 @@ defmodule TechatWeb.RemoteIp do
     end
   end
 
+  @forwarding_headers ~w(x-forwarded-for forwarded x-real-ip cf-connecting-ip true-client-ip)
+
+  @doc """
+  True when the request comes from this machine itself: its address, after
+  this plug (so a request a trusted proxy forwards is judged by the address
+  it forwards), is loopback, and it carries no header that a proxy or a
+  tunnel adds. A tunnel or proxy on this machine that is not trusted
+  connects from loopback too; its forwarding header is what tells it apart,
+  so it never makes the internet look local. Used by first run
+  (`Techat.Accounts.SetupCode`).
+  """
+  def local?(%Plug.Conn{} = conn) do
+    loopback?(conn.remote_ip) and
+      not Enum.any?(@forwarding_headers, &(Plug.Conn.get_req_header(conn, &1) != []))
+  end
+
+  defp loopback?({127, _, _, _}), do: true
+  defp loopback?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
+  defp loopback?(_), do: false
+
   @doc "The client address, given the peer, the X-Forwarded-For headers and the trusted ranges."
   def client_ip(peer, forwarded, trusted) do
     peer = unmap(peer)

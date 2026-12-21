@@ -385,7 +385,7 @@ defmodule TechatWeb.NotificationsLive do
   end
 
   def handle_event("subscribe", params, socket) do
-    case Push.subscribe(socket.assigns.current_scope, params) do
+    case Push.subscribe(socket.assigns.current_scope, params, socket.assigns.session_token) do
       {:ok, device} ->
         {:reply, %{ok: true},
          socket
@@ -523,6 +523,9 @@ defmodule TechatWeb.NotificationsLive do
   defp refusal(:stale_key),
     do:
       "techat's notification keys changed after this page was loaded. Reload the page and turn notifications on again."
+
+  defp refusal(:paused),
+    do: "Notifications are paused on this install. An owner resumes them on Connections."
 
   defp refusal(:too_fast), do: "You are doing that too often. Wait a minute and try again."
   defp refusal(:not_found), do: "That device is not one of yours."

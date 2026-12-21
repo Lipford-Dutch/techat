@@ -421,6 +421,20 @@ defmodule Techat.PushTest do
       assert FakePush.open(pushed, browser)["url"] == "/rooms/general/threads/#{parent.id}"
     end
 
+    test "in a muted room: whoever asked still hears, the owner who did not ask does not",
+         %{sam: sam, lee: lee, general: general, agent: agent, connector: connector} do
+      {:ok, _} = Chat.set_notification_level(scope(lee), general, "muted")
+      {:ok, _} = Chat.set_notification_level(scope(sam), general, "muted")
+      {request, claim} = asked_and_taken(lee, general, agent, connector, "Build it")
+      {:ok, _} = Work.report_started(connector, request.id, claim)
+      {:ok, _} = Work.report_finished(connector, request.id, claim, 2)
+      outcome = done()
+      lee_id = lee.id
+      sam_id = sam.id
+      assert {^lee_id, :work, {:sent, [201]}} = List.keyfind(outcome, lee_id, 0)
+      assert {^sam_id, :work, :switched_off} = List.keyfind(outcome, sam_id, 0)
+    end
+
     test "cancelled, by a person or because access was lost: nothing is sent",
          %{sam: sam, lee: lee, general: general, agent: agent, connector: connector} do
       request = request_fixture(lee, general, agent, "One")
@@ -942,6 +956,23 @@ defmodule Techat.PushTest do
     end
   end
 
+  describe "a paused install" do
+    test "sends no push, a test included, until outbound is resumed",
+         %{sam: sam, lee: lee, general: general, push: push} do
+      {device, _} = FakePush.subscribe(push, lee)
+      Techat.Instance.pause_outbound("restore")
+
+      post(sam, general, "@Lee are you there?")
+      assert [{_, :mentions, :paused}] = done()
+      assert Push.send_test(scope(lee), device.id) == {:error, :paused}
+      refute_receive {:push_request, _}, 200
+
+      Techat.Instance.resume_outbound()
+      post(sam, general, "@Lee now?")
+      assert [{_, :mentions, {:sent, [201]}}] = done()
+    end
+  end
+
   test "direct alerts respect mentions and mute", %{sam: sam, lee: lee, push: push} do
     FakePush.subscribe(push, lee)
     {:ok, dm} = Chat.start_direct(scope(sam), [lee.id])
@@ -955,7 +986,7 @@ defmodule Techat.PushTest do
     assert [{_, :direct_messages, :switched_off}] = done()
   end
 
-  test "mentions allows a direct question while muted suppresses it", %{
+  test "a question addressed to you comes through at every room level", %{
     sam: sam,
     general: room,
     push: push
@@ -967,6 +998,6 @@ defmodule Techat.PushTest do
     assert [{_, :questions, {:sent, [201]}}] = done()
     {:ok, _} = Chat.set_notification_level(scope(sam), room, "muted")
     {:ok, _} = Questions.ask(scope(agent), room, %{"body" => "Any changes?"})
-    assert [{_, :questions, :switched_off}] = done()
+    assert [{_, :questions, {:sent, [201]}}] = done()
   end
 end

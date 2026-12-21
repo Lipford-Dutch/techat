@@ -27,10 +27,14 @@ defmodule TechatWeb.MemberAuth do
     |> redirect(to: return_to || ~p"/")
   end
 
-  @doc "Ends the session and disconnects its LiveViews."
-  def sign_out_member(conn) do
+  @doc """
+  Ends the session and disconnects its LiveViews. The session's push device
+  goes with it; `endpoint`, the push subscription the page had, removes a
+  device of this member saved before devices had a session.
+  """
+  def sign_out_member(conn, endpoint \\ nil) do
     if token = get_session(conn, :member_token) do
-      Accounts.delete_session_token(token)
+      Accounts.sign_out(token, endpoint)
       Accounts.disconnect([token])
     end
 
@@ -83,6 +87,19 @@ defmodule TechatWeb.MemberAuth do
     else
       conn
     end
+  end
+
+  @doc """
+  The session `/setup` mounts with: whether the request came from this
+  machine (`TechatWeb.RemoteIp.local?/1`), so no setup code is asked, and
+  the client address, which counts guesses at the code. Read from the
+  first HTTP request and signed into the page, so the socket cannot change it.
+  """
+  def setup_session(conn) do
+    %{
+      "setup_local" => TechatWeb.RemoteIp.local?(conn),
+      "setup_address" => conn.remote_ip |> :inet.ntoa() |> to_string()
+    }
   end
 
   @doc "Plug: pages for signed-in members are never stored by the browser or a proxy."

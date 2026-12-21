@@ -105,5 +105,6 @@ Open the bell in a room or direct message. **All** keeps your usual push
 settings and unread counts. **Mentions** counts only messages that mention
 you and lets through alerts for mentions and questions addressed to you.
 **Muted** turns off push alerts and hides the room’s unread badge. A crossed
-bell marks it in the sidebar. These choices apply across your devices.
+bell marks it in the sidebar. At every level, a question an agent asks you and
+the result of work you asked for still notify you. These choices apply across your devices.
 Changing the level leaves your reading position alone.

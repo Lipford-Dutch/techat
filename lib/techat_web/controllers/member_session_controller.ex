@@ -24,8 +24,11 @@ defmodule TechatWeb.MemberSessionController do
     end
   end
 
-  def delete(conn, _params) do
-    MemberAuth.sign_out_member(conn)
+  # The page sends the endpoint of this browser's push subscription, if it
+  # had one, so that device goes with the session.
+  def delete(conn, params) do
+    endpoint = if is_binary(params["endpoint"]), do: params["endpoint"]
+    MemberAuth.sign_out_member(conn, endpoint)
   end
 
   # Keeps the typed email for the form; the password is never sent back.

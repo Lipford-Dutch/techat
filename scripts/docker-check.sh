@@ -131,12 +131,23 @@ step "the secret is made once, kept in the data folder (0600), and kept across r
   fail "the generated secret is not 0600 and the app's own"
 secret_before="$(compose exec -T techat sha256sum /data/secret_key_base)"
 
+step "first run from outside the container: a setup code in the log, and a new one from techatctl"
+compose logs techat 2>&1 | grep -q 'one-time setup code: ' || fail "the server did not print a setup code at start"
+# A request through the published port is not from the container itself, so /setup asks for the code.
+curl -sS "$base/setup" | grep -q 'id="setup_code"' || fail "/setup from outside did not ask for the setup code"
+setup_code="$(ctl setup-code | head -n 1)"
+case "$setup_code" in
+  ????-????-????-????-????-????) ;;
+  *) fail "techatctl setup-code did not print a code: $setup_code" ;;
+esac
+
 step "techatctl: the owner, an agent, the search index"
 printf '%s\n' "$password" | ctl owner --name "Check Owner" --email owner@example.com >"$scratch/owner.out" 2>&1 ||
   fail "techatctl owner failed: $(cat "$scratch/owner.out")"
 grep -q '^Created the owner Check Owner' "$scratch/owner.out" || fail "techatctl owner said: $(cat "$scratch/owner.out")"
 printf '%s\n' "$password" | ctl owner --name "Second" --email second@example.com >/dev/null 2>&1 &&
   fail "a second techatctl owner did not exit 1"
+ctl setup-code >/dev/null 2>&1 && fail "techatctl setup-code did not refuse once the owner exists"
 token="$(ctl agent add --owner owner@example.com --name "Check Agent")"
 case "$token" in tca_*) ;; *) fail "techatctl agent add did not print a token" ;; esac
 ctl agent list | grep -q "	Check Agent	owner@example.com	active" || fail "techatctl agent list did not list the agent"

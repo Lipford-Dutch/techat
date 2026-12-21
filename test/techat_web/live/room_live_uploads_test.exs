@@ -36,6 +36,18 @@ defmodule TechatWeb.RoomLiveUploadsTest do
     view |> form("#composer", message: %{body: body}) |> render_submit()
   end
 
+  test "an HEIC photo is refused as it is chosen, with one sentence", %{sam_conn: sam_conn} do
+    {:ok, view, _} = live(sam_conn, ~p"/rooms/general")
+
+    input =
+      file_input(view, "#attach-form", :files, [
+        %{name: "IMG_0001.HEIC", content: heic(), type: "image/heic"}
+      ])
+
+    render_upload(input, "IMG_0001.HEIC")
+    assert render(view) =~ "iPhone photos in HEIC are not taken yet. Send it as a JPEG."
+  end
+
   test "attach, send, the other client sees the preview, and the download is the same bytes",
        %{sam_conn: sam_conn, rae_conn: rae_conn} do
     {:ok, sam_view, _} = live(sam_conn, ~p"/rooms/general")

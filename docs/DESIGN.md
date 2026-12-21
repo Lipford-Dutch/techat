@@ -419,11 +419,12 @@ code blocks and tables use the full available width.
   pattern) and Revoke (`btn-error btn-outline`, asking first). An owner also
   sees Admin, unchecked, between Write and Start agents.
 - **Connections (v1.1):** `/admin`, owners only, "Connections" (arrows) in
-  the account section under Members. When outbound webhooks are paused, a
+  the account section under Members. When outbound webhooks and push
+  notifications are paused (one switch pauses both), a
   calm `base-200` note leads the page (a pause icon in `ink-muted`, one
   `body` sentence saying why, and a `btn-primary` Resume); never `error` or
   `warning` colors, since a paused copy is working as intended. Then "This
-  install" with the instance id in `code` and "Pause outbound webhooks"
+  install" with the instance id in `code` and "Pause webhooks and push"
   (`btn-sm`); "Outbound webhooks" (name, URL, room `select` with "Every open
   room", event checkboxes in `code`, "Allow private addresses" checkbox) with
   the signing secret once in the one-time pattern, then each webhook with
@@ -654,7 +655,9 @@ code blocks and tables use the full available width.
   vertically centred auth card (`max-w-sm`, `rounded-xl border border-line
   bg-base-100 p-6 shadow-xs`) with the heading in `display`. A link that no
   longer works (used, expired, revoked) is a plain page saying so and what to
-  do, never an error page.
+  do, never an error page. Set up techat opened from another machine leads
+  with a **Setup code** field and one `meta` line in `ink-muted` saying where
+  the code is, the commands in `code`.
 - **One-time links (M1):** an invite or reset link is shown once, in a
   read-only `code` field with a Copy button, on `surface-200`, with the
   line "This is the only time the link is shown." An agent's token (M6)

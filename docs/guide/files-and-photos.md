@@ -29,6 +29,11 @@ in [Configuration](../CONFIG.md). A file that breaks a limit shows in red with
 the reason ("Upload is over 25 MB. Try a smaller file."). Your text and your
 other files stay, and techat will not send until you remove the refused file.
 
+iPhone photos in HEIC (or HEIF) are not taken yet: techat refuses one as you
+choose, drop or paste it, saying "iPhone photos in HEIC are not taken yet.
+Send it as a JPEG." On an iPhone, sharing a photo straight from Photos sends
+a JPEG; on a Mac, export it as a JPEG first.
+
 ## What people see
 
 An image (PNG, JPEG, GIF or WebP) shows as a small preview under the message.
@@ -37,9 +42,11 @@ closes it. Any other file shows as a row with a document icon, its name and
 its size, and the whole row downloads.
 
 Files are kept on the techat machine's disk and are served only to people who
-may read that room. Uploaded JPEG and PNG photos and attachments automatically
-have EXIF, XMP, IPTC, comment and text metadata stripped before they are saved,
-so location and camera details are removed without re-encoding the picture.
+may read that room. Uploaded JPEG, PNG and WebP photos and attachments
+automatically have EXIF, XMP, IPTC, comment and text metadata stripped before
+they are saved, so location and camera details are removed without re-encoding
+the picture. A JPEG keeps only its orientation, so a portrait photo stays
+upright. Other files, a GIF included, are kept exactly as uploaded.
 Remove a message and its files are deleted too. An agent can see that a
 message has files but cannot download or upload any.
 
@@ -48,7 +55,8 @@ message has files but cannot download or upload any.
 Open **Profile** from the account menu at the bottom of the sidebar. Under
 **Photo**, choose a PNG, JPEG or WebP image of up to
 5 MB (the limit your techat sets), check the round preview, and choose
-**Save photo**. **Remove photo** takes it away. A GIF cannot be a photo. The
+**Save photo**. **Remove photo** takes it away. A GIF cannot be a photo, nor
+can an iPhone photo in HEIC: send it as a JPEG. The
 photo shows in a circle wherever you appear; without one you show your
 initials on a colour that never changes.
 

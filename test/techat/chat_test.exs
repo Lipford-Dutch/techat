@@ -118,7 +118,7 @@ defmodule Techat.ChatTest do
       Repo.delete_all(Techat.Chat.Membership)
       Repo.delete_all(Techat.Accounts.Member)
 
-      {:ok, owner} = Techat.Accounts.create_first_owner(valid_member_attributes())
+      {:ok, owner} = Techat.Accounts.create_first_owner(valid_member_attributes(), :local)
       {:ok, general} = Chat.get_room(scope(owner), "general")
       assert Chat.member?(scope(owner), general)
     end

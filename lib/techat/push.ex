@@ -9,6 +9,9 @@ defmodule Techat.Push do
   slow or dead push service never delays or fails the action: deciding in
   `Techat.Push.Dispatch`, sending, fairly per person, in
   `Techat.Push.Outbox`.
+
+  Push is outbound: while `Techat.Instance` has outbound deliveries paused
+  (a restore pauses them), nothing is sent.
   """
 
   alias Techat.Chat.{Message, Room}
@@ -36,7 +39,9 @@ defmodule Techat.Push do
   defdelegate list_devices(scope), to: Subscriptions, as: :list
   defdelegate get_device(scope, id), to: Subscriptions, as: :get
   defdelegate device_for_endpoint(scope, endpoint), to: Subscriptions, as: :get_by_endpoint
-  defdelegate subscribe(scope, attrs), to: Subscriptions
+  defdelegate subscribe(scope, attrs, session_token \\ nil), to: Subscriptions
+  defdelegate forget_endpoint(member_id, endpoint), to: Subscriptions
+  defdelegate renew_device(scope, session_token, attrs), to: Subscriptions, as: :renew
   defdelegate change_device_name(subscription, attrs \\ %{}), to: Subscriptions, as: :change_name
   defdelegate rename_device(scope, id, attrs), to: Subscriptions, as: :rename
   defdelegate remove_device(scope, id), to: Subscriptions, as: :remove
@@ -47,8 +52,9 @@ defmodule Techat.Push do
 
   @doc """
   Sends a test notification to one of the acting person's devices: `:ok`
-  once it is on its way, `{:error, :not_found}` for anyone else's device, or
-  `{:error, :too_fast}` past the per-member limit.
+  once it is on its way, `{:error, :not_found}` for anyone else's device,
+  `{:error, :too_fast}` past the per-member limit, or `{:error, :paused}`
+  while outbound deliveries are paused (`Techat.Instance`).
   """
   def send_test(scope, id) do
     with {:ok, device} <- Subscriptions.get(scope, id),

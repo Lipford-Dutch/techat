@@ -15,7 +15,93 @@ defmodule Techat.UploadsTest do
 
   defp scope(member), do: Scope.for_member(member)
 
+  describe "stripping files stored before stripping existed" do
+    # A file stored as uploaded, as before stripping: a row and its file.
+    defp stored_as_uploaded(member, content, type, kind \\ "attachment") do
+      {:ok, name} = Storage.put_binary(content)
+      now = DateTime.utc_now(:second)
+
+      Repo.insert!(%Upload{
+        stored_name: name,
+        original_name: "old",
+        content_type: type,
+        size: byte_size(content),
+        kind: kind,
+        uploader_id: member.id,
+        inserted_at: now,
+        updated_at: now
+      })
+    end
+
+    test "strips each image in place, updates its size and says how many it changed",
+         %{sam: sam} do
+      tagged = png() |> String.replace_suffix(<<0::32, "IEND", 0xAE, 0x42, 0x60, 0x82>>, "")
+
+      text = "GPS 51.5N"
+      chunk = <<byte_size(text)::32, "tEXt", text::binary, :erlang.crc32(["tEXt", text])::32>>
+      with_gps = tagged <> chunk <> <<0::32, "IEND", 0xAE, 0x42, 0x60, 0x82>>
+
+      dirty = stored_as_uploaded(sam, with_gps, "image/png")
+      clean = stored_as_uploaded(sam, png(), "image/png")
+      other = stored_as_uploaded(sam, "GPS in a text file", "application/octet-stream")
+
+      assert {:ok, %{changed: 1, too_large: 0}} = Uploads.strip_stored()
+
+      dirty = Repo.get!(Upload, dirty.id)
+      bytes = File.read!(Uploads.path(dirty))
+      refute bytes =~ "GPS"
+      assert dirty.size == byte_size(bytes)
+      assert File.read!(Uploads.path(clean)) == png()
+      assert File.read!(Uploads.path(other)) == "GPS in a text file"
+
+      # Running it again changes nothing.
+      assert {:ok, %{changed: 0}} = Uploads.strip_stored()
+
+      assert {0, :stdio, text} = Techat.Release.outcome(["uploads", "strip"])
+      assert text == "Removed metadata from 0 stored images."
+    end
+  end
+
   describe "posting with files" do
+    test "an HEIC or HEIF photo is refused, whatever its name, and nothing is stored",
+         %{sam: sam, general: general} do
+      for name <- ["IMG_0001.HEIC", "photo.jpg"] do
+        file = temp_file(heic(), name)
+
+        assert {:error, :heic} =
+                 Chat.create_message(scope(sam), general, %{"body" => "Look"}, [file])
+      end
+
+      assert stored_files() == []
+      assert Repo.all(Upload) == []
+    end
+
+    test "a WebP has its EXIF and XMP removed before it is stored",
+         %{sam: sam, general: general} do
+      chunk = fn fourcc, data ->
+        pad = if rem(byte_size(data), 2) == 1, do: <<0>>, else: <<>>
+        <<fourcc::binary, byte_size(data)::little-32, data::binary, pad::binary>>
+      end
+
+      body =
+        chunk.("VP8X", <<0x0C, 0, 0, 0, 9::little-24, 9::little-24>>) <>
+          chunk.("VP8L", <<0x2F, 1, 2>>) <>
+          chunk.("EXIF", "GPS 51.5N") <> chunk.("XMP ", "<x>Sam</x>")
+
+      webp = <<"RIFF", byte_size(body) + 4::little-32, "WEBP", body::binary>>
+
+      {:ok, message} =
+        Chat.create_message(scope(sam), general, %{"body" => "Here"}, [
+          temp_file(webp, "a.webp")
+        ])
+
+      [upload] = Repo.all(from(u in Upload, where: u.message_id == ^message.id))
+      stored = File.read!(Uploads.path(upload))
+      refute stored =~ "GPS"
+      refute stored =~ "Sam"
+      assert upload.size == byte_size(stored)
+    end
+
     test "stores each file under a random name and keeps the original name for display",
          %{sam: sam, general: general} do
       file = temp_file(png(64, 32), "../../evil/../shot.png")
@@ -279,9 +365,12 @@ defmodule Techat.UploadsTest do
       assert [_] = stored_files()
     end
 
-    test "WebP is accepted; GIF, SVG, a non-image and an oversize image are refused",
+    test "WebP is accepted; GIF, HEIC, SVG, a non-image and an oversize image are refused",
          %{sam: sam} do
       put_upload_config(max_photo_mb: 1)
+
+      assert {:error, :heic} =
+               Uploads.set_photo(scope(sam), sam.id, temp_file(heic(), "IMG_0001.HEIC"))
 
       assert {:ok, _} = Uploads.set_photo(scope(sam), sam.id, temp_file(webp(), "a.webp"))
 

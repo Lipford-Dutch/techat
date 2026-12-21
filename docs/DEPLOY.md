@@ -110,7 +110,23 @@ unset PASSWORD
 ```
 
 It prints `Created the owner Sam <sam@example.com>.` You can also skip
-this step and create the owner on the first page techat shows in a browser.
+this step and create the owner on the first page techat shows in a browser,
+**Set up techat**. Opened from anywhere but the machine techat runs on (and
+through Docker, a browser is never on that machine as techat sees it), that
+page asks for a one-time **setup code**, so whoever finds a fresh install
+first cannot make themselves its owner. techat prints the code to its log
+each time it starts while there is no owner:
+
+```bash
+docker compose logs techat | grep "setup code"
+```
+
+`docker compose exec techat techatctl setup-code` prints a new code, which
+replaces the one in the log. It works until the server next starts: the
+server prints a new code to its log at each start while there is no owner,
+so after a restart the newest code in the log is the one that works. The
+code stops working once the owner exists.
+Ten wrong codes from one address in 15 minutes and that address waits.
 
 To try it from your own computer before setting up the tunnel, forward the
 port over `ssh` and open `http://localhost:4000`:
@@ -141,6 +157,7 @@ out of it):
 | Command | What it does |
 |---|---|
 | `techatctl owner --name NAME --email EMAIL` | Creates the first owner; the password on standard input |
+| `techatctl setup-code` | Prints a new one-time code for **Set up techat** opened from another machine, while there is no owner; it replaces the code in the log and works until the server next starts |
 | `techatctl reset-link --email EMAIL` | Prints a one-time password reset link for that person (works once, for 24 hours); see [Locked out](#locked-out) |
 | `techatctl invite` | Prints a one-time invite link (works once, for 7 days), so a server with no browser can bring in its first person |
 | `techatctl members list` | Every person: id, name, email, `owner` or `member`, `active` or `deactivated` |
@@ -150,10 +167,11 @@ out of it):
 | `techatctl agent list` | Every agent: id, name, owner, active or revoked |
 | `techatctl agent revoke ID` | Revokes an agent |
 | `techatctl search rebuild` | Rebuilds the search index |
+| `techatctl uploads strip` | Removes location, camera and other metadata from JPEG, PNG and WebP files stored before techat removed it on upload; says how many it changed |
 | `techatctl push-keys [--rotate]` | Prints the push public key; `--rotate` makes a new pair and removes every device, so each person turns notifications on again |
 | `techatctl backup FILE` | Backs up everything; `-` writes to standard output |
-| `techatctl restore FILE [--force] [--keep-connections]` | Restores a backup; `-` reads standard input. Stop techat first. Outbound webhooks are paused afterwards unless `--keep-connections` |
-| `techatctl outbound status \| pause \| resume` | The instance id, and whether outbound webhooks are paused; pauses or resumes them |
+| `techatctl restore FILE [--force] [--keep-connections]` | Restores a backup; `-` reads standard input. Stop techat first. Outbound webhooks and push notifications are paused afterwards unless `--keep-connections` |
+| `techatctl outbound status \| pause \| resume` | The instance id, and whether outbound webhooks and push notifications are paused; pauses or resumes both |
 | `techatctl token add --owner EMAIL --name NAME [--scopes ...]` | Makes a personal access token and prints it, once; `token list`, `token rotate ID` and `token revoke ID` take `--owner EMAIL` too |
 | `techatctl migrate` | Runs the database migrations (techat also runs them at each start) |
 | `techatctl version` | Prints the version of techat this is, like `1.0.0` |
@@ -505,8 +523,9 @@ refuses to replace existing data without `--force`. What it replaces is
 moved to `/data/before-restore-<time>/`, never deleted. Restored files are
 readable by the techat user only.
 
-A restore pauses outbound webhooks, so a restored copy never sends into the
-apps the original talks to. An owner sees a note on **Connections**
+A restore pauses outbound webhooks and push notifications, so a restored
+copy never sends into the apps the original talks to, nor notifies the
+phones and computers of the original's members. An owner sees a note on **Connections**
 (`/admin`) and resumes them there or with `techatctl outbound resume`. Pass
 `--keep-connections` when this copy replaces the original. See [Webhooks
 and room alerts](WEBHOOKS.md#a-restore-pauses-outbound-webhooks).

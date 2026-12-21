@@ -12,8 +12,8 @@ defmodule Mix.Tasks.Techat.Restore do
   or comes from a newer techat. A data folder that already holds data is
   replaced only with `--force`, and what it held is moved into
   `before-restore-<time>/` in the data folder, never deleted. The restored
-  database is migrated to this version, and its outbound webhooks are
-  paused until an owner resumes them, unless `--keep-connections`. In a
+  database is migrated to this version, and its outbound webhooks and push
+  notifications are paused until an owner resumes them, unless `--keep-connections`. In a
   release: `techatctl restore`.
   """
   use Mix.Task

@@ -1,5 +1,6 @@
 // techat's service worker, served at /sw.js. It shows the notifications the
-// server pushes and opens the right page when one is tapped. Nothing else:
+// server pushes, opens the right page when one is tapped, and tells the
+// server when the browser renews its push subscription. Nothing else:
 // it caches no pages and no data, because every page is for a signed-in
 // member and is sent with Cache-Control: no-store.
 
@@ -66,5 +67,48 @@ self.addEventListener("notificationclick", event => {
 
       await self.clients.openWindow(target)
     })()
+  )
+})
+
+// The browser renewed (or dropped) this site's push subscription. Without
+// telling the server, every push would go to the old endpoint and the
+// device would quietly stop getting notifications. Subscribe again if the
+// browser did not, with the key the old subscription used, and send the new
+// one to /push/renew, which swaps the device row of the member signed in
+// (by the session cookie). The old endpoint names the device; when the
+// browser no longer knows it, the server takes the device this session
+// turned on.
+function keyText(buffer) {
+  const bytes = new Uint8Array(buffer)
+  let text = ""
+  for (const byte of bytes) text += String.fromCharCode(byte)
+  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
+
+self.addEventListener("pushsubscriptionchange", event => {
+  event.waitUntil(
+    (async () => {
+      const old = event.oldSubscription
+      let renewed = event.newSubscription
+      const key = (renewed || old)?.options?.applicationServerKey
+      if (!renewed) {
+        if (!key) return
+        renewed = await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: key,
+        })
+      }
+      const json = renewed.toJSON()
+      const usedKey = renewed.options?.applicationServerKey || key
+      const body = {endpoint: json.endpoint, keys: json.keys}
+      if (usedKey) body.key = keyText(usedKey)
+      if (old && old.endpoint) body.old_endpoint = old.endpoint
+      await fetch("/push/renew", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {"content-type": "application/json"},
+        body: JSON.stringify(body),
+      })
+    })().catch(() => {})
   )
 })

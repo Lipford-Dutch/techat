@@ -35,10 +35,10 @@ defmodule Techat.InstanceTest do
   test "techatctl outbound status, pause and resume" do
     id = Instance.instance_id()
     assert {0, :stdio, text} = Release.outcome(["outbound", "status"])
-    assert text == "Instance #{id}\nOutbound webhooks are on."
+    assert text == "Instance #{id}\nOutbound webhooks and push notifications are on."
 
     assert {0, :stdio, text} = Release.outcome(["outbound", "pause"])
-    assert text =~ "Outbound webhooks are paused."
+    assert text =~ "Outbound webhooks and push notifications are paused."
     assert Instance.outbound_paused?()
 
     Instance.pause_outbound("restore")
@@ -46,7 +46,7 @@ defmodule Techat.InstanceTest do
     assert text =~ "paused since a restore"
 
     assert {0, :stdio, text} = Release.outcome(["outbound", "resume"])
-    assert text =~ "Outbound webhooks are on."
+    assert text =~ "Outbound webhooks and push notifications are on."
     refute Instance.outbound_paused?()
 
     assert {2, :stderr, _} = Release.outcome(["outbound", "bogus"])

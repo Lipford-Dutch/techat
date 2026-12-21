@@ -230,6 +230,30 @@ def fill_registration(page, person):
 # --- the checks -------------------------------------------------------------
 
 
+# Before the owner exists, so it sits ahead of the setup check it guards.
+@check("first run from another machine: /setup asks for the setup code and refuses a wrong one")
+def setup_code_away(run):
+    # The check runs on loopback, so the request says it was forwarded for
+    # another address, as a tunnel on this machine would.
+    far = Person(run, "far", "Far Away", "far@example.com",
+                 extra_http_headers={"X-Forwarded-For": "203.0.113.9"})
+    page = far.goto("/")
+    expect(page).to_have_url(re.compile(r"/setup$"))
+    expect(page.locator("#setup_code")).to_be_visible()
+    expect(page.locator("#setup-code-field")).to_contain_text("docker compose logs techat")
+    axe(page, "/setup with a setup code")
+    page.locator("#setup_code").fill("not-the-code")
+    fill_registration(page, far)
+    page.get_by_role("button", name="Create the owner and sign in").click()
+    expect(page.locator("#setup-form")).to_contain_text("That setup code is not right.")
+    expect(page).to_have_url(re.compile(r"/setup$"))
+    far.context.close()
+    # The machine itself is asked for none.
+    page = run.owner.goto("/")
+    expect(page).to_have_url(re.compile(r"/setup$"))
+    expect(page.locator("#setup_code")).to_have_count(0)
+
+
 @check("first run: /setup creates the owner and signs them in")
 def setup_owner(run):
     owner = run.owner
