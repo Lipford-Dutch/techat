@@ -76,4 +76,46 @@ defmodule Techat.Chat.MarkdownTest do
     assert html =~ "<del>gone</del>"
     assert html =~ "<li>one</li>"
   end
+
+  test "a name inside a bare URL or after URL punctuation is not a mention and keeps the link whole" do
+    candidates = [{2, "Will Lipford"}, {3, "Will"}]
+
+    {html, ids, false} =
+      Markdown.render(
+        "see https://ci.example.com/runs?user=@Will Lipford and nothing else",
+        candidates
+      )
+
+    assert ids == []
+    refute html =~ ~s(class="mention")
+    assert html =~ ~s(href="https://ci.example.com/runs?user=@Will")
+    assert html =~ ">https://ci.example.com/runs?user=@Will</a>"
+
+    for body <- [
+          "https://ci.example.com/runs?@Will",
+          "https://ci.example.com/runs?a=1&@Will",
+          "https://ci.example.com/runs#@Will",
+          "https://ci.example.com/runs:@Will",
+          "user=@Will",
+          "a&@Will",
+          "tag#@Will",
+          "label:@Will",
+          "[@Will Lipford](https://ci.example.com/runs)"
+        ] do
+      {rendered, mentioned, false} = Markdown.render(body, candidates)
+
+      assert mentioned == [],
+             "expected no mentions for #{inspect(body)}, got #{inspect(mentioned)}"
+
+      refute rendered =~ ~s(class="mention"), "expected no mention span for #{inspect(body)}"
+    end
+
+    # A normal mention beside a URL still works.
+    {html, ids, false} =
+      Markdown.render("hi @Will Lipford see https://ci.example.com/runs?user=@Will", candidates)
+
+    assert ids == [2]
+    assert html =~ ~s(<span class="mention" data-mention="2">@Will Lipford</span>)
+    assert html =~ ~s(href="https://ci.example.com/runs?user=@Will")
+  end
 end

@@ -999,6 +999,26 @@ def search(run):
     expect(page.locator("#search-q")).to_be_focused()
 
 
+@check("search: results strip raw Markdown and tables, show count, and filter without words")
+def search_markdown_and_filters(run):
+    page = run.owner.goto(ROOM)
+    post(page, "**Boldneedle** summary\n\n| Col A | Col B |\n|---|---|\n| alpha | beta |")
+    page = run.owner.goto("/search?q=boldneedle")
+    expect(page.locator("#search-count")).to_contain_text("1 result")
+    body = page.locator("#results > li .message-body").first
+    expect(body.locator("mark")).to_contain_text("Boldneedle")
+    text = body.inner_text()
+    ensure("**" not in text, f"raw bold markers leaked into search result: {text!r}")
+    ensure("|---|" not in text, f"raw table syntax leaked into search result: {text!r}")
+    ensure("Col A" in text, f"table cell text missing from search result: {text!r}")
+    # Choosing a room with no words runs the search immediately.
+    page = run.owner.goto("/search")
+    page.locator("#search-room").select_option(value=ROOM.removeprefix("/rooms/"))
+    page.wait_for_url(re.compile(r"/search\?room="))
+    expect(page.locator("#search-count")).to_be_visible()
+    expect(page.locator("#results > li").first).to_be_visible()
+
+
 @check("room header: opening one popover closes the other, by keyboard as by mouse")
 def header_popovers(run):
     page = run.owner.goto(ROOM)

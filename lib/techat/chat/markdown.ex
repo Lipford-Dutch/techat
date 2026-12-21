@@ -75,10 +75,33 @@ defmodule Techat.Chat.Markdown do
        when type in [MDEx.Code, MDEx.HtmlInline, MDEx.HtmlBlock],
        do: %{node | literal: Mentions.restore(literal, refs)}
 
-  defp restore_outside_text(%MDEx.Link{url: url, title: title} = node, refs),
-    do: %{node | url: Mentions.restore(url, refs), title: Mentions.restore(title, refs)}
+  defp restore_outside_text(%MDEx.Link{url: url, title: title, nodes: nodes} = node, refs) do
+    %{
+      node
+      | url: Mentions.restore(url, refs),
+        title: Mentions.restore(title, refs),
+        nodes: Enum.map(nodes, &restore_all(&1, refs))
+    }
+  end
 
   defp restore_outside_text(node, _refs), do: node
+
+  defp restore_all(node, refs) when is_struct(node) do
+    node =
+      Enum.reduce([:literal, :url, :title, :info], node, fn key, acc ->
+        case Map.get(acc, key) do
+          value when is_binary(value) -> Map.put(acc, key, Mentions.restore(value, refs))
+          _ -> acc
+        end
+      end)
+
+    case Map.get(node, :nodes) do
+      nodes when is_list(nodes) -> Map.put(node, :nodes, Enum.map(nodes, &restore_all(&1, refs)))
+      _ -> node
+    end
+  end
+
+  defp restore_all(other, _refs), do: other
 
   defp image_to_link(%MDEx.Image{url: url, title: title, nodes: nodes}),
     do: %MDEx.Link{url: url, title: title, nodes: nodes}

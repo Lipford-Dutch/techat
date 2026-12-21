@@ -9,6 +9,7 @@ defmodule TechatWeb.SearchLive do
   use TechatWeb, :live_view
 
   alias Techat.{Chat, Search}
+  alias Techat.Search.{PlainText, Query}
   alias TechatWeb.{FormParams, MessageEntries, SearchHighlight, Times}
 
   @impl true
@@ -32,16 +33,41 @@ defmodule TechatWeb.SearchLive do
     author = FormParams.text(params, "from")
     page = FormParams.page(params)
 
+    {in_room, missing_room, from_member} =
+      resolve_inline_filters(socket.assigns.current_scope, query, socket.assigns)
+
+    selected_room =
+      cond do
+        room_slug != "" -> room_slug
+        in_room -> in_room.slug
+        true -> ""
+      end
+
+    selected_from =
+      cond do
+        author != "" -> author
+        from_member -> to_string(from_member.id)
+        true -> ""
+      end
+
     socket
-    |> assign(query: query, room: room_slug, from: author, page: page)
-    |> assign_room_options(room_slug)
+    |> assign(
+      query: query,
+      room: room_slug,
+      from: author,
+      selected_room: selected_room,
+      selected_from: selected_from,
+      missing_room: missing_room,
+      page: page
+    )
+    |> assign_room_options(room_slug, in_room)
     |> run_search()
     |> then(&{:noreply, &1})
   end
 
   # The rooms to choose from: the member's own, plus the one in the address
-  # when it is another they may read.
-  defp assign_room_options(socket, slug) do
+  # or `in:` filter when it is another they may read.
+  defp assign_room_options(socket, slug, in_room) do
     scope = socket.assigns.current_scope
 
     {chosen, extra} =
@@ -49,6 +75,8 @@ defmodule TechatWeb.SearchLive do
         {:ok, room} -> {room, [room]}
         _ -> {nil, []}
       end
+
+    extra = if in_room, do: [in_room | extra], else: extra
 
     # Direct messages are the member's own (the sidebar lists only those), so
     # nobody is offered a conversation they are not in.
@@ -64,7 +92,50 @@ defmodule TechatWeb.SearchLive do
     )
   end
 
-  defp run_search(%{assigns: %{query: ""}} = socket), do: assign(socket, outcome: :idle)
+  defp resolve_inline_filters(_scope, "", _assigns), do: {nil, nil, nil}
+
+  defp resolve_inline_filters(scope, query, assigns) do
+    case Query.parse(query) do
+      {:ok, %{filters: filters}} ->
+        in_tokens = Enum.filter(filters, &String.starts_with?(&1, "in:"))
+        {in_room, missing_room} = resolve_in_tokens(scope, in_tokens)
+
+        from_member =
+          filters
+          |> Enum.find(&String.starts_with?(&1, "from:"))
+          |> resolve_from_token(assigns.authors ++ assigns.former_authors)
+
+        {in_room, missing_room, from_member}
+
+      _ ->
+        {nil, nil, nil}
+    end
+  end
+
+  defp resolve_in_tokens(_scope, []), do: {nil, nil}
+
+  defp resolve_in_tokens(scope, tokens) do
+    resolved =
+      Enum.map(tokens, fn token ->
+        target = Query.room_filter(token)
+        {target, Search.resolve_room(scope, target)}
+      end)
+
+    case Enum.find(resolved, fn {_target, room} -> is_nil(room) end) do
+      {missing, nil} -> {nil, missing}
+      nil -> {resolved |> List.first() |> elem(1), nil}
+    end
+  end
+
+  defp resolve_from_token(nil, _members), do: nil
+
+  defp resolve_from_token(token, members) do
+    target = token |> Query.from_filter() |> String.downcase()
+    Enum.find(members, &(String.downcase(&1.name) == target))
+  end
+
+  defp run_search(%{assigns: %{query: "", room: "", from: ""}} = socket),
+    do: assign(socket, outcome: :idle)
 
   defp run_search(socket) do
     %{current_scope: scope, query: query, room: slug, from: from, page: page} = socket.assigns
@@ -133,6 +204,7 @@ defmodule TechatWeb.SearchLive do
         action={~p"/search"}
         method="get"
         phx-submit="search"
+        phx-change="filter"
         class="space-y-3"
       >
         <div class="flex gap-2">
@@ -142,7 +214,7 @@ defmodule TechatWeb.SearchLive do
             type="search"
             name="q"
             value={@query}
-            phx-mounted={@query == "" && JS.focus()}
+            phx-mounted={@outcome == :idle && JS.focus()}
             maxlength={Search.max_chars()}
             autocomplete="off"
             placeholder="Search messages"
@@ -152,13 +224,13 @@ defmodule TechatWeb.SearchLive do
         </div>
         <div class="flex flex-wrap gap-3">
           <label class="min-w-0 flex-1 basis-40">
-            <span class="label mb-1 text-meta font-medium">In this room</span>
+            <span class="label mb-1 text-meta font-medium">Room</span>
             <select id="search-room" name="room" class="select h-9 min-h-9 w-full border-line-strong">
               <option value="">All rooms</option>
               <option
                 :for={{room, label} <- @room_options}
                 value={room.slug}
-                selected={room.slug == @room}
+                selected={room.slug == @selected_room}
               >
                 {label}
               </option>
@@ -171,7 +243,7 @@ defmodule TechatWeb.SearchLive do
               <option
                 :for={member <- @authors}
                 value={member.id}
-                selected={to_string(member.id) == @from}
+                selected={to_string(member.id) == @selected_from}
               >
                 {TechatWeb.MemberComponents.label(member)}
               </option>
@@ -179,7 +251,7 @@ defmodule TechatWeb.SearchLive do
                 <option
                   :for={member <- @former_authors}
                   value={member.id}
-                  selected={to_string(member.id) == @from}
+                  selected={to_string(member.id) == @selected_from}
                 >
                   {TechatWeb.MemberComponents.label(member)}
                 </option>
@@ -202,9 +274,12 @@ defmodule TechatWeb.SearchLive do
             </p>
           <% {:ok, %{results: []}} -> %>
             <p id="search-empty" class="text-body text-ink-muted">
-              No messages match "{@query}" here. Check the spelling, or try fewer words.
+              {empty_text(@query, @missing_room)}
             </p>
           <% {:ok, found} -> %>
+            <p id="search-count" class="text-meta font-medium text-ink-muted tabular-nums">
+              {result_count(found.total)}
+            </p>
             <ol id="results" aria-label="Messages found">
               <.message_group
                 :for={result <- found.results}
@@ -218,10 +293,8 @@ defmodule TechatWeb.SearchLive do
                 >
                   in {result.room_label}<span :if={result.message.parent_id}> · replied to a thread</span>
                 </p>
-                <p class="message-body whitespace-pre-wrap break-words text-body">
-                  {if result.message.body == "",
-                    do: Enum.map_join(result.message.uploads, ", ", & &1.original_name),
-                    else: SearchHighlight.excerpt(result.message.body, found.words, result.mentions)}
+                <p class="message-body break-words text-body">
+                  {result_excerpt(result, found.words)}
                 </p>
                 <.link
                   navigate={result_path(result)}
@@ -251,11 +324,86 @@ defmodule TechatWeb.SearchLive do
 
   @impl true
   def handle_event("search", params, socket) when is_map(params) do
-    {:noreply, push_patch(socket, to: search_path(FormParams.text(params, "q"), params, 1))}
+    q = FormParams.text(params, "q")
+    {has_in?, has_from?} = inline_filter_presence(q)
+
+    params =
+      params
+      |> then(&if(has_in?, do: Map.put(&1, "room", ""), else: &1))
+      |> then(&if(has_from?, do: Map.put(&1, "from", ""), else: &1))
+
+    {:noreply, push_patch(socket, to: search_path(q, params, 1))}
+  end
+
+  def handle_event("filter", %{"_target" => ["q"]}, socket), do: {:noreply, socket}
+
+  def handle_event("filter", params, socket) when is_map(params) do
+    target = params["_target"]
+    q = FormParams.text(params, "q")
+    room = FormParams.text(params, "room")
+    from = FormParams.text(params, "from")
+
+    room_changed? =
+      target == ["room"] or (is_nil(target) and room != socket.assigns.selected_room)
+
+    from_changed? =
+      target == ["from"] or (is_nil(target) and from != socket.assigns.selected_from)
+
+    if room_changed? or from_changed? do
+      q =
+        q
+        |> then(&if(room_changed?, do: Query.strip_filter(&1, "in"), else: &1))
+        |> then(&if(from_changed?, do: Query.strip_filter(&1, "from"), else: &1))
+
+      {has_in?, has_from?} = inline_filter_presence(q)
+
+      params =
+        params
+        |> then(&if(has_in?, do: Map.put(&1, "room", ""), else: &1))
+        |> then(&if(has_from?, do: Map.put(&1, "from", ""), else: &1))
+
+      {:noreply, push_patch(socket, to: search_path(q, params, 1))}
+    else
+      {:noreply, socket}
+    end
   end
 
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp inline_filter_presence(q) do
+    case Query.parse(q) do
+      {:ok, %{filters: filters}} ->
+        {Enum.any?(filters, &String.starts_with?(&1, "in:")),
+         Enum.any?(filters, &String.starts_with?(&1, "from:"))}
+
+      _ ->
+        {false, false}
+    end
+  end
+
+  defp result_excerpt(%{message: %{body: "", uploads: uploads}}, _words) do
+    Enum.map_join(uploads, ", ", & &1.original_name)
+  end
+
+  defp result_excerpt(%{message: %{body: body}, mentions: mentions}, words) do
+    plain =
+      case PlainText.from_markdown(body) do
+        "" -> String.trim(body)
+        text -> text
+      end
+
+    SearchHighlight.excerpt(plain, words, mentions)
+  end
+
+  defp result_count(1), do: "1 result"
+  defp result_count(n), do: "#{n} results"
+
+  defp empty_text(_query, missing) when is_binary(missing), do: ~s(No room named "#{missing}".)
+  defp empty_text("", nil), do: "No messages match those filters."
+
+  defp empty_text(query, nil),
+    do: ~s(No messages match "#{query}" here. Check the spelling, or try fewer words.)
 
   ## Addresses
 
