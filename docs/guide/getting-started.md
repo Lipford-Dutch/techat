@@ -60,7 +60,9 @@ profile. Their old messages stay. There is no way to delete a member.
 can invite and deactivate people, manage connections on `/admin` and make
 others owners. **Remove owner** takes the role away again, from another owner
 or from yourself, and their open Members and Connections pages close at once.
-Any personal access token of theirs with **admin** loses it. Both ask first.
+Any personal access token of theirs with **admin** loses it (a token with
+only **admin** is revoked), and room alert endpoints they made pass to the
+owner who took the role. Both ask first.
 The last active owner always stays one: make someone else an owner first.
 
 ## Find your way around

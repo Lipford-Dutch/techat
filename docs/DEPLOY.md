@@ -144,8 +144,8 @@ out of it):
 | `techatctl reset-link --email EMAIL` | Prints a one-time password reset link for that person (works once, for 24 hours); see [Locked out](#locked-out) |
 | `techatctl invite` | Prints a one-time invite link (works once, for 7 days), so a server with no browser can bring in its first person |
 | `techatctl members list` | Every person: id, name, email, `owner` or `member`, `active` or `deactivated` |
-| `techatctl members deactivate \| reactivate --email EMAIL` | Deactivates a person (signed out, personal access tokens and connectors revoked) or lets them sign in again |
-| `techatctl members owner \| member --email EMAIL` | Makes a person an owner, or takes the role away; never from the last active owner |
+| `techatctl members deactivate \| reactivate --email EMAIL` | Deactivates a person (they cannot sign in; personal access tokens and connectors revoked) or lets them sign in again. Pages they have open on the running server close within 30 seconds |
+| `techatctl members owner \| member --email EMAIL` | Makes a person an owner, or takes the role away; never from the last active owner. A former owner's open Members and Connections pages close within 30 seconds |
 | `techatctl agent add --owner EMAIL --name NAME` | Adds an agent for that person and prints its token, once |
 | `techatctl agent list` | Every agent: id, name, owner, active or revoked |
 | `techatctl agent revoke ID` | Revokes an agent |

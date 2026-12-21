@@ -16,7 +16,10 @@ defmodule Techat.Accounts.Invites do
   operator (`:operator`, `techatctl invite`) from the terminal.
   """
   def create_invite(scope) do
-    if scope == :operator or Admin.owner?(scope) do
+    # Never through a personal access token, whatever its scopes.
+    at_keyboard? = match?(%Techat.Accounts.Scope{token_scopes: nil}, scope)
+
+    if scope == :operator or (at_keyboard? and Admin.owner?(scope)) do
       token = :crypto.strong_rand_bytes(32)
       expires_at = DateTime.add(DateTime.utc_now(:second), Invite.validity_in_days(), :day)
 

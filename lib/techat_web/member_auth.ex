@@ -119,37 +119,43 @@ defmodule TechatWeb.MemberAuth do
   LiveView hooks:
 
     * `:require_authenticated` - assigns `current_scope` and `session_token`,
-      or sends the visitor to sign in.
+      or sends the visitor to sign in. A connected page listens on its
+      member's access topic (`Techat.Accounts.Admin.access_topic/1`) and
+      goes to sign-in when its session ended or its member was deactivated,
+      by this server or by `techatctl` (`Techat.Accounts.AccessWatch`).
     * `:require_owner` - also requires an active owner; anyone else gets 404.
+      The page closes when its member stops being an owner, and every event
+      on it checks that first.
     * `:redirect_if_authenticated` - for sign-in and the like.
     * `:require_setup` - `/setup` answers 404 once any member exists.
   """
   def on_mount(:require_authenticated, _params, session, socket) do
     socket = mount_current_scope(socket, session)
 
-    if socket.assigns.current_scope do
-      {:cont, socket}
-    else
-      {:halt, Phoenix.LiveView.redirect(socket, to: sign_in_or_setup())}
+    cond do
+      is_nil(socket.assigns.current_scope) ->
+        {:halt, Phoenix.LiveView.redirect(socket, to: sign_in_or_setup())}
+
+      Phoenix.LiveView.connected?(socket) ->
+        member_id = socket.assigns.current_scope.member.id
+        Phoenix.PubSub.subscribe(Techat.PubSub, Admin.access_topic(member_id))
+
+        {:cont,
+         Phoenix.LiveView.attach_hook(socket, :access_changed, :handle_info, &access_changed/2)}
+
+      true ->
+        {:cont, socket}
     end
   end
 
   def on_mount(:require_owner, _params, _session, socket) do
-    scope = socket.assigns.current_scope
-
-    cond do
-      not Admin.owner?(scope) ->
-        raise TechatWeb.NotFoundError
-
-      Phoenix.LiveView.connected?(socket) ->
-        # An owner page closes the moment its member stops being an owner.
-        Phoenix.PubSub.subscribe(Techat.PubSub, Admin.role_topic(scope.member.id))
-
-        {:cont,
-         Phoenix.LiveView.attach_hook(socket, :owner_removed, :handle_info, &owner_removed/2)}
-
-      true ->
-        {:cont, socket}
+    if Admin.owner?(socket.assigns.current_scope) do
+      {:cont,
+       socket
+       |> Phoenix.Component.assign(:owner_page?, true)
+       |> Phoenix.LiveView.attach_hook(:owner_events, :handle_event, &owner_event/3)}
+    else
+      raise TechatWeb.NotFoundError
     end
   end
 
@@ -167,14 +173,35 @@ defmodule TechatWeb.MemberAuth do
     if Accounts.setup_needed?(), do: {:cont, socket}, else: raise(TechatWeb.NotFoundError)
   end
 
-  defp owner_removed(:owner_removed, socket) do
-    {:halt,
-     socket
-     |> Phoenix.LiveView.put_flash(:info, "You are no longer an owner.")
-     |> Phoenix.LiveView.redirect(to: ~p"/")}
+  # What the member may do changed: recheck it, as the database has it now.
+  defp access_changed(:access_changed, socket) do
+    cond do
+      is_nil(Accounts.get_member_by_session_token(socket.assigns.session_token)) ->
+        {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/sign-in")}
+
+      socket.assigns[:owner_page?] == true and not Admin.owner?(socket.assigns.current_scope) ->
+        {:halt, no_longer_owner(socket)}
+
+      true ->
+        {:halt, socket}
+    end
   end
 
-  defp owner_removed(_message, socket), do: {:cont, socket}
+  defp access_changed(_message, socket), do: {:cont, socket}
+
+  # Every event on an owner page is for an active owner only; a page left
+  # open after its member stopped being one closes instead.
+  defp owner_event(_event, _params, socket) do
+    if Admin.owner?(socket.assigns.current_scope),
+      do: {:cont, socket},
+      else: {:halt, no_longer_owner(socket)}
+  end
+
+  defp no_longer_owner(socket) do
+    socket
+    |> Phoenix.LiveView.put_flash(:info, "You are no longer an owner.")
+    |> Phoenix.LiveView.redirect(to: ~p"/")
+  end
 
   defp sign_in_or_setup do
     if Accounts.setup_needed?(), do: ~p"/setup", else: ~p"/sign-in"

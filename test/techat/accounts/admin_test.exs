@@ -232,16 +232,53 @@ defmodule Techat.Accounts.AdminTest do
       assert {:ok, %Scope{token_scopes: ["read"]}} = PersonalTokens.authenticate(token)
     end
 
-    test "a demoted owner's owner pages are told at once", %{scope: scope} do
+    test "a demoted owner's pages are told at once", %{scope: scope} do
       second = owner_fixture()
-      Phoenix.PubSub.subscribe(Techat.PubSub, Admin.role_topic(second.id))
+      Phoenix.PubSub.subscribe(Techat.PubSub, Admin.access_topic(second.id))
 
       {:ok, _} = Admin.remove_owner(scope, second.id)
-      assert_receive :owner_removed
+      assert_receive :access_changed
 
       # Nothing is said when nothing changed.
       {:ok, _} = Admin.remove_owner(scope, second.id)
-      refute_receive :owner_removed
+      refute_receive :access_changed
+
+      for change <- [&Admin.make_owner/2, &Admin.deactivate_member/2, &Admin.reactivate_member/2] do
+        {:ok, _} = change.(scope, second.id)
+        assert_receive :access_changed
+      end
+    end
+
+    test "a token that had only admin is revoked on demotion", %{scope: scope} do
+      second = owner_fixture()
+      {_record, admin_only} = pat_fixture(second, ["admin"], "Admin only")
+      {_record, mixed} = pat_fixture(second, ["read", "admin"], "Mixed")
+
+      {:ok, _} = Admin.remove_owner(scope, second.id)
+
+      assert :error = PersonalTokens.authenticate(admin_only)
+      assert {:ok, %Scope{token_scopes: ["read"]}} = PersonalTokens.authenticate(mixed)
+
+      assert [%{name: "Mixed", scopes: ["read"]}] =
+               PersonalTokens.list_tokens(Scope.for_member(second))
+    end
+
+    test "an owner acting through a personal access token can do nothing here", %{
+      owner: owner
+    } do
+      member = member_fixture()
+      {_record, token} = pat_fixture(owner, ["read", "write", "admin"])
+      {:ok, token_scope} = PersonalTokens.authenticate(token)
+      assert Admin.owner?(token_scope)
+
+      assert {:error, :not_found} = Admin.list_members(token_scope)
+      assert {:error, :not_found} = Admin.make_owner(token_scope, member.id)
+      assert {:error, :not_found} = Admin.remove_owner(token_scope, owner.id)
+      assert {:error, :not_found} = Admin.deactivate_member(token_scope, member.id)
+      assert {:error, :not_found} = Admin.reactivate_member(token_scope, member.id)
+      assert {:error, :not_found} = Admin.create_reset_token(token_scope, member.id)
+      assert {:error, :not_found} = Techat.Accounts.Invites.create_invite(token_scope)
+      assert Repo.get!(Member, member.id).role == "member"
     end
 
     test "the operator at the terminal needs no owner", %{owner: owner} do
@@ -292,6 +329,114 @@ defmodule Techat.Accounts.AdminTest do
       assert {:error, :last_owner} = Admin.deactivate_member(:operator, owner.id)
       assert {:ok, _} = PersonalTokens.authenticate(pat)
     end
+  end
+
+  describe "room alert endpoints pass on with the owner role" do
+    setup %{owner: owner} do
+      room = room_fixture(owner, %{"name" => "ops"})
+
+      {:ok, hook, %{token: token}} =
+        Techat.RoomAlerts.add_hook(Scope.for_member(owner), %{
+          "name" => "onq alerts",
+          "room_id" => "#{room.id}"
+        })
+
+      %{room: room, hook: hook, hook_token: token}
+    end
+
+    test "to the owner who took the role, when they are in the room", %{
+      owner: owner,
+      room: room,
+      hook: hook
+    } do
+      second = owner_fixture(%{name: "Pat Second"})
+      :ok = Techat.Chat.Memberships.insert_membership(room.id, second.id)
+
+      {:ok, _} = Admin.remove_owner(Scope.for_member(second), owner.id)
+
+      assert Repo.get!(Member, hook.agent_id).owner_id == second.id
+      assert Repo.get!(Techat.RoomAlerts.Hook, hook.id).created_by_id == second.id
+      assert [%{broken_reason: nil}] = Techat.RoomAlerts.list_hooks(Scope.for_member(second))
+      assert healthy_post?(hook)
+    end
+
+    test "to the owner who deactivated their maker", %{owner: owner, room: room, hook: hook} do
+      second = owner_fixture()
+      :ok = Techat.Chat.Memberships.insert_membership(room.id, second.id)
+
+      {:ok, _} = Admin.deactivate_member(Scope.for_member(second), owner.id)
+
+      assert Repo.get!(Member, hook.agent_id).owner_id == second.id
+      assert [%{broken_reason: nil}] = Techat.RoomAlerts.list_hooks(Scope.for_member(second))
+      assert healthy_post?(hook)
+    end
+
+    test "from the terminal, or from themself, to the longest-standing other owner", %{
+      owner: owner,
+      room: room,
+      hook: hook
+    } do
+      older = owner_fixture()
+      _newer = owner_fixture()
+      :ok = Techat.Chat.Memberships.insert_membership(room.id, older.id)
+
+      {:ok, _} = Admin.remove_owner(:operator, owner.id)
+      assert Repo.get!(Member, hook.agent_id).owner_id == older.id
+
+      # Back to the first owner, who then takes the role from themself.
+      {:ok, _} = Admin.make_owner(:operator, owner.id)
+
+      Repo.update_all(from(a in Member, where: a.id == ^hook.agent_id),
+        set: [owner_id: owner.id]
+      )
+
+      {:ok, _} = Admin.remove_owner(Scope.for_member(owner), owner.id)
+      assert Repo.get!(Member, hook.agent_id).owner_id == older.id
+
+      {:ok, _} = Admin.deactivate_member(:operator, older.id)
+      refute Repo.get!(Member, hook.agent_id).owner_id == older.id
+    end
+
+    test "to an owner not in the room: the agent leaves it and the endpoint says why", %{
+      owner: owner,
+      room: room,
+      hook: hook
+    } do
+      second = owner_fixture(%{name: "Pat Second"})
+      Techat.Chat.Events.subscribe(Techat.Chat.Events.room_topic(room.id))
+
+      {:ok, _} = Admin.remove_owner(Scope.for_member(second), owner.id)
+
+      assert Repo.get!(Member, hook.agent_id).owner_id == second.id
+
+      refute Repo.exists?(
+               from(m in Techat.Chat.Membership,
+                 where: m.room_id == ^room.id and m.member_id == ^hook.agent_id
+               )
+             )
+
+      assert [%{broken_reason: reason}] = Techat.RoomAlerts.list_hooks(Scope.for_member(second))
+      assert reason =~ "its owner, Pat Second, is not in it"
+      assert_receive {:room_updated, _}
+      refute healthy_post?(hook)
+    end
+
+    test "an endpoint's agent is never given a token", %{owner: owner, hook: hook} do
+      scope = Scope.for_member(owner)
+      assert {:error, :not_found} = Agents.add_token(scope, hook.agent_id, "sneaky")
+      assert {:error, :not_found} = Agents.new_token(scope, hook.agent_id)
+      assert {:ok, []} = Agents.list_tokens(scope, hook.agent_id)
+
+      # Any other agent still is.
+      {agent, _} = agent_fixture(owner)
+      assert {:ok, "tca_" <> _} = Agents.add_token(scope, agent.id, "second")
+    end
+  end
+
+  # The endpoint posts (`Techat.RoomAlerts.receive_alert/3`) with its token.
+  defp healthy_post?(hook) do
+    hook = Repo.preload(Repo.get!(Techat.RoomAlerts.Hook, hook.id), [:room, agent: :owner])
+    is_nil(Techat.RoomAlerts.broken_reason(hook))
   end
 
   defp active_owners,

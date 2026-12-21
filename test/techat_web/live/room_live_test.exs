@@ -2,7 +2,7 @@ defmodule TechatWeb.RoomLiveTest do
   use TechatWeb.ConnCase
 
   import Phoenix.LiveViewTest
-  import Ecto.Query, only: [where: 2]
+  import Ecto.Query, only: [from: 2, where: 2]
 
   alias Techat.{Chat, Repo}
   alias Techat.Chat.Message
@@ -204,14 +204,26 @@ defmodule TechatWeb.RoomLiveTest do
     test "a deactivated member's open page is refused, and new requests go to sign-in",
          %{owner: owner, rae: rae, rae_conn: rae_conn} do
       {:ok, view, _} = live(rae_conn, ~p"/rooms/general")
-      {:ok, _} = Admin.deactivate_member(scope(owner), rae.id)
 
-      # Deactivating also ends the member's sessions and disconnects their
-      # sockets; this page stands for one whose disconnect has not landed yet.
+      # Deactivated in the database with nothing told yet: this page stands
+      # for one whose disconnect has not landed. The context refuses it.
+      now = DateTime.utc_now(:second)
+
+      Repo.update_all(from(m in Techat.Accounts.Member, where: m.id == ^rae.id),
+        set: [deactivated_at: now]
+      )
+
       html = render_hook(view, "send", %{"message" => %{"body" => "still here?"}})
       assert html =~ "That is not there any more"
       refute Repo.get_by(Message, body: "still here?")
 
+      Repo.update_all(from(m in Techat.Accounts.Member, where: m.id == ^rae.id),
+        set: [deactivated_at: nil]
+      )
+
+      # Deactivating for real sends the open page to sign-in at once.
+      {:ok, _} = Admin.deactivate_member(scope(owner), rae.id)
+      assert_redirect(view, ~p"/sign-in")
       assert redirected_to(get(rae_conn, ~p"/rooms/general")) == ~p"/sign-in"
     end
   end

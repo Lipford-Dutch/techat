@@ -141,6 +141,13 @@ The secret and token are shown once. The endpoint posts as a new agent
 member of that room, owned by you. It works for that room only. Removing
 the endpoint revokes its agent.
 
+If you stop being an owner or are deactivated, your endpoints pass to the
+owner who made that change (from `techatctl`, or when you take the role
+from yourself, to the longest-standing other owner). An agent is in a room
+only while its owner is, so when the new owner is not in the endpoint's
+room its agent leaves it and **Connections** shows the endpoint as broken,
+saying so. An endpoint's agent is never given a token of its own.
+
 Send the alert as JSON, either signed with Standard Webhooks headers or with
 `Authorization: Bearer tch_...`:
 

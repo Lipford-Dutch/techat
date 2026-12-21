@@ -47,20 +47,30 @@ defmodule Techat.Accounts.Admin do
     )
   end
 
-  # Who may act: an active owner, or the operator at the terminal.
+  # Who may act: an active owner at the keyboard (never through a personal
+  # access token, whatever its scopes), or the operator at the terminal.
   defp allowed?(:operator), do: true
-  defp allowed?(scope), do: owner?(scope)
+  defp allowed?(%Scope{token_scopes: nil} = scope), do: owner?(scope)
+  defp allowed?(_scope), do: false
 
   # True when the actor is the member with `id` (the operator never is).
   defp self?(%Scope{member: %Member{id: me}}, id), do: me == id
   defp self?(_actor, _id), do: false
 
   @doc """
-  The PubSub topic told when a member stops being an owner. The owner pages
-  (`/members`, `/admin`) listen on it and close at once
-  (`TechatWeb.MemberAuth`).
+  The PubSub topic told `:access_changed` when what a member may do may have
+  changed: deactivated, reactivated, or made or no longer an owner. Every
+  signed-in page listens on it (`TechatWeb.MemberAuth`): a page whose
+  member is signed out goes to sign-in, and an owner page whose member is
+  no longer an owner closes. Told here for a change made in this server,
+  and by `Techat.Accounts.AccessWatch` for one made by another process
+  (`techatctl`), within its interval.
   """
-  def role_topic(member_id), do: "member_role:#{member_id}"
+  def access_topic(member_id), do: "member_access:#{member_id}"
+
+  @doc false
+  def announce_access_change(member_id),
+    do: Phoenix.PubSub.broadcast(Techat.PubSub, access_topic(member_id), :access_changed)
 
   # `UPDATE` condition: the member is not an active owner, or another
   # active owner remains.
@@ -81,7 +91,7 @@ defmodule Techat.Accounts.Admin do
   1. Agents are listed on the agents page (`Techat.Accounts.Agents`).
   """
   def list_members(scope, page \\ 1) when is_integer(page) and page > 0 do
-    if owner?(scope) do
+    if scope != :operator and allowed?(scope) do
       members =
         from(m in Member,
           where: m.kind == "person",
@@ -126,16 +136,20 @@ defmodule Techat.Accounts.Admin do
               {1, _} ->
                 delete_reset_tokens(member.id)
                 revoke_machine_access(member.id)
-                {:ok, {Accounts.end_sessions(member.id), withdraw_questions(member.id)}}
+                rooms = pass_on_alert_endpoints(actor, member.id)
+
+                {:ok, {Accounts.end_sessions(member.id), withdraw_questions(member.id), rooms}}
 
               {0, _} ->
-                if active?(member.id), do: {:error, :last_owner}, else: {:ok, {[], []}}
+                if active?(member.id), do: {:error, :last_owner}, else: {:ok, {[], [], []}}
             end
           end
         end)
 
-      with {:ok, {tokens, withdrawn}} <- result do
+      with {:ok, {tokens, withdrawn, rooms}} <- result do
         Accounts.disconnect(tokens)
+        announce_access_change(member.id)
+        announce_rooms(rooms)
         Techat.Questions.announce(withdrawn)
         # Their requests, and work for their agents, stop; a connector of
         # theirs waiting for work stops waiting.
@@ -171,7 +185,11 @@ defmodule Techat.Accounts.Admin do
   def reactivate_member(actor, id) do
     with true <- allowed?(actor) || {:error, :not_found},
          {:ok, member} <- fetch(id) do
-      member |> Ecto.Changeset.change(deactivated_at: nil) |> Repo.update()
+      with {:ok, member} <-
+             member |> Ecto.Changeset.change(deactivated_at: nil) |> Repo.update() do
+        announce_access_change(member.id)
+        {:ok, member}
+      end
     end
   end
 
@@ -195,6 +213,10 @@ defmodule Techat.Accounts.Admin do
             {0, _} -> {:error, :deactivated}
           end
         end
+      end)
+      |> tap(fn
+        {:ok, _} -> announce_access_change(member.id)
+        _ -> :ok
       end)
     end
   end
@@ -221,21 +243,19 @@ defmodule Techat.Accounts.Admin do
             case Repo.update_all(query, set: [role: "member", updated_at: now]) do
               {1, _} ->
                 drop_admin_scope(member.id)
-                {:ok, :changed}
+                {:ok, {:changed, pass_on_alert_endpoints(actor, member.id)}}
 
               {0, _} ->
                 if Repo.get!(Member, member.id).role == "owner",
                   do: {:error, :last_owner},
-                  else: {:ok, :unchanged}
+                  else: {:ok, {:unchanged, []}}
             end
           end
         end)
 
-      with {:ok, changed} <- result do
-        if changed == :changed do
-          Phoenix.PubSub.broadcast(Techat.PubSub, role_topic(member.id), :owner_removed)
-        end
-
+      with {:ok, {changed, rooms}} <- result do
+        if changed == :changed, do: announce_access_change(member.id)
+        announce_rooms(rooms)
         {:ok, Repo.get!(Member, member.id)}
       end
     end
@@ -243,14 +263,104 @@ defmodule Techat.Accounts.Admin do
 
   # A token's `admin` already stops working once its person is not an owner
   # (`PersonalTokens.authenticate/1`); it is also taken off the token, so
-  # making them an owner again does not quietly give it back.
+  # making them an owner again does not quietly give it back. A token that
+  # had only `admin` would be left with nothing, so it is revoked.
   defp drop_admin_scope(member_id) do
     from(t in PersonalToken, where: t.member_id == ^member_id)
     |> Repo.all()
     |> Enum.filter(&("admin" in &1.scopes))
     |> Enum.each(fn token ->
-      token |> Ecto.Changeset.change(scopes: List.delete(token.scopes, "admin")) |> Repo.update!()
+      case List.delete(token.scopes, "admin") do
+        [] -> Repo.delete!(token)
+        scopes -> token |> Ecto.Changeset.change(scopes: scopes) |> Repo.update!()
+      end
     end)
+  end
+
+  # Room alert endpoints are the install's, not their maker's: each posts as
+  # an agent owned by an owner (`Techat.RoomAlerts`). When that owner stops
+  # being one or is deactivated, the endpoints pass, in the same
+  # transaction, to the owner who acted or, from the terminal (or when an
+  # owner takes the role from themself), to the longest-standing other
+  # active owner. An agent is in a room only while its owner is, so when
+  # the new owner is not in the endpoint's room the agent leaves it and
+  # `/admin` shows the endpoint as broken and why. Returns the rooms whose
+  # members changed.
+  defp pass_on_alert_endpoints(actor, from_id) do
+    hooks =
+      Repo.all(
+        from(h in Techat.RoomAlerts.Hook,
+          join: a in Member,
+          on: a.id == h.agent_id,
+          where: a.owner_id == ^from_id
+        )
+      )
+
+    case {hooks, hooks != [] && heir(actor, from_id)} do
+      {[], _} ->
+        []
+
+      {_, nil} ->
+        []
+
+      {hooks, to_id} ->
+        agent_ids = Enum.map(hooks, & &1.agent_id)
+        now = DateTime.utc_now(:second)
+
+        Repo.update_all(from(a in Member, where: a.id in ^agent_ids),
+          set: [owner_id: to_id, updated_at: now]
+        )
+
+        Repo.update_all(from(h in Techat.RoomAlerts.Hook, where: h.agent_id in ^agent_ids),
+          set: [created_by_id: to_id]
+        )
+
+        hooks
+        |> Enum.reject(&in_room?(to_id, &1.room_id))
+        |> Enum.flat_map(fn hook ->
+          {left, _} =
+            Repo.delete_all(
+              from(m in Techat.Chat.Membership,
+                where: m.room_id == ^hook.room_id and m.member_id == ^hook.agent_id
+              )
+            )
+
+          if left > 0, do: [hook.room_id], else: []
+        end)
+        |> Enum.uniq()
+    end
+  end
+
+  # Who takes over from `from_id`: the owner acting, or the longest-standing
+  # other active owner.
+  defp heir(%Scope{member: %Member{id: me}}, from_id) when me != from_id, do: me
+
+  defp heir(_actor, from_id) do
+    Repo.one(
+      from(m in Member,
+        where: m.role == "owner" and is_nil(m.deactivated_at) and m.id != ^from_id,
+        where: m.kind == "person",
+        order_by: [asc: m.id],
+        limit: 1,
+        select: m.id
+      )
+    )
+  end
+
+  defp in_room?(member_id, room_id) do
+    Repo.exists?(
+      from(m in Techat.Chat.Membership,
+        where: m.room_id == ^room_id and m.member_id == ^member_id
+      )
+    )
+  end
+
+  defp announce_rooms(room_ids) do
+    for id <- room_ids, %Techat.Chat.Room{} = room <- [Repo.get(Techat.Chat.Room, id)] do
+      Techat.Chat.Events.to_room(id, {:room_updated, room})
+    end
+
+    :ok
   end
 
   @doc """

@@ -384,7 +384,8 @@ defmodule Techat.Release do
 
   defp member_done("deactivate", m),
     do:
-      "Deactivated #{member_label(m)}: signed out, and their personal access tokens and connectors are revoked."
+      "Deactivated #{member_label(m)}: they cannot sign in, and their personal access tokens and connectors are revoked. " <>
+        "Pages they have open on a running server close within 30 seconds."
 
   defp member_done("reactivate", m),
     do:
@@ -392,7 +393,11 @@ defmodule Techat.Release do
         "Personal access tokens and connectors were revoked; they make new ones on their profile."
 
   defp member_done("owner", m), do: "#{member_label(m)} is an owner."
-  defp member_done("member", m), do: "#{member_label(m)} is a member, not an owner."
+
+  defp member_done("member", m),
+    do:
+      "#{member_label(m)} is a member, not an owner. " <>
+        "Their open Members and Connections pages on a running server close within 30 seconds."
 
   defp member_label(m), do: "#{m.name} <#{m.email}>"
 

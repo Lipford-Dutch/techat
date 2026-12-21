@@ -182,6 +182,8 @@ defmodule Techat.ReleaseTest do
 
       assert {0, :stdio, text} = Release.outcome(~w(members deactivate --email kai@example.com))
       assert text =~ "Deactivated"
+      assert text =~ "close within 30 seconds"
+      refute text =~ "signed out"
       assert Repo.get!(Techat.Accounts.Member, member.id).deactivated_at
       assert :error = Techat.Accounts.PersonalTokens.authenticate(pat)
 
