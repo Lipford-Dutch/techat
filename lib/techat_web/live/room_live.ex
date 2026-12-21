@@ -149,7 +149,9 @@ defmodule TechatWeb.RoomLive do
     at || first_unread_beyond_page(socket)
   end
 
-  defp first_unread_beyond_page(%{assigns: %{new_line_id: id}} = socket)
+  # Only a member has unread messages: someone reading an open room they
+  # have not joined opens it at its newest.
+  defp first_unread_beyond_page(%{assigns: %{new_line_id: id, member?: true}} = socket)
        when is_integer(id) and id > 0 do
     %{current_scope: scope, room: room} = socket.assigns
 

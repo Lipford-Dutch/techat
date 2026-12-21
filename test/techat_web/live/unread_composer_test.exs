@@ -59,6 +59,16 @@ defmodule TechatWeb.UnreadComposerTest do
       assert Chat.last_read_id(scope(rae), general) > first_new.id
     end
 
+    test "someone reading an open room they have not joined opens it at the newest",
+         %{rae_conn: rae_conn, sam: sam} do
+      room = room_fixture(sam, name: "Not joined")
+      many_messages(sam, room, 70)
+      {:ok, view, _} = live(rae_conn, ~p"/rooms/#{room.slug}")
+      refute has_element?(view, "#message-scroller[data-focus]")
+      refute has_element?(view, "#room-not-latest")
+      assert has_element?(view, "#message-scroller[data-caught-up=true]")
+    end
+
     test "a page or less unread opens at the newest, read at once",
          %{rae_conn: rae_conn, rae: rae, sam: sam, general: general} do
       read = message_fixture(sam, general, "already read")
