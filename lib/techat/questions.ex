@@ -202,8 +202,8 @@ defmodule Techat.Questions do
   @doc false
   # Withdraws every waiting question that matches, for a `reason` from
   # `Question.withdrawn_reasons/0`. Filters: `agent_ids:`, `asked_id:`,
-  # `room_id:`. Runs in the caller's transaction and returns the questions
-  # for `announce/1` after it commits.
+  # `room_id:`, `message_id:`. Runs in the caller's transaction and returns
+  # the questions for `announce/1` after it commits.
   def withdraw_for(filters, reason) when is_binary(reason) do
     now = DateTime.utc_now()
 
@@ -212,6 +212,7 @@ defmodule Techat.Questions do
         {:agent_ids, ids}, q -> where(q, [x], x.agent_id in ^ids)
         {:asked_id, id}, q -> where(q, [x], x.asked_id == ^id)
         {:room_id, id}, q -> where(q, [x], x.room_id == ^id)
+        {:message_id, id}, q -> where(q, [x], x.message_id == ^id)
       end)
 
     {_, questions} =

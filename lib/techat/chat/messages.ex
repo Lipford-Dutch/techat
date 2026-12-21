@@ -11,7 +11,7 @@ defmodule Techat.Chat.Messages do
 
   import Ecto.Query, warn: false
   alias Techat.Repo
-  alias Techat.Chat.{Access, Direct, Events, Mentions, Message, PostLimiter, Room, Threads}
+  alias Techat.Chat.{Access, ActionLimiter, Direct, Events, Mentions, Message, PostLimiter, Room, Threads}
   alias Techat.Uploads
   alias Techat.Search.Index
 
@@ -338,12 +338,15 @@ defmodule Techat.Chat.Messages do
   in its parent's reply count or latest reply.
   """
   def delete_message(scope, id) do
-    with {:ok, message} <- own_message(scope, id) do
-      # A reply's parent counts it out in the same transaction.
-      {:ok, {message, stored_names}} =
+    with {:ok, message} <- own_message(scope, id),
+         :ok <- ActionLimiter.hit(:delete, scope.member.id) do
+      # A reply's parent counts it out in the same transaction; a waiting
+      # question on the message is withdrawn in the same transaction.
+      {:ok, {message, stored_names, withdrawn}} =
         Repo.transaction(fn ->
           Mentions.put_mentions(message, [])
           Techat.Chat.Reactions.delete_for_message(message.id)
+          withdrawn = Techat.Questions.withdraw_for([message_id: message.id], "message_deleted")
 
           removed =
             message
@@ -358,7 +361,7 @@ defmodule Techat.Chat.Messages do
 
           :ok = Index.delete(removed.id)
           if removed.parent_id, do: Threads.recount(removed.parent_id)
-          {removed, Uploads.delete_attachment_rows!(removed.id)}
+          {removed, Uploads.delete_attachment_rows!(removed.id), withdrawn}
         end)
 
       Uploads.remove_files(stored_names)
@@ -366,6 +369,7 @@ defmodule Techat.Chat.Messages do
       Events.message(:message_deleted, message)
       Events.activity(message.room_id, :changed, message)
       if message.parent_id, do: Threads.parent_changed(message.parent_id)
+      if withdrawn != [], do: Techat.Questions.announce(withdrawn)
       Techat.Work.recheck(:message_id, message.id)
       {:ok, message}
     end

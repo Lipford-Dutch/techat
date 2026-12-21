@@ -4,8 +4,9 @@ defmodule TechatWeb.Mcp.AgentParityTest do
   import Ecto.Query
   import TechatWeb.McpCase
 
-  alias Techat.{Accounts, Chat, Repo, Work}
+  alias Techat.{Accounts, Chat, Questions, Repo, Work}
   alias Techat.Accounts.Agents
+  alias Techat.Chat.ActionLimiter
 
   @huge_id 99_999_999_999_999_999_999
   @neg_id -1
@@ -65,6 +66,57 @@ defmodule TechatWeb.Mcp.AgentParityTest do
       for bad <- [@unknown_id, @huge_id, @neg_id] do
         assert tool_error!(call_tool(token, "delete_message", %{"message_id" => bad}))
       end
+    end
+
+    test "deleting a waiting question's message withdraws it and check_answer explains why", %{
+      sam: sam,
+      token: token
+    } do
+      {_, q} =
+        call_tool(token, "ask_question", %{"room" => "general", "body" => "Merge now?"})
+        |> tool_ok!()
+
+      assert Questions.count_waiting_on_me(Scope.for_member(sam)) == 1
+
+      {_, _} =
+        call_tool(token, "delete_message", %{"message_id" => q["message_id"]}) |> tool_ok!()
+
+      assert Questions.count_waiting_on_me(Scope.for_member(sam)) == 0
+
+      {text, checked} =
+        call_tool(token, "check_answer", %{"question_id" => q["id"]}) |> tool_ok!()
+
+      assert checked["status"] == "withdrawn"
+      assert checked["withdrawn_reason"] == "message_deleted"
+      assert text =~ "withdrawn"
+      assert text =~ "Its message was removed."
+    end
+
+    test "delete_message enforces the per-member delete action rate limit", %{
+      general: room,
+      agent: agent,
+      token: token
+    } do
+      prev = Application.get_env(:techat, ActionLimiter)
+      Application.put_env(:techat, ActionLimiter, limits: [delete: {1, 60}])
+      ActionLimiter.reset()
+
+      on_exit(fn ->
+        if prev,
+          do: Application.put_env(:techat, ActionLimiter, prev),
+          else: Application.delete_env(:techat, ActionLimiter)
+
+        ActionLimiter.reset()
+      end)
+
+      scope = Scope.for_member(agent)
+      {:ok, m1} = Chat.create_message(scope, room, %{"body" => "First"})
+      {:ok, m2} = Chat.create_message(scope, room, %{"body" => "Second"})
+
+      {_, _} = call_tool(token, "delete_message", %{"message_id" => m1.id}) |> tool_ok!()
+
+      assert tool_error!(call_tool(token, "delete_message", %{"message_id" => m2.id})) =~
+               "Too fast"
     end
   end
 
@@ -237,6 +289,17 @@ defmodule TechatWeb.Mcp.AgentParityTest do
 
       revoked = revoked_agent_token(sam, room)
       mcp_401!(revoked, "list_members", %{"room" => "general"})
+
+      # Agent whose owner is deactivated is excluded
+      dana = member_fixture(%{name: "DanaMcp"})
+      {dana_bot, _} = agent_fixture(dana, %{name: "DanaBotMcp", rooms: [room]})
+      {:ok, _} = Accounts.Admin.deactivate_member(Scope.for_member(owner), dana.id)
+
+      {text_after, s_after} =
+        call_tool(token, "list_members", %{"room" => "general"}) |> tool_ok!()
+
+      refute text_after =~ "DanaBotMcp"
+      refute dana_bot.id in Enum.map(s_after["members"], & &1["id"])
     end
   end
 
@@ -273,14 +336,14 @@ defmodule TechatWeb.Mcp.AgentParityTest do
       # Agent cannot cancel
       assert tool_error!(call_tool(token, "cancel_work", %{"work_id" => req.id})) =~ "not see it"
 
-      # Scopes
+      # Scopes: read-only refused; write without start_agents may cancel
       assert tool_error!(call_tool(sam_wo, "get_work", %{"work_id" => req.id})) =~ "read scope"
 
       assert tool_error!(call_tool(sam_ro, "cancel_work", %{"work_id" => req.id})) =~
                "write scope"
 
-      # Owner cancels it
-      {text, s} = call_tool(sam_rw, "cancel_work", %{"work_id" => req.id}) |> tool_ok!()
+      # Owner cancels it with a write-only token (no start_agents scope)
+      {text, s} = call_tool(sam_wo, "cancel_work", %{"work_id" => req.id}) |> tool_ok!()
       assert text =~ "Cancelled work request ##{req.id}"
       assert s["status"] == "cancelled"
 

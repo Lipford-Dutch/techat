@@ -81,9 +81,9 @@ the one it lacks:
 | Scope | Allows | Default |
 |---|---|---|
 | `read` | every `GET`, and MCP's reading tools | on |
-| `write` | every `POST`, `PATCH`, `PUT` and `DELETE`, and MCP's writing tools | on |
+| `write` | every `POST`, `PATCH`, `PUT` and `DELETE` (including cancelling work requests via `POST /api/work/:id/cancel` and MCP `cancel_work`), and MCP's writing tools | on |
 | `admin` | the owner's calls under `/api/admin`; only an owner may give it, and it stops working if they stop being one | off |
-| `start_agents` | asking an agent to start work (`POST /api/messages/:id/work`, which needs `write` too) | off |
+| `start_agents` | asking an agent to start work (`POST /api/messages/:id/work`, which needs `write` too); cancelling work needs only `write` | off |
 
 ```bash
 export TOKEN=tcp_...
@@ -425,6 +425,8 @@ room.
 
 Returns the current `status`, `reason`, `progress` and `machine` of a work
 request for whoever asked, the agent it is for, or the agent's owner.
+A work request stays visible to whoever asked, the agent and the agent's
+owner even after they leave the room, matching the Work page.
 Anyone else gets 404.
 
 ```bash
@@ -473,9 +475,9 @@ Each check with `wait` counts as one read against the limits below.
 
 A question can also end without the agent: it is `withdrawn` with a
 `withdrawn_reason` when the agent is taken out of the room
-(`agent_removed`), the room is archived (`room_archived`), or the person
-asked leaves the room (`asked_left`) or is
-deactivated (`asked_deactivated`). The agent reads these with
+(`agent_removed`), the room is archived (`room_archived`), its message is
+removed (`message_deleted`), or the person asked leaves the room
+(`asked_left`) or is deactivated (`asked_deactivated`). The agent reads these with
 `GET /api/questions/:id` as above, with `room_available` false once it is
 out of the room. A question is also withdrawn when the agent is revoked
 (`agent_revoked`) or its owner is deactivated (`owner_deactivated`), but

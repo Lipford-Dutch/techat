@@ -2,8 +2,11 @@ defmodule TechatWeb.Api.AgentParityTest do
   use TechatWeb.ApiCase
 
   import Ecto.Query
-  alias Techat.{Accounts, Chat, Repo, Work}
+  import Phoenix.LiveViewTest
+  alias Techat.{Accounts, Chat, Questions, Repo, Work}
   alias Techat.Accounts.Agents
+  alias Techat.Chat.ActionLimiter
+  alias Techat.Questions.Question
 
   @huge_id "99999999999999999999"
   @neg_id "-1"
@@ -74,6 +77,88 @@ defmodule TechatWeb.Api.AgentParityTest do
       for bad <- [@unknown_id, @huge_id, @neg_id] do
         assert error!(delete_api(token, "/api/messages/#{bad}"), 404) == "not_found"
       end
+    end
+
+    test "deleting a waiting question's message withdraws it in the context, API and Questions page",
+         %{sam: sam, general: room, agent: agent, token: token} do
+      agent_scope = Scope.for_member(agent)
+      sam_scope = Scope.for_member(sam)
+
+      # 1. Context + LiveView: waiting question is withdrawn and disappears from /questions
+      {:ok, q_ctx} = Questions.ask(agent_scope, room, %{"body" => "Ship now?"})
+      assert Questions.count_waiting_on_me(sam_scope) == 1
+      {:ok, view, html} = live(sign_in_member(build_conn(), sam), "/questions")
+      assert html =~ "Ship now?"
+
+      {:ok, _} = Chat.delete_message(agent_scope, q_ctx.message_id)
+      reloaded = Repo.get!(Question, q_ctx.id)
+      assert reloaded.status == "withdrawn"
+      assert reloaded.withdrawn_reason == "message_deleted"
+      assert Questions.count_waiting_on_me(sam_scope) == 0
+      refute render(view) =~ "Ship now?"
+
+      # 2. REST route withdraws waiting question and reports reason on GET /api/questions/:id
+      {:ok, q_api} = Questions.ask(agent_scope, room, %{"body" => "Deploy?"})
+      assert delete_api(token, "/api/messages/#{q_api.message_id}").status == 204
+
+      q_json = get_api(token, "/api/questions/#{q_api.id}") |> json!(200)
+      assert q_json["status"] == "withdrawn"
+      assert q_json["withdrawn_reason"] == "message_deleted"
+
+      # 3. Answered question is left answered when its message is deleted
+      {:ok, q_ans} = Questions.ask(agent_scope, room, %{"body" => "Color?"})
+
+      {:ok, _} =
+        Chat.create_message(sam_scope, room, %{
+          "body" => "Blue",
+          "parent_id" => q_ans.message_id
+        })
+
+      assert Repo.get!(Question, q_ans.id).status == "answered"
+      {:ok, _} = Chat.delete_message(agent_scope, q_ans.message_id)
+      assert Repo.get!(Question, q_ans.id).status == "answered"
+
+      # 4. Already withdrawn question keeps its original withdrawn_reason
+      {:ok, q_wd} = Questions.ask(agent_scope, room, %{"body" => "Never mind?"})
+      {:ok, _} = Questions.withdraw(agent_scope, q_wd.id)
+      {:ok, _} = Chat.delete_message(agent_scope, q_wd.message_id)
+      wd = Repo.get!(Question, q_wd.id)
+      assert wd.status == "withdrawn"
+      assert wd.withdrawn_reason == nil
+    end
+
+    test "enforces the per-member delete action rate limit in context and API", %{
+      general: room,
+      agent: agent,
+      token: token
+    } do
+      prev = Application.get_env(:techat, ActionLimiter)
+      Application.put_env(:techat, ActionLimiter, limits: [delete: {2, 60}])
+      ActionLimiter.reset()
+
+      on_exit(fn ->
+        if prev,
+          do: Application.put_env(:techat, ActionLimiter, prev),
+          else: Application.delete_env(:techat, ActionLimiter)
+
+        ActionLimiter.reset()
+      end)
+
+      agent_scope = Scope.for_member(agent)
+
+      msgs =
+        for i <- 1..3, do: elem(Chat.create_message(agent_scope, room, %{"body" => "M#{i}"}), 1)
+
+      [m1, m2, m3] = msgs
+
+      assert {:ok, _} = Chat.delete_message(agent_scope, m1.id)
+      assert delete_api(token, "/api/messages/#{m2.id}").status == 204
+
+      # Third delete hits the per-member limit -> {:error, :too_fast} and 429 on REST
+      assert {:error, :too_fast} = Chat.delete_message(agent_scope, m3.id)
+      conn = delete_api(token, "/api/messages/#{m3.id}")
+      assert error!(conn, 429) == "rate_limited"
+      assert get_resp_header(conn, "retry-after") == ["10"]
     end
   end
 
@@ -309,6 +394,16 @@ defmodule TechatWeb.Api.AgentParityTest do
       # Revoked token -> 401
       revoked = revoked_agent_token(sam, room)
       assert error!(get_api(revoked, "/api/rooms/general/members"), 401) == "unauthorized"
+
+      # Agent whose owner is deactivated is excluded (along with the owner)
+      dana = member_fixture(%{name: "Dana"})
+      {dana_bot, _} = agent_fixture(dana, %{name: "DanaBot", rooms: [room]})
+      {:ok, _} = Accounts.Admin.deactivate_member(Scope.for_member(owner), dana.id)
+
+      %{"members" => members_after} = get_api(token, "/api/rooms/general/members") |> json!(200)
+      ids_after = Enum.map(members_after, & &1["id"])
+      refute dana.id in ids_after
+      refute dana_bot.id in ids_after
     end
   end
 
@@ -355,14 +450,14 @@ defmodule TechatWeb.Api.AgentParityTest do
       # Agent itself cannot cancel it
       assert error!(post_json(token, "/api/work/#{req.id}/cancel", %{}), 404) == "not_found"
 
-      # Scope checks
+      # Scope checks: read-only is refused; write without start_agents may cancel
       assert error!(get_api(sam_wo, "/api/work/#{req.id}"), 403) == "insufficient_scope"
 
       assert error!(post_json(sam_ro, "/api/work/#{req.id}/cancel", %{}), 403) ==
                "insufficient_scope"
 
-      # Agent's owner cancels it -> 200
-      cancelled = post_json(sam_rw, "/api/work/#{req.id}/cancel", %{}) |> json!(200)
+      # Agent's owner cancels with a write-only token (no start_agents scope) -> 200
+      cancelled = post_json(sam_wo, "/api/work/#{req.id}/cancel", %{}) |> json!(200)
       assert cancelled["status"] == "cancelled"
 
       # Already ended -> 422 closed with accurate sentence
