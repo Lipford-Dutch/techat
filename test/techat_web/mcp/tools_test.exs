@@ -298,4 +298,52 @@ defmodule TechatWeb.Mcp.ToolsTest do
 
     assert errors == ["Nothing is there, or you may not see it."]
   end
+
+  test "withdraw_question: withdraws a waiting question, is idempotent, and check_answer mentions it",
+       %{token: token, sam: sam, general: g} do
+    tools = TechatWeb.Mcp.Tools.list()
+    withdraw = Enum.find(tools, &(&1["name"] == "withdraw_question"))
+    assert withdraw
+    assert withdraw["annotations"]["readOnlyHint"] == false
+    assert withdraw["annotations"]["idempotentHint"] == true
+    assert TechatWeb.Mcp.Tools.write?("withdraw_question")
+
+    check_answer = Enum.find(tools, &(&1["name"] == "check_answer"))
+    assert check_answer["description"] =~ "withdraw"
+
+    {_, q} =
+      token
+      |> call_tool("ask_question", %{"room" => "general", "body" => "Merge now?"})
+      |> tool_ok!()
+
+    {text, s} = token |> call_tool("withdraw_question", %{"question_id" => q["id"]}) |> tool_ok!()
+    assert text =~ "Withdrew question #{q["id"]}"
+    assert s["status"] == "withdrawn"
+
+    # Idempotent: calling again on an already-withdrawn question succeeds.
+    {text2, s2} =
+      token |> call_tool("withdraw_question", %{"question_id" => q["id"]}) |> tool_ok!()
+
+    assert text2 =~ "already withdrawn"
+    assert s2["status"] == "withdrawn"
+
+    # Answered question cannot be withdrawn.
+    {_, q2} =
+      token
+      |> call_tool("ask_question", %{"room" => "general", "body" => "Deploy?"})
+      |> tool_ok!()
+
+    post_as(sam, g, "Yes", %{"parent_id" => q2["message_id"]})
+
+    assert token
+           |> call_tool("withdraw_question", %{"question_id" => q2["id"]})
+           |> tool_error!() =~ "already answered"
+
+    # Another agent cannot withdraw it.
+    {_other, other_token} = agent_fixture(sam, %{name: "Codex"})
+
+    assert other_token
+           |> call_tool("withdraw_question", %{"question_id" => q["id"]})
+           |> tool_error!() =~ "Nothing is there"
+  end
 end

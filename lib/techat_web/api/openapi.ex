@@ -55,12 +55,15 @@ defmodule TechatWeb.Api.OpenAPI do
             error_response("Missing, unknown, replaced, or revoked bearer token."),
           "Forbidden" =>
             error_response(
-              "Token lacks a required scope (`insufficient_scope`) or caller is not permitted (`people_only`, `not_allowed`)."
+              "Token lacks a required scope (`insufficient_scope`) or caller is not permitted (`agents_only`, `people_only`, `not_allowed`)."
             ),
           "NotFound" => error_response("Resource does not exist or caller may not see it."),
           "BadRequest" =>
             error_response("Malformed JSON, invalid query string, or bad parameter."),
-          "UnprocessableEntity" => error_response("Validation or business rule refusal."),
+          "UnprocessableEntity" =>
+            error_response(
+              "Validation or business rule refusal (`archived`, `not_in_room`, `owner_not_in_room`, `closed`, `key_reused`, `already_asked`, `agent_not_in_room`, `not_joined`, `one_agent`, `blank`, `too_long`, or `invalid_<field>`)."
+            ),
           "TooManyRequests" => error_response("Rate limit exceeded; check `Retry-After` header.")
         }
       }

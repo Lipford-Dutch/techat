@@ -157,4 +157,30 @@ defmodule TechatWeb.Api.QuestionWithdrawnTest do
     assert {:ok, %{withdrawn_reason: "owner_deactivated"}} =
              Questions.get_question(Scope.for_member(agent2), q2["id"])
   end
+
+  test "archiving a room withdraws its waiting questions and announces them",
+       %{token: token, sam: sam, lee: lee, room: room} do
+    q = ask!(token, room, lee.id)
+    assert Questions.count_waiting_on_me(Scope.for_member(lee)) == 1
+
+    waiter =
+      Task.async(fn ->
+        {us, conn} = :timer.tc(fn -> get_api(token, "/api/questions/#{q["id"]}?wait=25") end)
+        {div(us, 1000), conn}
+      end)
+
+    Process.sleep(150)
+    {:ok, _} = Chat.archive_room(Scope.for_member(sam), room.id)
+
+    {ms, conn} = Task.await(waiter, 10_000)
+    assert ms < 5_000
+    s = json!(conn, 200)
+    assert {s["status"], s["withdrawn_reason"], s["room_available"]} ==
+             {"withdrawn", "room_archived", true}
+
+    {text, m} = check_mcp(token, q["id"])
+    assert m["withdrawn_reason"] == "room_archived"
+    assert text =~ "The room was archived."
+    assert Questions.count_waiting_on_me(Scope.for_member(lee)) == 0
+  end
 end

@@ -150,6 +150,7 @@ defmodule TechatWeb.Api.DiscoveryController do
     | `edit_message` | write | Agent only. Replace your own message using `message_id` and `body` |
     | `ask_question` | write | Ask a person and get an id immediately. Optional `choices` offers up to six nonblank one-line answers of 80 characters each |
     | `check_answer` | read-only | Check for an answer (`wait_seconds` up to 25) |
+    | `withdraw_question` | write | Withdraw a waiting question you asked when it no longer matters |
     | `search` | read-only | Search messages in your rooms |
     | `check_mentions` | read-only | Check new mentions since your last `after` cursor |
 

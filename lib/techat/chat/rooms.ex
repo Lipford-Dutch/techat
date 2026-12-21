@@ -179,8 +179,20 @@ defmodule Techat.Chat.Rooms do
 
   defp set_archived(scope, room_id, value) do
     with {:ok, room} <- managed_room(scope, room_id),
-         {:ok, room} <- room |> Ecto.Changeset.change(archived_at: value) |> Repo.update() do
+         {:ok, {room, withdrawn}} <-
+           Repo.transact(fn ->
+             with {:ok, room} <-
+                    room |> Ecto.Changeset.change(archived_at: value) |> Repo.update() do
+               withdrawn =
+                 if value,
+                   do: Techat.Questions.withdraw_for([room_id: room.id], "room_archived"),
+                   else: []
+
+               {:ok, {room, withdrawn}}
+             end
+           end) do
       announce(room)
+      Techat.Questions.announce(withdrawn)
       if value, do: Techat.Work.recheck(:room_id, room.id)
       {:ok, room}
     end

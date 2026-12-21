@@ -166,7 +166,7 @@ defmodule TechatWeb.Mcp.Tools do
       "name" => "check_answer",
       "title" => "Check for an answer",
       "description" =>
-        "Whether a question you asked has been answered, and the answer once it has. `wait_seconds` (at most 25) waits that long for the answer and returns as soon as it arrives. If it is still waiting, carry on with other work and call again later; keep checking until it is answered rather than guessing the answer. " <>
+        "Whether a question you asked has been answered, and the answer once it has. `wait_seconds` (at most 25) waits that long for the answer and returns as soon as it arrives. If it is still waiting, carry on with other work and call again later; keep checking until it is answered rather than guessing the answer, or call withdraw_question if it no longer matters. " <>
           @untrusted,
       "annotations" => @read_only_annotations,
       "inputSchema" => %{
@@ -180,6 +180,21 @@ defmodule TechatWeb.Mcp.Tools do
             "description" =>
               "Seconds to wait for the answer, 0 to #{Questions.max_wait_seconds()}. 0 when left out."
           }
+        },
+        "required" => ["question_id"],
+        "additionalProperties" => false
+      }
+    },
+    %{
+      "name" => "withdraw_question",
+      "title" => "Withdraw a question",
+      "description" =>
+        "Withdraw a waiting question you asked when it no longer matters, so the person is no longer asked to answer it. Calling it again on a question that is already withdrawn succeeds.",
+      "annotations" => Map.put(@write_annotations, "idempotentHint", true),
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "question_id" => Map.put(@id, "description", "The id ask_question returned.")
         },
         "required" => ["question_id"],
         "additionalProperties" => false
@@ -239,7 +254,7 @@ defmodule TechatWeb.Mcp.Tools do
     }
   ]
 
-  @writes ["post_message", "edit_message", "ask_question"]
+  @writes ["post_message", "edit_message", "ask_question", "withdraw_question"]
 
   @doc "Every tool's definition, in a fixed order, as `tools/list` sends it."
   def list, do: @tools
@@ -422,6 +437,27 @@ defmodule TechatWeb.Mcp.Tools do
         end
 
       {:ok, text, shaped}
+    end
+  end
+
+  defp run("withdraw_question", scope, args) do
+    case Questions.withdraw(scope, args["question_id"]) do
+      {:ok, question} ->
+        shaped = JSON.question(question)
+        {:ok, "Withdrew question #{shaped.id}.", shaped}
+
+      {:error, :closed} ->
+        case Questions.get_question(scope, args["question_id"]) do
+          {:ok, %Question{status: "withdrawn"} = question} ->
+            shaped = JSON.question(question)
+            {:ok, "Question #{shaped.id} is already withdrawn.", shaped}
+
+          _ ->
+            {:error, :closed}
+        end
+
+      error ->
+        error
     end
   end
 

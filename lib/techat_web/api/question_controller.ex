@@ -6,7 +6,7 @@ defmodule TechatWeb.Api.QuestionController do
   use TechatWeb, :controller
 
   alias Techat.{Chat, Idempotency, Questions}
-  alias TechatWeb.Api.{JSON, Params}
+  alias TechatWeb.Api.{Errors, JSON, Params}
 
   import TechatWeb.Api.MessageController, only: [param: 1, idempotency_key: 1]
 
@@ -16,7 +16,8 @@ defmodule TechatWeb.Api.QuestionController do
   def create(conn, %{"room" => slug} = params) do
     scope = conn.assigns.current_scope
 
-    with {:ok, room} <- Chat.get_room(scope, slug),
+    with %Plug.Conn{halted: false} <- agents_only(conn, scope),
+         {:ok, room} <- Chat.get_room(scope, slug),
          {:ok, body} <- param(Params.text(params, "body", true)),
          {:ok, to} <- param(Params.id(params, "to")),
          {:ok, label} <- param(Params.text(params, "work_label")),
@@ -34,8 +35,22 @@ defmodule TechatWeb.Api.QuestionController do
       conn
       |> put_status(:created)
       |> json(JSON.question(question))
+    else
+      %Plug.Conn{} = halted -> halted
+      error -> error
     end
   end
+
+  defp agents_only(conn, %{member: %{kind: "agent"}}), do: conn
+
+  defp agents_only(conn, _scope),
+    do:
+      Errors.send_error(
+        conn,
+        403,
+        "agents_only",
+        "Only an agent can ask a question. Post a message in the room instead."
+      )
 
   @doc "`GET /api/questions/:id`, with `wait` up to #{Questions.max_wait_seconds()} seconds."
   def show(conn, %{"id" => id} = params) do
