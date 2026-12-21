@@ -58,7 +58,7 @@ defmodule TechatWeb.MessageComponents do
         <% @deleted? -> %>
           <p class="text-body italic text-ink-muted">This message was removed.</p>
         <% @editing -> %>
-          <.edit_form message={@message} form={@edit_form} scope={@scope} />
+          <.edit_form message={@message} form={@edit_form} scope={@scope} viewer_id={@viewer_id} />
         <% true -> %>
           <.message_body message={@message} scope={@scope} />
           <span :if={@message.edited_at} class="text-meta font-medium text-ink-muted">
@@ -347,7 +347,10 @@ defmodule TechatWeb.MessageComponents do
   attr :message, :map, required: true
   attr :form, :any, required: true
   attr :scope, :string, default: nil
+  attr :viewer_id, :integer, required: true
 
+  # The text typed is kept as a draft per message (`data-draft`), so it
+  # survives a redraw of the message and a reconnect.
   defp edit_form(assigns) do
     assigns = assign(assigns, ev: event_prefix(assigns.scope), dom: dom_prefix(assigns.scope))
 
@@ -368,6 +371,7 @@ defmodule TechatWeb.MessageComponents do
         phx-mounted={Phoenix.LiveView.JS.focus()}
         data-cancel-event={@ev <> "cancel_edit"}
         data-cancel-id={@message.id}
+        data-draft={"#{@viewer_id}:edit:#{@message.id}"}
         class="textarea w-full border-line-strong bg-base-100 text-body"
       >{Phoenix.HTML.Form.normalize_value("textarea", @form[:body].value)}</textarea>
       <p :for={error <- errors(@form)} class="text-meta font-medium text-error" role="alert">

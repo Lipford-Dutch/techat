@@ -135,7 +135,15 @@ defmodule TechatWeb.ComposerComponents do
           // Tapping Send keeps the focus, so a phone's keyboard stays open.
           this.el.form?.querySelector("[data-send]")
             ?.addEventListener("mousedown", e => { if (touchScreen.matches) e.preventDefault() })
-          this.el.addEventListener("blur", () => setTimeout(() => this.close(), 150))
+          // The list closes a moment after the box loses focus (a click on
+          // an option comes first), unless the focus is back by then: a send
+          // locks the form, which can take the focus away for an instant, and
+          // a list closed under the caret let Enter send a half-typed "@Wil".
+          this.el.addEventListener("blur", () => setTimeout(() => {
+            if (document.activeElement !== this.el) this.close()
+          }, 150))
+          // What this send carries, so its answer clears that text only.
+          this.el.form?.addEventListener("submit", () => { this.sending = this.el.value })
           this.el.addEventListener("keydown", e => {
             // A key an input method is using (picking a candidate) is its
             // own; Safari says so only with keyCode 229.
@@ -171,12 +179,27 @@ defmodule TechatWeb.ComposerComponents do
             }
           })
           // `id` names the composer that sent: the room's or the thread's.
+          // The box empties unless something was typed since the send. The
+          // kept draft goes only if it is the text sent: another tab of the
+          // same room may hold a draft of its own under the same key.
           this.handleEvent("composer:sent", ({id}) => {
             if (this.el.id !== (id || "composer-body")) return
-            this.el.value = ""
+            const sent = this.sending ?? this.el.value
+            this.sending = null
             this.lastTyping = 0
-            this.close()
-            this.changed()
+            if (this.el.value === sent) {
+              this.el.value = ""
+              this.close()
+            }
+            this.text = this.el.value
+            this.resize()
+            this.updateStart()
+            if (!this.draftKey) return
+            try {
+              const kept = localStorage.getItem(this.draftKey)
+              if (this.text.trim() !== "") localStorage.setItem(this.draftKey, this.text)
+              else if (kept === sent) localStorage.removeItem(this.draftKey)
+            } catch (_) {}
           })
           this.resize()
           this.updateStart()
@@ -208,12 +231,25 @@ defmodule TechatWeb.ComposerComponents do
           } catch (_) {} // storage full or turned off: no draft is kept
         },
         key() { return this.el.dataset.draft ? `techat:draft:${this.el.dataset.draft}` : null },
+        // An edit box (data-cancel-event) starts with the message's text, so
+        // its kept draft, from before a reconnect, wins over that.
+        editBox() { return Boolean(this.el.dataset.cancelEvent) },
         loadDraft() {
           this.draftKey = this.key()
-          if (this.draftKey && this.el.value === "") {
-            try { this.el.value = localStorage.getItem(this.draftKey) || "" } catch (_) {}
+          if (this.draftKey && (this.el.value === "" || this.editBox())) {
+            try {
+              const kept = localStorage.getItem(this.draftKey)
+              if (kept !== null || !this.editBox()) this.el.value = kept || ""
+            } catch (_) {}
           }
           this.text = this.el.value
+        },
+        // An edit that ends while connected (saved or cancelled) drops its
+        // draft; one that goes with the connection keeps it for the rejoin.
+        destroyed() {
+          if (this.editBox() && this.draftKey && this.liveSocket.isConnected()) {
+            try { localStorage.removeItem(this.draftKey) } catch (_) {}
+          }
         },
         // "Ask to start" shows when the text mentions exactly one of the
         // room's agents and the viewer may ask that one. In a big room the
@@ -255,8 +291,9 @@ defmodule TechatWeb.ComposerComponents do
           const now = Date.now()
           if (now - this.lastTyping >= TYPING_EVERY_MS) {
             this.lastTyping = now
-            // No matter when the connection is down.
-            this.pushEvent("typing", {}).catch(() => {})
+            // No matter when the connection is down. The thread's box says
+            // so to its thread only (data-typing-event).
+            this.pushEvent(this.el.dataset.typingEvent || "typing", {}).catch(() => {})
           }
         },
         // The "@name" being typed just before the caret, if any.

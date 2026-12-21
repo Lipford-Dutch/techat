@@ -705,6 +705,28 @@ def mentions(run):
     expect(run.kai.page.locator("#mentions-count")).to_contain_text("1")
 
 
+@check("mentions: '@Kai' and Enter straight after a send picks the name, 40 rounds running")
+def fast_mention(run):
+    # Two people take turns, so neither posts fast enough to be refused.
+    pages = [run.owner.goto(ROOM), run.lee.goto(ROOM)]
+    for i in range(40):
+        page = pages[i % 2]
+        box = page.locator("#composer-body")
+        options = page.locator("#mention-box-list [role=option]")
+        box.click()
+        box.fill(f"fast round {i}")
+        box.press("Enter")
+        box.press_sequentially("@Kai")
+        options.first.wait_for()
+        box.press("Enter")
+        expect(box).to_have_value("@Kai Moss ")
+        expect(message_by_text(page, f"fast round {i}")).to_have_count(1)
+        box.fill("")
+    for page in pages:
+        half = page.locator("#messages > li .message-body", has_text=re.compile(r"^\s*@Kai\s*$"))
+        ensure(half.count() == 0, "a half-typed mention was posted")
+
+
 @check("direct message: start one; it appears for the other person")
 def direct_message(run):
     page = run.owner.goto("/direct/new")

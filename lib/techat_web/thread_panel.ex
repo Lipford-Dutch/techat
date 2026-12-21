@@ -8,7 +8,8 @@ defmodule TechatWeb.ThreadPanel do
 
   The panel's assigns: `thread` (nil when closed, else a map with the
   `parent`, `following?`, `more?`, `oldest_id`, the composer `form` and its
-  `error`) and the `thread_replies` stream.
+  `error`, the replies being edited with their forms, and who is typing in
+  it) and the `thread_replies` stream.
   """
   import Phoenix.Component, only: [assign: 2, assign: 3, to_form: 2]
   use TechatWeb, :verified_routes
@@ -26,6 +27,11 @@ defmodule TechatWeb.ThreadPanel do
 
   alias Techat.Chat
   alias TechatWeb.{FormParams, MessageEntries, MessageEvents, MessageFiles, UploadComponents}
+
+  # As in the room (`TechatWeb.RoomLive`): how long someone shows as typing,
+  # and how often a page says so.
+  @typing_ms Application.compile_env(:techat, :typing_ms, 5_000)
+  @typing_every_ms Application.compile_env(:techat, :typing_every_ms, 2_000)
 
   @doc """
   Attaches the panel's hooks to the room page; call it from `mount/3`. The
@@ -74,23 +80,28 @@ defmodule TechatWeb.ThreadPanel do
     {replies, more?, focus, latest?} = replies_for(scope, parent, at)
     read(socket, parent)
 
-    socket
-    |> assign(
-      thread: %{
-        parent: parent,
-        following?: Chat.following?(scope, parent),
-        more?: more?,
-        oldest_id: replies |> List.first() |> then(&(&1 && &1.id)),
-        newest_id: replies |> List.last() |> then(&(&1 && &1.id)),
-        focus: focus,
-        latest?: latest?,
-        form: blank_form(),
-        error: nil,
-        # Replies with their edit form open, kept through a live redraw.
-        editing_ids: MapSet.new()
-      }
-    )
-    |> stream(:thread_replies, Enum.map(replies, &entry(socket, &1)),
+    socket =
+      assign(socket,
+        thread: %{
+          parent: parent,
+          following?: Chat.following?(scope, parent),
+          more?: more?,
+          oldest_id: replies |> List.first() |> then(&(&1 && &1.id)),
+          newest_id: replies |> List.last() |> then(&(&1 && &1.id)),
+          focus: focus,
+          latest?: latest?,
+          form: blank_form(),
+          error: nil,
+          # Replies with their edit form open, each with its form, kept
+          # through any live redraw (`entry/3`).
+          editing: %{},
+          # Who is typing a reply here: member id => {name, until}.
+          typing: %{},
+          typing_sent_at: nil
+        }
+      )
+
+    stream(socket, :thread_replies, Enum.map(replies, &entry(socket, &1)),
       reset: true,
       dom_id: &"thread-reply-#{&1.id}"
     )
@@ -115,9 +126,20 @@ defmodule TechatWeb.ThreadPanel do
 
   defp blank_form, do: to_form(%{"body" => "", "also_in_room" => "false"}, as: :reply)
 
-  # Each reply shows its author and time; a thread is short enough not to group.
-  defp entry(socket, reply, extra \\ %{}),
-    do: MessageEntries.entry(reply, nil, socket.assigns.zone, Map.merge(%{day: nil}, extra))
+  # Each reply shows its author and time; a thread is short enough not to
+  # group. A reply being edited keeps its form whatever redraws it.
+  defp entry(socket, reply, extra \\ %{}) do
+    edit =
+      with %{editing: editing} <- socket.assigns[:thread],
+           {:ok, form} <- Map.fetch(editing, reply.id) do
+        %{editing?: true, edit_form: form}
+      else
+        _ -> %{}
+      end
+
+    extra = %{day: nil} |> Map.merge(edit) |> Map.merge(extra)
+    MessageEntries.entry(reply, nil, socket.assigns.zone, extra)
+  end
 
   ## Events
 
@@ -211,12 +233,10 @@ defmodule TechatWeb.ThreadPanel do
       {:ok, reply} ->
         form = to_form(%{"body" => reply.body}, as: :message)
 
-        socket
-        |> stream_insert(
-          :thread_replies,
-          entry(socket, reply, %{editing?: true, edit_form: form})
-        )
-        |> put_thread(editing_ids: MapSet.put(socket.assigns.thread.editing_ids, reply.id))
+        socket =
+          put_thread(socket, editing: Map.put(socket.assigns.thread.editing, reply.id, form))
+
+        stream_insert(socket, :thread_replies, entry(socket, reply))
 
       _ ->
         socket
@@ -226,9 +246,8 @@ defmodule TechatWeb.ThreadPanel do
   defp thread_event("cancel_edit", %{"id" => id}, socket) do
     case own_reply(socket, id) do
       {:ok, reply} ->
-        socket
-        |> stream_insert(:thread_replies, entry(socket, reply))
-        |> not_editing(reply.id)
+        socket = not_editing(socket, reply.id)
+        stream_insert(socket, :thread_replies, entry(socket, reply))
 
       _ ->
         socket
@@ -245,8 +264,11 @@ defmodule TechatWeb.ThreadPanel do
 
         {:error, %Ecto.Changeset{} = changeset} ->
           form = to_form(Map.put(changeset, :action, :update), as: :message)
-          edit = %{editing?: true, edit_form: form}
-          stream_insert(socket, :thread_replies, entry(socket, reply, edit))
+
+          socket =
+            put_thread(socket, editing: Map.put(socket.assigns.thread.editing, reply.id, form))
+
+          stream_insert(socket, :thread_replies, entry(socket, reply))
 
         {:error, reason} ->
           put_flash(socket, :error, refusal(reason))
@@ -293,6 +315,20 @@ defmodule TechatWeb.ThreadPanel do
     end
   end
 
+  # Typing in the reply box tells those with this thread open, at most once
+  # every two seconds, whatever the page sends.
+  defp thread_event("typing", _params, %{assigns: %{thread: thread}} = socket) do
+    now = System.monotonic_time(:millisecond)
+    last = thread.typing_sent_at
+
+    if is_nil(last) or now - last >= @typing_every_ms do
+      Chat.typing(socket.assigns.current_scope, socket.assigns.room, thread.parent)
+      put_thread(socket, typing_sent_at: now)
+    else
+      socket
+    end
+  end
+
   # A reaction on the thread's parent or one of its replies.
   defp thread_event("react", %{"id" => id, "key" => key}, socket) when is_binary(key) do
     %{current_scope: scope, room: room, thread: thread} = socket.assigns
@@ -326,12 +362,33 @@ defmodule TechatWeb.ThreadPanel do
   end
 
   defp not_editing(socket, id),
-    do: put_thread(socket, editing_ids: MapSet.delete(socket.assigns.thread.editing_ids, id))
+    do: put_thread(socket, editing: Map.delete(socket.assigns.thread.editing, id))
 
   defp put_thread(socket, changes),
     do: assign(socket, :thread, Map.merge(socket.assigns.thread, Map.new(changes)))
 
   ## Live updates
+
+  # Someone typing a reply: shown in that thread's panel only, never by the
+  # room's composer, and never the member's own other windows.
+  defp handle_info({:thread_typing, parent_id, member_id, name}, socket) do
+    if open?(socket, parent_id) and member_id != socket.assigns.current_scope.member.id do
+      Process.send_after(self(), :thread_typing_expire, @typing_ms + 100)
+      until = System.monotonic_time(:millisecond) + @typing_ms
+      typing = Map.put(socket.assigns.thread.typing, member_id, {name, until})
+      {:halt, put_thread(socket, typing: typing)}
+    else
+      {:halt, socket}
+    end
+  end
+
+  defp handle_info(:thread_typing_expire, %{assigns: %{thread: %{typing: typing}}} = socket) do
+    now = System.monotonic_time(:millisecond)
+    typing = for {id, {_name, until} = v} <- typing, until > now, into: %{}, do: {id, v}
+    {:halt, put_thread(socket, typing: typing)}
+  end
+
+  defp handle_info(:thread_typing_expire, socket), do: {:halt, socket}
 
   defp handle_info({:reply_created, reply}, socket) do
     if open?(socket, reply.parent_id) and not socket.assigns.thread.latest? do
@@ -361,14 +418,13 @@ defmodule TechatWeb.ThreadPanel do
   end
 
   # Someone reacted to the parent or a reply on screen; the room's list hears
-  # it too. A reply being edited keeps its form.
+  # it too. A reply being edited keeps its form (`entry/3`).
   defp handle_info({:reactions_changed, message}, socket) do
     cond do
       open?(socket, message.id) ->
         {:cont, put_thread(socket, parent: %{message | room: socket.assigns.room})}
 
-      open?(socket, message.parent_id) and shown?(socket.assigns.thread, message) and
-          not MapSet.member?(socket.assigns.thread.editing_ids, message.id) ->
+      open?(socket, message.parent_id) and shown?(socket.assigns.thread, message) ->
         {:cont, stream_insert(socket, :thread_replies, entry(socket, message))}
 
       true ->
@@ -382,10 +438,15 @@ defmodule TechatWeb.ThreadPanel do
     if open?(socket, reply.parent_id) do
       read(socket, socket.assigns.thread.parent)
 
+      typing = Map.delete(socket.assigns.thread.typing, reply.author_id)
+
       {:halt,
        socket
        |> stream_insert(:thread_replies, entry(socket, reply))
-       |> put_thread(newest_id: max(socket.assigns.thread.newest_id || 0, reply.id))}
+       |> put_thread(
+         newest_id: max(socket.assigns.thread.newest_id || 0, reply.id),
+         typing: typing
+       )}
     else
       {:halt, socket}
     end

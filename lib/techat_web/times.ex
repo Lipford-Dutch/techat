@@ -38,6 +38,13 @@ defmodule TechatWeb.Times do
       else: Calendar.strftime(local, "%Y-%m-%d %H:%M")
   end
 
+  @doc """
+  The time with its date always, `2026-11-28 16:53`: for a time drawn once and
+  left on screen, which `short/3` would leave dateless past midnight.
+  """
+  def dated(%DateTime{} = datetime, zone),
+    do: Calendar.strftime(local(datetime, zone), "%Y-%m-%d %H:%M")
+
   @doc "The full time for a `title`: `2026-11-28 16:53:07 America/New_York`."
   def full(%DateTime{} = datetime, zone) do
     Calendar.strftime(local(datetime, zone), "%Y-%m-%d %H:%M:%S ") <> zone
