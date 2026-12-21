@@ -13,7 +13,7 @@ defmodule Techat.Chat.Direct do
   import Ecto.Query, warn: false
   alias Techat.Repo
   alias Techat.Accounts.{Member, Scope}
-  alias Techat.Chat.{Access, Events, Membership, Message, Room, Rooms}
+  alias Techat.Chat.{Access, Events, Membership, Room, Rooms}
 
   @max_members 8
   @list_limit 200
@@ -151,30 +151,22 @@ defmodule Techat.Chat.Direct do
   started), excluding conversations closed by this member, at most #{@list_limit}.
   """
   def list_my_direct(%Scope{} = scope) do
-    latest_messages =
-      from(msg in Message,
-        group_by: msg.room_id,
-        select: %{
-          room_id: msg.room_id,
-          last_at: max(msg.inserted_at),
-          last_id: max(msg.id)
-        }
-      )
-
     from(r in Access.readable_rooms(scope),
       join: m in Membership,
       on: m.room_id == r.id and m.member_id == ^scope.member.id,
-      left_join: last in subquery(latest_messages),
-      on: last.room_id == r.id,
       where: r.kind == "direct" and is_nil(m.hidden_at),
       order_by: [
         desc:
           fragment(
-            "strftime('%Y-%m-%dT%H:%M:%fZ', coalesce(?, ?))",
-            last.last_at,
+            "substr(coalesce((SELECT m2.inserted_at FROM messages m2 WHERE m2.room_id = ? ORDER BY m2.id DESC LIMIT 1), ?), 1, 19)",
+            r.id,
             r.inserted_at
           ),
-        desc_nulls_last: last.last_id,
+        desc_nulls_last:
+          fragment(
+            "(SELECT max(m2.id) FROM messages m2 WHERE m2.room_id = ?)",
+            r.id
+          ),
         desc: r.id
       ],
       limit: @list_limit,

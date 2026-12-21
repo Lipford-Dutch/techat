@@ -114,6 +114,7 @@ defmodule TechatWeb.RoomLive do
 
     members = Chat.list_room_members(scope, room)
     can_post? = Chat.can_post?(scope, room)
+    full_member? = Techat.Chat.Access.full_member?(scope)
 
     socket
     |> assign(
@@ -123,8 +124,9 @@ defmodule TechatWeb.RoomLive do
       page_title: label,
       member?: Chat.member?(scope, room),
       can_post?: can_post?,
+      full_member?: full_member?,
       # A guest posts, replies and reacts, but does not pin or send to Cairn.
-      can_pin?: can_post? and Techat.Chat.Access.full_member?(scope),
+      can_pin?: can_post? and full_member?,
       can_manage?: Chat.can_manage?(scope, room),
       addable: Chat.list_addable_members(scope, room),
       room_members: members,
@@ -440,6 +442,7 @@ defmodule TechatWeb.RoomLive do
         can_post?={@can_post?}
         can_pin?={@can_pin?}
         can_manage?={@can_manage?}
+        full_member?={@full_member?}
         addable={@addable}
         members_error={@members_error}
         rename_form={@rename_form}
@@ -972,6 +975,7 @@ defmodule TechatWeb.RoomLive do
   attr :can_post?, :boolean, required: true
   attr :can_pin?, :boolean, required: true
   attr :can_manage?, :boolean, required: true
+  attr :full_member?, :boolean, required: true
   attr :addable, :list, required: true
   attr :members_error, :string, default: nil
   attr :pins, :list, required: true
@@ -1179,7 +1183,7 @@ defmodule TechatWeb.RoomLive do
             <div
               :if={
                 (@room.kind in ["private", "open"] and @can_post? and @addable != []) or
-                  @room.kind == "open" or
+                  (@room.kind == "open" and is_nil(@room.archived_at) and @full_member?) or
                   (@can_post? and @room.kind != "direct" and @addable_agents != []) or
                   @members_error
               }
@@ -1205,7 +1209,7 @@ defmodule TechatWeb.RoomLive do
               </form>
 
               <div
-                :if={@room.kind == "open"}
+                :if={@room.kind == "open" and is_nil(@room.archived_at) and @full_member?}
                 id="open-room-join-note"
                 class="flex flex-wrap items-center justify-between gap-2"
               >
@@ -1705,10 +1709,11 @@ defmodule TechatWeb.RoomLive do
 
   def handle_event("rename", params, socket) do
     attrs = FormParams.fields(params, "room")
+    old = socket.assigns.room
 
-    case Chat.rename_room(socket.assigns.current_scope, socket.assigns.room.id, attrs) do
+    case Chat.rename_room(socket.assigns.current_scope, old.id, attrs) do
       {:ok, room} ->
-        {:noreply, socket |> assign_room(room) |> put_flash(:info, "Room renamed.")}
+        {:noreply, socket |> assign_room(room) |> put_flash(:info, rename_flash(old, room))}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, rename_form: to_form(changeset, as: :room))}
@@ -1851,6 +1856,19 @@ defmodule TechatWeb.RoomLive do
     case fun.(socket.assigns.current_scope, socket.assigns.room.id) do
       {:ok, room} -> {:noreply, socket |> assign_room(room) |> put_flash(:info, done)}
       {:error, reason} -> {:noreply, put_flash(socket, :error, refusal(reason))}
+    end
+  end
+
+  defp rename_flash(old, room) do
+    name_changed? = room.name != old.name
+    topic_changed? = room.topic != old.topic
+
+    cond do
+      name_changed? and topic_changed? -> "Room name and topic saved."
+      name_changed? -> "Room renamed."
+      topic_changed? and is_nil(room.topic) -> "Topic removed."
+      topic_changed? -> "Topic saved."
+      true -> "Room settings saved."
     end
   end
 

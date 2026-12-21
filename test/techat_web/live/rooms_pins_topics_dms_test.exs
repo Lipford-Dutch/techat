@@ -57,14 +57,19 @@ defmodule TechatWeb.RoomsPinsTopicsDmsTest do
     refute has_element?(view, "#room-pins")
   end
 
-  test "topic can be edited in Room settings and shows in room header and Browse rooms",
+  test "topic can be edited in Room settings with accurate flashes, and shows in header and Browse rooms",
        %{owner_conn: owner_conn, sam_conn: sam_conn, general: general} do
     {:ok, view, _} = live(owner_conn, ~p"/rooms/general")
     refute has_element?(view, "#room-topic")
 
-    view
-    |> form("#rename-form", room: %{name: "general", topic: "Release coordination"})
-    |> render_submit()
+    # Saving only the topic flashes "Topic saved." (not "Room renamed.").
+    html =
+      view
+      |> form("#rename-form", room: %{name: "general", topic: "Release coordination"})
+      |> render_submit()
+
+    assert html =~ "Topic saved."
+    refute html =~ "Room renamed."
 
     assert has_element?(
              view,
@@ -74,6 +79,23 @@ defmodule TechatWeb.RoomsPinsTopicsDmsTest do
 
     {:ok, browse, _} = live(sam_conn, ~p"/rooms")
     assert has_element?(browse, "#open-room-#{general.id}", "Release coordination")
+
+    # Clearing the topic flashes "Topic removed.".
+    html =
+      view
+      |> form("#rename-form", room: %{name: "general", topic: ""})
+      |> render_submit()
+
+    assert html =~ "Topic removed."
+    refute has_element?(view, "#room-topic")
+
+    # Changing both name and topic flashes one combined sentence.
+    html =
+      view
+      |> form("#rename-form", room: %{name: "General Chat", topic: "Daily standups"})
+      |> render_submit()
+
+    assert html =~ "Room name and topic saved."
   end
 
   test "Members popover ends with Add people, open-room copy link, Add one of your agents, and inline errors",
@@ -182,10 +204,17 @@ defmodule TechatWeb.RoomsPinsTopicsDmsTest do
     {:ok, new_dm, _} = live(sam_conn, ~p"/direct/new")
     new_dm |> element(~s(button[phx-click="message"][phx-value-id="#{rae.id}"])) |> render_click()
     assert Enum.any?(Chat.list_my_direct(Scope.for_member(sam)), &(&1.id == dm.id))
+
+    # Close again and reopen via opening the DM's own address.
+    view |> element("#close-direct-#{dm.id}") |> render_click()
+    refute has_element?(view, "#direct-link-#{dm.id}")
+
+    {:ok, dm_view, _} = live(sam_conn, ~p"/rooms/#{dm.slug}")
+    assert has_element?(dm_view, "#direct-link-#{dm.id}")
   end
 
-  test "a guest sees no add controls or thread pin button, and hand-sent add events are refused",
-       %{sam: sam, rae: rae, general: general} do
+  test "a guest sees no add controls, open-room Browse note or thread pin button, and archived open rooms hide the note",
+       %{sam: sam, sam_conn: sam_conn, rae: rae, general: general} do
     sam_scope = Scope.for_member(sam)
     {:ok, agent, _token} = Agents.add_agent(sam_scope, %{"name" => "Claude"})
     guest = guest_fixture([general], %{"name" => "Gus Guest"})
@@ -196,6 +225,8 @@ defmodule TechatWeb.RoomsPinsTopicsDmsTest do
     {:ok, view, _} = live(guest_conn, ~p"/rooms/general/threads/#{msg.id}")
     refute has_element?(view, "#room-members #add-member-form")
     refute has_element?(view, "#room-members #add-agent-form")
+    refute has_element?(view, "#room-members #open-room-join-note")
+    refute has_element?(view, "#room-members #copy-room-link")
     refute has_element?(view, "#thread-pin-#{msg.id}")
 
     # Hand-sent events from a guest never add anyone and never crash.
@@ -210,48 +241,73 @@ defmodule TechatWeb.RoomsPinsTopicsDmsTest do
     {:ok, _} = Chat.add_member(sam_scope, priv.id, guest.id)
     assert {:error, :not_found} = Chat.add_member(guest_scope, priv.id, rae.id)
     assert {:error, :not_found} = Agents.add_to_room(guest_scope, agent.id, general.id)
+
+    # Archived open room hides the Browse rooms note and Copy link even for full members.
+    archived = room_fixture(sam, name: "Old Open")
+    {:ok, _} = Chat.archive_room(sam_scope, archived.id)
+    {:ok, arch_view, _} = live(sam_conn, ~p"/rooms/#{archived.slug}")
+    refute has_element?(arch_view, "#room-members #open-room-join-note")
+    refute has_element?(arch_view, "#room-members #copy-room-link")
   end
 
-  test "every browser route responds without a 500 for signed-out, owner, member and guest",
-       %{owner: owner, owner_conn: owner_conn, sam_conn: sam_conn, sam: sam, general: general} do
+  test "every browser route renders with expected status and a single #sidebar-open when 200",
+       %{owner: owner, sam: sam, general: general} do
     {:ok, agent, _token} = Agents.add_agent(Scope.for_member(owner), %{"name" => "RouteBot"})
     msg = message_fixture(sam, general, "Route check message")
     guest = guest_fixture([general], %{"name" => "Route Guest"})
-    guest_conn = sign_in_member(build_conn(), guest)
 
-    routes = [
-      ~p"/",
-      ~p"/sign-in",
-      ~p"/invite",
-      ~p"/reset-password",
-      ~p"/profile",
-      ~p"/agents",
-      ~p"/agents/#{agent.id}",
-      ~p"/questions",
-      ~p"/work",
-      ~p"/mentions",
-      ~p"/direct/new",
-      ~p"/rooms",
-      ~p"/rooms/new",
-      ~p"/rooms/general",
-      ~p"/rooms/general/threads/#{msg.id}",
-      ~p"/threads",
-      ~p"/search",
-      ~p"/settings/notifications",
-      ~p"/settings/tokens",
-      ~p"/members",
-      ~p"/admin"
+    # Signed-out pages: public ones render 200, signed-in ones redirect 302.
+    for path <- [~p"/sign-in", ~p"/invite", ~p"/reset-password"] do
+      conn = get(build_conn(), path)
+      assert conn.status == 200, "signed_out GET #{path} returned #{conn.status}"
+    end
+
+    for path <- [~p"/", ~p"/profile", ~p"/rooms/general", ~p"/work", ~p"/members", ~p"/admin"] do
+      conn = get(build_conn(), path)
+      assert conn.status == 302, "signed_out GET #{path} returned #{conn.status}"
+    end
+
+    # Signed-in pages: fresh signed-in conn per request so the session is real.
+    expectations = [
+      {~p"/profile", %{owner: 200, member: 200, guest: 200}},
+      {~p"/agents", %{owner: 200, member: 200, guest: 404}},
+      {~p"/agents/#{agent.id}", %{owner: 200, member: 404, guest: 404}},
+      {~p"/questions", %{owner: 200, member: 200, guest: 200}},
+      {~p"/work", %{owner: 200, member: 200, guest: 404}},
+      {~p"/mentions", %{owner: 200, member: 200, guest: 200}},
+      {~p"/direct/new", %{owner: 200, member: 200, guest: 200}},
+      {~p"/rooms", %{owner: 200, member: 200, guest: 404}},
+      {~p"/rooms/new", %{owner: 200, member: 200, guest: 404}},
+      {~p"/rooms/general", %{owner: 200, member: 200, guest: 200}},
+      {~p"/rooms/general/threads/#{msg.id}", %{owner: 200, member: 200, guest: 200}},
+      {~p"/threads", %{owner: 200, member: 200, guest: 200}},
+      {~p"/search", %{owner: 200, member: 200, guest: 200}},
+      {~p"/settings/notifications", %{owner: 200, member: 200, guest: 200}},
+      {~p"/settings/tokens", %{owner: 200, member: 200, guest: 404}},
+      {~p"/members", %{owner: 200, member: 404, guest: 404}},
+      {~p"/admin", %{owner: 200, member: 404, guest: 404}}
     ]
 
-    for {role, base_conn} <- [
-          {:signed_out, build_conn()},
-          {:owner, owner_conn},
-          {:member, sam_conn},
-          {:guest, guest_conn}
-        ],
-        path <- routes do
-      conn = get(recycle(base_conn), path)
-      assert conn.status < 500, "#{role} GET #{path} returned #{conn.status}"
+    for {role, actor} <- [{:owner, owner}, {:member, sam}, {:guest, guest}],
+        {path, expected_by_role} <- expectations do
+      expected = Map.fetch!(expected_by_role, role)
+
+      if expected == 404 do
+        assert_error_sent 404, fn ->
+          build_conn() |> sign_in_member(actor) |> get(path)
+        end
+      else
+        conn = build_conn() |> sign_in_member(actor) |> get(path)
+
+        assert conn.status == expected,
+               "#{role} GET #{path} returned #{conn.status}, expected #{expected}"
+
+        if conn.status == 200 do
+          doc = LazyHTML.from_document(conn.resp_body)
+          buttons = doc |> LazyHTML.query("#sidebar-open") |> Enum.count()
+          assert buttons == 1, "#{role} GET #{path} had #{buttons} #sidebar-open buttons"
+        end
+      end
     end
   end
 

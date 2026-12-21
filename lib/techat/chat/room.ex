@@ -58,7 +58,7 @@ defmodule Techat.Chat.Room do
       message: "This topic is too long to save. Use fewer or simpler characters."
     )
     |> validate_change(:topic, fn :topic, topic ->
-      if not String.valid?(topic) or topic =~ ~r/[[:cntrl:]]/u do
+      if not String.valid?(topic) or topic =~ ~r/[[:cntrl:]\p{Zl}\p{Zp}]/u do
         [{:topic, "Keep the topic on one line with no control characters."}]
       else
         []

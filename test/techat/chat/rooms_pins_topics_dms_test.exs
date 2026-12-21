@@ -30,6 +30,37 @@ defmodule Techat.Chat.RoomsPinsTopicsDmsTest do
     assert preview =~ "Important release plan"
     assert String.length(preview) <= 80
 
+    # Only the first non-empty line is shown (never joined with later lines).
+    assert Techat.Chat.Pins.preview(%Techat.Chat.Message{
+             body: "first line\nsecond line",
+             deleted_at: nil,
+             uploads: []
+           }) == "first line"
+
+    assert Techat.Chat.Pins.preview(%Techat.Chat.Message{
+             body: "# Heading\n\nParagraph text",
+             deleted_at: nil,
+             uploads: []
+           }) == "Heading"
+
+    assert Techat.Chat.Pins.preview(%Techat.Chat.Message{
+             body: "| a | b |\n|---|---|\n| 1 | 2 |",
+             deleted_at: nil,
+             uploads: []
+           }) == "a b"
+
+    assert Techat.Chat.Pins.preview(%Techat.Chat.Message{
+             body: "```elixir\nx = 1\ny = 2\n```",
+             deleted_at: nil,
+             uploads: []
+           }) == "x = 1"
+
+    assert Techat.Chat.Pins.preview(%Techat.Chat.Message{
+             body: "---",
+             deleted_at: nil,
+             uploads: []
+           }) == "Pinned message"
+
     # Files-only and removed messages still render a readable line.
     files_only = %Techat.Chat.Message{
       body: "",
@@ -76,6 +107,18 @@ defmodule Techat.Chat.RoomsPinsTopicsDmsTest do
     assert {:error, %Ecto.Changeset{}} =
              Chat.rename_room(me, room.id, %{"name" => room.name, "topic" => "line1\nline2"})
 
+    assert {:error, %Ecto.Changeset{}} =
+             Chat.rename_room(me, room.id, %{
+               "name" => room.name,
+               "topic" => "line1\u2028line2"
+             })
+
+    assert {:error, %Ecto.Changeset{}} =
+             Chat.rename_room(me, room.id, %{
+               "name" => room.name,
+               "topic" => "line1\u2029line2"
+             })
+
     # Blank clears to nil.
     assert {:ok, cleared} =
              Chat.rename_room(me, room.id, %{"name" => room.name, "topic" => "   "})
@@ -114,16 +157,22 @@ defmodule Techat.Chat.RoomsPinsTopicsDmsTest do
     # With no messages, newer DM comes first.
     assert Enum.map(Chat.list_my_direct(me), & &1.id) == [dm_kai.id, dm_lee.id]
 
-    # Posting in the older DM moves it to the top.
+    # Posting in the older DM moves it ahead of the empty DM; a newer message in
+    # the other DM in the same second moves that one to the top.
     message_fixture(sam, dm_lee, "ping Lee")
     assert Enum.map(Chat.list_my_direct(me), & &1.id) == [dm_lee.id, dm_kai.id]
 
-    # Closing hides it only for the acting member and does not mark anything read.
+    message_fixture(sam, dm_kai, "ping Kai same second")
+    assert Enum.map(Chat.list_my_direct(me), & &1.id) == [dm_kai.id, dm_lee.id]
+
+    # Closing hides it only for the acting member, leaves it out of unread totals
+    # while closed, and does not mark anything read.
     message_fixture(other.member, dm_lee, "unread before close")
     assert Chat.unread_counts(me)[dm_lee.id].messages == 1
     assert {:ok, _} = Chat.close_direct(me, dm_lee.id)
     assert Enum.map(Chat.list_my_direct(me), & &1.id) == [dm_kai.id]
     assert Enum.map(Chat.list_my_direct(other), & &1.id) == [dm_lee.id]
+    refute Map.has_key?(Chat.unread_counts(me), dm_lee.id)
 
     # A new message brings it back with both unread messages counted.
     message_fixture(other.member, dm_lee, "back again")
@@ -133,7 +182,15 @@ defmodule Techat.Chat.RoomsPinsTopicsDmsTest do
     # Closing again and reopening via start_direct brings it back with its unread count intact.
     assert {:ok, _} = Chat.close_direct(me, dm_lee.id)
     assert Enum.map(Chat.list_my_direct(me), & &1.id) == [dm_kai.id]
+    refute Map.has_key?(Chat.unread_counts(me), dm_lee.id)
     assert {:ok, _} = Chat.start_direct(me, [other.member.id])
+    assert Enum.map(Chat.list_my_direct(me), & &1.id) == [dm_lee.id, dm_kai.id]
+    assert Chat.unread_counts(me)[dm_lee.id].messages == 2
+
+    # Closing again and opening directly (mark_viewed) brings it back too.
+    assert {:ok, _} = Chat.close_direct(me, dm_lee.id)
+    assert Enum.map(Chat.list_my_direct(me), & &1.id) == [dm_kai.id]
+    :ok = Chat.mark_viewed(me, dm_lee)
     assert Enum.map(Chat.list_my_direct(me), & &1.id) == [dm_lee.id, dm_kai.id]
     assert Chat.unread_counts(me)[dm_lee.id].messages == 2
   end

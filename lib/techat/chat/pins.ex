@@ -31,39 +31,63 @@ defmodule Techat.Chat.Pins do
   #{@preview_max} characters. A files-only message lists its file names.
   """
   def preview(%Message{} = message) do
-    cond do
-      Message.deleted?(message) ->
-        "This message was removed."
-
-      true ->
-        text =
-          case message.body do
-            body when is_binary(body) and body != "" ->
-              Techat.Search.PlainText.from_markdown(body)
-
-            _ ->
-              ""
-          end
-
-        text =
-          cond do
-            text != "" ->
-              text
-
-            is_list(message.uploads) and message.uploads != [] ->
+    if Message.deleted?(message) do
+      "This message was removed."
+    else
+      text =
+        case first_plain_line(message.body) do
+          "" ->
+            if is_list(message.uploads) and message.uploads != [] do
               Enum.map_join(message.uploads, ", ", & &1.original_name)
-
-            true ->
+            else
               "Pinned message"
-          end
+            end
 
-        if String.length(text) > @preview_max do
-          String.slice(text, 0, @preview_max - 1) <> "…"
-        else
-          text
+          line ->
+            line
         end
+
+      if String.length(text) > @preview_max do
+        String.slice(text, 0, @preview_max - 1) <> "…"
+      else
+        text
+      end
     end
   end
+
+  defp first_plain_line(body) when is_binary(body) and body != "" do
+    body
+    |> String.split(~r/\R/u)
+    |> Enum.find_value("", fn line ->
+      trimmed = String.trim(line)
+
+      cond do
+        trimmed == "" ->
+          nil
+
+        Regex.match?(~r/^(```|~~~)/, trimmed) ->
+          nil
+
+        Regex.match?(~r/^\|.*\|$/, trimmed) ->
+          cells =
+            trimmed
+            |> String.trim("|")
+            |> String.split("|")
+            |> Enum.map(&(&1 |> Techat.Search.PlainText.from_markdown() |> String.trim()))
+            |> Enum.reject(&(&1 == "" or Regex.match?(~r/^:?-{3,}:?$/, &1)))
+
+          if cells == [], do: nil, else: Enum.join(cells, " ")
+
+        true ->
+          case Techat.Search.PlainText.from_markdown(trimmed) do
+            "" -> nil
+            text -> text
+          end
+      end
+    end)
+  end
+
+  defp first_plain_line(_), do: ""
 
   def change(scope, id, pin?) do
     with {:ok, id} <- Techat.Accounts.parse_id(id),

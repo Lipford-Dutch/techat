@@ -181,11 +181,32 @@ defmodule Techat.Chat.Memberships do
   end
 
   @doc "Notes that the member has the room open, for where they land after signing in."
-  def mark_viewed(%Scope{member: %Member{id: member_id}}, %Room{id: room_id}) do
-    Repo.update_all(
-      from(m in Membership, where: m.room_id == ^room_id and m.member_id == ^member_id),
-      set: [last_viewed_at: DateTime.utc_now()]
-    )
+  def mark_viewed(%Scope{member: %Member{id: member_id}}, %Room{id: room_id} = room) do
+    now = DateTime.utc_now()
+
+    if Room.direct?(room) do
+      {unhidden, _} =
+        Repo.update_all(
+          from(m in Membership,
+            where: m.room_id == ^room_id and m.member_id == ^member_id and not is_nil(m.hidden_at)
+          ),
+          set: [hidden_at: nil, last_viewed_at: now]
+        )
+
+      if unhidden > 0 do
+        Events.rooms_changed(member_id)
+      else
+        Repo.update_all(
+          from(m in Membership, where: m.room_id == ^room_id and m.member_id == ^member_id),
+          set: [last_viewed_at: now]
+        )
+      end
+    else
+      Repo.update_all(
+        from(m in Membership, where: m.room_id == ^room_id and m.member_id == ^member_id),
+        set: [last_viewed_at: now]
+      )
+    end
 
     :ok
   end
