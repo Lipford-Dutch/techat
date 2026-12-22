@@ -43,7 +43,7 @@ defmodule TechatWeb.Mcp.FilesTest do
   defp lines(text, n, acc) when byte_size(text) <= n, do: Enum.reverse([text | acc])
 
   defp lines(text, n, acc) do
-    <<line::binary-size(n), rest::binary>> = text
+    <<line::binary-size(^n), rest::binary>> = text
     lines(rest, n, [line | acc])
   end
 
