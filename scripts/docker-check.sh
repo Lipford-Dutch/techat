@@ -169,6 +169,17 @@ for args in "" "--help" "bogus" "agent" "backup" "restore file --forc"; do
 done
 [ "$(status agent revoke 999)" = "1" ] || fail "a failing techatctl did not exit 1"
 [ "$(wc -l <"$scratch/ctl.err" | tr -d ' ')" = "1" ] || fail "a failing techatctl said more than one line"
+# With no data folder named (a bare release): help and version still run,
+# any other command says so in one sentence, and no crash dump is left.
+bare() { compose exec -T -e TECHAT_DATA= --workdir /tmp techat techatctl "$@"; }
+bare help | grep -q 'backup FILE' || fail "techatctl help did not run without TECHAT_DATA"
+[ "$(bare version)" = "$version" ] || fail "techatctl version did not run without TECHAT_DATA"
+st=0
+bare members list >"$scratch/ctl.out" 2>"$scratch/ctl.err" </dev/null || st=$?
+[ "$st" = "1" ] && [ ! -s "$scratch/ctl.out" ] && [ "$(wc -l <"$scratch/ctl.err" | tr -d ' ')" = "1" ] &&
+  grep -q '^TECHAT_DATA is not set' "$scratch/ctl.err" ||
+  fail "techatctl members list without TECHAT_DATA did not refuse in one sentence: $(cat "$scratch/ctl.err")"
+compose exec -T techat test ! -e /tmp/erl_crash.dump || fail "techatctl without TECHAT_DATA left a crash dump"
 push_key="$(ctl push-keys)"
 [ "${#push_key}" = "87" ] || fail "techatctl push-keys did not print the public key: $push_key"
 [ "$(compose exec -T techat stat -c '%a %U' /data/push_keys.json)" = "600 techat" ] ||

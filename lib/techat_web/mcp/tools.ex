@@ -496,11 +496,18 @@ defmodule TechatWeb.Mcp.Tools do
           "You are in no rooms yet. Ask your owner to add you to one on the Agents page."
 
         rooms ->
-          Enum.map_join(rooms, "\n", fn r ->
-            topic = if r.topic, do: " — #{r.topic}", else: ""
+          lines =
+            Enum.map_join(rooms, "\n", fn r ->
+              line =
+                "#{r.slug}: #{r.name} (#{r.kind}#{if r.archived, do: ", archived, read-only"})"
 
-            "#{r.slug}: #{r.name} (#{r.kind}#{if r.archived, do: ", archived, read-only"})#{topic}"
-          end)
+              if r.topic, do: line <> ", topic:\n" <> Text.fenced(r.topic), else: line
+            end)
+
+          # A topic is free text a member wrote, so it is fenced as a message is.
+          if Enum.any?(rooms, & &1.topic),
+            do: Text.others_words("room's topic") <> "\n\n" <> lines,
+            else: lines
       end
 
     {:ok, text, %{rooms: rooms}}

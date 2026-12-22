@@ -27,7 +27,8 @@ defmodule TechatWeb.MembersLive do
        invite_role: "member",
        invite_for: "",
        invite_for_error: nil,
-       guest_form: nil
+       guest_form: nil,
+       local_links?: false
      )}
   end
 
@@ -75,9 +76,13 @@ defmodule TechatWeb.MembersLive do
       <.one_time_link :if={@new_link} id="new-link" link={@new_link} />
 
       <section aria-labelledby="invite-heading" class="space-y-3">
+        <span id="invite-desktop-app" phx-hook="DesktopApp" hidden></span>
         <h2 id="invite-heading" class="text-author font-semibold">Invite someone</h2>
         <p class="text-meta font-medium text-ink-muted">
           A link works once and for 7 days. Send it to one person yourself; techat sends no email.
+        </p>
+        <p :if={@local_links?} id="invite-local-only" class="text-meta font-medium">
+          Links made here work only on this computer: this workspace runs on it and nowhere else.
         </p>
         <form id="invite-form" phx-change="invite_role" phx-submit="create_invite" class="space-y-3">
           <div class="flex flex-wrap items-start gap-x-6 gap-y-3">
@@ -501,6 +506,11 @@ defmodule TechatWeb.MembersLive do
     end
   end
 
+  # The page runs in the desktop app (the DesktopApp hook). Its local
+  # workspace listens on this computer only, so its invite links say so.
+  def handle_event("desktop_app", _params, socket),
+    do: {:noreply, assign(socket, local_links?: loopback_links?())}
+
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
@@ -557,4 +567,26 @@ defmodule TechatWeb.MembersLive do
     do: "That member is deactivated. Reactivate them first."
 
   defp error_message(_), do: "That member no longer exists. Reload the page."
+
+  # Whether the links this install makes (`url/1`) point at a loopback
+  # address, where only this computer can open them.
+  defp loopback_links?, do: loopback_url?(url(~p"/"))
+
+  @doc false
+  def loopback_url?(link) do
+    case URI.parse(link).host do
+      "localhost" ->
+        true
+
+      host when is_binary(host) ->
+        case :inet.parse_address(String.to_charlist(host)) do
+          {:ok, {127, _, _, _}} -> true
+          {:ok, {0, 0, 0, 0, 0, 0, 0, 1}} -> true
+          _ -> false
+        end
+
+      _ ->
+        false
+    end
+  end
 end

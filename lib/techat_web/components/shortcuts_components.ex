@@ -25,8 +25,10 @@ defmodule TechatWeb.ShortcutsComponents do
      [
        {["Tab"], "Reach the messages: one stop for the whole list"},
        {["Up", "Down"], "Move to the message before or after"},
-       {["Home", "End"], "Move to the first message loaded or the newest"},
-       {["Tab"], "On a message: its links and buttons, then on to the composer"},
+       {["Home", "End"],
+        "Move to the first message loaded or the newest (Fn+Left or Fn+Right on a Mac without them)"},
+       {["Tab"],
+        "On a message: its links and buttons, then on to the composer (links need Option+Tab in Safari and the desktop app)"},
        {["Escape"], "Back to the composer; in a thread's composer, close the thread"},
        {["R"], "Reply in the message's thread"},
        {["E"], "Edit the message, when it is yours"},

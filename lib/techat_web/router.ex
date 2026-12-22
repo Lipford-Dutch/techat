@@ -144,8 +144,9 @@ defmodule TechatWeb.Router do
     delete "/sign-out", MemberSessionController, :delete
   end
 
-  # The service worker renews a push device: the session cookie and this
-  # install's Origin, no CSRF token (`TechatWeb.PushController`).
+  # The service worker renews a push device, and a page ties an older one
+  # to its session: the session cookie and this install's Origin, no CSRF
+  # token (`TechatWeb.PushController`).
   pipeline :push_renew do
     plug :fetch_session
     plug :no_store
@@ -156,6 +157,7 @@ defmodule TechatWeb.Router do
     pipe_through [:push_renew]
 
     post "/push/renew", PushController, :renew
+    post "/push/adopt", PushController, :adopt
   end
 
   # The desktop app's notifications: the session cookie, read without

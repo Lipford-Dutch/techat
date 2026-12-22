@@ -5,9 +5,13 @@ defmodule Techat.Accounts.GettingStarted do
 
   An owner has four steps (invite someone, add an agent, turn on
   notifications on this device, install the app), a member the last three,
-  a guest none. Each step is a fact this module reads from the database,
-  except "Install the app", which only the browser knows (`display-mode:
-  standalone`): the page passes it in. Once every step is done, or the
+  a guest none. In the desktop app, which shows notifications by itself
+  (`assets/js/desktop.js`, nothing to turn on) and is already an app, the
+  last two are left out: an owner has two steps there, a member
+  one. Each step is a fact this module reads from the database, except
+  what only the page knows: whether it runs installed (`display-mode:
+  standalone`) and whether it runs in the desktop app. The page passes
+  those in (`steps/3`). Once every step is done, or the
   person dismisses the strip, `finish/1` stamps `getting_started_done_at`
   and the strip is gone for good.
 
@@ -24,26 +28,37 @@ defmodule Techat.Accounts.GettingStarted do
 
   @type step :: %{key: atom(), label: String.t(), done?: boolean()}
 
+  @typedoc """
+  What only the page knows: `installed?`, it runs as an installed web app;
+  `desktop_app?`, it runs in techat's desktop app. Both false by default.
+  """
+  @type page :: %{optional(:installed?) => boolean(), optional(:desktop_app?) => boolean()}
+
   @doc """
   The steps for the acting person, in order, each with whether it is done;
   `[]` when the strip does not show (a guest, an agent, a deactivated person,
   or one who finished or dismissed it). `session_token` is the page's
-  session, for "this device"; `installed?` what the browser said.
+  session, for "this device"; `page` what the page said of itself (`t:page/0`).
   """
-  def steps(scope, session_token, installed? \\ false)
+  @spec steps(term(), String.t() | nil, page()) :: [step()]
+  def steps(scope, session_token, page \\ %{})
 
-  def steps(%Scope{} = scope, session_token, installed?) do
+  def steps(%Scope{} = scope, session_token, page) when is_map(page) do
+    app? = Map.get(page, :desktop_app?) == true
+
     case shown_to(scope) do
       %Member{getting_started_done_at: nil} = me ->
         [
           me.role == "owner" && %{key: :invite, label: "Invite someone", done?: invited?(me.id)},
           %{key: :agent, label: "Add an agent", done?: has_agent?(me.id)},
-          %{
-            key: :notifications,
-            label: "Turn on notifications on this device",
-            done?: device?(me.id, session_token)
-          },
-          %{key: :install, label: "Install the app", done?: installed? == true}
+          !app? &&
+            %{
+              key: :notifications,
+              label: "Turn on notifications on this device",
+              done?: device?(me.id, session_token)
+            },
+          !app? &&
+            %{key: :install, label: "Install the app", done?: Map.get(page, :installed?) == true}
         ]
         |> Enum.filter(& &1)
 
@@ -52,7 +67,7 @@ defmodule Techat.Accounts.GettingStarted do
     end
   end
 
-  def steps(_scope, _session_token, _installed?), do: []
+  def steps(_scope, _session_token, _page), do: []
 
   # The acting person as the database has them now, when the strip is for
   # them: an active owner or member at the keyboard; never a guest or an

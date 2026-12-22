@@ -14,6 +14,10 @@ defmodule TechatWeb.SignInLive do
     {:ok, assign(socket, form: form, refusal: refusal, page_title: "Sign in")}
   end
 
+  # A hand-made event with an unknown name or a wrong shape changes nothing.
+  @impl true
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
   @impl true
   def render(assigns) do
     ~H"""

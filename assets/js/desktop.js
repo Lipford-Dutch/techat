@@ -30,9 +30,15 @@ const pageUnread = () => {
   return Number.isInteger(count) && count >= 0 ? count : null
 }
 
+// The one test for techat's desktop app: Tauri defines this on every page
+// its webview shows. The app is not sniffed from the user agent. app.js
+// marks the page with it (`html[data-desktop-app]`), and everything else
+// (the DesktopApp hook, the Notifications page, the CSS) reads that.
+export const inDesktopApp = "__TAURI_INTERNALS__" in window
+
 export const startDesktopNotifications = () => {
   const invoke = window.__TAURI_INTERNALS__?.invoke
-  if (!window.isTauri || typeof invoke !== "function") return
+  if (!inDesktopApp || typeof invoke !== "function") return
   // Only a signed-in page carries the unread total.
   const badge = document.getElementById("app-badge")
   if (!badge) return

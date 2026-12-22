@@ -99,6 +99,52 @@ defmodule TechatWeb.FirstHourTest do
       refute has_element?(view, "#getting-started")
     end
 
+    test "in the desktop app an owner sees two steps and can finish; a member one", %{conn: conn} do
+      owner = owner_fixture()
+      conn = sign_in_member(conn, owner)
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      assert has_element?(view, ~s(#getting-started [phx-hook="DesktopApp"]))
+      assert count(view) =~ "0 of 4 done"
+
+      # The page says, once, that it runs in the desktop app.
+      render_hook(view, "desktop_app", %{})
+      assert count(view) =~ "0 of 2 done"
+      assert has_element?(view, "#getting-started-invite")
+      assert has_element?(view, "#getting-started-agent")
+      refute has_element?(view, "#getting-started-notifications")
+      refute has_element?(view, "#getting-started-install")
+
+      {:ok, _invite, _} = Invites.create_invite(scope(owner))
+      assert count(view) =~ "1 of 2 done"
+      agent_fixture(owner, %{name: "Claude"})
+      assert count(view) =~ "2 of 2 done"
+      assert Repo.get!(Member, owner.id).getting_started_done_at
+
+      member = member_fixture()
+
+      {:ok, view, _} =
+        live(sign_in_member(Phoenix.ConnTest.build_conn(), member), ~p"/rooms/general")
+
+      render_hook(view, "desktop_app", %{})
+      assert count(view) =~ "0 of 1 done"
+      assert has_element?(view, "#getting-started-agent")
+    end
+
+    test "steps/3 takes in what the page said of itself" do
+      owner = owner_fixture()
+
+      keys = fn page ->
+        owner |> scope() |> GettingStarted.steps(nil, page) |> Enum.map(& &1.key)
+      end
+
+      assert keys.(%{}) == [:invite, :agent, :notifications, :install]
+      assert keys.(%{desktop_app?: true}) == [:invite, :agent]
+      assert keys.(%{desktop_app?: true, installed?: true}) == [:invite, :agent]
+
+      [_, _, _, install] = GettingStarted.steps(scope(owner), nil, %{installed?: true})
+      assert install.done?
+    end
+
     test "another active person counts as invited, and a revoked invite unticks", %{conn: conn} do
       owner = owner_fixture()
       conn = sign_in_member(conn, owner)
@@ -168,7 +214,8 @@ defmodule TechatWeb.FirstHourTest do
       {:ok, view, _} =
         live(sign_in_member(Phoenix.ConnTest.build_conn(), guest), ~p"/rooms/general")
 
-      for event <- ~w(getting_started_toggle getting_started_dismiss getting_started_installed) do
+      for event <-
+            ~w(getting_started_toggle getting_started_dismiss getting_started_installed desktop_app) do
         render_hook(view, event, %{})
       end
 

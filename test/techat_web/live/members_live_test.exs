@@ -48,6 +48,36 @@ defmodule TechatWeb.MembersLiveTest do
       refute render(view) =~ token
     end
 
+    test "in the desktop app on this computer, says invite links work only here", %{conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/members")
+      assert has_element?(view, ~s(#invite-desktop-app[phx-hook="DesktopApp"]))
+      refute has_element?(view, "#invite-local-only")
+
+      # The page says it runs in the desktop app; this install's links are
+      # on localhost.
+      render_hook(view, "desktop_app", %{})
+
+      assert has_element?(
+               view,
+               "#invite-local-only",
+               "Links made here work only on this computer"
+             )
+
+      assert has_element?(view, "#invite-form")
+    end
+
+    test "only a loopback address counts as this computer" do
+      for link <-
+            ~w(http://localhost:4000/ http://127.0.0.1:52530/ http://127.8.0.1/ http://[::1]:4000/) do
+        assert TechatWeb.MembersLive.loopback_url?(link), link
+      end
+
+      for link <-
+            ~w(https://chat.example.com/ http://192.168.1.4:4000/ http://10.0.0.2/ http://[::]/ http://localhost.example.com/) do
+        refute TechatWeb.MembersLive.loopback_url?(link), link
+      end
+    end
+
     test "revokes an invite", %{conn: conn, owner: owner} do
       {invite, token} = invite_fixture(owner)
       {:ok, view, _} = live(conn, ~p"/members")

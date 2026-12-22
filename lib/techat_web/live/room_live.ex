@@ -150,23 +150,25 @@ defmodule TechatWeb.RoomLive do
     if steps != [] and connected?(socket), do: GettingStarted.subscribe(scope)
 
     strip =
-      if steps != [], do: %{steps: steps, open?: false, installed?: false, finished?: false}
+      if steps != [],
+        do: %{steps: steps, open?: false, page: %{}, finished?: false}
 
     assign(socket, getting_started: strip)
   end
 
-  # Reads the steps again (with what the browser said about installing,
-  # `nil` to keep it). Once every step is done the strip is finished for
-  # good, but stays on this page until the person leaves it, so nothing
-  # moves under them; dismissed in another tab, it goes.
+  # Reads the steps again, with what the page newly said of itself (that it
+  # runs installed, or in the desktop app) added to what it said before.
+  # Once every step is done the strip is finished for good, but stays on
+  # this page until the person leaves it, so nothing moves under them;
+  # dismissed in another tab, it goes.
   defp refresh_getting_started(
          %{assigns: %{getting_started: %{finished?: false} = strip}} = socket,
-         installed?
+         said
        ) do
-    installed? = if is_nil(installed?), do: strip.installed?, else: installed?
+    page = Map.merge(strip.page, said)
     scope = socket.assigns.current_scope
 
-    case GettingStarted.steps(scope, socket.assigns[:session_token], installed?) do
+    case GettingStarted.steps(scope, socket.assigns[:session_token], page) do
       [] ->
         assign(socket, getting_started: nil)
 
@@ -175,12 +177,12 @@ defmodule TechatWeb.RoomLive do
         if finished?, do: GettingStarted.finish(scope)
 
         assign(socket,
-          getting_started: %{strip | steps: steps, installed?: installed?, finished?: finished?}
+          getting_started: %{strip | steps: steps, page: page, finished?: finished?}
         )
     end
   end
 
-  defp refresh_getting_started(socket, _installed?), do: socket
+  defp refresh_getting_started(socket, _said), do: socket
 
   # When each agent in the member list was last active.
   defp assign_agents_active(socket) do
@@ -446,6 +448,7 @@ defmodule TechatWeb.RoomLive do
         addable={@addable}
         members_error={@members_error}
         rename_form={@rename_form}
+        leave_confirm={leave_confirm(@room, @current_scope, @sidebar_rooms)}
       />
 
       <.getting_started :if={@getting_started} strip={@getting_started} />
@@ -889,6 +892,7 @@ defmodule TechatWeb.RoomLive do
       class="border-b border-line bg-base-200 px-4 py-1.5"
       phx-hook=".GettingStarted"
     >
+      <span id="getting-started-desktop-app" phx-hook="DesktopApp" hidden></span>
       <div class="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1">
         <h2 id="getting-started-heading" class="min-w-0 flex-1 text-meta font-medium">
           <span class="font-semibold">Getting started:</span>
@@ -1322,11 +1326,7 @@ defmodule TechatWeb.RoomLive do
                   type="button"
                   class="btn btn-sm"
                   phx-click="leave"
-                  data-confirm={
-                    if @room.kind == "private",
-                      do: "Leave this private room? Someone in it will have to add you back.",
-                      else: "Leave this room?"
-                  }
+                  data-confirm={@leave_confirm}
                 >
                   Leave room
                 </button>
@@ -1797,7 +1797,15 @@ defmodule TechatWeb.RoomLive do
         _params,
         %{assigns: %{getting_started: %{}}} = socket
       ),
-      do: {:noreply, refresh_getting_started(socket, true)}
+      do: {:noreply, refresh_getting_started(socket, %{installed?: true})}
+
+  # Only the page knows it runs in the desktop app (the DesktopApp hook).
+  def handle_event(
+        "desktop_app",
+        _params,
+        %{assigns: %{getting_started: %{}}} = socket
+      ),
+      do: {:noreply, refresh_getting_started(socket, %{desktop_app?: true})}
 
   ## Read state and typing
 
@@ -1904,7 +1912,7 @@ defmodule TechatWeb.RoomLive do
   def handle_info(:flush_read, socket), do: {:noreply, flush_read(socket)}
 
   def handle_info(:getting_started_changed, socket),
-    do: {:noreply, refresh_getting_started(socket, nil)}
+    do: {:noreply, refresh_getting_started(socket, %{})}
 
   def handle_info({:message_created, message}, socket) do
     %{newest: newest, zone: zone} = socket.assigns
@@ -2001,6 +2009,29 @@ defmodule TechatWeb.RoomLive do
     else
       Chat.unsubscribe_room(room)
       push_navigate(socket, to: ~p"/")
+    end
+  end
+
+  # What Leave room asks. A member can rejoin an open room from Browse
+  # rooms; a guest cannot rejoin any room, so for a guest every room reads
+  # as a private one does, and leaving their last room leaves them none.
+  defp leave_confirm(room, scope, sidebar_rooms) do
+    guest? = Techat.Accounts.Member.guest?(scope.member)
+    last? = Enum.all?(sidebar_rooms, &(&1.id == room.id))
+
+    cond do
+      guest? and last? ->
+        "Leave this room? Someone in it or an owner will have to add you back. " <>
+          "It is your last room: you will see no rooms until someone adds you to one."
+
+      guest? ->
+        "Leave this room? Someone in it or an owner will have to add you back."
+
+      room.kind == "private" ->
+        "Leave this private room? Someone in it will have to add you back."
+
+      true ->
+        "Leave this room?"
     end
   end
 

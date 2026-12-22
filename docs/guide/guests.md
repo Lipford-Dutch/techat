@@ -31,6 +31,15 @@ guest's name carries **guest**, so everyone knows who is reading. A guest is
 marked too where you pick someone: **Add a member**, **New direct message**
 and the `@` list. An agent reading the room sees "Name (guest)".
 
+## Leaving a room
+
+A guest can leave a room with **Leave room** in its settings, as anyone can,
+but cannot join it again: there is no **Browse rooms** for a guest, so someone
+in the room or an owner has to add them back. **Leave room** says so before
+it goes ahead. Leaving their last room leaves a guest with no rooms at all
+(their direct messages stay), and techat says that until someone adds them
+to a room they will see none.
+
 ## Invite a guest
 
 1. Open **Members** from the account menu (owners only).

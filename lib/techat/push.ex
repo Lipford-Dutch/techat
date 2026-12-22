@@ -42,6 +42,8 @@ defmodule Techat.Push do
   defdelegate subscribe(scope, attrs, session_token \\ nil), to: Subscriptions
   defdelegate forget_endpoint(member_id, endpoint), to: Subscriptions
   defdelegate renew_device(scope, session_token, attrs), to: Subscriptions, as: :renew
+  defdelegate adopt_device(scope, session_token, attrs), to: Subscriptions, as: :adopt
+  defdelegate devices_without_session(scope), to: Subscriptions, as: :without_session
   defdelegate change_device_name(subscription, attrs \\ %{}), to: Subscriptions, as: :change_name
   defdelegate rename_device(scope, id, attrs), to: Subscriptions, as: :rename
   defdelegate remove_device(scope, id), to: Subscriptions, as: :remove

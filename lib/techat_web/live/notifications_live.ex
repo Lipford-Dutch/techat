@@ -292,17 +292,20 @@ defmodule TechatWeb.NotificationsLive do
 
         async state() {
           // The desktop app's webview has no Web Push: the app shows them
-          // itself (assets/js/desktop.js). Tauri defines this on every page.
-          if ("__TAURI_INTERNALS__" in window) return {state: "desktop"}
+          // itself (assets/js/desktop.js). app.js marks the page before any
+          // LiveView joins (`inDesktopApp`, the one test for the app).
+          if (document.documentElement.hasAttribute("data-desktop-app")) return {state: "desktop"}
           if (!window.isSecureContext) return {state: "insecure"}
           if (appleMobile() && !installed()) return {state: "ios_install"}
           if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window))
             return {state: "unsupported"}
           if (Notification.permission === "denied") return {state: "denied"}
+          // Without permission there is no subscription to look up, and in
+          // WebKit getSubscription() then can stop the page answering (#149).
+          if (Notification.permission !== "granted") return {state: "off"}
           const registration = await this.registration()
           const subscription = await registration.pushManager.getSubscription()
-          if (subscription && Notification.permission === "granted")
-            return {state: "subscribed", endpoint: subscription.endpoint}
+          if (subscription) return {state: "subscribed", endpoint: subscription.endpoint}
           return {state: "off"}
         },
 
@@ -349,6 +352,7 @@ defmodule TechatWeb.NotificationsLive do
         },
 
         async dropSubscription() {
+          if (Notification.permission !== "granted") return this.report()
           const subscription = await (await this.registration()).pushManager.getSubscription()
           if (subscription) await subscription.unsubscribe()
           this.report()

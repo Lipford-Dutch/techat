@@ -22,7 +22,9 @@ the sidebar, the Work tabs, an Every message level and signed-in devices,
 the guest role, room topics and readable pins, direct messages by activity,
 a live Mentions page, Connectors and tokens (`/settings/tokens`), Getting
 started and Connect an agent, and keyboard movement through messages with a
-shortcuts list (`?`). v1.4.0 builds the rest (#99 to #103). All of it is
+shortcuts list (`?`). A skeptic round on the release (macOS with WebKit, and Linux) found #149 to
+#156 and reopened #126, fixed in #157 and #159. v1.4.0 builds the rest (#99
+to #103). All of it is
 planned in `docs/features/review-2026-12-21/PLAN.md`. There can be more than one owner;
 `techatctl reset-link` gets a locked-out owner back in. First run asks
 for the setup code the server prints to its log, unless whoever starts the
@@ -76,6 +78,7 @@ bash scripts/docker-check.sh          # the image, compose, techatctl, backup an
 (cd connector && go test ./...)       # the connector's tests
 bash scripts/accept.sh   # the acceptance: gate plus live checks; CI runs this
 bash scripts/browser-check.sh   # every page in Chromium via Playwright (uvx); needs uv; the Browser workflow runs this
+BROWSER=webkit bash scripts/browser-check.sh   # the same checks in Playwright WebKit (Safari's engine); install it once with `uvx --with playwright==1.65.2 python -m playwright install webkit`
 ```
 
 ## Pointers

@@ -80,6 +80,11 @@ defmodule TechatWeb.MentionsLiveTest do
     assert has_element?(view, "#mentions-count", "3")
     assert has_element?(view, "#mark-all-read")
 
+    assert has_element?(
+             view,
+             ~s(#mark-all-read[title="Marks each room read up to its newest mention."])
+           )
+
     view |> element("#mark-all-read") |> render_click()
 
     for m <- [a, b, reply], do: refute(has_element?(view, "#mention-#{m.id} .mention-new"))
