@@ -327,6 +327,44 @@ defmodule TechatWeb.DesktopNotificationsControllerTest do
     assert response(conn, 401) == ""
   end
 
+  # The feed is the session's alone: a bearer token, a person's or an
+  # agent's, or a signed file address's token gets nothing from it.
+  test "answers nothing to a token without a session",
+       %{lee: lee, sam: sam, general: general} do
+    {:ok, _record, pat} =
+      Techat.Accounts.PersonalTokens.add_token(scope(lee), %{
+        "name" => "laptop",
+        "scopes" => ["read", "write"]
+      })
+
+    {_agent, agent_token} = agent_fixture(lee, %{name: "Helper", rooms: [general]})
+    post_message(sam, general, %{"body" => "@Lee hello"})
+
+    for token <- [pat, agent_token] do
+      conn =
+        ask(build_conn(), 0, [{"x-techat-desktop", "1"}, {"authorization", "Bearer #{token}"}])
+
+      assert response(conn, 401) == ""
+    end
+
+    {:ok, token_scope} = TechatWeb.Api.AgentAuth.authenticate_token(pat)
+    token_scope = %{token_scope | credential: TechatWeb.Api.AgentAuth.credential(pat)}
+    # Signing names a file id only; the feed must ignore the token either way.
+    address = TechatWeb.Api.FileAddress.url(1, token_scope)
+    assert address =~ "/api/files/1/download?token="
+
+    signed =
+      address |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query() |> Map.fetch!("token")
+
+    for path <- [
+          ~p"/desktop/notifications?after=0&token=#{signed}",
+          ~p"/desktop/notifications?token=#{signed}"
+        ] do
+      conn = build_conn() |> put_req_header("x-techat-desktop", "1") |> get(path)
+      assert response(conn, 401) == ""
+    end
+  end
+
   test "answers nothing once the person is deactivated",
        %{conn: conn, owner: owner, lee: lee, sam: sam, general: general} do
     %{"cursor" => cursor} = feed(conn)
