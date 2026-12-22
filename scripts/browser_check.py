@@ -1514,7 +1514,8 @@ def upload_thumbnail(run):
     other.set_viewport_size({"width": 390, "height": 844})
     try:
         other = run.lee.goto(ROOM)
-        expect(message_by_text(other, "a portrait photo").locator("img")).to_be_visible()
+        expect(message_by_text(other, "a portrait photo")
+               .get_by_role("button", name="Open portrait.jpg full size").locator("img")).to_be_visible()
         no_sideways_overflow(other, "the room with a photo, 390px")
     finally:
         other.set_viewport_size({"width": 1280, "height": 800})
