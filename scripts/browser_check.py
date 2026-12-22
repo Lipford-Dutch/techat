@@ -1994,10 +1994,14 @@ def phone(run):
         ensure(focus_inside(page, "#sidebar"), "focus did not move into the drawer")
         page.keyboard.press("Escape")
         expect(sidebar).to_be_hidden()
+        # Each close waits for the drawer to be open, as a person would: a
+        # close inside the 150 ms opening transition is lost in WebKit.
         page.locator("#sidebar-open").click()
+        expect(sidebar).to_be_visible()
         page.get_by_role("button", name="Close the menu").click()
         expect(sidebar).to_be_hidden()
         page.locator("#sidebar-open").click()
+        expect(sidebar).to_be_visible()
         page.locator("#sidebar-backdrop").click(position={"x": 370, "y": 400})
         expect(sidebar).to_be_hidden()
         post(page, "sent from a phone")
