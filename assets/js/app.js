@@ -622,12 +622,13 @@ const covering = () => {
   const panel = document.getElementById("thread-panel")
   return panel && getComputedStyle(panel).position === "fixed" ? panel : null
 }
+const stopsIn = box => Array.from(box.querySelectorAll(FOCUSABLE))
+  .filter(el => el.tabIndex >= 0 && !el.disabled && el.checkVisibility())
 window.addEventListener("keydown", e => {
   if (e.key !== "Tab" || e.defaultPrevented) return
   const box = covering()
   if (!box) return
-  const stops = Array.from(box.querySelectorAll(FOCUSABLE))
-    .filter(el => el.tabIndex >= 0 && !el.disabled && el.checkVisibility())
+  const stops = stopsIn(box)
   if (stops.length === 0) return
   const at = document.activeElement
   const edge = e.shiftKey ? stops[0] : stops.at(-1)
@@ -638,6 +639,20 @@ window.addEventListener("keydown", e => {
   e.preventDefault()
   const to = e.shiftKey ? stops.at(-1) : stops[0]
   to.focus()
+})
+// Safari and the desktop app skip links on Tab (unless set otherwise), so
+// the reachable edge may not be the last stop above and Tab would leave
+// what covers the page: a Tab that takes focus out of it goes round instead.
+let tabbing = null
+window.addEventListener("keydown", e => { if (e.key === "Tab") tabbing = e.shiftKey ? "back" : "on" }, true)
+window.addEventListener("keyup", e => { if (e.key === "Tab") tabbing = null }, true)
+document.addEventListener("focusin", e => {
+  if (!tabbing) return
+  const box = covering()
+  if (!box || box.contains(e.target) || !(e.relatedTarget instanceof Node && box.contains(e.relatedTarget))) return
+  const stops = stopsIn(box)
+  const to = tabbing === "back" ? stops.at(-1) : stops[0]
+  to?.focus()
 })
 
 // Closing the sidebar drawer puts focus back on the menu button. Escape
