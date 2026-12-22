@@ -764,8 +764,16 @@ mod tests {
     /// has `lock` open (when given).
     #[cfg(unix)]
     fn wait_until_running(pid: u32, exe_name: Option<&str>, lock: Option<&Path>) {
+        if !started(pid, exe_name, lock, Duration::from_secs(10)) {
+            panic!("pid {pid} did not start {exe_name:?}");
+        }
+    }
+
+    /// Whether `pid` comes to run `exe_name` with `lock` open within `wait`.
+    #[cfg(unix)]
+    fn started(pid: u32, exe_name: Option<&str>, lock: Option<&Path>, wait: Duration) -> bool {
         let lock = lock.map(|l| fs::canonicalize(l).unwrap());
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + wait;
         while Instant::now() < deadline {
             let exe_ok = exe_name.is_none()
                 || process_executable(pid)
@@ -779,11 +787,11 @@ mod tests {
                 None => true,
             };
             if exe_ok && lock_ok {
-                return;
+                return true;
             }
             thread::sleep(Duration::from_millis(20));
         }
-        panic!("pid {pid} did not start {exe_name:?}");
+        false
     }
 
     /// Starts a copy of this test binary at `exe` as a stand-in server,
@@ -791,11 +799,29 @@ mod tests {
     /// that was killed is, keeping `lock` open when given. Returns once it
     /// runs `exe` and has `lock` open.
     #[cfg(unix)]
+    ///
+    /// On Linux, starting a binary just copied can fail with "text file
+    /// busy" while a process another test forks at that moment still holds
+    /// the copy open for writing, so a start that does not come up is tried
+    /// again a few times.
     fn spawn_orphan_server(exe: &Path, lock: Option<&Path>) -> TestProcess {
         if !exe.exists() {
             fs::create_dir_all(exe.parent().unwrap()).unwrap();
             fs::copy(env::current_exe().unwrap(), exe).unwrap();
         }
+        for _ in 0..4 {
+            let guard = start_orphan_server(exe, lock);
+            if started(guard.pid, Some("beam.smp"), lock, Duration::from_secs(3)) {
+                return guard;
+            }
+        }
+        let guard = start_orphan_server(exe, lock);
+        wait_until_running(guard.pid, Some("beam.smp"), lock);
+        guard
+    }
+
+    #[cfg(unix)]
+    fn start_orphan_server(exe: &Path, lock: Option<&Path>) -> TestProcess {
         let mut cmd = Command::new("/bin/sh");
         cmd.arg("-c")
             .arg("\"$1\" local::tests::stand_in_server --exact --ignored >/dev/null 2>&1 & echo $!")
@@ -808,13 +834,11 @@ mod tests {
         }
         let out = cmd.output().unwrap();
         let pid: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
-        let guard = TestProcess {
+        TestProcess {
             pid,
             exe: Some(exe.to_path_buf()),
             child: None,
-        };
-        wait_until_running(pid, Some("beam.smp"), lock);
-        guard
+        }
     }
 
     /// A detached process that is not ours but names `arg` on its command
