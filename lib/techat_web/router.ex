@@ -180,6 +180,7 @@ defmodule TechatWeb.Router do
     pipe_through [:files]
 
     get "/uploads/:id", UploadController, :attachment
+    get "/uploads/:id/thumbnail", UploadController, :thumbnail
     get "/photos/:id", UploadController, :photo
   end
 
@@ -240,6 +241,7 @@ defmodule TechatWeb.Router do
     pipe_through :api_file_address
 
     get "/files/:id/download", FileController, :download
+    get "/files/:id/thumbnail", FileController, :thumbnail
   end
 
   scope "/api/admin", TechatWeb.Api do

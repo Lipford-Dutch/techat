@@ -223,6 +223,8 @@ defmodule Techat.Chat.Messages do
       message = Repo.preload(message, @preload)
       Direct.unhide_direct(room)
       Events.message(:message_created, message)
+      # Thumbnails are made after the message is out; it shows placeholders.
+      Uploads.Thumbnails.queue(message.uploads)
       Events.activity(room.id, :created, message)
       Techat.Push.message_created(room, message)
       Techat.Webhooks.message_created(room, message)

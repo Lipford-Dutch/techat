@@ -15,6 +15,13 @@ defmodule Techat.Uploads.Upload do
     field :width, :integer
     field :height, :integer
     field :kind, :string
+    # An image attachment's thumbnail (`Techat.Uploads.Thumbnails`).
+    field :thumbnail_name, :string
+    field :thumbnail_width, :integer
+    field :thumbnail_height, :integer
+    field :thumbnail_status, :string
+    field :thumbnail_reason, :string
+    field :animated, :boolean
     belongs_to :uploader, Techat.Accounts.Member
     belongs_to :message, Techat.Chat.Message
 
@@ -23,4 +30,8 @@ defmodule Techat.Uploads.Upload do
 
   @doc "True when the file is one of the image types shown and served inline."
   def image?(%__MODULE__{content_type: type}), do: type in Techat.Uploads.FileType.image_types()
+
+  @doc "True when the upload has a thumbnail to show in place of the original."
+  def thumbnail?(%__MODULE__{thumbnail_status: "made", thumbnail_name: name}), do: is_binary(name)
+  def thumbnail?(_upload), do: false
 end

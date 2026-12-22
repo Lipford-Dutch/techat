@@ -63,6 +63,8 @@ defmodule Techat.Application do
           Techat.Accounts.AgentLimiter,
           Techat.Uploads.UploadLimiter,
           Techat.Uploads.ByteLimiter,
+          # Makes image thumbnails one at a time; the only caller of libvips.
+          Techat.Uploads.Thumbnailer,
           Techat.Uploads.Sweeper,
           Techat.Search.SearchLimiter,
           Techat.Work.ConnectorLimiter,

@@ -151,6 +151,29 @@ defmodule Techat.BackupTest do
     assert Path.wildcard(Path.join(ctx.dir, ".restore-*"), match_dot: true) == []
   end
 
+  test "a thumbnail is backed up and restored with its upload (#102)", ctx do
+    {_owner, _room, name} = seed(ctx)
+    thumb = "cd/ef/" <> String.duplicate("cd", 16)
+
+    Database.with_repo(ctx.db, fn _ ->
+      Repo.query!(
+        "UPDATE uploads SET thumbnail_name = ?1, thumbnail_status = 'made' WHERE stored_name = ?2",
+        [thumb, name]
+      )
+    end)
+
+    write_upload(ctx.dir, thumb, "the thumbnail")
+    archive = Path.join(ctx.root, "backup.tar.gz")
+    assert {:ok, %{manifest: manifest}} = Backup.create(ctx.dir, archive)
+    assert manifest["missing"] == []
+    {:ok, entries, _bytes} = Archive.entries(archive)
+    assert ("uploads/" <> thumb) in entries
+
+    File.rm!(Path.join([ctx.dir, "uploads", thumb]))
+    assert {:ok, _} = Backup.restore(archive, ctx.dir, force: true)
+    assert File.read!(Path.join([ctx.dir, "uploads", thumb])) == "the thumbnail"
+  end
+
   test "restores into an empty folder without --force and keeps nothing", ctx do
     seed(ctx)
     archive = Path.join(ctx.root, "backup.tar.gz")

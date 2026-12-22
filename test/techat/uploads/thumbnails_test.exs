@@ -1,0 +1,428 @@
+defmodule Techat.Uploads.ThumbnailsTest do
+  @moduledoc """
+  Thumbnails (#102): made by the one worker after a message is saved, with
+  the orientation in the pixels and no metadata; refused before libvips for
+  too many pixels; a bad image leaves the message and a row saying why;
+  the worker survives a crash, a timeout and a full queue; removing a
+  message removes its thumbnails; the backfill and the backup carry on.
+  """
+  # The worker is one process outside each test: the sandbox is shared.
+  use Techat.DataCase, async: false
+
+  import Ecto.Query, only: [from: 2]
+  import Techat.AccountsFixtures
+  import Techat.UploadsFixtures
+  import Techat.ImageFixtures
+
+  alias Techat.{Chat, Repo}
+  alias Techat.Accounts.Scope
+  alias Techat.Uploads
+  alias Techat.Uploads.{Storage, Thumbnailer, Thumbnails, Upload}
+  alias Techat.Uploads.Thumbnails.Vips
+
+  setup do
+    thumbnail_config(auto: true)
+    member = member_fixture(%{name: "Sam"})
+    {:ok, general} = Chat.get_room(Scope.for_member(member), "general")
+    %{member: member, scope: Scope.for_member(member), general: general}
+  end
+
+  defp thumbnail_config(opts) do
+    old = Application.get_env(:techat, Thumbnails, [])
+    Application.put_env(:techat, Thumbnails, Keyword.merge(old, opts))
+    on_exit(fn -> Application.put_env(:techat, Thumbnails, old) end)
+  end
+
+  defp post(ctx, files) do
+    files = for {content, name} <- files, do: temp_file(content, name)
+    {:ok, message} = Chat.create_message(ctx.scope, ctx.general, %{"body" => ""}, files)
+    message
+  end
+
+  # The message's uploads once none is pending.
+  defp settled(message, ms \\ 10_000) do
+    uploads = Repo.all(from(u in Upload, where: u.message_id == ^message.id, order_by: u.id))
+
+    cond do
+      Enum.all?(uploads, &(&1.thumbnail_status != "pending")) -> uploads
+      ms <= 0 -> flunk("thumbnails still pending: #{inspect(uploads)}")
+      true -> Process.sleep(20) && settled(message, ms - 20)
+    end
+  end
+
+  defp thumbnail_bytes(%Upload{} = upload), do: File.read!(Uploads.thumbnail_path(upload))
+
+  # Counts each render the worker starts, by upload id.
+  defp watch_renders do
+    test = self()
+    id = "thumbnail-renders-#{System.unique_integer()}"
+
+    :telemetry.attach(
+      id,
+      [:techat, :thumbnail, :render],
+      fn _event, _m, %{upload_id: upload_id}, _ -> send(test, {:render, upload_id}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  describe "made when a message is saved" do
+    test "for each of the four types, as WebP covering 480 by 300", ctx do
+      message =
+        post(ctx, [
+          {image(:jpeg, 4000, 3000), "photo.jpg"},
+          {image(:png, 1200, 600), "chart.png"},
+          {image(:gif, 64, 32), "small.gif"},
+          {image(:webp, 600, 1200), "tall.webp"}
+        ])
+
+      [jpeg, png, gif, webp] = settled(message)
+
+      for upload <- [jpeg, png, gif, webp] do
+        assert upload.thumbnail_status == "made"
+        assert <<"RIFF", _::32, "WEBP", _::binary>> = thumbnail_bytes(upload)
+      end
+
+      assert {jpeg.thumbnail_width, jpeg.thumbnail_height} == {480, 360}
+      assert {png.thumbnail_width, png.thumbnail_height} == {600, 300}
+      # Never larger than the original.
+      assert {gif.thumbnail_width, gif.thumbnail_height} == {64, 32}
+      assert {webp.thumbnail_width, webp.thumbnail_height} == {480, 960}
+      assert decode(thumbnail_bytes(png)) |> elem(2) |> close?(quarters().tl)
+    end
+
+    test "a file that is not an image gets none and no status", ctx do
+      message = post(ctx, [{"just text", "notes.txt"}])
+      assert [%Upload{thumbnail_status: nil, thumbnail_name: nil}] = settled(message)
+    end
+
+    test "the message goes out again with the thumbnail", ctx do
+      Chat.subscribe_room(ctx.scope, ctx.general)
+      message = post(ctx, [{image(:png, 100, 100), "a.png"}])
+      assert_receive {:message_created, %{id: id}} when id == message.id
+      assert_receive {:message_updated, %{id: ^id, uploads: [upload]}}, 5_000
+      assert upload.thumbnail_status == "made"
+    end
+  end
+
+  describe "orientation and metadata" do
+    # The stored corner that ends up top left for each EXIF orientation.
+    @top_left %{1 => :tl, 2 => :tr, 3 => :br, 4 => :bl, 5 => :tl, 6 => :bl, 7 => :br, 8 => :tr}
+
+    for format <- [:jpeg, :webp] do
+      test "orientations 1 to 8 are applied to the pixels of a #{format}", ctx do
+        for orientation <- 1..8 do
+          bytes = image(unquote(format), 64, 32, orientation: orientation)
+          message = post(ctx, [{bytes, "o#{orientation}.img"}])
+          [upload] = settled(message)
+
+          # The row keeps the size the picture is shown at (#127).
+          shown = if orientation in 5..8, do: {32, 64}, else: {64, 32}
+          assert {upload.width, upload.height} == shown
+          assert {upload.thumbnail_width, upload.thumbnail_height} == shown
+
+          {w, h, corner} = decode(thumbnail_bytes(upload))
+          assert {w, h} == shown
+
+          assert close?(corner, quarters()[@top_left[orientation]]),
+                 "orientation #{orientation}: top left #{inspect(corner)}"
+
+          # The original keeps its tag, unchanged.
+          original = File.read!(Uploads.path(upload))
+          assert byte_size(original) == upload.size
+        end
+      end
+    end
+
+    test "a thumbnail carries no EXIF, GPS or XMP", ctx do
+      message = post(ctx, [{image(:jpeg, 640, 480, orientation: 6), "gps.jpg"}])
+      [upload] = settled(message)
+      bytes = thumbnail_bytes(upload)
+
+      # A plain VP8 WebP: no VP8X header, so no metadata chunk at all.
+      assert <<"RIFF", _::32, "WEBP", "VP8", _, _::binary>> = bytes
+      refute bytes =~ "VP8X"
+      refute bytes =~ "EXIF"
+      refute bytes =~ "Exif"
+      refute bytes =~ "XMP"
+      refute bytes =~ "GPS"
+      refute bytes =~ "ICCP"
+    end
+  end
+
+  describe "animation" do
+    test "an animated GIF gets its first frame, still, and says it is animated", ctx do
+      message = post(ctx, [{animated_gif(32, 16, 3), "moving.gif"}])
+      [upload] = settled(message)
+      assert upload.animated == true
+      assert {upload.thumbnail_width, upload.thumbnail_height} == {32, 16}
+      {32, 16, _} = decode(thumbnail_bytes(upload))
+    end
+
+    test "a still GIF is not animated", ctx do
+      [upload] = settled(post(ctx, [{image(:gif, 32, 16), "still.gif"}]))
+      assert upload.animated == false
+    end
+  end
+
+  describe "limits before libvips" do
+    test "a PNG claiming 50,000 by 50,000 never reaches libvips", ctx do
+      watch_renders()
+      message = post(ctx, [{png(50_000, 50_000), "bomb.png"}])
+      [upload] = settled(message)
+      assert upload.thumbnail_status == "none"
+      assert upload.thumbnail_reason == "too_large"
+      refute_received {:render, _}
+      # The message and its original stay.
+      assert File.regular?(Uploads.path(upload))
+    end
+
+    test "the budget is configurable", ctx do
+      thumbnail_config(max_megapixels: 1)
+      watch_renders()
+      [upload] = settled(post(ctx, [{image(:png, 1001, 1000), "big.png"}]))
+      assert upload.thumbnail_reason == "too_large"
+      refute_received {:render, _}
+    end
+
+    test "an image whose size is not in its header gets none", ctx do
+      watch_renders()
+      # A JPEG start with no frame header.
+      [upload] = settled(post(ctx, [{<<0xFF, 0xD8, 0xFF, 0xD9>>, "nosize.jpg"}]))
+      assert upload.thumbnail_reason == "too_large"
+      refute_received {:render, _}
+    end
+
+    test "libvips's own reading of the size must agree with techat's" do
+      path = Path.join(test_files_dir(), "real.png")
+      File.mkdir_p!(test_files_dir())
+      File.write!(path, image(:png, 400, 300))
+      # Techat read 10 by 10; the file is really 400 by 300.
+      assert {:error, :size_mismatch} = Vips.render(path, {10, 10}, {10, 10}, 50_000_000)
+      assert {:ok, %{width: 400}} = Vips.render(path, {300, 400}, {400, 300}, 50_000_000)
+      assert {:error, :too_large} = Vips.render(path, {400, 300}, {40, 30}, 1_000)
+    end
+  end
+
+  describe "a bad image" do
+    test "an SVG and an HTML file named .jpg reach no loader" do
+      File.mkdir_p!(test_files_dir())
+
+      for {content, name} <- [
+            {~s(<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>), "svg.jpg"},
+            {"<html><body>hi</body></html>", "page.jpg"}
+          ] do
+        path = Path.join(test_files_dir(), name)
+        File.write!(path, content)
+        assert {:error, :not_image} = Vips.render(path, {10, 10}, {10, 10}, 50_000_000)
+      end
+    end
+
+    test "is stored as a file with no thumbnail, never refused", ctx do
+      message =
+        post(ctx, [
+          {svg_with_script(), "svg.jpg"},
+          {"<html></html>", "page.jpg"},
+          {"", "empty.jpg"}
+        ])
+
+      for upload <- settled(message) do
+        assert upload.content_type == "application/octet-stream"
+        assert upload.thumbnail_status == nil
+      end
+    end
+
+    test "a truncated JPEG gets a thumbnail, as a browser would show it", ctx do
+      full = image(:jpeg, 1200, 900)
+      half = binary_part(full, 0, div(byte_size(full), 2))
+      [upload] = settled(post(ctx, [{half, "cut.jpg"}]))
+      assert upload.thumbnail_status == "made"
+    end
+
+    test "a header with garbage after it gets none", ctx do
+      bytes = png(64, 32) <> :crypto.strong_rand_bytes(256)
+      [upload] = settled(post(ctx, [{bytes, "garbage.png"}]))
+      assert upload.thumbnail_status == "none"
+      assert upload.thumbnail_reason in ["not_image", "decode_error", "size_mismatch"]
+      assert File.regular?(Uploads.path(upload))
+    end
+  end
+
+  describe "the worker" do
+    test "makes one thumbnail at a time", ctx do
+      test = self()
+      id = "one-at-a-time"
+
+      # At each render, every render before it has finished.
+      :telemetry.attach(
+        id,
+        [:techat, :thumbnail, :render],
+        fn _, _, %{upload_id: upload_id}, _ ->
+          earlier =
+            Repo.all(
+              from(u in Upload,
+                where: u.id < ^upload_id and u.thumbnail_status == "pending",
+                select: u.id
+              )
+            )
+
+          send(test, {:render, upload_id, earlier})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(id) end)
+      files = for i <- 1..5, do: {image(:jpeg, 1600, 1200), "p#{i}.jpg"}
+      message = post(ctx, files)
+      settled(message)
+
+      for _ <- 1..5 do
+        assert_received {:render, _id, []}
+      end
+    end
+
+    test "a full queue leaves no thumbnail, and the backfill makes it", ctx do
+      thumbnail_config(max_queue: 1)
+      :sys.suspend(Thumbnailer)
+      message = post(ctx, for(i <- 1..3, do: {image(:png, 64, 32), "q#{i}.png"}))
+      :sys.resume(Thumbnailer)
+
+      [a, b, c] = settled(message)
+      assert a.thumbnail_status == "made"
+      assert b.thumbnail_status == "made"
+      assert {c.thumbnail_status, c.thumbnail_reason} == {"none", "queue_full"}
+
+      thumbnail_config(max_queue: 50)
+      assert {:ok, %{made: 1, skipped: 0, failed: 0}} = Thumbnails.backfill()
+      assert Repo.get!(Upload, c.id).thumbnail_status == "made"
+    end
+
+    test "a job killed mid-thumbnail leaves the message and a crashed row", ctx do
+      test = self()
+      id = "kill-the-job"
+
+      :telemetry.attach(
+        id,
+        [:techat, :thumbnail, :render],
+        fn _, _, _, _ -> send(test, :rendering) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(id) end)
+      # A large PNG has no shrink-on-load: plenty of time to catch it.
+      message = post(ctx, [{image(:png, 7000, 7000), "slow.png"}])
+      assert_receive :rendering, 5_000
+      %{running: %{pid: job}} = :sys.get_state(Thumbnailer)
+      Process.exit(job, :kill)
+
+      [upload] = settled(message, 30_000)
+      assert {upload.thumbnail_status, upload.thumbnail_reason} == {"none", "crashed"}
+      assert {:ok, _} = Chat.get_message(ctx.scope, message.id)
+      # The worker carries on.
+      [next] = settled(post(ctx, [{image(:png, 64, 32), "next.png"}]))
+      assert next.thumbnail_status == "made"
+    end
+
+    test "a thumbnail that takes too long is stopped", ctx do
+      thumbnail_config(timeout_ms: 1)
+      [upload] = settled(post(ctx, [{image(:png, 7000, 7000), "slow.png"}]), 30_000)
+      assert {upload.thumbnail_status, upload.thumbnail_reason} == {"none", "timeout"}
+      thumbnail_config(timeout_ms: 30_000)
+      [next] = settled(post(ctx, [{image(:png, 64, 32), "next.png"}]))
+      assert next.thumbnail_status == "made"
+    end
+
+    test "the worker killed with work queued restarts and marks it interrupted", ctx do
+      :sys.suspend(Thumbnailer)
+      message = post(ctx, [{image(:png, 64, 32), "a.png"}, {image(:png, 64, 32), "b.png"}])
+      old = Process.whereis(Thumbnailer)
+      ref = Process.monitor(old)
+      Process.exit(old, :kill)
+      assert_receive {:DOWN, ^ref, :process, _, :killed}
+
+      uploads = settled(message)
+      assert Enum.all?(uploads, &(&1.thumbnail_reason == "interrupted"))
+      assert Process.whereis(Thumbnailer) != old
+      assert {:ok, %{made: 2}} = Thumbnails.backfill()
+    end
+  end
+
+  describe "removing" do
+    test "a removed message takes its thumbnails with it", ctx do
+      message = post(ctx, [{image(:png, 64, 32), "a.png"}])
+      [upload] = settled(message)
+      thumb = Uploads.thumbnail_path(upload)
+      assert File.regular?(thumb)
+
+      {:ok, _} = Chat.delete_message(ctx.scope, message.id)
+      refute File.exists?(thumb)
+      refute File.exists?(Uploads.path(upload))
+    end
+
+    test "the sweep keeps a thumbnail its row names and removes one no row names", ctx do
+      [upload] = settled(post(ctx, [{image(:png, 64, 32), "a.png"}]))
+      {:ok, orphan} = Storage.put_binary("not anyone's")
+      old = System.os_time(:second) - 7200
+
+      for name <- [upload.thumbnail_name, orphan],
+          do: File.touch!(Storage.path!(name), old)
+
+      Uploads.sweep(3600)
+      assert File.regular?(Uploads.thumbnail_path(upload))
+      refute File.exists?(Storage.path!(orphan))
+    end
+
+    test "stripping old uploads leaves thumbnails and sizes alone", ctx do
+      [upload] = settled(post(ctx, [{image(:jpeg, 64, 32, orientation: 6), "a.jpg"}]))
+      before = thumbnail_bytes(upload)
+      {:ok, _} = Uploads.strip_stored()
+      after_strip = Repo.get!(Upload, upload.id)
+      assert {after_strip.width, after_strip.height} == {32, 64}
+      assert thumbnail_bytes(after_strip) == before
+    end
+  end
+
+  describe "the backfill" do
+    setup ctx do
+      thumbnail_config(auto: false)
+      message = post(ctx, for(i <- 1..4, do: {image(:png, 64, 32), "old#{i}.png"}))
+      big = post(ctx, [{png(50_000, 50_000), "bomb.png"}, {"text", "a.txt"}])
+      # Stored before thumbnails existed.
+      Repo.update_all(Upload, set: [thumbnail_status: nil])
+      thumbnail_config(auto: true)
+      %{message: message, big: big}
+    end
+
+    test "makes what is missing, counts, and changes nothing the second time", ctx do
+      assert {:ok, %{made: 4, skipped: 1, failed: 0}} = Thumbnails.backfill()
+      assert Enum.all?(settled(ctx.message), &(&1.thumbnail_status == "made"))
+      assert {:ok, %{made: 0, skipped: 0, failed: 0}} = Thumbnails.backfill()
+    end
+
+    test "picks up where a killed run stopped", _ctx do
+      test = self()
+
+      pid =
+        spawn(fn ->
+          Thumbnails.backfill(fn outcome ->
+            send(test, {:one, outcome})
+            Process.sleep(:infinity)
+          end)
+        end)
+
+      assert_receive {:one, :made}, 5_000
+      Process.exit(pid, :kill)
+
+      assert {:ok, %{made: 3, skipped: 1, failed: 0}} = Thumbnails.backfill()
+      assert {:ok, %{made: 0}} = Thumbnails.backfill()
+    end
+
+    test "the release command says what it did" do
+      assert {:ok, text} = Techat.Release.thumbnail_uploads()
+      assert text =~ "Made 4 thumbnails."
+      assert text =~ "Skipped 1"
+      assert text =~ "0 could not be read."
+    end
+  end
+end

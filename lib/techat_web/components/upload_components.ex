@@ -34,8 +34,10 @@ defmodule TechatWeb.UploadComponents do
   end
 
   @doc """
-  The attach button beside the composer's box. It opens the file picker,
-  and pasting a file into the composer attaches it.
+  The attach buttons beside the composer's box: "Attach files" opens the
+  file picker for any file, and pasting a file into the composer attaches
+  it; "Attach photos" opens a picker for images only (`photo_accept/0`),
+  so a phone offers its photo library and an iPhone sends JPEG.
   """
   attr :upload, :any, required: true
   attr :id, :string, default: "attach-button"
@@ -72,8 +74,60 @@ defmodule TechatWeb.UploadComponents do
         destroyed() { this.form?.removeEventListener("paste", this.onPaste) }
       }
     </script>
+    <button
+      id={"#{@id}-photos"}
+      type="button"
+      class="btn btn-ghost btn-sm btn-square"
+      aria-label="Attach photos"
+      phx-hook=".AttachPhotos"
+      data-input={"#{@id}-photo-input"}
+      data-upload={@upload.name}
+    >
+      <.icon name="hero-photo" class="size-4" />
+    </button>
+    <input
+      id={"#{@id}-photo-input"}
+      type="file"
+      accept={photo_accept()}
+      multiple
+      class="sr-only"
+      tabindex="-1"
+      aria-hidden="true"
+    />
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".AttachPhotos">
+      // The photo picker: its own input, which asks for the four image
+      // types only, so an iPhone hands over a JPEG instead of an HEIC.
+      // What it picks is uploaded like any attached file. Its events stop
+      // here, so the composer's form never sees the input.
+      export default {
+        mounted() {
+          this.input = document.getElementById(this.el.dataset.input)
+          this.el.addEventListener("click", () => this.input?.click())
+          this.onChange = e => {
+            e.stopPropagation()
+            const files = Array.from(this.input.files || [])
+            if (files.length > 0) this.upload(this.el.dataset.upload, files)
+            this.input.value = ""
+          }
+          this.stop = e => e.stopPropagation()
+          this.input?.addEventListener("change", this.onChange)
+          this.input?.addEventListener("input", this.stop)
+        },
+        destroyed() {
+          this.input?.removeEventListener("change", this.onChange)
+          this.input?.removeEventListener("input", this.stop)
+        }
+      }
+    </script>
     """
   end
+
+  @doc """
+  What the photo picker asks for: the four image types techat shows,
+  JPEG first. Safari on an iPhone converts a photo to the first type
+  listed when HEIC is not among them.
+  """
+  def photo_accept, do: "image/jpeg,image/png,image/gif,image/webp"
 
   @doc """
   The files chosen for the next message: an image preview or a file icon,
@@ -201,25 +255,50 @@ defmodule TechatWeb.UploadComponents do
   attr :upload, :map, required: true
   attr :prefix, :string, required: true
 
-  # `.upload--image`: a 240 by 150 box on `surface-300`, the image covering
-  # it, so the list never jumps whatever the image's size.
+  # `.upload--image`: a 240 by 150 box on `surface-300`, the thumbnail
+  # covering it, so the list never jumps whatever the image's size or
+  # when the thumbnail arrives. While the thumbnail is being made the box
+  # is empty; an image with none says so with a photo icon. Only a file
+  # stored before thumbnails existed (status nil, until the backfill) shows
+  # its original here. The original loads in the dialog, when it opens.
   defp image_preview(assigns) do
+    upload = assigns.upload
+
     assigns =
       assign(assigns,
-        src: ~p"/uploads/#{assigns.upload.id}",
-        dialog: "#{assigns.prefix}-upload-dialog-#{assigns.upload.id}"
+        src: ~p"/uploads/#{upload.id}",
+        dialog: "#{assigns.prefix}-upload-dialog-#{upload.id}",
+        shown: preview_kind(upload),
+        animated: upload.animated == true
       )
 
     ~H"""
     <button
       id={"#{@prefix}-upload-open-#{@upload.id}"}
       type="button"
-      class="mt-1 block h-[150px] w-60 max-w-full cursor-zoom-in overflow-hidden rounded-md border border-line bg-base-300 p-0"
+      class="relative mt-1 block h-[150px] w-60 max-w-full cursor-zoom-in overflow-hidden rounded-md border border-line bg-base-300 p-0"
       phx-hook=".ImageDialog"
       data-dialog={@dialog}
-      aria-label={"Open #{@upload.original_name} full size"}
+      data-preview={@shown}
+      aria-busy={if @shown == "pending", do: "true"}
+      aria-label={
+        if @animated,
+          do: "Play #{@upload.original_name}",
+          else: "Open #{@upload.original_name} full size"
+      }
     >
       <img
+        :if={@shown == "thumbnail"}
+        src={~p"/uploads/#{@upload.id}/thumbnail"}
+        alt={@upload.original_name}
+        width={@upload.thumbnail_width}
+        height={@upload.thumbnail_height}
+        loading="lazy"
+        decoding="async"
+        class="block size-full object-cover"
+      />
+      <img
+        :if={@shown == "original"}
         src={@src}
         alt={@upload.original_name}
         width={@upload.width}
@@ -228,6 +307,20 @@ defmodule TechatWeb.UploadComponents do
         decoding="async"
         class="block size-full object-cover"
       />
+      <span
+        :if={@shown == "none"}
+        class="flex size-full flex-col items-center justify-center gap-1 text-ink-muted"
+      >
+        <.icon name="hero-photo" class="size-6" />
+        <span class="text-meta font-medium">No preview</span>
+      </span>
+      <span
+        :if={@animated and @shown == "thumbnail"}
+        class="absolute inset-0 m-auto flex size-10 items-center justify-center rounded-full bg-neutral/70 text-neutral-content"
+        aria-hidden="true"
+      >
+        <.icon name="hero-play-solid" class="size-5" />
+      </span>
     </button>
     <dialog id={@dialog} class="modal" aria-label={@upload.original_name} phx-update="ignore">
       <div class="modal-box w-auto max-w-[95vw] rounded-lg p-3">
@@ -242,22 +335,45 @@ defmodule TechatWeb.UploadComponents do
             </button>
           </form>
         </div>
-        <img src={@src} alt={@upload.original_name} loading="lazy" class="max-h-[80vh] max-w-full" />
+        <img
+          data-src={@src}
+          alt={@upload.original_name}
+          width={@upload.width}
+          height={@upload.height}
+          class="h-auto max-h-[80vh] max-w-full object-contain"
+        />
       </div>
       <form method="dialog" class="modal-backdrop">
         <button type="submit" tabindex="-1">Close</button>
       </form>
     </dialog>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".ImageDialog">
-      // Opens the image full size; Escape, the close button or a click
-      // outside closes it.
+      // Opens the image full size, loading the original only now; Escape,
+      // the close button or a click outside closes it.
       export default {
         mounted() {
-          this.el.addEventListener("click", () => document.getElementById(this.el.dataset.dialog)?.showModal())
+          this.el.addEventListener("click", () => {
+            const dialog = document.getElementById(this.el.dataset.dialog)
+            const img = dialog?.querySelector("img[data-src]")
+            if (img && !img.getAttribute("src")) img.src = img.dataset.src
+            dialog?.showModal()
+          })
         }
       }
     </script>
     """
+  end
+
+  # What the preview box shows: the thumbnail, nothing yet (one is being
+  # made), "No preview" (none could be made), or, for a file stored before
+  # thumbnails existed, the original.
+  defp preview_kind(%Upload{} = upload) do
+    cond do
+      Upload.thumbnail?(upload) -> "thumbnail"
+      upload.thumbnail_status == "pending" -> "pending"
+      upload.thumbnail_status == "none" -> "none"
+      true -> "original"
+    end
   end
 
   attr :upload, :map, required: true

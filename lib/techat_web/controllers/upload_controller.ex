@@ -1,7 +1,8 @@
 defmodule TechatWeb.UploadController do
   @moduledoc """
   Serves stored files: `GET /uploads/:id` for an attachment, to a signed-in
-  member who may read its room, and `GET /photos/:id` for a member's photo,
+  member who may read its room (and `GET /uploads/:id/thumbnail` for an
+  image's thumbnail, to the same people), and `GET /photos/:id` for a member's photo,
   to any signed-in member. Everyone else, and any id that does not name such
   a file, gets the same 404.
 
@@ -17,6 +18,37 @@ defmodule TechatWeb.UploadController do
 
   def attachment(conn, %{"id" => id}), do: serve(conn, &Uploads.get_attachment/2, id)
   def photo(conn, %{"id" => id}), do: serve(conn, &Uploads.get_photo/2, id)
+
+  @doc """
+  `GET /uploads/:id/thumbnail`: an image attachment's thumbnail, to whoever
+  may fetch the attachment itself, and the same 404 otherwise (or while it
+  has none). Always `image/webp`, whatever the original was. A thumbnail
+  never changes, so the browser may keep it privately.
+  """
+  def thumbnail(conn, %{"id" => id}) do
+    with scope when not is_nil(scope) <- conn.assigns.current_scope,
+         {:ok, upload} <- Uploads.get_attachment(scope, id),
+         path when is_binary(path) <- Uploads.thumbnail_path(upload),
+         true <- File.regular?(path) do
+      conn
+      |> put_thumbnail_headers()
+      |> put_resp_header("cache-control", "private, max-age=31536000, immutable")
+      |> send_file(200, path)
+    else
+      _ -> not_found(conn)
+    end
+  end
+
+  @doc false
+  # What every thumbnail response says, here and in the API: a fixed type,
+  # never one from the file, `nosniff` and a sandboxing policy.
+  def put_thumbnail_headers(conn) do
+    conn
+    |> put_resp_header("x-content-type-options", "nosniff")
+    |> put_resp_header("content-security-policy", "sandbox; default-src 'none'")
+    |> put_resp_header("content-disposition", "inline")
+    |> put_resp_content_type("image/webp", nil)
+  end
 
   defp serve(conn, fetch, id) do
     with scope when not is_nil(scope) <- conn.assigns.current_scope,

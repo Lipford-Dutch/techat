@@ -114,6 +114,11 @@ config :techat, Techat.Uploads,
   max_photo_mb: upload_mb.("TECHAT_MAX_PHOTO_MB", 5),
   max_upload_mb_per_hour: upload_mb.("TECHAT_MAX_UPLOAD_MB_PER_HOUR", 500)
 
+# Image thumbnails (#102): an image with more pixels than this, in
+# megapixels, gets no thumbnail and never reaches the image library.
+config :techat, Techat.Uploads.Thumbnails,
+  max_megapixels: whole_number.("TECHAT_THUMBNAIL_MAX_MEGAPIXELS", 50, 1, 1_000, 50)
+
 # The most a restore may unpack, in GB (decimal): an archive whose entries
 # declare more is refused before anything is written (Techat.Backup).
 config :techat, Techat.Backup,

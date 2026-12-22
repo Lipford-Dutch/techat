@@ -181,7 +181,9 @@ defmodule TechatWeb.Api.JSON do
   @doc """
   A file on a message: its id, name, type (`content_type`, and `type`, the
   older name for it), size in bytes, width and height for an image, and a
-  signed `url` for the viewer that lasts five minutes, or nil without one.
+  signed `url` for the viewer that lasts five minutes, or nil without one,
+  and for an image with a thumbnail a `thumbnail_url` signed the same way
+  (nil when it has none, or no `url`).
   """
   def file(upload, viewer) do
     %{
@@ -192,7 +194,11 @@ defmodule TechatWeb.Api.JSON do
       size: upload.size,
       width: upload.width,
       height: upload.height,
-      url: TechatWeb.Api.FileAddress.url(upload.id, viewer)
+      url: TechatWeb.Api.FileAddress.url(upload.id, viewer),
+      thumbnail_url:
+        if(Techat.Uploads.Upload.thumbnail?(upload),
+          do: TechatWeb.Api.FileAddress.thumbnail_url(upload.id, viewer)
+        )
     }
   end
 

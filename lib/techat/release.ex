@@ -42,6 +42,7 @@ defmodule Techat.Release do
     agent revoke ID                     revoke an agent
     search rebuild                      rebuild the search index
     uploads strip                       remove metadata from images stored before it was removed
+    uploads thumbnails                  make thumbnails for images stored before they existed
     push-keys [--rotate]                print the push public key, or make a new pair
     backup FILE                         back up the data folder to FILE (- for standard output)
     restore FILE [--force] [--keep-connections]
@@ -170,6 +171,7 @@ defmodule Techat.Release do
   defp command(["agent", "revoke", id]), do: revoke_agent(id)
   defp command(["search", "rebuild"]), do: rebuild_search()
   defp command(["uploads", "strip"]), do: strip_uploads()
+  defp command(["uploads", "thumbnails"]), do: thumbnail_uploads()
   defp command(["push-keys"]), do: push_keys(false)
   defp command(["push-keys", "--rotate"]), do: push_keys(true)
   defp command(["backup", file]) when file != "", do: backup(file)
@@ -680,6 +682,26 @@ defmodule Techat.Release do
 
     {:ok, "Removed metadata from #{changed} stored #{images}." <> skipped}
   end
+
+  @doc """
+  Makes thumbnails for image attachments stored before thumbnails existed,
+  and tries again those the server could not queue, one at a time, and
+  says how many it made, skipped and could not make. Safe beside a running
+  server and safe to run again; a stopped run picks up where it left off.
+  """
+  def thumbnail_uploads do
+    start()
+    {:ok, %{made: made, skipped: skipped, failed: failed}} = Techat.Uploads.Thumbnails.backfill()
+
+    {:ok,
+     "Made #{made} #{plural(made, "thumbnail", "thumbnails")}. " <>
+       "Skipped #{skipped} (over #{div(Techat.Uploads.Thumbnails.budget_pixels(), 1_000_000)} " <>
+       "megapixels, not an image, or removed). " <>
+       "#{failed} could not be read."}
+  end
+
+  defp plural(1, one, _many), do: one
+  defp plural(_n, _one, many), do: many
 
   @doc "Drops and rebuilds the search index."
   def rebuild_search do
