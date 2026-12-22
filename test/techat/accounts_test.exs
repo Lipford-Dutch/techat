@@ -5,6 +5,14 @@ defmodule Techat.AccountsTest do
   alias Techat.Accounts.{Member, MemberToken, Scope, SignInLimiter}
   alias Techat.Accounts.Admin
 
+  # The fastest of five tries, in microseconds. One try can be preempted on a
+  # loaded machine and look several times slower; the fastest is what the
+  # code costs, so the ratio still catches a missing dummy hash (about 100
+  # times off) without failing on a busy machine (#126).
+  defp fastest(fun) do
+    1..5 |> Enum.map(fn _ -> fun |> :timer.tc() |> elem(0) end) |> Enum.min()
+  end
+
   describe "first run" do
     test "an install with no members needs setup, and the first owner ends it" do
       assert Accounts.setup_needed?()
@@ -83,8 +91,8 @@ defmodule Techat.AccountsTest do
       on_exit(fn -> Application.put_env(:pbkdf2_elixir, :rounds, 1) end)
       member_fixture(%{"email" => "slow@example.com"})
 
-      {known, _} = :timer.tc(fn -> Accounts.sign_in("slow@example.com", "x", "1.1.1.3") end)
-      {unknown, _} = :timer.tc(fn -> Accounts.sign_in("no@example.com", "x", "1.1.1.4") end)
+      known = fastest(fn -> Accounts.sign_in("slow@example.com", "x", "1.1.1.3") end)
+      unknown = fastest(fn -> Accounts.sign_in("no@example.com", "x", "1.1.1.4") end)
 
       assert unknown / known > 0.5 and unknown / known < 2
     end
@@ -108,12 +116,12 @@ defmodule Techat.AccountsTest do
         set: [deactivated_at: DateTime.utc_now(:second)]
       )
 
-      {gone, _} =
-        :timer.tc(fn ->
+      gone =
+        fastest(fn ->
           Accounts.sign_in("gone@example.com", valid_member_password(), "1.1.2.1")
         end)
 
-      {wrong, _} = :timer.tc(fn -> Accounts.sign_in("here@example.com", "wrong", "1.1.2.2") end)
+      wrong = fastest(fn -> Accounts.sign_in("here@example.com", "wrong", "1.1.2.2") end)
       assert gone / wrong > 0.5 and gone / wrong < 2
     end
 
