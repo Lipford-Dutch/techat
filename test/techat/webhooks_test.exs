@@ -865,6 +865,14 @@ defmodule Techat.WebhooksTest do
       assert reloaded.result_text == "interrupted by a restart"
     end
 
+    test "fail_interrupted_deliveries_on_boot does nothing on a database not yet migrated (#170)" do
+      # A v1.3.0 database in dev, which does not migrate at start: the step
+      # must let the server start so Phoenix can say to run the migrations.
+      # SQLite rolls the drop back with the test's transaction.
+      Repo.query!("DROP TABLE webhook_deliveries")
+      assert :ignore = Webhooks.fail_interrupted_deliveries_on_boot()
+    end
+
     test "fail_interrupted_deliveries marks pending rows as failed so they can be retried", ctx do
       {webhook, _} = add(ctx.scope, ctx.service, %{"events" => ["message.created"]})
       {:ok, msg} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Restart test"})

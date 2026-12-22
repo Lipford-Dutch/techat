@@ -328,12 +328,19 @@ defmodule Techat.Uploads.Thumbnailer do
   end
 
   # A server's worker: this VM holds the data folder (`Techat.ServingLock`
-  # runs only in a server), it is not a command, and thumbnails are on.
+  # runs only in a server), it is not a command, thumbnails are on, and
+  # the database has been migrated to have them.
   defp serving?, do: serving_lock() != nil
 
   defp serving_lock do
-    if Thumbnails.auto?() and not Application.get_env(:techat, :tool, false),
-      do: Process.whereis(Techat.ServingLock)
+    with false <- Application.get_env(:techat, :tool, false),
+         true <- Thumbnails.auto?(),
+         lock when is_pid(lock) <- Process.whereis(Techat.ServingLock),
+         true <- safely(&Thumbnails.migrated?/0) do
+      lock
+    else
+      _ -> nil
+    end
   end
 
   # The database may refuse or exit (a test's sandbox, a database being

@@ -582,6 +582,19 @@ defmodule Techat.Uploads.ThumbnailsTest do
       assert {made.id, made.thumbnail_status} == {quick.id, "made"}
     end
 
+    test "a server's worker on a database not yet migrated starts and touches nothing (#170)" do
+      start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
+      assert Thumbnails.migrated?()
+      # As a v1.3.0 database has it; rolled back with the test.
+      Repo.query!("ALTER TABLE uploads RENAME COLUMN thumbnail_status TO thumbnail_status_old")
+      refute Thumbnails.migrated?()
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn -> restart_worker() && :sys.get_state(Thumbnailer) end)
+
+      refute log =~ "Thumbnails:"
+    end
+
     test "a worker beside a server (mix run, iex -S mix) leaves the server's rows alone", ctx do
       # Another VM holds the data folder; this one is not the server.
       {:ok, lock} = Techat.FileLock.take(Techat.ServingLock.path(Techat.Data.dir!()))

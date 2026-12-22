@@ -195,6 +195,18 @@ defmodule Techat.Uploads.Thumbnails do
   end
 
   @doc false
+  # True once the database has the thumbnail columns. A contributor's
+  # database not yet migrated (dev does not migrate at start) has none, and
+  # the worker's start-up recovery must leave it alone so the server starts
+  # and Phoenix's page can say to run the migrations.
+  def migrated? do
+    case Repo.query("SELECT 1 FROM pragma_table_info('uploads') WHERE name = 'thumbnail_status'") do
+      {:ok, %{rows: [_ | _]}} -> true
+      _ -> false
+    end
+  end
+
+  @doc false
   # Every row still waiting for a thumbnail whose message is saved, oldest
   # first, with the member who posted it: `[{upload_id, member_id}]`. What
   # a worker that restarted while the server ran takes back into its queue.
