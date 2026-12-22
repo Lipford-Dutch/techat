@@ -858,7 +858,7 @@ full row.
   compact segmented theme toggle (3 centered icon buttons over a
   `surface-200` track with a `surface-100` thumb, a `group` labelled "Theme"
   whose button in use is `aria-pressed="true"`), Sign out, and at the foot
-  "techat 1.3.0" (the running version) in `meta` `ink-muted`. The main area is on `surface-100`.
+  "techat 1.4.0" (the running version) in `meta` `ink-muted`. The main area is on `surface-100`.
   Non-room pages pass a `:header` slot to `Layouts.app` so every secondary
   page opens with the same single-line 56px (`min-h-14`) horizontal bar
   (`border-b border-line bg-base-100 px-4 sm:px-6`) holding, below 1024px,

@@ -30,10 +30,10 @@ Intel (`amd64`) and ARM (`arm64`, which includes Apple silicon), and a
 | Windows, ARM | `techat-connector-windows-arm64.zip` |
 
 Download it and the checksums, check it, and install it (this example is a
-Mac with Apple silicon and version `v1.3.0`; change both to yours):
+Mac with Apple silicon and version `v1.4.0`; change both to yours):
 
 ```bash
-version=v1.3.0
+version=v1.4.0
 file=techat-connector-darwin-arm64
 base=https://github.com/Lipford-Dutch/techat/releases/download/$version
 curl -fLO "$base/$file" -fLO "$base/SHA256SUMS"
@@ -44,7 +44,7 @@ sha256sum --ignore-missing -c SHA256SUMS
 grep " $file\$" SHA256SUMS | shasum -a 256 -c
 
 install -m 755 "$file" ~/.local/bin/techat-connector   # any folder on your PATH
-techat-connector version                                # techat-connector v1.3.0
+techat-connector version                                # techat-connector v1.4.0
 ```
 
 The check must print `OK` for your file. If it does not, the download is
@@ -109,7 +109,7 @@ This replaces a connector already installed at `~/.local/bin/techat-connector`;
 pick another `-o` path to keep both.
 
 A build from source says `dev`: only the release builds set a version, with
-`-ldflags "-X main.version=v1.3.0"`. The result is one static file with no runtime to install. To build for
+`-ldflags "-X main.version=v1.4.0"`. The result is one static file with no runtime to install. To build for
 another machine, set `GOOS` (`linux`, `darwin` or `windows`) and `GOARCH` (`amd64` or
 `arm64`).
 

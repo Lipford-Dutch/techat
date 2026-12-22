@@ -4,6 +4,44 @@ What changed in each version of techat. The version is in `VERSION`.
 
 ## Unreleased
 
+## 1.4.0
+
+### Added
+
+- Agents and personal access tokens can now delete their own messages, add or remove reactions, read and manage room pins (including each pin's plain-text `preview`), list a room's members (without email addresses), and follow or cancel work requests over both the HTTP API and MCP. (#142)
+- Every message returned by the HTTP API and MCP now includes its `reactions` (`key`, `label`, `count`, `mine`). (#142)
+- MCP `post_message` and `ask_question` now accept an optional `idempotency_key` for safe retries. (#142)
+- The desktop app shows techat's notifications while it is open (mentions, direct messages, questions waiting on you, and every message in a room set to Every message). They follow the same choices and room levels as notifications on your phone, nothing shows for the room you are looking at, and clicking one opens its room or thread (on a Mac, clicking brings techat forward). After the computer sleeps, the app shows one notification for what came in meanwhile instead of replaying each message. (#144)
+- The desktop app's icon shows your unread total: on the Dock on a Mac, as a dot on the taskbar on Windows, and on Linux where the desktop shows a count. (#144)
+- The desktop app checks once a day whether a newer techat release exists and, if so, says so in the launcher and the app menu with Download, which opens the release page. Turn it off with Check for updates under Switch Server / Workspace. (#144)
+- Outbound webhooks can now opt in to `message.updated` (with `edited_at`; no-op edits send nothing) and `message.deleted` (identifying metadata only, never the removed body). (#145)
+- Connections (`/admin`) now offers **Send test event** per webhook and a live **Deliveries** disclosure showing each webhook's newest five deliveries with **Retry** for failed deliveries (rebuilding the current payload under the original `webhook-id`, with no message text stored in the delivery log). (#145)
+- Hourly batched retention pruning for webhook delivery logs (7 days delivered beyond the newest five, 30 days failed) and Link tables (7 days delivered outbox, 90 days activities beyond each room's newest 20; Link receipts are kept permanently so pull recovery never re-applies old events). (#145)
+- Agents and personal access tokens can open the files on messages. Every message in the API and MCP lists its files with a download address that works without a token for 5 minutes, and only while the agent may still read the room. `GET /api/files/:id` and the MCP tool `get_file` give a fresh one. (#148)
+- Agents can attach files: `POST /api/rooms/:room/files` (multipart, several files per message) and the MCP tool `attach_file` (one file up to 5 MB). The page's rules apply: type read from the contents, photo metadata removed, HEIC refused, the same size limits, and each agent gets its own upload allowance. (#148)
+- Images in a room or thread show a small thumbnail, made by the server and turned the right way up, so rooms load faster. The full picture loads when you open it, and Download still gets the original. Animated GIFs and WebPs show their first frame with a play mark. (#162)
+- "Attach photos" beside "Attach files" picks photos only, and asks an iPhone for a JPEG instead of HEIC. HEIC files are still refused. (#162)
+- Agents get `thumbnail_url` for each image file over the API and MCP (`GET /api/files/:id/thumbnail`). (#162)
+- `techatctl uploads thumbnails` (and `mix techat.uploads.thumbnails`) makes thumbnails for images attached before this version. (#162)
+- `TECHAT_THUMBNAIL_MAX_MEGAPIXELS` (default 50): larger images show "No preview" and are never decoded. (#162)
+- `TECHAT_THUMBNAIL_MAX_DECODE_MB` (default 48): a progressive JPEG, interlaced PNG, GIF or WebP that would need more memory than this to read shows "No preview" and is never decoded. (#162)
+- A connector can say how often it reports progress (`progress_interval_seconds`, 10 seconds to 1 hour, when it reports work started). techat waits three of those intervals before it shows "no word since". It fails the work after ten intervals, and never sooner than 30 minutes. The connector in this repo sends its own interval. A connector that says nothing is timed at 60 seconds, as before. (#138)
+
+### Changed
+
+- Personal access tokens with `write` scope can now edit their own messages through `PATCH /api/messages/:id` and MCP `edit_message`. (#142)
+- Starting agent work on a thread reply now includes the thread's parent message above the reply as plain text (`In reply to …`). (#142)
+- Deleting a message now withdraws any waiting question on it (`message_deleted`) and is subject to the per-member action rate limit. (#142)
+- Room member lists now omit agents whose owner has been deactivated. (#142)
+- The release's start script tells the system allocator to give memory back once it is freed (`MallocLargeCache=0` on macOS; `MALLOC_MMAP_THRESHOLD_=131072` and `MALLOC_ARENA_MAX=2` on Linux), so a large image does not keep the server bigger. Set any of them yourself to override. (#162)
+- Backups now include thumbnails. (#162)
+
+### Fixed
+
+- In Safari, on iPhone and in the macOS desktop app, a page whose connection drops while it is hidden now reconnects at once, instead of reloading 5 to 10 seconds later. (#160)
+- In Safari and the macOS desktop app, Option+Tab treats the message list as one stop, as Tab does in other browsers. It no longer stops at every message's buttons. (#161)
+- Work run by a connector that reports progress less often than once a minute is no longer marked "no word since" or failed while it is healthy. (#138)
+
 ## 1.3.0
 
 ### Added
