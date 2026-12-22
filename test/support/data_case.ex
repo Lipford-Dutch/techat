@@ -52,6 +52,23 @@ defmodule Techat.DataCase do
   def setup_sandbox(tags) do
     pid = Ecto.Adapters.SQL.Sandbox.start_owner!(Techat.Repo, shared: not tags[:async])
     on_exit(fn -> Ecto.Adapters.SQL.Sandbox.stop_owner(pid) end)
+    take_write_lock()
+  end
+
+  # The sandbox opens each test's transaction with a plain (deferred)
+  # `BEGIN`, not the `:immediate` the app's repo uses: Ecto passes its own
+  # transaction mode, and Exqlite reads that as deferred. A deferred
+  # transaction that reads first (a changeset's `unsafe_validate_unique`
+  # does, before its insert) holds a read snapshot, and SQLite does not wait
+  # when such a transaction asks to write while another connection holds
+  # the write lock (the previous test's, whose rollback runs after that test
+  # has ended, or another async test's): it answers "Database busy" at once,
+  # whatever `busy_timeout` says (#126). So the transaction's first
+  # statement is a write that changes nothing, which takes the write lock
+  # as `BEGIN IMMEDIATE` would, and that does wait, up to `busy_timeout`.
+  defp take_write_lock do
+    Techat.Repo.query!("UPDATE schema_migrations SET version = version WHERE 0")
+    :ok
   end
 
   @doc """
