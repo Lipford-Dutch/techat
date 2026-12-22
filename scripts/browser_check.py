@@ -1582,6 +1582,12 @@ def add_agent(run):
     expect(page.locator("#connect-snippet-claude")).to_have_value(re.compile("YOUR_TOKEN"))
 
 
+def line_end(run):
+    """The key to the end of a line in a text box: End, but Cmd+Right in
+    WebKit on a Mac, where End does not move the caret."""
+    return "Meta+ArrowRight" if run.engine == "webkit" and sys.platform == "darwin" else "End"
+
+
 def allow_clipboard(run, context):
     """Lets pages copy and the check read the clipboard. WebKit has no such
     permissions to grant: a copy in a click is allowed there already."""
@@ -1740,7 +1746,7 @@ def ask_to_start(run):
     message.locator("button[phx-click=edit]").click()
     edit = message.locator("textarea[id^=edit-body-]")
     expect(edit).to_be_focused()
-    edit.press("End")
+    edit.press(line_end(run))
     edit.press_sequentially(" again")
     api(run, "POST", f"/api/connector/work/{work['id']}/started", connector, claim)
     expect(status).to_have_attribute("data-status", "started")
@@ -1776,7 +1782,7 @@ def edit_through_work(run):
     message.get_by_role("button", name="Edit this message").click()
     edit = message.locator("textarea[id^=edit-body-]")
     expect(edit).to_be_focused()
-    edit.press("End")
+    edit.press(line_end(run))
     typed = "@Builder lint the docs"
     steps = [
         ("started", lambda: api(run, "POST", f"/api/connector/work/{work['id']}/started", connector, claim)),
@@ -2528,7 +2534,7 @@ def message_keys_actions(run):
     page.keyboard.press("e")
     edit = page.locator(f"#edit-body-{ids[2]}")
     expect(edit).to_be_focused()
-    edit.press("End")
+    edit.press(line_end(run))
     edit.press_sequentially(" rp")
     expect(edit).to_have_value("keys line 3 rp")
     expect(mine.locator(".pinned-label")).to_have_count(0)
