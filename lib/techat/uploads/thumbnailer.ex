@@ -18,11 +18,25 @@ defmodule Techat.Uploads.Thumbnailer do
   traps exits, so a job that raises or is killed leaves the row saying
   `crashed` and the worker goes on with the next. A job that takes longer
   than `Techat.Uploads.Thumbnails.timeout_ms/0` is stopped: its libvips
-  evaluation is killed (`Vix.Vips.Image.kill/1`), then the process. If the
-  worker itself dies, its job dies with it (they are linked) and the
-  supervisor starts a new one; in a server, the new one marks what was
-  still queued `interrupted`, which only the backfill tries again (an image
-  that brought the server down must not do it again at every start).
+  evaluation is killed (`Vix.Vips.Image.kill/1`), then the process.
+
+  The worker holds the job's image (to stop it) and must let go of it: a
+  libvips image is freed only when no process refers to it any more, and
+  the image of a progressive JPEG keeps its whole decoder, about 3 bytes a
+  pixel, until then. An idle GenServer collects its garbage rarely, so the
+  worker collects its own after each job; without that, every progressive
+  photo kept the server tens of megabytes bigger (#168).
+
+  The database may refuse or exit from under the worker (a test's sandbox,
+  a database being restored): it logs that and goes on. If the worker dies
+  all the same, its job dies with it (they are linked) and the supervisor
+  starts a new one, which takes what was still `pending` back into its
+  queue, except the image it was making when it died, marked
+  `interrupted`. Only a server's start marks every image still `pending`
+  `interrupted`, which only the backfill tries again: an image that brought
+  the server down must not do it again at every start. A worker in any
+  other VM (a command, `mix run`, `iex -S mix` beside a running server)
+  makes the thumbnails it is given and leaves the server's rows alone.
 
   Whatever the outcome, the message is sent out again, so an open page
   swaps the placeholder for the thumbnail or for "No preview".
@@ -66,13 +80,39 @@ defmodule Techat.Uploads.Thumbnailer do
     {:ok, state, {:continue, :recover}}
   end
 
-  # Rows a server's last worker queued and never finished, and those it
-  # had no room for. A command run beside a server (`techatctl`) leaves
-  # the server's queue alone.
+  # Rows the last worker queued and never finished, and those it had no
+  # room for. At a server's start they are marked interrupted; when only
+  # the worker restarted, they are queued again. A command or a script
+  # run beside a server leaves the server's rows alone.
   @impl true
   def handle_continue(:recover, state) do
-    if serving?(), do: safely(fn -> Thumbnails.mark_interrupted() end)
+    state =
+      case serving_lock() do
+        nil ->
+          state
+
+        lock ->
+          state =
+            if :persistent_term.get({__MODULE__, :recovered_for}, nil) == lock do
+              requeue(state)
+            else
+              safely(fn -> Thumbnails.mark_interrupted() end)
+              :persistent_term.put({__MODULE__, :recovered_for}, lock)
+              state
+            end
+
+          :counters.put(in_flight(), 1, 0)
+          state
+      end
+
     {:noreply, next(state)}
+  end
+
+  # After a job, with nothing of it left in the worker's state: frees the
+  # image the worker held, and with it the decoder's memory.
+  def handle_continue(:collect, state) do
+    :erlang.garbage_collect()
+    {:noreply, state}
   end
 
   @impl true
@@ -100,12 +140,12 @@ defmodule Techat.Uploads.Thumbnailer do
         end
       end)
 
-    {:noreply, finish(state, outcome)}
+    {:noreply, finish(state, outcome), {:continue, :collect}}
   end
 
   def handle_info({:EXIT, pid, reason}, %{running: %{pid: pid} = job} = state) do
     Logger.warning("A thumbnail stopped (upload #{job.id}): #{inspect(reason)}")
-    {:noreply, finish(state, safely(fn -> none(job.id, :crashed) end))}
+    {:noreply, finish(state, safely(fn -> none(job.id, :crashed) end)), {:continue, :collect}}
   end
 
   def handle_info({:timeout, pid}, %{running: %{pid: pid} = job} = state) do
@@ -113,11 +153,12 @@ defmodule Techat.Uploads.Thumbnailer do
     Process.unlink(pid)
     Process.exit(pid, :kill)
     Logger.warning("A thumbnail took too long and was stopped (upload #{job.id})")
-    {:noreply, finish(state, safely(fn -> none(job.id, :timeout) end))}
+    {:noreply, finish(state, safely(fn -> none(job.id, :timeout) end)), {:continue, :collect}}
   end
 
-  # A job that already finished, or its timer.
-  def handle_info(_message, state), do: {:noreply, state}
+  # A job that already finished (its exit, or an image it sent late), or
+  # its timer.
+  def handle_info(_message, state), do: {:noreply, state, {:continue, :collect}}
 
   defp add(state, id, lane, from) do
     if room?(state, lane) do
@@ -190,6 +231,7 @@ defmodule Techat.Uploads.Thumbnailer do
               end)
 
             timer = Process.send_after(self(), {:timeout, pid}, Thumbnails.timeout_ms())
+            :counters.put(in_flight(), 1, id)
             %{state | running: %{id: id, pid: pid, from: from, timer: timer, image: nil}}
 
           {:none, reason} ->
@@ -228,6 +270,7 @@ defmodule Techat.Uploads.Thumbnailer do
 
   defp finish(%{running: job} = state, outcome) do
     Process.cancel_timer(job.timer)
+    :counters.put(in_flight(), 1, 0)
     if job.from, do: GenServer.reply(job.from, outcome)
     next(%{state | running: nil})
   end
@@ -243,17 +286,75 @@ defmodule Techat.Uploads.Thumbnailer do
     {:none, reason}
   end
 
-  # A server's worker, not a command's, and not in a test that leaves
-  # thumbnails alone.
-  defp serving?, do: Thumbnails.auto?() and not Application.get_env(:techat, :tool, false)
+  # After a restart of the worker alone: what was `pending` goes back into
+  # the queue, oldest first, except the image being made when the worker
+  # died, which is marked interrupted for the backfill.
+  defp requeue(state) do
+    case :counters.get(in_flight(), 1) do
+      0 -> :ok
+      id -> safely(fn -> none(id, :interrupted) end)
+    end
 
-  # The database may refuse (a test's sandbox, a database being restored):
-  # the worker keeps going.
+    case safely(fn -> Thumbnails.pending() end) do
+      rows when is_list(rows) ->
+        Enum.reduce(rows, state, fn {id, member_id}, state ->
+          lane = {:member, member_id}
+
+          if room?(state, lane) do
+            push(state, id, lane, nil)
+          else
+            safely(fn -> none(id, :queue_full) end)
+            %{state | overflowed: true}
+          end
+        end)
+
+      _ ->
+        state
+    end
+  end
+
+  # The upload being made, 0 for none, where a worker that replaces a dead
+  # one can read it: one counter for the VM, made by the first worker.
+  defp in_flight do
+    case :persistent_term.get({__MODULE__, :in_flight}, nil) do
+      nil ->
+        counter = :counters.new(1, [])
+        :persistent_term.put({__MODULE__, :in_flight}, counter)
+        counter
+
+      counter ->
+        counter
+    end
+  end
+
+  # A server's worker: this VM holds the data folder (`Techat.ServingLock`
+  # runs only in a server), it is not a command, thumbnails are on, and
+  # the database has been migrated to have them.
+  defp serving?, do: serving_lock() != nil
+
+  defp serving_lock do
+    with false <- Application.get_env(:techat, :tool, false),
+         true <- Thumbnails.auto?(),
+         lock when is_pid(lock) <- Process.whereis(Techat.ServingLock),
+         true <- safely(&Thumbnails.migrated?/0) do
+      lock
+    else
+      _ -> nil
+    end
+  end
+
+  # The database may refuse or exit (a test's sandbox, a database being
+  # restored, a connection whose owner died under a preload): the worker
+  # keeps going.
   defp safely(fun) do
     fun.()
   rescue
     error ->
       Logger.warning("Thumbnails: #{Exception.message(error)}")
+      {:none, :gone}
+  catch
+    :exit, reason ->
+      Logger.warning("Thumbnails: #{Exception.format_exit(reason)}")
       {:none, :gone}
   end
 end

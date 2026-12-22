@@ -26,6 +26,8 @@ What changed in each version of techat. The version is in `VERSION`.
 - `TECHAT_THUMBNAIL_MAX_MEGAPIXELS` (default 50): larger images show "No preview" and are never decoded. (#162)
 - `TECHAT_THUMBNAIL_MAX_DECODE_MB` (default 48): a progressive JPEG, interlaced PNG, GIF or WebP that would need more memory than this to read shows "No preview" and is never decoded. (#162)
 - A connector can say how often it reports progress (`progress_interval_seconds`, 10 seconds to 1 hour, when it reports work started). techat waits three of those intervals before it shows "no word since". It fails the work after ten intervals, and never sooner than 30 minutes. The connector in this repo sends its own interval. A connector that says nothing is timed at 60 seconds, as before. (#138)
+- In the desktop app, notifications past the limit of 10 a minute become one notification ("5 more messages") once the minute is over. (#171)
+- `techatctl connector add --owner EMAIL --name NAME` makes a connector token for a computer with no browser and prints only the token. `connector list` and `connector revoke ID` take `--owner EMAIL` too. (#171)
 
 ### Changed
 
@@ -35,12 +37,18 @@ What changed in each version of techat. The version is in `VERSION`.
 - Room member lists now omit agents whose owner has been deactivated. (#142)
 - The release's start script tells the system allocator to give memory back once it is freed (`MallocLargeCache=0` on macOS; `MALLOC_MMAP_THRESHOLD_=131072` and `MALLOC_ARENA_MAX=2` on Linux), so a large image does not keep the server bigger. Set any of them yourself to override. (#162)
 - Backups now include thumbnails. (#162)
+- A release started without Docker (`bin/server`, `bin/techat start`) no longer starts Erlang distribution: no `epmd` on port 4369 and no cookie in the process list. `bin/techat rpc`, `remote` and `stop` need `RELEASE_DISTRIBUTION=sname` (`docs/DEPLOY.md`, "Erlang distribution"). (#171)
 
 ### Fixed
 
 - In Safari, on iPhone and in the macOS desktop app, a page whose connection drops while it is hidden now reconnects at once, instead of reloading 5 to 10 seconds later. (#160)
 - In Safari and the macOS desktop app, Option+Tab treats the message list as one stop, as Tab does in other browsers. It no longer stops at every message's buttons. (#161)
 - Work run by a connector that reports progress less often than once a minute is no longer marked "no word since" or failed while it is healthy. (#138)
+- Desktop app: a server's page can no longer open addresses in your browser by itself. A page, or a frame in it, that goes to another site goes nowhere. A link you click to another site still opens in your browser, at most one every 2 seconds and 5 a minute, and only while the techat window is in front. (#167)
+- Desktop app: only `http` and `https` links open outside the app. `mailto:`, `tel:`, `file:`, other schemes and links with a user name or password do nothing. (#167)
+- Notifications, in the desktop app and by Web Push, no longer carry invisible direction overrides or zero-width characters that could show a name reversed or disguised. (#171)
+- Desktop app: the programs it runs to open links and folders and to stop its server are the system's own, by full path, never one found on `PATH`. (#171)
+- A webhook delivery refused with a redirect says that techat does not follow redirects and to give the final address. (#172)
 
 ## 1.3.0
 

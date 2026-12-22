@@ -319,6 +319,56 @@ grep -qi '^content-type: image/webp' "$scratch/thumb.headers" || fail "the thumb
 ctl uploads thumbnails >"$scratch/backfill.out" || fail "techatctl uploads thumbnails failed"
 grep -q '^Made 0 thumbnails\.' "$scratch/backfill.out" || fail "the backfill said: $(cat "$scratch/backfill.out")"
 
+step "twelve 16-megapixel progressive JPEGs: the server's memory comes back (#168)"
+# The costliest image the default decode budget lets through: its decoder
+# holds about 48 MB until the image is freed. Made inside the image with
+# the libvips it ships, so the check needs nothing on this machine.
+elixir '
+  alias Vix.Vips.{Image, Operation}
+  {:ok, noise} = Operation.gaussnoise(4000, 4000, mean: 128.0, sigma: 20.0)
+  {:ok, rgb} = Operation.bandjoin([noise, noise, noise])
+  {:ok, rgb} = Operation.cast(rgb, :VIPS_FORMAT_UCHAR)
+  :ok = Image.write_to_file(rgb, "/data/memory-check.jpg[Q=75,interlace]")
+' >/dev/null || fail "could not make the progressive JPEG"
+compose exec -T techat cat /data/memory-check.jpg >"$scratch/progressive.jpg"
+compose exec -T techat rm /data/memory-check.jpg
+# server_kb FIELD: VmRSS or VmHWM of the server's VM (the oldest beam.smp
+# in the container; a command run with exec is younger), in kB.
+server_kb() {
+  compose exec -T techat sh -c '
+    pid="$(for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = beam.smp ] && echo "${p#/proc/}"; done | sort -n | head -n 1)"
+    sed -n "s/^$1:[[:space:]]*\([0-9]*\) kB/\1/p" "/proc/$pid/status"' sh "$1"
+}
+rss_before="$(server_kb VmRSS)"
+case "$rss_before" in '' | *[!0-9]*) fail "could not read the server's memory: $rss_before" ;; esac
+i=0
+while [ "$i" -lt 12 ]; do
+  i=$((i + 1))
+  [ "$(api -F "file=@$scratch/progressive.jpg" "$base/api/rooms/general/files")" = "201" ] ||
+    fail "posting progressive JPEG $i did not answer 201: $(cat "$scratch/api.json")"
+  file_id="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["files"][0]["id"])' "$scratch/api.json")"
+  tries=0
+  until [ "$(api "$base/api/files/$file_id")" = "200" ] &&
+    python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("thumbnail_url") else 1)' "$scratch/api.json"; do
+    tries=$((tries + 1))
+    [ "$tries" -le 30 ] || fail "progressive JPEG $i got no thumbnail in 30s: $(cat "$scratch/api.json")"
+    sleep 1
+  done
+done
+peak=$(($(server_kb VmHWM) - rss_before))
+# Within a minute, the server is back within 40 MB of where it started
+# (before #168 each of these kept about 48 MB for good).
+tries=0
+while grown=$(($(server_kb VmRSS) - rss_before)) && [ "$grown" -ge 40960 ]; do
+  tries=$((tries + 1))
+  [ "$tries" -le 60 ] || fail "the server kept $((grown / 1024)) MB after twelve thumbnails (more than 40 MB)"
+  sleep 1
+done
+# One thumbnail at a time, about 64 MB at most while it is made; with the
+# upload and the room's work beside it, never past 128 MB.
+[ "$peak" -lt 131072 ] || fail "the server peaked $((peak / 1024)) MB above where it started (128 MB allowed)"
+echo "   memory: started at $((rss_before / 1024)) MB, peaked $((peak / 1024)) MB above it, ended $((grown / 1024)) MB above it"
+
 step "behind a proxy that ends HTTPS (PHX_HOST=chat.example.com, the network trusted)"
 PHX_HOST=chat.example.com TECHAT_TRUSTED_PROXIES="$TECHAT_SUBNET" compose up -d techat >/dev/null 2>&1
 container="$(compose ps -q techat)"

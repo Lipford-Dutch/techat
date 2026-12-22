@@ -51,8 +51,11 @@ techat.reset_link --email E`, `mix techat.invite --guest --rooms SLUG,SLUG`
 (a guest invite), `mix techat.members list | deactivate | reactivate |
 owner | member | guest --email E`, `mix techat.token add --owner E
 --name N [--scopes read,write,admin,start_agents]`, `mix techat.outbound
-status | pause | resume`, `mix techat.uploads.strip`, `mix techat.backup
-FILE`, `mix techat.restore FILE`. Development and the tests set up from this
+status | pause | resume`, `mix techat.uploads.strip`, `mix
+techat.uploads.thumbnails` (thumbnails for images stored before v1.4; safe
+while the server runs), `mix techat.connector add --owner E --name N` (a
+connector token, printed only; also `list` and `revoke ID`, each with
+`--owner E`), `mix techat.backup FILE`, `mix techat.restore FILE`. Development and the tests set up from this
 machine with no setup code; a release asks everyone for it unless started
 with `TECHAT_LOCAL_SETUP=true`.
 
@@ -64,13 +67,41 @@ PHX_SERVER=true TECHAT_DATA=... SECRET_KEY_BASE=... _build/prod/rel/techat/bin/t
 _build/prod/rel/techat/bin/techatctl help
 ```
 
-`bin/server` sets `PHX_SERVER=true` itself. A bare release needs
+`bin/server` sets `PHX_SERVER=true` itself. Since v1.4.0 a release starts
+without Erlang distribution unless `RELEASE_DISTRIBUTION` says otherwise
+(`rel/env.sh.eex`; Docker always set `none`): no `-sname`, no `epmd`, and a
+stand-in cookie (`distribution-off`) in place of the real one in `ps`.
+`techatctl` and `bin/techat eval` do not need it; `bin/techat rpc`,
+`remote` and `stop` do: start the server and run them with
+`RELEASE_DISTRIBUTION=sname`, or stop a bare server with `kill`. A bare release needs
 `TECHAT_DATA` set for every `techatctl` command, `help` included (Docker sets
 it). A data folder a newer techat migrated is refused at start and by every
 `techatctl` command but `help`, `version`, `backup` and `restore`: `backup`
 still copies the folder (to keep it before a restore), and restoring that
 copy with the older build is refused. Each restore leaves a
 `before-restore-<time>-<id>` folder in the data folder; nothing prunes them.
+
+Thumbnails (v1.4.0): every JPEG, PNG, GIF or WebP attachment gets a WebP
+thumbnail made by one worker with libvips (`vix`, which arrives
+precompiled with `mix deps.get`; nothing to install). HEIC is refused at
+upload. `TECHAT_THUMBNAIL_MAX_MEGAPIXELS` (default 50) and
+`TECHAT_THUMBNAIL_MAX_DECODE_MB` (default 48) bound what is decoded; an
+image over either shows "No preview" (`docs/CONFIG.md`). `techatctl
+uploads thumbnails` makes the missing ones.
+
+The desktop app (v1.4.0) polls `GET /desktop/notifications?after=<cursor>`
+from the server's page every 5 seconds, with the sign-in cookie and the
+header `x-techat-desktop: 1` (403 without it, or with a foreign `Origin` or
+`Sec-Fetch-Site: cross-site`), and hands the answer to `desktop_notify`,
+the one command a server page may call. A server's page may show a
+notification (10 a minute, the rest summed up as "N more messages"), set the
+icon's badge, and open an outside `http`/`https` link a person clicks
+(`target="_blank"`; one per 2 seconds, 5 a minute, window in front); any
+navigation of the page or a frame to another origin goes nowhere
+(`docs/DESKTOP.md`, "What a server can make the app do"). At launch and
+daily the app asks `api.github.com/repos/Lipford-Dutch/techat/releases/latest`
+through `/usr/bin/curl`, https only; `{"check_for_updates": false}` in
+`desktop-settings.json` in the app config folder turns that off.
 
 Scratch data: `TECHAT_DATA` moves the database, uploads, push keys and the
 generated secret. The connector's config and state move with `--config` and
@@ -85,7 +116,7 @@ made, never by glob.
 | Linux | yes (server in Docker or from source; connector; desktop app as AppImage and deb) | a Linux machine | Docker needed for `docker-check.sh` |
 | macOS | yes (server in Docker; connector; desktop app; contributors from source) | a Mac | hosted macOS CI is run by hand before a release, not on pull requests |
 | Windows | yes (connector; desktop app, an NSIS installer) | a Windows machine, when one is at hand | the server runs there only inside the desktop app; `docs/CONNECTOR.md` covers the connector on Windows |
-| Desktop app (macOS, Windows, Linux) | yes, from `.github/workflows/release-desktop.yml` | the platform it is built for | Tauri v2 in `desktop/`, wrapping the release. Build it as `docs/DESKTOP.md` ("Build it yourself") and the workflow do: `MIX_ENV=prod mix assets.deploy && mix release --overwrite`, copy `_build/prod/rel/techat/.` into `desktop/src-tauri/resources/release/`, then `npx @tauri-apps/cli@2 build --bundles app` in `desktop/` (`nsis` on Windows, `deb,appimage` on Linux) and open the built app from `desktop/src-tauri/target/release/bundle/`. Override `HOME` for a scratch app data folder. `cargo test` covers its Rust only; the Desktop workflow runs it on Linux, macOS and Windows |
+| Desktop app (macOS, Windows, Linux) | yes, from `.github/workflows/release-desktop.yml` | the platform it is built for | Tauri v2 in `desktop/`, wrapping the release. Build it as `docs/DESKTOP.md` ("Build it yourself") and the workflow do: `MIX_ENV=prod mix assets.deploy && mix release --overwrite`, copy `_build/prod/rel/techat/.` into `desktop/src-tauri/resources/release/`, then `npx @tauri-apps/cli@2 build --bundles app --no-sign` in `desktop/` (`nsis` on Windows, `deb,appimage` on Linux) and open the built app from `desktop/src-tauri/target/release/bundle/`. Override `HOME` for a scratch app data folder. `cargo test` covers its Rust only; the Desktop workflow runs it on Linux, macOS and Windows |
 
 ## What to attack
 
@@ -168,3 +199,4 @@ before merging. On main:
 - 2026-11-30, main at 58846ed, worklog/reports/techat-review-2026-11-30.md, issues #33 to #37
 - 2026-12-05, main at 9e07623, worklog/reports/techat-review-2026-12-05.md, issues #45 to #55
 - 2026-12-21, release 1.3.0 at e16a4e8 (Linux and macOS), skeptic-report-techat-e16a4e8-linux.md and -macos.md, issues #126 and #153 to #156
+- 2026-12-22, release 1.4.0 at 8a9f124 (Linux and macOS), skeptic-report-techat-8a9f124-linux.md and -macos.md, issues #167 to #170, fixed on `release/1.4`: the desktop boundary (outside links bounded, navigation to another origin refused), notification text, the update check, system programs by full path, distribution off by default, `techatctl connector`

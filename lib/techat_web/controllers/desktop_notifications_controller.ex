@@ -1,12 +1,14 @@
 defmodule TechatWeb.DesktopNotificationsController do
   @moduledoc """
   `GET /desktop/notifications?after=<cursor>`: what the desktop app shows
-  as notifications, and the unread total for its badge
-  (`Techat.Push.DesktopFeed`, docs/DESKTOP.md). Only the page techat
-  serves inside the desktop app asks, every few seconds, with the person's
-  ordinary session cookie: there is no token for it.
+  as notifications (`Techat.Push.DesktopFeed`, docs/DESKTOP.md). The
+  unread total for its badge is not here: the page hands it to the app.
+  Only the page techat serves inside the desktop app asks, every few
+  seconds, with the person's ordinary session cookie: there is no token
+  for it.
 
-  JSON only, never cached. It answers nothing to anyone else:
+  JSON or an empty status, whatever the request says it accepts, never
+  cached. It answers nothing to anyone else:
 
   - a request from another site is refused with 403. A browser sends no
     `Origin` on a same-origin `GET`, so the page sends the header

@@ -399,6 +399,16 @@ defmodule TechatWeb.DesktopNotificationsControllerTest do
     assert type =~ "application/json"
   end
 
+  test "answers what it answers to anyone, whatever the request accepts", %{conn: conn} do
+    html = [{"accept", "text/html"}]
+    assert response(ask(conn, nil, html), 403) == ""
+
+    assert %{"items" => []} =
+             conn |> ask(0, [{"x-techat-desktop", "1"} | html]) |> json_response(200)
+
+    assert response(ask(build_conn(), nil, [{"x-techat-desktop", "1"} | html]), 401) == ""
+  end
+
   test "is rate-limited per session", %{conn: conn, lee: lee} do
     for _ <- 1..30, do: assert(response(ask(conn, nil), 200))
     assert response(ask(conn, nil), 429) == ""

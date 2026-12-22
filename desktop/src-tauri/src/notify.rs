@@ -7,7 +7,9 @@
 //! the server can make the app show a notification and set a number, and
 //! nothing else. Titles and bodies are cut to size, an address must be a
 //! path on the server in use, at most `MAX_ITEMS_PER_CALL` items are taken
-//! from one call and at most `MAX_SHOWN_PER_MINUTE` are shown in a minute.
+//! from one call and at most `MAX_SHOWN_PER_MINUTE` are shown in a minute;
+//! the rest are counted and become one "5 more messages" when the minute is
+//! over (`more_summary`).
 
 use serde::Deserialize;
 use std::collections::{HashMap, VecDeque};
@@ -44,7 +46,8 @@ pub struct Item {
 }
 
 /// An item fit to show, or none: an id, a title and a path on this server
-/// are required; text is cut to size and stripped of control characters.
+/// are required; text is cut to size, control characters become spaces and
+/// invisible format characters are taken out (`is_invisible`).
 pub fn sanitize(item: Item) -> Option<Item> {
     let id = clean(&item.id, ID_MAX);
     let title = clean(&item.title, TITLE_MAX);
@@ -65,9 +68,29 @@ pub fn sanitize(item: Item) -> Option<Item> {
     })
 }
 
+/// Characters a notification never shows: the bidi embeddings, overrides,
+/// isolates and marks, which can make a title display reversed or pass for
+/// another name, and the zero-width space, non-joiner and byte order mark.
+/// The zero-width joiner stays: emoji need it. The same set as
+/// `Techat.Push.Payload.visible/1`.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{061C}'
+            | '\u{200B}'
+            | '\u{200C}'
+            | '\u{FEFF}'
+    )
+}
+
 fn clean(text: &str, max: usize) -> String {
     let plain: String = text
         .chars()
+        .filter(|c| !is_invisible(*c))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let plain = plain.trim();
@@ -172,6 +195,25 @@ pub fn away_summary(skipped: u32, more: bool, seq: u32) -> Option<Item> {
     })
 }
 
+/// One notification for what the limit of `MAX_SHOWN_PER_MINUTE` held
+/// back: "5 more messages", opening the server's start page. Shown once the
+/// minute has room again (`Shown::take_dropped`). None when nothing was.
+pub fn more_summary(dropped: u32, seq: u32) -> Option<Item> {
+    let body = match dropped {
+        0 => return None,
+        1 => "1 more message".to_string(),
+        n => format!("{n} more messages"),
+    };
+    Some(Item {
+        id: format!("more-{seq}"),
+        title: "techat".to_string(),
+        body,
+        url: "/".to_string(),
+        room: None,
+        thread: None,
+    })
+}
+
 /// The badge for an unread total: none at zero (which clears it), at most
 /// `BADGE_MAX`.
 pub fn badge_count(unread: i64) -> Option<i64> {
@@ -188,23 +230,21 @@ pub struct Shown {
     targets: HashMap<i32, (String, String)>,
     order: VecDeque<i32>,
     next: i32,
+    /// How many the limit held back, by server, not yet summed up.
+    dropped: HashMap<String, u32>,
 }
 
 impl Shown {
     /// Takes an item to show at `now`: its notification number, or none
     /// when it was shown before or the limit per minute is reached.
+    /// One held back by the limit is counted for `take_dropped`.
     pub fn admit(&mut self, item: &Item, origin: &str, now: Instant) -> Option<i32> {
         if self.ids.iter().any(|id| id == &item.id) {
             return None;
         }
-        while self
-            .times
-            .front()
-            .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60))
-        {
-            self.times.pop_front();
-        }
-        if self.times.len() >= MAX_SHOWN_PER_MINUTE {
+        if !self.has_room(now) {
+            let count = self.dropped.entry(origin.to_string()).or_insert(0);
+            *count = count.saturating_add(1);
             return None;
         }
         self.times.push_back(now);
@@ -223,6 +263,29 @@ impl Shown {
             }
         }
         Some(number)
+    }
+
+    /// Whether one more may be shown at `now`, forgetting what is older
+    /// than a minute.
+    fn has_room(&mut self, now: Instant) -> bool {
+        while self
+            .times
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60))
+        {
+            self.times.pop_front();
+        }
+        self.times.len() < MAX_SHOWN_PER_MINUTE
+    }
+
+    /// How many the limit held back for `origin`, once the minute has room
+    /// for their summary (`more_summary`); zero before then, or when none
+    /// were. Counted once.
+    pub fn take_dropped(&mut self, origin: &str, now: Instant) -> u32 {
+        if !self.dropped.contains_key(origin) || !self.has_room(now) {
+            return 0;
+        }
+        self.dropped.remove(origin).unwrap_or(0)
     }
 
     /// The origin and path a notification opens.
@@ -377,6 +440,30 @@ mod tests {
     }
 
     #[test]
+    fn direction_overrides_and_zero_width_characters_are_taken_out() {
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        let it = Item {
+            id: "message-5\u{202E}".into(),
+            title: "Sam\u{202E}\u{2066} in #general\u{200F}\u{061C}".into(),
+            body: format!(
+                "pay\u{200B}\u{200C}\u{FEFF}\u{202D}now\u{2069}\u{200E}\u{202A}\u{202B}\u{202C}\u{2067}\u{2068} {family}"
+            ),
+            url: "/rooms/general".into(),
+            room: Some("gen\u{202E}eral".into()),
+            thread: None,
+        };
+        let clean = sanitize(it).unwrap();
+        assert_eq!(clean.title, "Sam in #general");
+        assert_eq!(clean.body, format!("paynow {family}"));
+        assert_eq!(clean.id, "message-5");
+        assert_eq!(clean.room.as_deref(), Some("general"));
+        // Nothing but invisible characters is no title.
+        let mut blank = item("general", None);
+        blank.title = "\u{202E}\u{200B}\u{FEFF}".into();
+        assert!(sanitize(blank).is_none());
+    }
+
+    #[test]
     fn each_item_shows_once_and_at_most_ten_a_minute() {
         let mut shown = Shown::default();
         let origin = "https://techat.example.org";
@@ -399,6 +486,52 @@ mod tests {
         assert_eq!(shown.admit(&one_more, origin, start), None);
         let later = start + Duration::from_secs(61);
         assert!(shown.admit(&one_more, origin, later).is_some());
+    }
+
+    #[test]
+    fn what_the_limit_dropped_is_counted_and_summed_up_once_the_minute_ends() {
+        let mut shown = Shown::default();
+        let origin = "https://techat.example.org";
+        let other = "http://127.0.0.1:4000";
+        let start = Instant::now();
+        let numbered = |n: usize| {
+            let mut it = item("general", None);
+            it.id = format!("message-{n}");
+            it
+        };
+        for n in 0..15 {
+            let admitted = shown.admit(&numbered(n), origin, start).is_some();
+            assert_eq!(admitted, n < MAX_SHOWN_PER_MINUTE, "item {n}");
+        }
+        // A repeat is not counted as dropped.
+        assert_eq!(shown.admit(&numbered(0), origin, start), None);
+        // Nothing to sum up while the minute lasts.
+        assert_eq!(
+            shown.take_dropped(origin, start + Duration::from_secs(30)),
+            0
+        );
+        // Another server's count is its own.
+        assert_eq!(
+            shown.take_dropped(other, start + Duration::from_secs(61)),
+            0
+        );
+        let later = start + Duration::from_secs(61);
+        assert_eq!(shown.take_dropped(origin, later), 5);
+        // Once.
+        assert_eq!(shown.take_dropped(origin, later), 0);
+
+        let summary = more_summary(5, 1).unwrap();
+        assert_eq!(summary.title, "techat");
+        assert_eq!(summary.body, "5 more messages");
+        assert_eq!(summary.url, "/");
+        assert_eq!(summary.room, None);
+        assert!(shown.admit(&summary, origin, later).is_some());
+        assert_eq!(more_summary(1, 2).unwrap().body, "1 more message");
+        assert_eq!(more_summary(0, 3), None);
+        assert_ne!(
+            more_summary(2, 4).unwrap().id,
+            more_summary(2, 5).unwrap().id
+        );
     }
 
     #[test]

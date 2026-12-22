@@ -120,6 +120,27 @@ defmodule Techat.PushTest do
       assert String.length(title) <= 120
     end
 
+    test "the text loses direction overrides, zero-width characters and control characters" do
+      room = %Techat.Chat.Room{kind: "open", name: "general", slug: "general"}
+      # A family emoji needs its zero-width joiners.
+      family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"
+
+      target = %{
+        kind: :mentions,
+        room: room,
+        title: "Sam\u202E\u2066 in #general\u200F\u061C",
+        text: "pay\u200B\u200C\uFEFF\u202Dnow\u2069\u200E\u0007\e[31mred #{family}",
+        suffix: nil,
+        url: "/rooms/general",
+        tag: "room-1"
+      }
+
+      %{"title" => title, "body" => body} = Jason.decode!(Payload.build(target, 1, true))
+      assert title == "Sam in #general"
+      assert body == "paynow [31mred #{family}"
+      refute body =~ ~r/[\x{202A}-\x{202E}\x{2066}-\x{2069}\x{200B}\x{200C}\x{FEFF}]/u
+    end
+
     test "the address is always a path on this install" do
       assert Payload.path!("/rooms/general?at=4") == "/rooms/general?at=4"
 
@@ -513,15 +534,19 @@ defmodule Techat.PushTest do
 
       FakePush.respond(push, fn _request ->
         send(test, {:holding, self()})
-        receive do: (:release -> 201), after: (5_000 -> 201)
+        # Held until the test lets go, so a post that waited for it could
+        # not return first.
+        receive do: (:release -> 201), after: (60_000 -> 201)
       end)
 
       post(sam, general, "@Lee first")
       assert_receive {:holding, holder}, 5_000
 
-      # While the service holds the first push, another post returns at once.
-      {micros, _} = :timer.tc(fn -> post(sam, general, "second, no mention") end)
-      assert micros < 1_000_000
+      # While the service holds the first push, another post returns: it
+      # does not wait for the push (no clock is compared).
+      second = Task.async(fn -> post(sam, general, "second, no mention") end)
+      assert {:ok, _} = Task.yield(second, 30_000)
+      assert Process.alive?(holder)
       send(holder, :release)
       outcomes = [done(), done()]
       assert [] in outcomes

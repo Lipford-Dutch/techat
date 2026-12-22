@@ -521,7 +521,9 @@ When asked on a thread reply, the work request's text includes the thread's
 parent message above the reply as plain text (`In reply to Sam: …`), so the
 session has the context. `already_asked` (422) when that agent has an open
 request for the message, `agent_not_in_room` (422) when it is not in the
-room.
+room. Keys other than `agent_id` are ignored, as on every route of the API
+(each reads only its own fields), so a `title` changes nothing: the title
+is taken from the message.
 
 ### Follow a work request: `GET /api/work/:id`
 

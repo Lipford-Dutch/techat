@@ -1,8 +1,9 @@
 # Checks that a built release can make a thumbnail (#102): libvips loads
 # from the release's own files, the four loaders are the only ones allowed,
-# a portrait JPEG becomes an upright WebP with no metadata, and on Linux and
+# a portrait JPEG becomes an upright WebP with no metadata, on Linux and
 # macOS the memory a large decode took goes back to the system when it is
-# done (the malloc settings in rel/env.sh.eex). Run inside a release, from
+# done (the malloc settings in rel/env.sh.eex), and the worker makes ten
+# large thumbnails without growing with each (#168). Run inside a release, from
 # any folder:
 #
 #   CHECK_FILE=/path/to/scripts/thumbnail_check.exs \
@@ -11,6 +12,7 @@
 # (No "!" in the expression: techat.bat on Windows eats it.) Prints one
 # line starting "THUMBNAIL CHECK ok" and exits 0, or says what failed and
 # exits 1.
+import Ecto.Query, only: [from: 2]
 alias Techat.Uploads.{FileType, Thumbnails}
 alias Techat.Uploads.Thumbnails.Vips
 alias Vix.Vips.{Image, MutableImage, Operation}
@@ -110,12 +112,85 @@ grew = if before, do: rss_mb.() - before
 if grew && grew > 32,
   do: fail.("the VM kept #{round(grew)} MB after a 92 MB progressive JPEG")
 
-kept = if grew, do: "#{round(grew)} MB kept after a 92 MB progressive JPEG", else: "memory not measured"
+kept =
+  if grew,
+    do: "#{round(grew)} MB kept after a 92 MB progressive JPEG",
+    else: "memory not measured"
+
+# Ten of the worst image the default decode budget accepts (a 16
+# megapixel progressive JPEG, 48 MB to decode) posted through the worker,
+# as a message would be: the VM must not grow with each (#168: v1.4.0's
+# worker kept every image until it next collected, about 50 MB each, on
+# macOS and Linux alike). Measured on macOS 26.6 (arm64): 117 MB after the
+# first, at most 127 MB through ten; v1.4.0 climbed to 375 MB by the fifth.
+# The highest reading counts, not the last, as a collection could happen
+# to come just before it.
+Techat.Release.migrate()
+Techat.Release.start()
+
+{:ok, owner} =
+  Techat.Accounts.create_first_owner(
+    %{"name" => "Check", "email" => "check@example.com", "password" => "check-password-123"},
+    :local
+  )
+
+scope = Techat.Accounts.Scope.for_member(owner)
+{:ok, room} = Techat.Chat.get_room(scope, "general")
+{:ok, noise} = Operation.gaussnoise(4000, 4000, mean: 128.0, sigma: 20.0)
+{:ok, rgb} = Operation.bandjoin([noise, noise, noise])
+{:ok, rgb} = Operation.cast(rgb, :VIPS_FORMAT_UCHAR)
+progressive = Path.join(dir, "progressive.jpg")
+:ok = Image.write_to_file(rgb, progressive <> "[Q=75,interlace]")
+
+post = fn i ->
+  path = Path.join(dir, "p#{i}.jpg")
+  File.cp(progressive, path)
+
+  {:ok, message} =
+    Techat.Chat.create_message(scope, room, %{"body" => ""}, [%{path: path, name: "p#{i}.jpg"}])
+
+  status = fn status ->
+    case Techat.Repo.one(
+           from(u in Techat.Uploads.Upload,
+             where: u.message_id == ^message.id,
+             select: u.thumbnail_status
+           )
+         ) do
+      "pending" ->
+        Process.sleep(50)
+        status.(status)
+
+      done ->
+        done
+    end
+  end
+
+  if status.(status) != "made", do: fail.("progressive JPEG #{i} got no thumbnail")
+  Process.sleep(300)
+  rss_mb.()
+end
+
+[first | rest] = Enum.map(1..10, post)
+
+series =
+  if first do
+    highest = Enum.max(rest)
+
+    if highest - first > 32,
+      do:
+        fail.(
+          "the VM grew #{round(highest - first)} MB over ten progressive JPEGs after the first"
+        )
+
+    "ten 16 MP progressive JPEGs through the worker grew it #{round(highest - first)} MB after the first"
+  else
+    "ten 16 MP progressive JPEGs through the worker, memory not measured"
+  end
 
 File.rm_rf(dir)
 
 IO.puts(
   "THUMBNAIL CHECK ok: libvips #{Vix.Vips.version()}, 2000x3000 JPEG to a 480x720 WebP " <>
     "in #{ms} ms, libvips peak #{Float.round(Vix.Vips.tracked_get_mem_highwater() / 1_048_576, 1)} MB, " <>
-    "SVG refused, #{kept}, on #{:erlang.system_info(:system_architecture)}"
+    "SVG refused, #{kept}, #{series}, on #{:erlang.system_info(:system_architecture)}"
 )

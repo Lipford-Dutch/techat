@@ -8,7 +8,8 @@ mod updates;
 use local::{OutputTail, RotatingLog};
 use profiles::{
     download_allowed, evaluate_navigation, evaluate_new_window, is_bundled_ui_url, plan_switch,
-    NavigationDecision, ProfileStore, RuntimeSnapshot, ServerMode, ServerProfile, SwitchPlan,
+    NavigationDecision, OutsideOpens, ProfileStore, RuntimeSnapshot, ServerMode, ServerProfile,
+    SwitchPlan,
 };
 use rand::RngCore;
 use serde::Serialize;
@@ -111,6 +112,10 @@ struct AppState {
     update: Arc<Mutex<Option<Update>>>,
     /// The menu item that says so.
     update_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
+    /// Whether the window is the one in front, from its focus events.
+    focused: Arc<AtomicBool>,
+    /// The limit on a page opening outside addresses in the browser.
+    outside_opens: Arc<Mutex<OutsideOpens>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -511,14 +516,16 @@ fn kill_child(mut child: Child) {
     }
     #[cfg(target_os = "windows")]
     {
-        let pid = child.id().to_string();
-        let mut tk = Command::new("taskkill");
-        tk.args(["/F", "/T", "/PID", &pid])
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let _ = tk.status();
+        if let Some(taskkill) = local::system_program("taskkill") {
+            let pid = child.id().to_string();
+            let mut tk = Command::new(taskkill);
+            tk.args(["/F", "/T", "/PID", &pid])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let _ = tk.status();
+        }
     }
 
     let _ = child.kill();
@@ -662,20 +669,53 @@ fn open_external_url(url: &Url) {
     }
 
     // The URL is one argument to the opener, never part of a shell string.
+    // Each opener by its full path (`local::system_program`).
     #[cfg(target_os = "macos")]
-    {
-        let _ = Command::new("open").arg(url.as_str()).spawn();
+    if let Some(open) = local::system_program("open") {
+        let _ = Command::new(open).arg(url.as_str()).spawn();
     }
     #[cfg(target_os = "linux")]
-    {
-        let _ = Command::new("xdg-open").arg(url.as_str()).spawn();
+    if let Some(xdg_open) = local::system_program("xdg-open") {
+        let _ = Command::new(xdg_open).arg(url.as_str()).spawn();
     }
     #[cfg(target_os = "windows")]
-    {
-        let mut cmd = Command::new("rundll32");
+    if let Some(rundll32) = local::system_program("rundll32") {
+        let mut cmd = Command::new(rundll32);
         cmd.args(["url.dll,FileProtocolHandler", url.as_str()])
             .creation_flags(CREATE_NO_WINDOW);
         let _ = cmd.spawn();
+    }
+}
+
+/// Opens an outside address a server's page asked for (a link with
+/// `target="_blank"`) in the browser, within the limit (`OutsideOpens`);
+/// a dropped one gets a line in `logs/desktop.log`, at most once a minute
+/// for each server.
+fn open_outside(state: &AppState, server: Option<&str>, url: &Url) {
+    let server = server.unwrap_or("the launcher");
+    let focused = state.focused.load(Ordering::SeqCst);
+    let now = Instant::now();
+    let Ok(mut opens) = state.outside_opens.lock() else {
+        return;
+    };
+    match opens.admit(server, focused, now) {
+        Ok(()) => {
+            drop(opens);
+            open_external_url(url);
+        }
+        Err(refusal) => {
+            if opens.note_refusal(server, now) {
+                drop(opens);
+                let shown: String = url.as_str().chars().take(200).collect();
+                local::append_line(
+                    &state.desktop_log_path(),
+                    &format!(
+                        "Did not open {shown} in the browser for {server}: {}. Others refused in the next minute are not written here.",
+                        refusal.reason()
+                    ),
+                );
+            }
+        }
     }
 }
 
@@ -1538,13 +1578,20 @@ fn desktop_notify(
     }
     let focused = win.is_focused().unwrap_or(false);
     let now = Instant::now();
-    // What came while the computer slept, as one notification.
+    // What the limit per minute held back, once the minute is over, and
+    // what came while the computer slept: one notification each.
+    let dropped = state
+        .shown
+        .lock()
+        .map(|mut shown| shown.take_dropped(&origin, now))
+        .unwrap_or(0);
+    let more = notify::more_summary(dropped, state.away_seq.fetch_add(1, Ordering::SeqCst));
     let away = notify::away_summary(
         skipped.unwrap_or(0),
         skipped_more.unwrap_or(false),
         state.away_seq.fetch_add(1, Ordering::SeqCst),
     );
-    for item in away.into_iter().chain(
+    for item in more.into_iter().chain(away).chain(
         items
             .into_iter()
             .take(notify::MAX_ITEMS_PER_CALL)
@@ -1710,6 +1757,8 @@ fn main() {
                 away_seq: Arc::new(AtomicU32::new(0)),
                 update: Arc::new(Mutex::new(None)),
                 update_item: Arc::new(Mutex::new(None)),
+                focused: Arc::new(AtomicBool::new(false)),
+                outside_opens: Arc::new(Mutex::new(OutsideOpens::default())),
             };
 
             app.set_menu(build_menu(&handle)?)?;
@@ -1730,27 +1779,27 @@ fn main() {
             let runtime_for_new_window = Arc::clone(&runtime);
             let runtime_for_download = Arc::clone(&runtime);
             let handle_for_new_window = handle.clone();
+            let state_for_new_window = state.clone();
             let handle_for_download = handle.clone();
             let downloads: Arc<Mutex<HashMap<String, PathBuf>>> =
                 Arc::new(Mutex::new(HashMap::new()));
             let window = WebviewWindowBuilder::from_config(&handle, &win_cfg)?
+                // A page, or a frame in it, may go only to the server in use.
+                // Nothing is opened in the browser from here: Tauri calls
+                // this for frames too and cannot say which, so an iframe of
+                // another site would otherwise open a browser tab.
                 .on_navigation(move |url| {
                     let allowed = runtime_for_nav
                         .lock()
                         .ok()
                         .and_then(|rt| rt.allowed_origin.clone());
-                    match evaluate_navigation(url, allowed.as_deref()) {
-                        NavigationDecision::AllowInWebview => true,
-                        NavigationDecision::OpenExternal => {
-                            open_external_url(url);
-                            false
-                        }
-                        NavigationDecision::Block => false,
-                    }
+                    evaluate_navigation(url, allowed.as_deref())
+                        == NavigationDecision::AllowInWebview
                 })
                 // Links in messages are target="_blank". The app has one
                 // window, so a new window is never opened: the link goes to
-                // the browser, or to this window when it is the server in use.
+                // the browser, within `OutsideOpens`, or to this window when
+                // it is the server in use.
                 .on_new_window(move |url, _features| {
                     let allowed = runtime_for_new_window
                         .lock()
@@ -1760,7 +1809,9 @@ fn main() {
                         NavigationDecision::AllowInWebview => {
                             navigate_webview(&handle_for_new_window, &url)
                         }
-                        NavigationDecision::OpenExternal => open_external_url(&url),
+                        NavigationDecision::OpenExternal => {
+                            open_outside(&state_for_new_window, allowed.as_deref(), &url)
+                        }
                         NavigationDecision::Block => {}
                     }
                     NewWindowResponse::Deny
@@ -1801,6 +1852,18 @@ fn main() {
                     _ => true,
                 })
                 .build()?;
+
+            // Whether the window is in front, for `open_outside`. Asked once
+            // here, then kept from the window's focus events.
+            state
+                .focused
+                .store(window.is_focused().unwrap_or(false), Ordering::SeqCst);
+            let focused_for_events = Arc::clone(&state.focused);
+            window.on_window_event(move |event| {
+                if let tauri::WindowEvent::Focused(now) = event {
+                    focused_for_events.store(*now, Ordering::SeqCst);
+                }
+            });
 
             // Record the bundled UI origin Tauri uses on this platform.
             if let Ok(initial_url) = window.url() {

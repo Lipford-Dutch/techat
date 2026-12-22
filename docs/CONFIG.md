@@ -85,7 +85,7 @@ alerts](WEBHOOKS.md#retention)).
 | `TECHAT_MAX_PHOTO_MB` | `5` | A member's photo (PNG, JPEG or WebP). |
 | `TECHAT_MAX_UPLOAD_MB_PER_HOUR` | `500` | Everything one member uploads in any hour, counted when each upload starts. |
 | `TECHAT_THUMBNAIL_MAX_MEGAPIXELS` | `50` | The most pixels an image may have and get a thumbnail, in megapixels, a whole number from 1 to 1000. A bigger image is stored and posted as usual and shows "No preview" in the room; the image library never opens it. |
-| `TECHAT_THUMBNAIL_MAX_DECODE_MB` | `48` | The most memory reading one image for its thumbnail may take, in MB, a whole number from 8 to 4096, for the kinds read whole: a progressive JPEG, an interlaced PNG, a GIF or a WebP. techat works it out from the file's header before the image library opens it; a baseline JPEG and a plain PNG are read a strip at a time and need only the pixel limit. At 48 a progressive JPEG photo of up to about 16 megapixels gets a thumbnail, and the server grows by at most about 64 MB while it is made. An image over it shows "No preview", as above. |
+| `TECHAT_THUMBNAIL_MAX_DECODE_MB` | `48` | The most memory reading one image for its thumbnail may take, in MB, a whole number from 8 to 4096, for the kinds read whole: a progressive JPEG, an interlaced PNG, a GIF or a WebP. techat works it out from the file's header before the image library opens it; a baseline JPEG and a plain PNG are read a strip at a time and need only the pixel limit. At 48 a progressive JPEG photo of up to about 16 megapixels gets a thumbnail; while it is made the server grows by about 64 MB at most, and gives it back when it is done. An image over it shows "No preview", as above. |
 | `TECHAT_MAX_RESTORE_GB` | `100` | The most a restore may unpack, in gigabytes, a whole number from 1 to 100000. |
 | `TECHAT_WORK_QUEUE_TIMEOUT_HOURS` | `24` | How many hours a queued work request waits for a connector to take it before failing, a whole number from 1 to 720. |
 
@@ -125,14 +125,33 @@ and no metadata at all. The room shows the thumbnail; the original loads
 only when someone opens the image or downloads it. One thumbnail is made at
 a time, by libvips inside the server, which uses about 10 MB for a 12 or 48
 megapixel photo (a baseline JPEG, as cameras and phones save them) and at
-most about 64 MB for any image it accepts. The release's start script sets
-the system allocator to give that memory back when the thumbnail is done
-(`MallocLargeCache=0` on macOS; `MALLOC_MMAP_THRESHOLD_=131072` and
-`MALLOC_ARENA_MAX=2` on Linux); set any of them yourself to override it.
+most about 64 MB for any image it accepts, and gives it back when the
+thumbnail is done. Measured in the Docker image (amd64): the idle server
+was at 245 MB; thirty 16-megapixel progressive JPEGs posted one after
+another took it no higher than 309 MB and left it at 255 MB a minute
+later, and thirty posted at once left it at 261 MB. `scripts/docker-check.sh`
+fails if twelve of them leave the server more than 40 MB bigger after a
+minute, or take it more than 128 MB above where it started (64 MB for the
+thumbnail, the rest for the upload beside it). Posting many large
+files at once takes memory for the uploads themselves, thumbnails or not:
+thirty 5 MB images at once took the server to about 640 MB for a moment.
+The release's start script sets the system allocator to return freed
+memory at once: on Linux (`MALLOC_MMAP_THRESHOLD_=131072` and
+`MALLOC_ARENA_MAX=2`) that keeps the idle server about 35 MB smaller and
+what thumbnails leave behind about 10 MB smaller; on macOS
+(`MallocLargeCache=0`) a 92 MB decode left 186 MB behind without it, and
+the server sat about 90 MB higher. In the macOS release (macOS 26.6,
+arm64) thirty such JPEGs through the worker took the server from 104 MB
+to 117 MB after the first and no higher than 127 MB after that, back to
+105 MB a few seconds later; the desktop workflow's release check fails if
+ten of them grow it more than 32 MB after the first. Set any of them
+yourself to override it.
 Images stored before thumbnails existed show their
 original until `techatctl uploads thumbnails` (or `mix
 techat.uploads.thumbnails`) makes theirs; it can run while the chat runs,
-and again, and says how many it made, skipped and could not read.
+and again, and says how many it made and, of the rest, how many were too
+large, not an image it makes a thumbnail of, missing their file, or
+failed.
 
 ## Started by another program
 
@@ -160,6 +179,7 @@ The image sets these and you should not need to: `TECHAT_DATA=/data`,
 `PORT=4000`, `LANG=C.UTF-8`, `RELEASE_TMP=/tmp` (the release writes its
 runtime settings there, since its own files are read-only) and
 `RELEASE_DISTRIBUTION=none` (no Erlang distribution port, so the web port is
-the only one open). `bin/server`, which the image starts, sets
+the only one open; a release started without Docker defaults to it too, see
+`docs/DEPLOY.md`, "Erlang distribution"). `bin/server`, which the image starts, sets
 `PHX_SERVER=true`; `techatctl` unsets it, so a command never starts a second
 web server.
