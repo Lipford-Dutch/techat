@@ -11,26 +11,31 @@ connector alone is Go. "Done" for v1 is every row marked v1 in
 `docs/PLAN.md` §3 passing `scripts/accept.sh` on Linux and macOS.
 
 ## Status
-The server is at v1.3.0 (see `VERSION`). M0–M12 are complete. The
+The server is at v1.4.0 (see `VERSION`). M0–M12 are complete. The
 Tauri v2 desktop app lives in `desktop/`. The installed web app also
 works on phones. The first two-person deployment check is in
 `docs/DEPLOY.md` section 6.
 
-v1.2.0 fixed what the 2026-12-21 whole-app review found (#83 to #90). v1.3.0
-built its first-hour and in-view work (#91 to #98): plain dates, agents in
-the sidebar, the Work tabs, an Every message level and signed-in devices,
-the guest role, room topics and readable pins, direct messages by activity,
-a live Mentions page, Connectors and tokens (`/settings/tokens`), Getting
-started and Connect an agent, and keyboard movement through messages with a
-shortcuts list (`?`). A skeptic round on the release (macOS with WebKit, and Linux) found #149 to
-#156 and reopened #126, fixed in #157 and #159. v1.4.0 builds the rest (#99
-to #103). All of it is
-planned in `docs/features/review-2026-12-21/PLAN.md`. There can be more than one owner;
+Three releases built everything the 2026-12-21 whole-app review found,
+planned in `docs/features/review-2026-12-21/PLAN.md`. v1.2.0 fixed its
+bugs (#83 to #90). v1.3.0 built the first-hour and in-view work (#91 to
+#98): plain dates, agents in the sidebar, the Work tabs, an Every message
+level and signed-in devices, the guest role, room topics and readable
+pins, direct messages by activity, a live Mentions page, Connectors and
+tokens (`/settings/tokens`), Getting started and Connect an agent, and
+keyboard movement through messages with a shortcuts list (`?`). v1.4.0
+made agents full members (#99 to #103): delete, react, pin, list members
+and follow or cancel work over the API and MCP; files with signed download
+addresses and uploads; webhook edit and delete events with a delivery log
+and retention; image thumbnails made by one worker with `vix` (libvips),
+HEIC still refused; and notifications, an unread badge and an update check
+in the desktop app, whose capability lets the page of the server in use
+call `desktop_notify` and nothing else. Each release had a skeptic round
+on macOS and Linux (#119 to #130, then #149 to #156), fixed on its
+`release/x.y` branch and merged back. There can be more than one owner;
 `techatctl reset-link` gets a locked-out owner back in. First run asks
 for the setup code the server prints to its log, unless whoever starts the
-server sets `TECHAT_LOCAL_SETUP=true` (the desktop app does). A skeptic
-round on the release (macOS and Linux) found #119 to #130, fixed in #132
-and #133.
+server sets `TECHAT_LOCAL_SETUP=true` (the desktop app does).
 
 Personal access tokens (`tcp_`)
 support `read`, `write`, `admin` (owners only) and `start_agents` on the
@@ -68,6 +73,7 @@ mix techat.token add --owner E --name N [--scopes read,write]   # a personal acc
 mix techat.outbound status | pause | resume   # outbound webhooks and push; a restore pauses them
 mix techat.push.keys [--rotate]       # the push public key; --rotate replaces the pair and removes every device
 mix techat.uploads.strip              # remove metadata from images stored before it was removed on upload
+mix techat.uploads.thumbnails         # thumbnails for images stored before they existed; safe while running
 mix techat.setup_code                 # a new one-time code for /setup while there is no owner; prints it first
 mix techat.backup FILE                # a backup of the data folder, while the app runs
 mix techat.restore FILE [--force] [--keep-connections]   # restore one; stop the server first; pauses outbound webhooks
