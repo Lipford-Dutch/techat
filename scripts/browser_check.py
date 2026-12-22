@@ -3285,6 +3285,8 @@ def collapsed_post_tab(run):
     wrap.get_by_role("button", name="Show more").click()
     expect(wrap).to_have_attribute("data-collapsed", "false")
     page.wait_for_function("el => !el.closest('[inert]')", arg=late.element_handle())
+    skip_in(run, "webkit", "after a click WebKit's next Tab starts from the clicked button, even once focus() "
+            "has moved, so it passes the link above Show less; from the message alone Option+Tab reaches it")
     reached = tab_through()
     ensure("a late link" in reached, f"after Show more, Tab did not reach the link: {reached}")
 
