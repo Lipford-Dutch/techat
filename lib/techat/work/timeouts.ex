@@ -142,8 +142,7 @@ defmodule Techat.Work.Timeouts do
   # the silence threshold so open room and Work pages redraw live.
   defp warn_silent(now) do
     from(r in Request,
-      where:
-        r.status == "started" and not is_nil(r.progress_at) and is_nil(r.silent_warned_at)
+      where: r.status == "started" and not is_nil(r.progress_at) and is_nil(r.silent_warned_at)
     )
     |> Repo.all()
     |> Enum.filter(&silent_for?(&1, now, silent_warning_seconds(&1)))

@@ -109,7 +109,11 @@ defmodule TechatWeb.Api.ConnectorV11Test do
 
     test "every authenticated answer names the v1.1 features", %{ctoken: ct} do
       conn = take(ct, "wait=0")
-      assert get_resp_header(conn, "x-connector-features") == ["agent_ids, progress, machine, progress_interval"]
+
+      assert get_resp_header(conn, "x-connector-features") == [
+               "agent_ids, progress, machine, progress_interval"
+             ]
+
       assert get_resp_header(take("tcc_nope", "wait=0"), "x-connector-features") == []
     end
 
@@ -351,14 +355,18 @@ defmodule TechatWeb.Api.ConnectorV11Test do
       end
 
       body = %{claim: work["claim"], progress_interval_seconds: 3600}
-      assert json!(report(ct, request.id, "started", body), 200)["progress_interval_seconds"] == 3600
+
+      assert json!(report(ct, request.id, "started", body), 200)["progress_interval_seconds"] ==
+               3600
 
       for ok <- [10, nil] do
         other = request_fixture(sam, g, agent)
         work = json!(take(ct, "wait=0"), 200)
         assert work["id"] == other.id
         body = %{claim: work["claim"], progress_interval_seconds: ok}
-        assert json!(report(ct, other.id, "started", body), 200)["progress_interval_seconds"] == ok
+
+        assert json!(report(ct, other.id, "started", body), 200)["progress_interval_seconds"] ==
+                 ok
       end
     end
 
