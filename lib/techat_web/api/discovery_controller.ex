@@ -157,7 +157,7 @@ defmodule TechatWeb.Api.DiscoveryController do
     | `get_work` | read-only | Follow a work request's status, reason, progress and machine |
     | `cancel_work` | write | Cancel a queued or started work request (requester or agent's owner) |
     | `get_file` | read-only | A file on a message with a fresh download `url` (5 minutes, no header needed) |
-    | `attach_file` | write | Post one file (base64, up to 5 MB) as a message; larger files use `POST /api/rooms/:room/files` |
+    | `attach_file` | write | Post one file (base64, up to 5 MB) as a message; send the header `Mcp-Name: attach_file` for a body over 64 KB; larger files use `POST /api/rooms/:room/files` |
 
     ## Files
 
