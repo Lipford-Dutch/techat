@@ -17,7 +17,9 @@ types a reply, "Sam is typing" shows above the thread's own box, only for
 people with that thread open.
 
 Each thread has its own address, `/rooms/<room>/threads/<id>`, so you can send
-a link to it. **Close the thread** or **Escape** closes the panel.
+a link to it. **Close the thread** or **Escape** closes the panel. From a
+reply you moved to with the keyboard, the first **Escape** goes to the reply
+box and the second closes the panel ([Keyboard shortcuts](keyboard.md)).
 
 ## Also send to the room
 

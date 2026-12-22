@@ -187,7 +187,10 @@ full row.
   ~26rem (`460px` threshold) collapses to `26rem` with a transparent CSS mask
   fade at the bottom and a **Show more** / **Show less** toggle button
   (`aria-expanded`, `aria-controls`, `44px` on touch) whose expanded state is
-  preserved across LiveView patches by message ID. An edited message ends with
+  preserved across LiveView patches by message ID. What a collapsed body hides
+  is `inert` until it is expanded (every block that starts below the fold,
+  and any link or button below it): out of the Tab order and away from
+  screen readers, in rooms, threads and Mentions alike. An edited message ends with
   "edited" in `meta` `ink-muted`. A removed one reads "This message was
   removed." in italic `ink-muted`. Message actions (react, pin, reply, start
   work, **Copy link**, and for the author: edit, remove) sit in a small bar
@@ -807,10 +810,13 @@ full row.
   Profile, Agents and Connectors and tokens (not for a guest), Notifications,
   Members and Connections (owner only), Help (a question mark; the
   documentation in a new tab, from `TECHAT_HELP_URL` or `mkdocs.yml`'s
-  `site_url`; not shown with neither) and Install the app (a tray arrow, to
+  `site_url`; not shown with neither), above it Keyboard shortcuts (a
+  command-line icon; opens the shortcuts list; not shown below 640px, where
+  single keys are out of reach) and Install the app (a tray arrow, to
   Notifications' install section; not shown when running installed), the
   compact segmented theme toggle (3 centered icon buttons over a
-  `surface-200` track with a `surface-100` thumb), Sign out, and at the foot
+  `surface-200` track with a `surface-100` thumb, a `group` labelled "Theme"
+  whose button in use is `aria-pressed="true"`), Sign out, and at the foot
   "techat 1.3.0" (the running version) in `meta` `ink-muted`. The main area is on `surface-100`.
   Non-room pages pass a `:header` slot to `Layouts.app` so every secondary
   page opens with the same single-line 56px (`min-h-14`) horizontal bar
@@ -864,6 +870,15 @@ full row.
   read-only `code` field with a Copy button, on `surface-200`, with the
   line "This is the only time the link is shown." An agent's token (M6)
   uses the same pattern: "This is the only time the token is shown."
+- **Copy (#136):** every Copy button (a one-time link or token, the
+  Connect panel's command, a pairing code or signing secret, a code
+  block, Copy link) says "Copied" only when the text is on the clipboard:
+  the Clipboard API first, then `execCommand("copy")` when the browser
+  refuses it. When neither works, a field's note under its Copy button
+  reads "Press Ctrl+C or Cmd+C to copy." in `base-content` (not
+  `success`) with the field still selected; a code block's button says the
+  same with the code selected; Copy link, which has nothing to select,
+  says "Not copied". The same sentence goes to the polite status region.
 - **Owners:** Members lists each person's actions on their row. **Make
   owner** (`btn-sm`) and **Remove owner** (`btn-error btn-outline`) both
   ask first and say what changes: "Sam will be able to invite and
@@ -910,6 +925,36 @@ full row.
   with one stated exception: a text box inside a container that draws the
   ring itself (`.field-in-ring`, used in the room composer, thread composer
   and quick switcher).
+- **Keyboard (#96):** a room's message list and a thread's are each one Tab
+  stop: its list items take a roving `tabindex`, the stop being the message
+  that last had focus, else the newest (`assets/js/message_keys.js`). The
+  list stays a list inside its `log`: `feed` is not allowed on a list and an
+  empty feed is an error, and `listbox` or `grid` would forbid or reshape the
+  links and buttons inside each message.
+  Up and Down move between messages, Home and End go to the first loaded and
+  the newest, PageUp and PageDown scroll; the focused message scrolls into
+  view at its nearest edge, never jumping the page. Keyboard focus on a
+  message, or on a control in it, shows the hover wash, the time and the
+  action bar; a pointer's click does not. Tab from a message goes through its
+  own links and buttons and then out of the list toward the composer;
+  Shift+Tab reverses and comes back to the message, not its last button.
+  Escape from anywhere in a list goes to its composer; in a thread, a second
+  Escape in its composer closes the panel. On a focused message, single keys
+  with no modifier: **R** opens its thread with focus in the reply box, **E**
+  edits it when it is yours, **P** pins or unpins it when you may, **Enter**
+  opens its thread. Each clicks the message's own button for that, so the
+  server decides exactly as for a pointer, and a key the message has no
+  button for does nothing and says nothing. Up in an empty composer edits
+  your last message in that room or thread when it is in view; Escape or
+  saving from that edit box returns to the composer, and from an edit opened
+  any other way to the message. Loading older messages, or a message
+  arriving or removed, never moves focus. `?` (outside a text field) opens
+  the "Keyboard shortcuts" dialog, a modal `<dialog>` styled as the confirm
+  dialog (`max-w-lg`) with a Close button and the shortcuts by group, each
+  key in a `kbd`; Escape, Close or the backdrop closes it and focus goes back
+  where it was. Its list (`TechatWeb.ShortcutsComponents.groups/0`) is the
+  one source: `docs/guide/keyboard.md` carries the same tables, and a test
+  holds them together. Nothing here changes what a pointer or touch does.
 - **Icon-only buttons** (the theme toggle, the composer's attach) carry
   an `aria-label` that says what they do.
 - **Icons:** Heroicons (MIT), which Phoenix 1.8 already ships.

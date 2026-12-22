@@ -36,12 +36,12 @@ config :techat, Techat.Repo,
   # and requests get dropped; let them wait their turn instead.
   queue_target: 5_000,
   queue_interval: 10_000,
-  # Each test's sandbox connection holds SQLite's one write lock from its
-  # first write until it is rolled back, and that rollback runs after the
-  # test has ended, as the next test starts on another connection of the
-  # pool. On a loaded machine it can take longer than the driver's default
-  # 2 s wait, and the next test's first insert failed with "Database busy".
-  # A longer wait is a wait, not a failure.
+  # Each test's sandbox connection holds SQLite's one write lock from the
+  # start of its transaction (`Techat.DataCase.setup_sandbox/1`) until it is
+  # rolled back, and that rollback runs after the test has ended, as the
+  # next test starts on another connection of the pool. On a loaded machine
+  # it can take longer than the driver's default 2 s wait. A longer wait is
+  # a wait, not a failure.
   busy_timeout: 30_000
 
 # We don't run a server during test. If one is required,

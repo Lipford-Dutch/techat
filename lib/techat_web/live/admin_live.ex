@@ -545,11 +545,16 @@ defmodule TechatWeb.AdminLive do
         <button
           type="button"
           class="btn"
-          phx-click={JS.dispatch("techat:copy", to: "##{@id}-value")}
+          phx-click={
+            JS.dispatch("techat:copy", to: "##{@id}-value", detail: %{note: "#{@id}-copied"})
+          }
         >
           Copy
         </button>
       </div>
+      <p id={"#{@id}-copied"} class="hidden text-meta font-medium text-success" aria-live="polite">
+        Copied.
+      </p>
       <p class="text-meta font-medium text-ink-muted">{render_slot(@inner_block)}</p>
     </div>
     """

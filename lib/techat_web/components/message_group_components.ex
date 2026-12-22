@@ -10,6 +10,11 @@ defmodule TechatWeb.MessageGroupComponents do
   agent ring on the avatar, the agent badge after the name and its work
   label, if any; a later message from the same agent with another work
   label starts a new group, so the label always shows.
+
+  With `keys` (a room's list and a thread's), the item is in a list that
+  moves by keyboard (`assets/js/message_keys.js`): out of the Tab
+  order until it is the list's one stop, and focus on it, or on a control
+  in it, shows the wash, the time and the actions as a hover does.
   """
   use Phoenix.Component
 
@@ -28,6 +33,11 @@ defmodule TechatWeb.MessageGroupComponents do
 
   attr :viewer_id, :integer, default: nil, doc: "the acting member, for the mention tint"
   attr :now, :any, default: nil, doc: "the clock, for tests"
+
+  attr :keys, :boolean,
+    default: false,
+    doc: "an item of a list moved through by keyboard (a room's, a thread's)"
+
   slot :inner_block, required: true
 
   def message_group(assigns) do
@@ -49,7 +59,15 @@ defmodule TechatWeb.MessageGroupComponents do
       )
 
     ~H"""
-    <li id={@id} data-message-id={@message.id} class={[@entry.head? && "pt-3"]}>
+    <li
+      id={@id}
+      data-message-id={@message.id}
+      data-own={@keys && to_string(not is_nil(@viewer_id) and @message.author_id == @viewer_id)}
+      data-removed={@keys && Techat.Chat.Message.deleted?(@message)}
+      tabindex={@keys && "-1"}
+      phx-mounted={@keys && Phoenix.LiveView.JS.ignore_attributes(["tabindex"])}
+      class={["group/item rounded-md", @entry.head? && "pt-3"]}
+    >
       <div
         :if={@entry.day}
         role="separator"
@@ -71,14 +89,16 @@ defmodule TechatWeb.MessageGroupComponents do
         <span aria-hidden="true">New</span>
       </div>
       <%!-- tabindex="-1": a tap on a device without hover focuses the
-           message, which shows its actions (message_components.ex). --%>
+           message, which shows its actions (message_components.ex). With
+           `keys` the item itself takes that focus. --%>
       <div
-        tabindex="-1"
+        tabindex={!@keys && "-1"}
         class={[
           "group/message relative flex gap-3 rounded-md px-3 py-1",
           if(Techat.Chat.Mentions.mentions?(@message, @viewer_id),
             do: "message-group--mention",
-            else: "hover:bg-base-200/70 transition-colors duration-150"
+            else:
+              "hover:bg-base-200/70 group-focus-visible/item:bg-base-200/70 group-has-[:focus-visible]/item:bg-base-200/70 transition-colors duration-150"
           )
         ]}
       >
@@ -88,7 +108,7 @@ defmodule TechatWeb.MessageGroupComponents do
             :if={not @entry.head?}
             datetime={@iso}
             title={@full}
-            class="invisible block whitespace-nowrap pt-1 text-meta font-medium text-ink-muted group-hover/message:visible"
+            class="invisible block whitespace-nowrap pt-1 text-meta font-medium text-ink-muted group-hover/message:visible group-focus-visible/item:visible group-has-[:focus-visible]/item:visible"
           >
             {Times.time(@message.inserted_at, @zone, @clock)}
           </time>

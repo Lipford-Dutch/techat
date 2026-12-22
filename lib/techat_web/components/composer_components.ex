@@ -105,7 +105,8 @@ defmodule TechatWeb.ComposerComponents do
       </p>
     </.form>
     <script :type={Phoenix.LiveView.ColocatedHook} name=".Composer">
-      // Enter sends, Shift+Enter makes a new line, Escape cancels an edit. On
+      // Enter sends, Shift+Enter makes a new line, Escape cancels an edit, Up
+      // in an empty box edits your last message. On
       // a touch screen Enter makes a new line; Control or Command with Enter
       // sends anywhere. Text not sent yet is kept as a draft (data-draft) in
       // localStorage, so it survives another room, a reload and a reconnect;
@@ -166,6 +167,15 @@ defmodule TechatWeb.ComposerComponents do
                 this.close()
                 return
               }
+            }
+            // Up in an empty box edits your last message in view, if there
+            // is one (assets/js/message_keys.js); with text, Up moves the caret.
+            if (e.key === "ArrowUp" && this.el.value === "" && !this.editBox() &&
+                !(e.shiftKey || e.altKey || e.ctrlKey || e.metaKey)) {
+              const ask = new CustomEvent("techat:edit-last", {bubbles: true, cancelable: true})
+              this.el.dispatchEvent(ask)
+              if (ask.defaultPrevented) e.preventDefault()
+              return
             }
             const sends = e.ctrlKey || e.metaKey || !(e.shiftKey || touchScreen.matches)
             if (e.key === "Enter" && sends) {

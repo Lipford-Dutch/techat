@@ -80,8 +80,10 @@ defmodule TechatWeb.TokensLive do
               type="button"
               class="btn"
               phx-click={
-                JS.dispatch("techat:copy", to: "#new-connector-token")
-                |> JS.show(to: "#connector-copied")
+                JS.dispatch("techat:copy",
+                  to: "#new-connector-token",
+                  detail: %{note: "connector-copied"}
+                )
               }
             >
               Copy
@@ -198,8 +200,7 @@ defmodule TechatWeb.TokensLive do
               type="button"
               class="btn"
               phx-click={
-                JS.dispatch("techat:copy", to: "#new-pat-token")
-                |> JS.show(to: "#pat-copied")
+                JS.dispatch("techat:copy", to: "#new-pat-token", detail: %{note: "pat-copied"})
               }
             >
               Copy

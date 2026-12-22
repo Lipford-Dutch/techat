@@ -32,17 +32,6 @@ defmodule Techat.SchemaCheckTest do
     Exqlite.Sqlite3.close(db)
   end
 
-  # The repo `Database.migrate/1` used closes its file a moment after it
-  # returns (SQLite closes a connection once its last statement is
-  # finalized), and that close removes the -wal and -shm files. Wait for it
-  # before taking a picture of the folder to compare with.
-  defp settle(path, tries \\ 250) do
-    if File.exists?(path <> "-wal") and tries > 0 do
-      Process.sleep(20)
-      settle(path, tries - 1)
-    end
-  end
-
   defp with_data(dir, fun) do
     saved = System.get_env("TECHAT_DATA")
     System.put_env("TECHAT_DATA", dir)
@@ -65,7 +54,6 @@ defmodule Techat.SchemaCheckTest do
     File.mkdir_p!(odd)
     path = Path.join(odd, "techat.db")
     {:ok, _, _} = Database.migrate(path)
-    settle(path)
     assert SchemaCheck.check(path) == :ok
 
     migrated_by_newer(path, known + 1)
@@ -111,7 +99,6 @@ defmodule Techat.SchemaCheckTest do
 
   test "techatctl backup copies it as it is, and this build refuses to restore that backup",
        %{dir: dir, path: path, known: known} do
-    settle(path)
     migrated_by_newer(path, known + 1)
     before = File.read!(path)
     archive = Path.join(Path.dirname(dir), "newer-#{System.unique_integer([:positive])}.tar.gz")
@@ -151,7 +138,6 @@ defmodule Techat.SchemaCheckTest do
     assert {out, 0} = start_app(dir)
     assert out =~ "techat started"
 
-    settle(path)
     migrated_by_newer(path, known + 1)
     before = File.read!(path)
     files = File.ls!(dir) |> Enum.sort()

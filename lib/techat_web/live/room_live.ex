@@ -546,6 +546,8 @@ defmodule TechatWeb.RoomLive do
           class="min-h-0 flex-1 overflow-y-auto px-2 py-2 sm:px-4"
           phx-hook=".MessageList"
           phx-drop-target={@can_post? && @uploads.files.ref}
+          data-message-keys="room"
+          data-composer="composer-body"
           data-more={to_string(@more?)}
           data-oldest={@oldest && @oldest.id}
           data-newest={@newest && @newest.id}
@@ -575,6 +577,8 @@ defmodule TechatWeb.RoomLive do
             aria-relevant="additions"
             aria-label="Messages"
           >
+            <%!-- One Tab stop, Up and Down between its messages
+                  (assets/js/message_keys.js). --%>
             <ol id="messages" phx-update="stream" data-room-id={@room.id}>
               <.message_group
                 :for={{dom_id, entry} <- @streams.messages}
@@ -583,6 +587,7 @@ defmodule TechatWeb.RoomLive do
                 zone={@zone}
                 clock={@clock}
                 viewer_id={@current_scope.member.id}
+                keys
               >
                 <.message
                   message={entry.message}
@@ -614,6 +619,7 @@ defmodule TechatWeb.RoomLive do
                       ]}
                       phx-click={if message.pinned_at, do: "unpin", else: "pin"}
                       phx-value-id={message.id}
+                      data-key-pin
                       aria-label={if message.pinned_at, do: "Unpin", else: "Pin"}
                       title={if message.pinned_at, do: "Unpin", else: "Pin"}
                     >

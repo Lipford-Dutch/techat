@@ -90,9 +90,11 @@ become links on their own.
 
 Every fenced code block has a **Copy** button in its top-right corner (shown on
 hover, focus, or always on touch devices) that copies the raw code and briefly
-confirms **Copied**. Very long messages collapse gracefully with a subtle fade
+confirms **Copied**. If the browser does not allow copying, the code is
+selected instead and the button says "Press Ctrl+C or Cmd+C to copy." Very long messages collapse gracefully with a subtle fade
 and a **Show more** / **Show less** button so one long post does not take over
-the room.
+the room. Until you choose **Show more**, the links in the hidden part are
+skipped by **Tab** and by screen readers.
 
 Things that are deliberately not allowed:
 
@@ -109,7 +111,8 @@ Hover a message, focus it with the keyboard, or tap it on a phone or tablet,
 and a small bar shows at its top right:
 
 - **Copy link** copies a direct link to the message (or thread reply) and
-  briefly confirms **Copied**.
+  briefly confirms **Copied**, or says **Not copied** when the browser does
+  not allow copying.
 - **Edit this message** opens the text in place. **Save** keeps the change;
   **Cancel**, or **Escape**, drops it. An edited message ends with "edited".
 - **Remove this message** asks first. The message stays in its place and reads
