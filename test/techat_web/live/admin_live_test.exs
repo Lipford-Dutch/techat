@@ -232,8 +232,9 @@ defmodule TechatWeb.AdminLiveTest do
       assert has_element?(view, "#webhook-deliveries-#{webhook.id}", "No deliveries yet.")
 
       # Send test event: button goes busy while in flight, then lands in Deliveries.
-      view |> element("#send-test-webhook-#{webhook.id}") |> render_click()
-      assert has_element?(view, "#send-test-webhook-#{webhook.id}[disabled]", "Sending…")
+      html = view |> element("#send-test-webhook-#{webhook.id}") |> render_click()
+      assert html =~ "Sending…"
+      assert html =~ ~r/id="send-test-webhook-#{webhook.id}"[^>]*disabled/
       assert render_async(view) =~ "webhook.test"
       assert_receive {:push_request, _}
       refute has_element?(view, "#send-test-webhook-#{webhook.id}[disabled]")
