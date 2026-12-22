@@ -12,6 +12,11 @@ on:
       - "desktop/**"
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
+    inputs:
+      spike_only:
+        description: "spike #102: run only this spike-release label (e.g. windows-x64); skips docker"
+        required: false
+        default: ""
 
 concurrency:
   group: desktop-${{ github.event.pull_request.number || github.ref }}
@@ -89,6 +94,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
+      - name: Skip unless chosen
+        if: inputs.spike_only != '' && inputs.spike_only != matrix.label
+        shell: bash
+        run: echo "skipped by spike_only" && exit 1
       - uses: actions/checkout@v7
       - uses: erlef/setup-beam@v1
         with:
@@ -168,14 +177,15 @@ jobs:
           $env:TECHAT_DATA = "$e\data"; $env:PROBE_DIR = "$env:GITHUB_WORKSPACE\spike\102-images"
           $env:PROBE_FILE = "$env:GITHUB_WORKSPACE\spike\102-images\probe.exs"; $env:PROBE_TMP = "$e\tmp"
           $env:PATH = "C:\Windows\system32;C:\Windows"
-          & "$rel\bin\techat.bat" eval "Code.eval_file(System.fetch_env!(Atom.to_string(:PROBE_FILE)))"
+          # No "!" here: techat.bat's delayed expansion eats it.
+          & "$rel\bin\techat.bat" eval "Code.eval_file(System.get_env(Atom.to_string(:PROBE_FILE)))"
           if ($LASTEXITCODE -ne 0) { throw "probe exited $LASTEXITCODE" }
 
   # The Docker image before (origin/main) and after (this branch), built
   # natively on amd64 and arm64: image size, cold start, and the probe.
   spike-docker:
     name: spike docker (${{ matrix.label }})
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.spike_only == ''
     strategy:
       fail-fast: false
       matrix:
