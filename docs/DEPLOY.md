@@ -177,6 +177,7 @@ out of it):
 | `techatctl restore FILE [--force] [--keep-connections]` | Restores a backup; `-` reads standard input. Stop techat first. Outbound webhooks and push notifications are paused afterwards unless `--keep-connections` |
 | `techatctl outbound status \| pause \| resume` | The instance id, and whether outbound webhooks and push notifications are paused; pauses or resumes both |
 | `techatctl token add --owner EMAIL --name NAME [--scopes ...]` | Makes a personal access token and prints it, once; `token list`, `token rotate ID` and `token revoke ID` take `--owner EMAIL` too |
+| `techatctl connector add --owner EMAIL --name NAME` | Makes a connector token for that person and prints it, once, for a computer with no browser (`docs/CONNECTOR.md`); `connector list` (id, name, last check-in, machine) and `connector revoke ID` take `--owner EMAIL` too |
 | `techatctl migrate` | Runs the database migrations (techat also runs them at each start) |
 | `techatctl version` | Prints the version of techat this is, like `1.0.0` |
 | `techatctl help` | Lists the commands |
