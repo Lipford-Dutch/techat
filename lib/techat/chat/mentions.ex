@@ -328,7 +328,10 @@ defmodule Techat.Chat.Mentions do
   @doc """
   Marks read every mention the member has not read: each room up to its
   newest unread mention, and each direct message's thread with an unread
-  mention in it. The sidebar's Mentions count goes to zero.
+  mention in it. The sidebar's Mentions count goes to zero. A room's read
+  mark is one position, so every earlier message in that room is read too
+  and the room's unread count goes down with it, as scrolling to the
+  mention in the room would.
   """
   def mark_all_read(%Scope{} = scope) do
     scope |> unread_query() |> mark(scope)
@@ -337,9 +340,11 @@ defmodule Techat.Chat.Mentions do
   def mark_all_read(_scope), do: :ok
 
   @doc """
-  Marks one mention read, as opening it does: its room up to that message,
-  or, for a reply only in a direct message's thread, that thread. Nothing
-  happens for a message that is not an unread mention of the member.
+  Marks one mention read, as opening it does: its room up to that message
+  (so the earlier messages in that room are read too, and its unread count
+  goes down with it), or, for a reply only in a direct message's thread,
+  that thread. Nothing happens for a message that is not an unread mention
+  of the member.
   """
   def mark_read(%Scope{} = scope, id) do
     case Techat.Accounts.parse_id(id) do

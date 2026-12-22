@@ -307,7 +307,9 @@ full row.
   "New" in `meta` `brand`, the New line's words. "Mark all read" (`btn-sm`,
   right-aligned above the list, only while something is new) reads each room
   up to its newest unread mention and each such thread, so the sidebar's
-  count goes to zero; opening one reads it the same way. A long body
+  count goes to zero, and its `title` says so: "Marks each room read up to
+  its newest mention." (the rooms' own unread counts go down with it);
+  opening one reads it the same way. A long body
   collapses with "Show more" as in a room. "Load older mentions" pages back.
   Empty, it says how a mention happens.
 - **Direct messages (M3):** a sidebar section, "Direct messages", under the
