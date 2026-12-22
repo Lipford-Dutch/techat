@@ -113,6 +113,30 @@ defmodule TechatWeb.ThreadUploadsTest do
     assert %Message{body: "Keep this reply"} = newest_reply()
   end
 
+  test "a refused reply gives back the bytes its files counted",
+       %{sam: sam, sam_conn: conn} do
+    put_upload_config(max_upload_mb_per_hour: 1)
+    {:ok, general} = Chat.get_room(Scope.for_member(sam), "general")
+    parent = message_fixture(sam, general, "Parent")
+    {:ok, view, _} = live(conn, ~p"/rooms/general/threads/#{parent.id}")
+
+    input = choose(view, [{"photo.jpg", heic() <> :binary.copy("x", 600_000)}])
+    render_upload(input, "photo.jpg")
+    assert send_reply(view, "refused") =~ "iPhone photos in HEIC are not taken yet."
+    assert newest_reply() == nil
+
+    [entry] = :sys.get_state(view.pid).socket.assigns.uploads.reply_files.entries
+
+    view
+    |> element(~s(#thread-chosen-files button[phx-value-ref="#{entry.ref}"]))
+    |> render_click()
+
+    input = choose(view, [{"next.bin", :binary.copy("x", 600_000)}])
+    render_upload(input, "next.bin")
+    send_reply(view, "next")
+    assert %Message{body: "next"} = newest_reply()
+  end
+
   test "a file in a reply in a private room is served only to its members",
        %{owner: owner, sam: sam, rae_conn: rae_conn, sam_conn: sam_conn} do
     private = room_fixture(owner, %{"kind" => "private"})

@@ -18,7 +18,7 @@ defmodule TechatWeb.Api.RoomController do
 
     with {:ok, room} <- Chat.get_room(scope, slug) do
       pins = Chat.list_pins(scope, room)
-      json(conn, %{pins: Enum.map(pins, &JSON.pin(&1, room.slug, scope.member.id))})
+      json(conn, %{pins: Enum.map(pins, &JSON.pin(&1, room.slug, scope))})
     end
   end
 

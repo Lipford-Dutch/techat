@@ -575,6 +575,19 @@ posted_id="$(json_field id)"
 grep -q '"body":"Build is green, @Accept Owner."' "$scratch/api.json" || fail "the message did not read back as typed"
 grep -q '"owner":"Accept Owner"' "$scratch/api.json" || fail "the message did not say whose agent posted it"
 
+# Files (#100): attach through multipart, then download the signed address
+# with no Authorization header.
+printf 'accept file' >"$scratch/attach.txt"
+[ "$(api -F "file=@$scratch/attach.txt;filename=notes.txt" -F 'body=Attached' \
+  "$base/api/rooms/agents-at-work/files")" = "201" ] || fail "attaching a file through the API did not answer 201"
+file_url="$(json_field files.0.url)"
+file_path="$(python3 -c 'import sys, urllib.parse as u; p = u.urlsplit(sys.argv[1]); print(p.path + "?" + p.query)' "$file_url")"
+[ "$(curl -sS -o "$scratch/download.txt" -w '%{http_code}' "$base$file_path")" = "200" ] ||
+  fail "the file's signed address did not answer 200 without a token"
+[ "$(cat "$scratch/download.txt")" = "accept file" ] || fail "the signed address did not serve the file"
+[ "$(curl -sS -o "$scratch/api.json" -w '%{http_code}' "$base${file_path}x")" = "404" ] && is_json_error ||
+  fail "a tampered file address did not answer a JSON 404"
+
 [ "$(api -H 'Content-Type: application/json' -d '{"body": "Ship the release?"}' \
   "$base/api/rooms/agents-at-work/questions")" = "201" ] || fail "asking through the API did not answer 201"
 question_id="$(json_field id)"
@@ -643,8 +656,8 @@ grep -q '"protocolVersion":"2025-11-25"' "$scratch/mcp.json" || fail "initialize
   fail "tools/list did not answer 200"
 tools="$(python3 -c 'import json, sys
 print(" ".join(t["name"] for t in json.load(open(sys.argv[1]))["result"]["tools"]))' "$scratch/mcp.json")"
-[ "$tools" = "list_rooms read_room read_thread post_message edit_message delete_message react list_pins pin_message list_members ask_question check_answer withdraw_question search check_mentions get_work cancel_work" ] ||
-  fail "tools/list did not name the seventeen tools: $tools"
+[ "$tools" = "list_rooms read_room read_thread post_message get_file attach_file edit_message delete_message react list_pins pin_message list_members ask_question check_answer withdraw_question search check_mentions get_work cancel_work" ] ||
+  fail "tools/list did not name the nineteen tools: $tools"
 [ "$(mcp '{"jsonrpc": "2.0", "id": 3, "method": "tools/list"}' -H 'MCP-Protocol-Version: 2025-11-25')" = "401" ] &&
   grep -q '"code":"unauthorized"' "$scratch/mcp.json" || fail "tools/list without a token was not a JSON 401"
 [ "$(mcp '{"jsonrpc": "2.0", "id": 4, "method": "tools/list"}' -H "$auth" -H 'Origin: https://evil.example')" = "403" ] ||

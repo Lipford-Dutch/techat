@@ -20,7 +20,9 @@ defmodule TechatWeb.Mcp.Text do
         m.reply_count > 0 && "#{m.reply_count} #{plural(m.reply_count, "reply", "replies")}",
         m.question && "question #{m.question.id}, #{m.question.status}",
         m.work_label && "work label #{m.work_label}",
-        m.files != [] && "#{length(m.files)} #{plural(length(m.files), "file", "files")}",
+        m.files != [] &&
+          "#{length(m.files)} #{plural(length(m.files), "file", "files")} " <>
+            Enum.map_join(m.files, ", ", &"##{&1.id}") <> ", urls in structuredContent",
         m[:reactions] not in [nil, []] &&
           "reactions: " <> Enum.map_join(m.reactions, ", ", &"#{&1.key} (#{&1.count})"),
         m.edited_at && "edited"

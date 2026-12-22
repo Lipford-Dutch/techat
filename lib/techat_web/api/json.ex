@@ -20,8 +20,16 @@ defmodule TechatWeb.Api.JSON do
     }
   end
 
-  @doc "A message, with its room's slug and reactions (with `mine` for `viewer_id`)."
-  def message(%Message{} = message, room_slug, viewer_id \\ nil) do
+  @doc """
+  A message, with its room's slug and reactions. `viewer` is the scope
+  reading it (or just a member id): reactions say `mine` for them, and
+  each file carries a signed address made for them
+  (`TechatWeb.Api.FileAddress`) when the scope came with a bearer token.
+  A removed message carries no files.
+  """
+  def message(%Message{} = message, room_slug, viewer \\ nil) do
+    viewer_id = viewer_id(viewer)
+
     %{
       id: message.id,
       room: room_slug,
@@ -33,7 +41,7 @@ defmodule TechatWeb.Api.JSON do
       reply_count: message.reply_count,
       work_label: message.work_label,
       question: question_ref(message.question),
-      files: files(message.uploads),
+      files: if(Message.deleted?(message), do: [], else: files(message.uploads, viewer)),
       reactions: reactions(message, viewer_id),
       created_at: iso(message.inserted_at),
       edited_at: iso(message.edited_at),
@@ -43,9 +51,9 @@ defmodule TechatWeb.Api.JSON do
   end
 
   @doc "A pinned message: the full message shape plus its plain-text first-line `preview`."
-  def pin(%Message{} = message, room_slug, viewer_id \\ nil) do
+  def pin(%Message{} = message, room_slug, viewer \\ nil) do
     message
-    |> message(room_slug, viewer_id)
+    |> message(room_slug, viewer)
     |> Map.put(:preview, Techat.Chat.Pins.preview(message))
   end
 
@@ -167,12 +175,29 @@ defmodule TechatWeb.Api.JSON do
   defp question_ref(%Question{} = q), do: %{id: q.id, status: q.status}
   defp question_ref(_), do: nil
 
-  defp files(uploads) when is_list(uploads) do
-    for u <- uploads,
-        do: %{id: u.id, name: u.original_name, type: u.content_type, size: u.size}
+  defp files(uploads, viewer) when is_list(uploads), do: Enum.map(uploads, &file(&1, viewer))
+  defp files(_, _viewer), do: []
+
+  @doc """
+  A file on a message: its id, name, type (`content_type`, and `type`, the
+  older name for it), size in bytes, width and height for an image, and a
+  signed `url` for the viewer that lasts five minutes, or nil without one.
+  """
+  def file(upload, viewer) do
+    %{
+      id: upload.id,
+      name: upload.original_name,
+      content_type: upload.content_type,
+      type: upload.content_type,
+      size: upload.size,
+      width: upload.width,
+      height: upload.height,
+      url: TechatWeb.Api.FileAddress.url(upload.id, viewer)
+    }
   end
 
-  defp files(_), do: []
+  defp viewer_id(%Techat.Accounts.Scope{member: %Member{id: id}}), do: id
+  defp viewer_id(id), do: id
 
   defp iso(nil), do: nil
 

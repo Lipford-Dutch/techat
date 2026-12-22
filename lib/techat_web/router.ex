@@ -185,6 +185,8 @@ defmodule TechatWeb.Router do
     get "/rooms/:room/members", RoomController, :members
     get "/rooms/:room/messages", MessageController, :index
     post "/rooms/:room/messages", MessageController, :create
+    post "/rooms/:room/files", FileController, :create
+    get "/files/:id", FileController, :show
     patch "/messages/:id", MessageController, :update
     delete "/messages/:id", MessageController, :delete
     put "/messages/:id/reactions/:key", MessageController, :put_reaction
@@ -202,6 +204,24 @@ defmodule TechatWeb.Router do
     post "/messages/:id/work", WorkController, :create
     get "/work/:id", WorkController, :show
     post "/work/:id/cancel", WorkController, :cancel
+  end
+
+  # The address carries a credential in its query: nothing it answers may
+  # pass it on as a Referer.
+  defp no_referrer(conn, _opts), do: put_resp_header(conn, "referrer-policy", "no-referrer")
+
+  # A signed file address works with no Authorization header: the token in
+  # its query names the file, member and bearer token, and access is checked
+  # again when it is fetched (`TechatWeb.Api.FileAddress`).
+  pipeline :api_file_address do
+    plug :no_store
+    plug :no_referrer
+  end
+
+  scope "/api", TechatWeb.Api do
+    pipe_through :api_file_address
+
+    get "/files/:id/download", FileController, :download
   end
 
   scope "/api/admin", TechatWeb.Api do

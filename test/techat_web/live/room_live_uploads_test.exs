@@ -207,6 +207,83 @@ defmodule TechatWeb.RoomLiveUploadsTest do
     assert Repo.aggregate(Message, :count) == 1
   end
 
+  describe "bytes counted for a file that made no message are given back" do
+    # Under 1 MB an hour, a 600 KB file fits only once the first 600 KB are
+    # given back.
+    setup do
+      put_upload_config(max_upload_mb_per_hour: 1)
+      :ok
+    end
+
+    defp heic_as_jpeg, do: heic() <> :binary.copy("x", 600_000)
+
+    defp next_file_fits(view) do
+      input = choose(view, [{"next.bin", :binary.copy("x", 600_000)}])
+      render_upload(input, "next.bin")
+      count = Repo.aggregate(Message, :count)
+      send_message(view, "next")
+      assert Repo.aggregate(Message, :count) == count + 1
+    end
+
+    test "when the send is refused", %{sam_conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      input = choose(view, [{"photo.jpg", heic_as_jpeg()}])
+      render_upload(input, "photo.jpg")
+
+      assert send_message(view, "refused") =~
+               "iPhone photos in HEIC are not taken yet. Send it as a JPEG."
+
+      assert Repo.aggregate(Message, :count) == 0
+
+      [entry] = upload_entries(view)
+      view |> element(~s(button[phx-value-ref="#{entry.ref}"])) |> render_click()
+      next_file_fits(view)
+    end
+
+    test "when the file is removed from the composer", %{sam_conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      input = choose(view, [{"a.bin", :binary.copy("x", 600_000)}])
+      render_upload(input, "a.bin")
+
+      [entry] = upload_entries(view)
+      view |> element(~s(button[phx-value-ref="#{entry.ref}"])) |> render_click()
+      next_file_fits(view)
+    end
+
+    test "when the page goes away with the file chosen", %{sam: sam, sam_conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      input = choose(view, [{"a.bin", :binary.copy("x", 600_000)}])
+      render_upload(input, "a.bin")
+      GenServer.stop(view.pid, :normal)
+
+      assert eventually(fn -> Techat.Uploads.ByteLimiter.reserve(sam.id, 600_000) == :ok end)
+    end
+
+    test "a file that went into a message is counted once", %{sam: sam, sam_conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/rooms/general")
+      input = choose(view, [{"a.bin", :binary.copy("x", 600_000)}])
+      render_upload(input, "a.bin")
+      send_message(view, "sent")
+      assert Repo.aggregate(Message, :count) == 1
+      GenServer.stop(view.pid, :normal)
+
+      Process.sleep(100)
+
+      assert Techat.Uploads.ByteLimiter.reserve(sam.id, 600_000) ==
+               {:error, :upload_bytes_exceeded}
+
+      assert Techat.Uploads.ByteLimiter.reserve(sam.id, 400_000) == :ok
+    end
+  end
+
+  defp eventually(fun, tries \\ 50) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(20) && eventually(fun, tries - 1)
+    end
+  end
+
   test "hand-made upload events with a wrong shape leave the page alive", %{sam_conn: conn} do
     {:ok, view, _} = live(conn, ~p"/rooms/general")
     render_hook(view, "cancel_upload", %{"ref" => "no-such-ref"})

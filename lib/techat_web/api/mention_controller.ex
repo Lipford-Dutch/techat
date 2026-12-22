@@ -22,8 +22,7 @@ defmodule TechatWeb.Api.MentionController do
          {:ok, found, next, more?} <-
            Chat.list_mentions_after(scope, after_cursor, limit) do
       json(conn, %{
-        mentions:
-          Enum.map(found, fn {_cursor, m} -> JSON.message(m, m.room.slug, scope.member.id) end),
+        mentions: Enum.map(found, fn {_cursor, m} -> JSON.message(m, m.room.slug, scope) end),
         next_after: next,
         more: more?
       })

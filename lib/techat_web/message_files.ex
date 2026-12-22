@@ -9,6 +9,19 @@ defmodule TechatWeb.MessageFiles do
   size counts against the member's bytes per hour when it starts
   (`Techat.Uploads.ByteLimiter`). On send the files stay with LiveView
   (postponed) until the message is saved, so a refused send keeps them.
+
+  ## What counted bytes become
+
+  Bytes counted for a file that made no message are given back, by every
+  door: a refused send gives back what its files held (sent again, they
+  are counted again in full when the message is posted), and so does
+  removing a file from the composer, and the page ending (closed,
+  navigated away, crashed) with files still chosen. Bytes that went into
+  a message stay counted, once. A small keeper process per LiveView holds
+  what is counted for each chosen file and gives back whatever is still
+  held when the LiveView ends; the validator that counts a file runs in
+  the LiveView process but has no socket, so the keeper's pid is kept in
+  that process's dictionary.
   """
 
   import Phoenix.LiveView, only: [allow_upload: 3, cancel_upload: 3, consume_uploaded_entries: 3]
@@ -26,7 +39,7 @@ defmodule TechatWeb.MessageFiles do
       max_entries: Uploads.max_files(),
       max_file_size: Uploads.max_upload_bytes(),
       auto_upload: true,
-      validator: &reserve(member_id, &1),
+      validator: &reserve_held(member_id, &1),
       writer: fn _name, entry, _socket -> {PendingWriter, max_bytes: entry.client_size} end
     )
   end
@@ -49,6 +62,18 @@ defmodule TechatWeb.MessageFiles do
 
   def reserve(_member_id, _entry), do: {:error, :upload_unreadable}
 
+  @doc false
+  # `reserve/2` for a message's file, held by the keeper until the file goes
+  # into a message or is given back.
+  def reserve_held(member_id, entry) do
+    with :ok <- reserve(member_id, entry) do
+      hold(member_id, key(entry), entry.client_size)
+      :ok
+    end
+  end
+
+  defp key(entry), do: {entry.upload_ref, entry.ref}
+
   @doc """
   Sends the chosen files: when every one has arrived and none was refused,
   calls `fun` with them (`%{path:, name:, reserved:}`). When `fun` returns
@@ -57,17 +82,21 @@ defmodule TechatWeb.MessageFiles do
   """
   def send(socket, name, fun) do
     with :ok <- ready(socket.assigns.uploads[name]) do
+      keys = Enum.map(socket.assigns.uploads[name].entries, &key/1)
+
       files =
         consume_uploaded_entries(socket, name, fn %{path: path}, entry ->
-          {:postpone, %{path: path, name: entry.client_name, reserved: entry.client_size}}
+          {:postpone, %{path: path, name: entry.client_name, reserved: held(key(entry))}}
         end)
 
       case fun.(files) do
         {:ok, _} = ok ->
           consume_uploaded_entries(socket, name, fn _meta, _entry -> {:ok, nil} end)
+          keeper_call({:charged, keys})
           ok
 
         other ->
+          keeper_call({:release, keys})
           other
       end
     end
@@ -86,9 +115,14 @@ defmodule TechatWeb.MessageFiles do
 
   @doc "Removes one chosen file; a ref that is not there changes nothing."
   def cancel(socket, name, ref) when is_binary(ref) do
-    if Enum.any?(socket.assigns.uploads[name].entries, &(&1.ref == ref)),
-      do: cancel_upload(socket, name, ref),
-      else: socket
+    case Enum.find(socket.assigns.uploads[name].entries, &(&1.ref == ref)) do
+      nil ->
+        socket
+
+      entry ->
+        keeper_call({:release, [key(entry)]})
+        cancel_upload(socket, name, ref)
+    end
   end
 
   def cancel(socket, _name, _ref), do: socket
@@ -107,4 +141,82 @@ defmodule TechatWeb.MessageFiles do
         :files_pending,
         :external_client_failure
       ]
+
+  ## The keeper
+
+  @keeper {__MODULE__, :keeper}
+
+  # Starts the calling LiveView's keeper the first time, and holds `bytes`
+  # for the file `key`.
+  defp hold(member_id, key, bytes) do
+    keeper =
+      case Process.get(@keeper) do
+        pid when is_pid(pid) ->
+          if Process.alive?(pid), do: pid, else: start_keeper(member_id)
+
+        _ ->
+          start_keeper(member_id)
+      end
+
+    send(keeper, {:hold, key, bytes})
+  end
+
+  defp start_keeper(member_id) do
+    owner = self()
+    pid = spawn(fn -> keeper(owner, Process.monitor(owner), member_id, %{}) end)
+    Process.put(@keeper, pid)
+    pid
+  end
+
+  # What the keeper holds for `key` now: the bytes counted when the file was
+  # chosen, or 0 once they were given back.
+  defp held(key), do: keeper_call({:held, key}) || 0
+
+  defp keeper_call(message) do
+    case Process.get(@keeper) do
+      pid when is_pid(pid) ->
+        ref = Process.monitor(pid)
+        send(pid, {message, self(), ref})
+
+        receive do
+          {^ref, reply} ->
+            Process.demonitor(ref, [:flush])
+            reply
+
+          {:DOWN, ^ref, :process, _, _} ->
+            nil
+        after
+          5_000 ->
+            Process.demonitor(ref, [:flush])
+            nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp keeper(owner, ref, member_id, held) do
+    receive do
+      {:hold, key, bytes} ->
+        keeper(owner, ref, member_id, Map.put(held, key, bytes))
+
+      {{:held, key}, from, tag} ->
+        send(from, {tag, Map.get(held, key)})
+        keeper(owner, ref, member_id, held)
+
+      {{:charged, keys}, from, tag} ->
+        send(from, {tag, :ok})
+        keeper(owner, ref, member_id, Map.drop(held, keys))
+
+      {{:release, keys}, from, tag} ->
+        {given, held} = Map.split(held, keys)
+        ByteLimiter.release(member_id, given |> Map.values() |> Enum.sum())
+        send(from, {tag, :ok})
+        keeper(owner, ref, member_id, held)
+
+      {:DOWN, ^ref, :process, _, _} ->
+        ByteLimiter.release(member_id, held |> Map.values() |> Enum.sum())
+    end
+  end
 end

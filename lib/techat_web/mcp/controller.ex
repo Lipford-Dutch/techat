@@ -4,7 +4,8 @@ defmodule TechatWeb.Mcp.Controller do
   personal access token. The router has already found who is acting from
   the bearer token (`TechatWeb.Api.AgentAuth`)
   and checked any `Origin`. This reads the body (at most 64 KB, which the
-  endpoint left unread), counts the request against the agent's limits, and
+  endpoint left unread, or a few MB for a call to `attach_file` that
+  says so in its `Mcp-Name` header), counts the request against the agent's limits, and
   hands the one JSON-RPC message to `TechatWeb.Mcp.Protocol`. Every answer
   is `application/json`, or 202 with no body for a notification. Anything
   but POST is 405.
@@ -19,9 +20,12 @@ defmodule TechatWeb.Mcp.Controller do
 
   @doc "One JSON-RPC message in, its response out."
   def create(conn, _params) do
-    with {:ok, body, conn} <- read(conn),
+    attach? = attach_request?(conn)
+
+    with {:ok, conn} <- if(attach?, do: limit(conn, :post), else: {:ok, conn}),
+         {:ok, body, conn} <- read(conn, attach?),
          message = decode(body),
-         {:ok, conn} <- limit(conn, message) do
+         {:ok, conn} <- if(attach?, do: attach_call(conn, message), else: limit(conn, message)) do
       response =
         case message do
           {:ok, message} -> Protocol.handle(conn.assigns.current_scope, message, headers(conn))
@@ -41,17 +45,61 @@ defmodule TechatWeb.Mcp.Controller do
     |> reply(Protocol.refusal(405, "Send MCP messages with POST."))
   end
 
-  # The body, refused past 64 KB by its length or while it is read.
-  defp read(conn) do
-    max = Parsers.max_body()
+  # The body, refused past 64 KB by its length or while it is read. Only a
+  # request that says before it is read that it calls attach_file
+  # (`Mcp-Name: attach_file`), from a token that may write, may send up to
+  # `attach_body_max/0`; it was counted against the agent's limit before
+  # any of it was read.
+  defp read(conn, attach?) do
+    max = if attach?, do: attach_body_max(), else: Parsers.max_body()
 
     with false <- too_long?(conn, max),
-         {:ok, body, conn} <- Plug.Conn.read_body(conn, length: max, read_length: max) do
+         {:ok, body, conn} <- Plug.Conn.read_body(conn, length: max, read_length: 1_000_000) do
       {:ok, body, conn}
     else
-      _ -> {:reply, conn, Protocol.refusal(413, "The body is over 64 KB. Send less.")}
+      _ -> {:reply, conn, Protocol.refusal(413, too_large())}
     end
   end
+
+  @doc "The request header that lets a call to attach_file send a large body."
+  def attach_header, do: "mcp-name"
+
+  defp attach_request?(conn) do
+    get_req_header(conn, attach_header()) == ["attach_file"] and
+      Techat.Accounts.Scope.allows?(conn.assigns.current_scope, "write")
+  end
+
+  # The body must be the call its header named.
+  defp attach_call(
+         conn,
+         {:ok, %{"method" => "tools/call", "params" => %{"name" => "attach_file"}}}
+       ),
+       do: {:ok, conn}
+
+  defp attach_call(conn, _message) do
+    {:reply, conn,
+     Protocol.refusal(
+       400,
+       "Mcp-Name says attach_file, but the body is not a call to attach_file."
+     )}
+  end
+
+  @doc """
+  The largest body `/mcp` reads for attach_file: a file of
+  #{div(TechatWeb.Mcp.Tools.attach_max_bytes(), 1_000_000)} MB in base64, wrapped in lines with CRLF and escaped
+  in JSON, and room for its other arguments.
+  """
+  def attach_body_max do
+    encoded = TechatWeb.Mcp.Tools.attach_max_encoded()
+    # Each line break is `\\r\\n` in JSON: four bytes. Lines of 64 (PEM) are
+    # the shortest common wrapping.
+    encoded + (div(encoded, 64) + 1) * 4 + 70_000
+  end
+
+  defp too_large,
+    do:
+      "The body is over 64 KB. Send less. A file up to #{div(TechatWeb.Mcp.Tools.attach_max_bytes(), 1_000_000)} MB goes with attach_file, " <>
+        "sent with the header Mcp-Name: attach_file; a larger one with POST /api/rooms/:room/files."
 
   defp too_long?(conn, max) do
     case get_req_header(conn, "content-length") do
@@ -75,13 +123,12 @@ defmodule TechatWeb.Mcp.Controller do
 
   # Tool calls that post or ask count as writes; everything else, a body
   # that is not JSON included, as a read.
-  defp limit(conn, message) do
-    kind =
-      case message do
-        {:ok, message} -> if Protocol.write?(message), do: :post, else: :read
-        :error -> :read
-      end
+  defp limit(conn, {:ok, message}),
+    do: limit(conn, if(Protocol.write?(message), do: :post, else: :read))
 
+  defp limit(conn, :error), do: limit(conn, :read)
+
+  defp limit(conn, kind) when kind in [:post, :read] do
     case AgentLimiter.hit(kind, conn.assigns.current_scope.member.id) do
       :ok ->
         {:ok, conn}

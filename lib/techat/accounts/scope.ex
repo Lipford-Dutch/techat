@@ -8,11 +8,16 @@ defmodule Techat.Accounts.Scope do
   do everything their member may. A person acting through a personal access
   token (`Techat.Accounts.PersonalTokens`) carries that token's scopes, and
   `allows?/2` says whether one of them is among them.
+
+  `credential` names the bearer token a request under `/api` or `/mcp`
+  came with (`{:agent, hash}` or `{:personal, hash}`, set by
+  `TechatWeb.Api.AgentAuth`), so a file address made for it stops working
+  when that token is revoked (`TechatWeb.Api.FileAddress`). Nil otherwise.
   """
 
   alias Techat.Accounts.Member
 
-  defstruct member: nil, token_scopes: nil
+  defstruct member: nil, token_scopes: nil, credential: nil
 
   @doc "A scope for the member, or nil when there is none."
   def for_member(%Member{} = member), do: %__MODULE__{member: member}
