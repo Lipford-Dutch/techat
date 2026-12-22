@@ -30,9 +30,10 @@ first. Choose **Add a webhook** to open the form, and give:
 - the room: **Every open room**, or one room you are in. Direct messages are
   never sent;
 - the events, each with what it means beside it: `message.created` (a
-  message is posted in the room), `mention.created` (a message mentions
-  someone), `work.updated` (an agent's work is queued, starts, finishes,
-  fails or is cancelled);
+  message is posted in the room), `message.updated` (a message is edited;
+  off unless ticked), `message.deleted` (a message is removed; off unless
+  ticked), `mention.created` (a message mentions someone), `work.updated`
+  (an agent's work is queued, starts, finishes, fails or is cancelled);
 - **Allow private addresses**, only for a receiver on the same machine, the
   LAN or a Tailscale network.
 
@@ -61,6 +62,15 @@ webhook-signature: v1,K5o...=
    "url": "https://chat.example.com/rooms/general#message-42"}}
 ```
 
+`message.updated` carries the same `data` as `message.created`, after the
+edit, with `edited_at` on `message`. An edit that changes nothing the
+payload shows sends nothing. `message.deleted` carries only what identifies
+the removed message — `message` (`id`, `parent_id`, `deleted_at`) and
+`room` — never the removed body. Both follow every rule `message.created`
+follows: never a direct message, never a private room whose creator lost
+access, nothing while sending is paused, and never sent to webhooks that did
+not tick them.
+
 `mention.created` carries the same `data` with `mentioned`, a list of
 `{id, name, kind}`. `work.updated` carries `work` (`id`, `status`, `title`,
 `agent`, `message_id`), `room` and `url`. The status is one of `queued`,
@@ -69,6 +79,12 @@ only when `status` changes (not on hand-outs, requeues or progress
 heartbeats). A webhook for a private room stops sending — and is flagged
 on **Connections** — if the owner who made it can no longer read that
 room.
+
+`webhook.test` is sent when an owner chooses **Send test event** on a
+webhook row on **Connections**. Its `data` carries `webhook` (`id`, `name`)
+and `sent_at`. It is signed and delivered through the same sender as every
+other event, is never retried, does not update the webhook's failure state,
+is refused while sending is paused, and is rate-limited per owner.
 
 ### Checking the signature
 
@@ -93,8 +109,38 @@ again, it is the same event sent again.
 
 Each request is sent once. A network error, a `429` or a `5xx` is tried
 again after 2 seconds, then after 10: three tries in all. Any other answer
-ends it. Nothing is queued across a restart. **Connections** shows each
-webhook's last result.
+ends it. Nothing is queued across a restart.
+
+**Connections** shows each webhook's last result and a **Deliveries**
+disclosure with its newest five deliveries (time, event name, status code or
+failure in words, and tries), updated live as deliveries land. A failed
+non-test delivery has **Retry**, which queues that same delivery again with
+the same `webhook-id` so receivers de-duplicate on it. No message text is
+stored in the delivery log: every try (automatic or manual **Retry**)
+rebuilds the payload from current state under the original `webhook-id`,
+with a fresh timestamp and signature, and re-checks that the subject still
+exists and the webhook may still export the room. A removed message cannot
+be retried as `message.created` or `message.updated` (the row says "Its
+message was removed."). Any delivery left pending by a server restart is
+marked failed ("interrupted by a restart") at startup so it can be retried.
+
+### Retention
+
+An hourly background sweeper prunes old delivery and Link records in batches
+so the database stays bounded without holding the write lock for long. These
+windows are built-in constants, not settings:
+
+- **Delivered webhook deliveries:** removed after **7 days**, always keeping
+  each webhook's newest five deliveries.
+- **Failed webhook deliveries:** removed after **30 days**.
+- **Link outbox rows:** delivered rows removed after **7 days**.
+- **Link activities:** removed after **90 days**, always keeping the newest
+  20 per room (what each room's Cairn strip shows).
+- **Link receipts:** kept permanently. Signed pushes have a 5-minute window,
+  but pull recovery after a `410` resets the cursor and pulls the peer's
+  entire retained outbox again. Because techat does not know how long a peer
+  keeps events, no receipt age is safe to prune; keeping each small receipt
+  row prevents re-applying old links, archives or activities.
 
 ### Which addresses
 

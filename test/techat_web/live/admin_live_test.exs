@@ -1,6 +1,7 @@
 defmodule TechatWeb.AdminLiveTest do
   use TechatWeb.ConnCase
 
+  import Ecto.Query
   import Phoenix.LiveViewTest
 
   alias Techat.{Instance, RoomAlerts, Webhooks}
@@ -199,6 +200,149 @@ defmodule TechatWeb.AdminLiveTest do
       assert has_element?(view, "#hook-#{hook.id}", "no longer in the room")
       assert has_element?(view, "#webhook-#{webhook.id}", "Skipped")
       assert has_element?(view, "#webhook-#{webhook.id}", "no longer read this private room")
+    end
+
+    test "shows Deliveries disclosure live, sends test event with busy state, refuses while paused, and retries failed deliveries",
+         %{conn: conn, scope: scope} do
+      service = Techat.FakePush.start()
+      {:ok, general} = Techat.Chat.get_room(scope, "general")
+
+      {:ok, webhook, _secret} =
+        Webhooks.add_webhook(scope, %{
+          "name" => "onq",
+          "url" => service.url <> "/in",
+          "allow_private" => true,
+          "events" => ["message.created"]
+        })
+
+      {:ok, view, _} = live(conn, ~p"/admin")
+
+      # Add form has message.updated and message.deleted unchecked with their sentences.
+      view |> element("#add-webhook-toggle") |> render_click()
+      refute has_element?(view, "#webhook-event-message\\.updated[checked]")
+      refute has_element?(view, "#webhook-event-message\\.deleted[checked]")
+      assert has_element?(view, "#webhook-event-message\\.updated-means", "A message is edited.")
+      assert has_element?(view, "#webhook-event-message\\.deleted-means", "A message is removed.")
+
+      # Deliveries disclosure starts closed, opens to show empty state.
+      assert has_element?(view, "#deliveries-toggle-#{webhook.id}[aria-expanded=false]")
+      refute has_element?(view, "#webhook-deliveries-#{webhook.id}")
+      view |> element("#deliveries-toggle-#{webhook.id}") |> render_click()
+      assert has_element?(view, "#deliveries-toggle-#{webhook.id}[aria-expanded=true]")
+      assert has_element?(view, "#webhook-deliveries-#{webhook.id}", "No deliveries yet.")
+
+      # Send test event: button goes busy while in flight, then lands in Deliveries.
+      html = view |> element("#send-test-webhook-#{webhook.id}") |> render_click()
+      assert html =~ "Sending…"
+      assert html =~ ~r/id="send-test-webhook-#{webhook.id}"[^>]*disabled/
+      assert render_async(view) =~ "webhook.test"
+      assert_receive {:push_request, _}
+      refute has_element?(view, "#send-test-webhook-#{webhook.id}[disabled]")
+      assert has_element?(view, "#webhook-deliveries-#{webhook.id}", "webhook.test")
+      assert has_element?(view, "#webhook-deliveries-#{webhook.id}", "201")
+      assert has_element?(view, "#webhook-deliveries-#{webhook.id}", "1 try")
+
+      # Live update when a failed delivery lands, with Retry button.
+      Techat.FakePush.respond(service, 500)
+      {:ok, _} = Techat.Chat.create_message(scope, general, %{"body" => "Boom"})
+      for _ <- 1..3, do: assert_receive({:push_request, _})
+      send(view.pid, :flush_webhooks_reload)
+
+      assert has_element?(view, "#webhook-deliveries-#{webhook.id}", "message.created")
+      assert has_element?(view, "#webhook-deliveries-#{webhook.id}", "answered 500")
+      assert has_element?(view, "#webhook-deliveries-#{webhook.id}", "3 tries")
+
+      [%{deliveries: [failed | _]}] = Webhooks.list_webhooks(scope)
+      assert has_element?(view, "#retry-delivery-#{failed.id}", "Retry")
+
+      # Retry succeeds with same event_id and updates the row live.
+      Techat.FakePush.respond(service, 200)
+      view |> element("#retry-delivery-#{failed.id}") |> render_click()
+      assert_receive {:push_request, retry_req}
+      assert retry_req.headers["webhook-id"] == failed.event_id
+      assert has_element?(view, "#webhook-delivery-#{failed.id}", "200")
+      assert has_element?(view, "#webhook-delivery-#{failed.id}", "4 tries")
+      refute has_element?(view, "#retry-delivery-#{failed.id}")
+
+      # A failed delivery whose message is then removed shows "Its message was removed." with no Retry.
+      Techat.FakePush.respond(service, 500)
+      {:ok, doomed} = Techat.Chat.create_message(scope, general, %{"body" => "Doomed"})
+      for _ <- 1..3, do: assert_receive({:push_request, _})
+      send(view.pid, :flush_webhooks_reload)
+      [%{deliveries: [doomed_delivery | _]}] = Webhooks.list_webhooks(scope)
+      assert has_element?(view, "#retry-delivery-#{doomed_delivery.id}", "Retry")
+
+      {:ok, _} = Techat.Chat.delete_message(scope, doomed.id)
+      {:ok, view, _} = live(conn, ~p"/admin")
+      view |> element("#deliveries-toggle-#{webhook.id}") |> render_click()
+
+      assert has_element?(
+               view,
+               "#webhook-delivery-#{doomed_delivery.id}",
+               "Its message was removed."
+             )
+
+      refute has_element?(view, "#retry-delivery-#{doomed_delivery.id}")
+
+      # Hand-sent retry on a delivery whose message was removed flashes a clear sentence.
+      html = render_hook(view, "retry_delivery", %{"id" => "#{doomed_delivery.id}"})
+      assert html =~ "Its message was removed."
+
+      # Burst of :webhooks_changed messages coalesces reloads instead of reloading once per message.
+      counter = :counters.new(1, [])
+      handler_id = "admin-live-coalesce-#{System.unique_integer()}"
+
+      :telemetry.attach(
+        handler_id,
+        [:techat, :repo, :query],
+        fn _event, _meas, _meta, _cfg -> :counters.add(counter, 1, 1) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      for _ <- 1..10, do: send(view.pid, :webhooks_changed)
+      _ = render(view)
+      assert :counters.get(counter, 1) <= 10
+
+      # Paused refusal on Send test event.
+      Instance.pause_outbound("manual")
+      html = view |> element("#send-test-webhook-#{webhook.id}") |> render_click()
+      assert html =~ "Outbound webhooks are paused."
+      refute_receive {:push_request, _}, 50
+
+      # Hand-sent malformed events never crash.
+      render_hook(view, "toggle_deliveries", %{"id" => "bad"})
+      render_hook(view, "test_webhook", %{"id" => "bad"})
+      render_hook(view, "retry_delivery", %{"id" => "bad"})
+      assert Process.alive?(view.pid)
+    end
+
+    test "a hand-sent LiveView event from someone who lost owner role is refused",
+         %{conn: conn, scope: scope, owner: owner} do
+      service = Techat.FakePush.start()
+      _other_owner = owner_fixture(%{"name" => "Other"})
+
+      {:ok, webhook, _} =
+        Webhooks.add_webhook(scope, %{
+          "name" => "onq",
+          "url" => service.url <> "/in",
+          "allow_private" => true,
+          "events" => ["message.created"]
+        })
+
+      {:ok, view, _} = live(conn, ~p"/admin")
+
+      # Demote the signed-in owner to a regular member in the database.
+      Techat.Repo.update_all(
+        from(m in Techat.Accounts.Member, where: m.id == ^owner.id),
+        set: [role: "member"]
+      )
+
+      assert {:error, {:redirect, _}} =
+               render_hook(view, "test_webhook", %{"id" => "#{webhook.id}"})
+
+      refute_receive {:push_request, _}, 50
     end
   end
 end

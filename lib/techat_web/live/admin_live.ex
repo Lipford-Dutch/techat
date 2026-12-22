@@ -18,6 +18,7 @@ defmodule TechatWeb.AdminLive do
     if connected?(socket) do
       Phoenix.PubSub.subscribe(Techat.PubSub, "links")
       Phoenix.PubSub.subscribe(Techat.PubSub, Techat.Link.admin_topic())
+      Phoenix.PubSub.subscribe(Techat.PubSub, Webhooks.topic())
     end
 
     {zone, clock} =
@@ -38,7 +39,11 @@ defmodule TechatWeb.AdminLive do
        connecting?: false,
        resuming_key: nil,
        adding_webhook?: false,
-       adding_hook?: false
+       adding_hook?: false,
+       testing_webhook_ids: MapSet.new(),
+       open_deliveries: MapSet.new(),
+       webhooks_reload_cooldown?: false,
+       webhooks_reload_dirty?: false
      )
      |> assign(webhook_form: to_form(Webhooks.change_webhook(), as: :webhook))
      |> assign(hook_form: to_form(%{"name" => "", "room_id" => ""}, as: :hook))
@@ -81,6 +86,40 @@ defmodule TechatWeb.AdminLive do
   end
 
   def handle_info(:outbound_changed, socket), do: {:noreply, load(socket)}
+
+  # Coalesce bursts of delivery updates: reload immediately on the first
+  # broadcast, then at most once per second while more arrive.
+  def handle_info(:webhooks_changed, socket) do
+    if socket.assigns.webhooks_reload_cooldown? do
+      {:noreply, assign(socket, :webhooks_reload_dirty?, true)}
+    else
+      Process.send_after(self(), :flush_webhooks_reload, 1_000)
+
+      {:noreply,
+       socket
+       |> assign(
+         webhooks: Webhooks.list_webhooks(socket.assigns.current_scope),
+         webhooks_reload_cooldown?: true,
+         webhooks_reload_dirty?: false
+       )}
+    end
+  end
+
+  def handle_info(:flush_webhooks_reload, socket) do
+    if socket.assigns.webhooks_reload_dirty? do
+      Process.send_after(self(), :flush_webhooks_reload, 1_000)
+
+      {:noreply,
+       socket
+       |> assign(
+         webhooks: Webhooks.list_webhooks(socket.assigns.current_scope),
+         webhooks_reload_dirty?: false
+       )}
+    else
+      {:noreply, assign(socket, :webhooks_reload_cooldown?, false)}
+    end
+  end
+
   def handle_info(_msg, socket), do: {:noreply, socket}
 
   @impl true
@@ -299,53 +338,123 @@ defmodule TechatWeb.AdminLive do
           <li
             :for={w <- @webhooks}
             id={"webhook-#{w.id}"}
-            class="flex flex-wrap items-center gap-3 py-2"
+            class="space-y-2 py-3"
           >
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-body font-semibold">{w.name}</p>
-              <p class="truncate text-meta font-medium text-ink-muted">{w.url}</p>
-              <p class="text-meta font-medium text-ink-muted">
-                {if w.room, do: w.room.name, else: "Every open room"} · {Enum.join(w.events, ", ")}
-                <span :if={w.allow_private}>· private addresses allowed</span>
-              </p>
-              <p class="text-meta font-medium text-ink-muted">
-                <%= cond do %>
-                  <% w.last_error -> %>
-                    Last try
-                    <.time_stamp at={w.last_attempt_at} zone={@zone} clock={@clock} />: {w.last_error}
-                  <% w.last_success_at -> %>
-                    Last delivered <.time_stamp at={w.last_success_at} zone={@zone} clock={@clock} />.
-                  <% true -> %>
-                    Nothing sent yet.
-                <% end %>
-              </p>
-              <p
-                :if={w.broken_reason}
-                class="flex items-center gap-1 text-meta font-semibold text-error"
-              >
-                <.icon name="hero-exclamation-triangle-micro" class="size-3.5 shrink-0" />
-                <span>Skipped: {w.broken_reason}</span>
-              </p>
+            <div class="flex flex-wrap items-center gap-3">
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-body font-semibold">{w.name}</p>
+                <p class="truncate text-meta font-medium text-ink-muted">{w.url}</p>
+                <p class="text-meta font-medium text-ink-muted">
+                  {if w.room, do: w.room.name, else: "Every open room"} · {Enum.join(w.events, ", ")}
+                  <span :if={w.allow_private}>· private addresses allowed</span>
+                </p>
+                <p class="text-meta font-medium text-ink-muted">
+                  <%= cond do %>
+                    <% w.last_error -> %>
+                      Last try
+                      <.time_stamp at={w.last_attempt_at} zone={@zone} clock={@clock} />: {w.last_error}
+                    <% w.last_success_at -> %>
+                      Last delivered
+                      <.time_stamp at={w.last_success_at} zone={@zone} clock={@clock} />.
+                    <% true -> %>
+                      Nothing sent yet.
+                  <% end %>
+                </p>
+                <p
+                  :if={w.broken_reason}
+                  class="flex items-center gap-1 text-meta font-semibold text-error"
+                >
+                  <.icon name="hero-exclamation-triangle-micro" class="size-3.5 shrink-0" />
+                  <span>Skipped: {w.broken_reason}</span>
+                </p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  id={"send-test-webhook-#{w.id}"}
+                  type="button"
+                  class="btn btn-sm"
+                  phx-click="test_webhook"
+                  phx-value-id={w.id}
+                  disabled={MapSet.member?(@testing_webhook_ids, w.id)}
+                >
+                  {if MapSet.member?(@testing_webhook_ids, w.id),
+                    do: "Sending…",
+                    else: "Send test event"}<span class="sr-only"> to {w.name}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  phx-click="rotate_webhook"
+                  phx-value-id={w.id}
+                  data-confirm={"Make a new secret for #{w.name}? The old one stops working at once."}
+                >
+                  New secret<span class="sr-only"> for {w.name}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-error btn-outline"
+                  phx-click="remove_webhook"
+                  phx-value-id={w.id}
+                  data-confirm={"Remove #{w.name}? Nothing more is sent to it."}
+                >
+                  Remove<span class="sr-only">{w.name}</span>
+                </button>
+              </div>
             </div>
-            <div class="flex gap-2">
+            <div>
               <button
+                id={"deliveries-toggle-#{w.id}"}
                 type="button"
-                class="btn btn-sm"
-                phx-click="rotate_webhook"
+                class="btn btn-ghost btn-xs px-1 text-meta font-medium text-ink-muted"
+                phx-click="toggle_deliveries"
                 phx-value-id={w.id}
-                data-confirm={"Make a new secret for #{w.name}? The old one stops working at once."}
+                aria-expanded={to_string(MapSet.member?(@open_deliveries, w.id))}
+                aria-controls={"webhook-deliveries-#{w.id}"}
               >
-                New secret<span class="sr-only"> for {w.name}</span>
+                Deliveries<span :if={w.deliveries != []}> ({length(w.deliveries)})</span>
               </button>
-              <button
-                type="button"
-                class="btn btn-sm btn-error btn-outline"
-                phx-click="remove_webhook"
-                phx-value-id={w.id}
-                data-confirm={"Remove #{w.name}? Nothing more is sent to it."}
+              <div
+                :if={MapSet.member?(@open_deliveries, w.id)}
+                id={"webhook-deliveries-#{w.id}"}
+                class="mt-2 rounded-md border border-line bg-base-100 px-3 py-2"
               >
-                Remove<span class="sr-only">{w.name}</span>
-              </button>
+                <p :if={w.deliveries == []} class="text-meta text-ink-muted">
+                  No deliveries yet.
+                </p>
+                <ul :if={w.deliveries != []} class="divide-y divide-line">
+                  <li
+                    :for={d <- w.deliveries}
+                    id={"webhook-delivery-#{d.id}"}
+                    class="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 text-meta"
+                  >
+                    <span class="tabular-nums text-ink-muted">
+                      <.time_stamp
+                        at={d.attempted_at || d.inserted_at}
+                        zone={@zone}
+                        clock={@clock}
+                      />
+                    </span>
+                    <span class="font-mono text-code">{d.event_type}</span>
+                    <span class={delivery_status_class(d.status)}>
+                      {d.result_text || "Pending"}
+                    </span>
+                    <span class="tabular-nums text-ink-muted">
+                      {d.attempts} {if d.attempts == 1, do: "try", else: "tries"}
+                    </span>
+                    <span :if={d.retry_note} class="text-ink-muted">{d.retry_note}</span>
+                    <button
+                      :if={d.retryable}
+                      id={"retry-delivery-#{d.id}"}
+                      type="button"
+                      class="btn btn-xs ml-auto"
+                      phx-click="retry_delivery"
+                      phx-value-id={d.id}
+                    >
+                      Retry
+                    </button>
+                  </li>
+                </ul>
+              </div>
             </div>
           </li>
         </ul>
@@ -702,6 +811,76 @@ defmodule TechatWeb.AdminLive do
     end
   end
 
+  def handle_event("toggle_deliveries", %{"id" => id}, socket) do
+    case Techat.Accounts.parse_id(id) do
+      {:ok, webhook_id} ->
+        {:noreply,
+         update(socket, :open_deliveries, fn set ->
+           if MapSet.member?(set, webhook_id),
+             do: MapSet.delete(set, webhook_id),
+             else: MapSet.put(set, webhook_id)
+         end)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("test_webhook", %{"id" => id}, socket) do
+    scope = socket.assigns.current_scope
+
+    with true <- Techat.Accounts.Admin.owner?(scope),
+         {:ok, webhook_id} <- Techat.Accounts.parse_id(id),
+         false <- MapSet.member?(socket.assigns.testing_webhook_ids, webhook_id) do
+      if Instance.outbound_paused?() do
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Outbound webhooks are paused. Resume sending before sending a test event."
+         )}
+      else
+        {:noreply,
+         socket
+         |> update(:testing_webhook_ids, &MapSet.put(&1, webhook_id))
+         |> start_async({:test_webhook, webhook_id}, fn ->
+           Webhooks.send_test_event(scope, webhook_id)
+         end)}
+      end
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("retry_delivery", %{"id" => id}, socket) do
+    case Webhooks.retry_delivery(socket.assigns.current_scope, id) do
+      :ok ->
+        {:noreply, socket |> load() |> put_flash(:info, "Retry queued.")}
+
+      {:error, :paused} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Outbound webhooks are paused. Resume sending before retrying."
+         )}
+
+      {:error, :too_fast} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "You are retrying deliveries too fast. Wait a minute and try again."
+         )}
+
+      {:error, reason} ->
+        {:noreply,
+         socket
+         |> load()
+         |> put_flash(:error, Webhooks.reason_sentence(reason))}
+    end
+  end
+
   def handle_event("add_hook", params, socket) do
     attrs = FormParams.fields(params, "hook")
     attrs = %{"name" => attrs["name"] || "", "room_id" => attrs["room_id"] || ""}
@@ -753,12 +932,18 @@ defmodule TechatWeb.AdminLive do
 
   # What each outbound webhook event means, in a sentence.
   defp event_sentence("message.created"), do: "A message is posted in the room."
+  defp event_sentence("message.updated"), do: "A message is edited."
+  defp event_sentence("message.deleted"), do: "A message is removed."
   defp event_sentence("mention.created"), do: "A message mentions someone."
 
   defp event_sentence("work.updated"),
     do: "An agent's work is queued, starts, finishes, fails or is cancelled."
 
   defp event_sentence(_event), do: ""
+
+  defp delivery_status_class("delivered"), do: "font-medium text-success"
+  defp delivery_status_class("failed"), do: "font-medium text-error"
+  defp delivery_status_class(_), do: "font-medium text-ink-muted"
 
   defp hook_url(id), do: TechatWeb.Endpoint.url() <> "/hooks/alerts/#{id}"
 
@@ -814,6 +999,42 @@ defmodule TechatWeb.AdminLive do
      |> assign(resuming_key: nil)
      |> load()
      |> put_flash(:error, "Could not verify the connection. Check the other app.")}
+  end
+
+  def handle_async({:test_webhook, webhook_id}, {:ok, {:ok, _delivery}}, socket) do
+    {:noreply,
+     socket
+     |> update(:testing_webhook_ids, &MapSet.delete(&1, webhook_id))
+     |> load()}
+  end
+
+  def handle_async({:test_webhook, webhook_id}, {:ok, {:error, :paused}}, socket) do
+    {:noreply,
+     socket
+     |> update(:testing_webhook_ids, &MapSet.delete(&1, webhook_id))
+     |> load()
+     |> put_flash(
+       :error,
+       "Outbound webhooks are paused. Resume sending before sending a test event."
+     )}
+  end
+
+  def handle_async({:test_webhook, webhook_id}, {:ok, {:error, :too_fast}}, socket) do
+    {:noreply,
+     socket
+     |> update(:testing_webhook_ids, &MapSet.delete(&1, webhook_id))
+     |> load()
+     |> put_flash(
+       :error,
+       "You are sending test events too fast. Wait a minute and try again."
+     )}
+  end
+
+  def handle_async({:test_webhook, webhook_id}, _other, socket) do
+    {:noreply,
+     socket
+     |> update(:testing_webhook_ids, &MapSet.delete(&1, webhook_id))
+     |> load()}
   end
 
   defp link_status_text(%{status: "active"}), do: "Active"

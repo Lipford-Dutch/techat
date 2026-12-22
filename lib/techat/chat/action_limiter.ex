@@ -32,7 +32,9 @@ defmodule Techat.Chat.ActionLimiter do
     push: {20, 60},
     pin: {20, 60},
     react: {30, 10},
-    delete: {30, 10}
+    delete: {30, 10},
+    webhook_test: {10, 60},
+    webhook_retry: {20, 60}
   ]
   # The sweeper keeps two of its windows; the longest limit sets it.
   @sweep_window 60

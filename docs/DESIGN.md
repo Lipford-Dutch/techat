@@ -583,14 +583,20 @@ full row.
   `warning` colors, since a paused copy is working as intended. Then, top
   to bottom: "This install" with the instance id in `code`; "Connected
   apps"; "Outbound webhooks": each webhook with its room, events and last
-  result, New secret (`btn-sm`) and Remove (`btn-error btn-outline`), both
-  asking first, then "Add a webhook" (`btn-sm`, a disclosure with
-  `aria-expanded`, closed by default, staying open while the form has an
-  error) opening the form in place (name, URL, room `select` with "Every
-  open room", the events as a checkbox group, each name in `code` with what
-  it means in `meta` `ink-muted` under it ("A message is posted in the
-  room."), "Allow private addresses" checkbox), and the signing secret once
-  in the one-time pattern; "Room alerts": each endpoint with Remove, then
+  result, **Send test event** (`btn-sm`, disabled as "Sending…" until it
+  lands), New secret (`btn-sm`) and Remove (`btn-error btn-outline`), both
+  asking first, and a **Deliveries** disclosure under the row showing its
+  newest five deliveries live (time via `TechatWeb.Times`, event name in
+  `code`, status code or failure in words, tries, and **Retry** (`btn-xs`)
+  on failed non-test deliveries), then "Add a webhook" (`btn-sm`, a
+  disclosure with `aria-expanded`, closed by default, staying open while
+  the form has an error) opening the form in place (name, URL, room
+  `select` with "Every open room", the events as a checkbox group — with
+  `message.updated` and `message.deleted` off unless ticked — each name in
+  `code` with what it means in `meta` `ink-muted` under it ("A message is
+  posted in the room."), "Allow private addresses" checkbox), and the
+  signing secret once in the one-time pattern; "Room alerts": each endpoint
+  with Remove, then
   "Add an alert endpoint" (the same disclosure: agent name, room) with the
   endpoint, secret and token once; last, while nothing is paused, "Pause
   sending": "Stops outbound webhooks and push notifications until you

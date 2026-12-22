@@ -78,11 +78,18 @@ config :techat, Techat.Accounts.AccessWatch, every: :timer.hours(24)
 # the time, and the sweep could remove that test's files; the tests call
 # `Techat.Uploads.sweep/1` and `Techat.Checkpointer.checkpoint/0` themselves.
 config :techat, Techat.Uploads.Sweeper, every: :timer.hours(24)
+config :techat, Techat.Retention.Sweeper, every: :timer.hours(24)
 config :techat, Techat.Checkpointer, every: :timer.hours(24)
 
 # Tests ask agents to start work far faster than a person.
 config :techat, Techat.Chat.ActionLimiter,
-  limits: [work: {1_000_000, 60}, connector: {1_000_000, 60}, push: {1_000_000, 60}]
+  limits: [
+    work: {1_000_000, 60},
+    connector: {1_000_000, 60},
+    push: {1_000_000, 60},
+    webhook_test: {1_000_000, 60},
+    webhook_retry: {1_000_000, 60}
+  ]
 
 # Notifications are sent only by the tests about them, which turn this on
 # and point it at a fake push service on loopback.

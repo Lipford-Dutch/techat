@@ -69,6 +69,14 @@ container on that network is trusted with
 | `SECRET_KEY_BASE` | made on first start | The key that signs session cookies, at least 64 characters (`openssl rand -base64 48` makes one). Unset, techat makes one on its first start and keeps it in `secret_key_base` in the data folder, readable by its owner only, so a Docker install needs no secret pasted anywhere. Set, it is used as it is and nothing is written. Changing it signs everyone out. |
 | `POOL_SIZE` | `5` | Database connections, from 1 to 100. SQLite takes one writer at a time, so more rarely helps. |
 
+Webhook delivery logs and Link tables are pruned automatically on an hourly
+schedule using fixed retention windows (7 days for delivered webhook rows
+beyond each webhook's newest five and for delivered Link outbox rows, 30
+days for failed webhook rows, and 90 days for Link activities beyond each
+room's newest 20; Link receipts are kept permanently so pull recovery never
+re-applies old events; see [Webhooks and room
+alerts](WEBHOOKS.md#retention)).
+
 ## Limits
 
 | Variable | Default | Limit |

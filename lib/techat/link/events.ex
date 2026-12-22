@@ -159,7 +159,16 @@ defmodule Techat.Link.Events do
 
       unless Contract.valid?("techat-room-activity-entry", entry), do: Repo.rollback(:invalid)
 
-      Repo.insert_all(Activity, [%{room_id: room.id, event_id: e["id"], entry: entry}],
+      Repo.insert_all(
+        Activity,
+        [
+          %{
+            room_id: room.id,
+            event_id: e["id"],
+            entry: entry,
+            inserted_at: DateTime.utc_now(:second)
+          }
+        ],
         on_conflict: :nothing
       )
 
