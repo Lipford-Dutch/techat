@@ -30,9 +30,10 @@ addresses and uploads; webhook edit and delete events with a delivery log
 and retention; image thumbnails made by one worker with `vix` (libvips),
 HEIC still refused; and notifications, an unread badge and an update check
 in the desktop app, whose capability lets the page of the server in use
-call `desktop_notify` and nothing else. Each release had a skeptic round
-on macOS and Linux (#119 to #130, then #149 to #156), fixed on its
-`release/x.y` branch and merged back. There can be more than one owner;
+call `desktop_notify` and nothing else (a clicked outside link still opens
+in the browser, within a limit). Each release had a skeptic round
+on macOS and Linux (#119 to #130, #149 to #156, then #167 to #170), fixed
+on its `release/x.y` branch and merged back. There can be more than one owner;
 `techatctl reset-link` gets a locked-out owner back in. First run asks
 for the setup code the server prints to its log, unless whoever starts the
 server sets `TECHAT_LOCAL_SETUP=true` (the desktop app does).
@@ -74,6 +75,7 @@ mix techat.outbound status | pause | resume   # outbound webhooks and push; a re
 mix techat.push.keys [--rotate]       # the push public key; --rotate replaces the pair and removes every device
 mix techat.uploads.strip              # remove metadata from images stored before it was removed on upload
 mix techat.uploads.thumbnails         # thumbnails for images stored before they existed; safe while running
+mix techat.connector add --owner E --name N   # a connector token; prints only the token; also list | revoke ID, each with --owner E
 mix techat.setup_code                 # a new one-time code for /setup while there is no owner; prints it first
 mix techat.backup FILE                # a backup of the data folder, while the app runs
 mix techat.restore FILE [--force] [--keep-connections]   # restore one; stop the server first; pauses outbound webhooks
