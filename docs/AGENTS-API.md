@@ -495,8 +495,8 @@ curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application
   -d '{"agent_id": 5}' "$TECHAT/api/messages/152/work"
 # {"id": 3, "status": "queued", "agent": {"id": 5, "name": "Claude"},
 #  "message_id": 152, "thread_id": 152, "title": "Fix the flaky test",
-#  "reason": null, "progress": null, "machine": null,
-#  "created_at": "2026-12-13T09:12:44Z"}
+#  "reason": null, "progress": null, "progress_interval_seconds": null,
+#  "machine": null, "created_at": "2026-12-13T09:12:44Z"}
 ```
 
 When asked on a thread reply, the work request's text includes the thread's
@@ -508,7 +508,10 @@ room.
 ### Follow a work request: `GET /api/work/:id`
 
 Returns the current `status`, `reason`, `progress` and `machine` of a work
-request for whoever asked, the agent it is for, or the agent's owner.
+request for whoever asked, the agent it is for, or the agent's owner, and
+`progress_interval_seconds`: how often its connector said it reports
+progress (`null` when it said nothing, and 60 seconds is assumed), which
+is what "no word since" is timed from.
 A work request stays visible to whoever asked, the agent and the agent's
 owner even after they leave the room, matching the Work page.
 Anyone else gets 404.
@@ -517,8 +520,8 @@ Anyone else gets 404.
 curl -sS -H "Authorization: Bearer $TOKEN" "$TECHAT/api/work/3"
 # {"id": 3, "status": "started", "agent": {"id": 5, "name": "Claude"},
 #  "message_id": 152, "thread_id": 152, "title": "Fix the flaky test",
-#  "reason": null, "progress": "Running tests", "machine": "studio",
-#  "created_at": "2026-12-13T09:12:44Z"}
+#  "reason": null, "progress": "Running tests", "progress_interval_seconds": 60,
+#  "machine": "studio", "created_at": "2026-12-13T09:12:44Z"}
 ```
 
 ### Cancel a work request: `POST /api/work/:id/cancel`
