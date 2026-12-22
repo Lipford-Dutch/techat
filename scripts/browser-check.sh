@@ -16,7 +16,7 @@
 # On a failure the screenshots stay in the folder it prints
 # (BROWSER_CHECK_SCREENSHOTS names one, as CI does); everything else it
 # made is removed. `--only TEXT` stops after the check whose name
-# has TEXT in it.
+# has TEXT in it; `--only TEXT --repeat N` runs that check N times in a row.
 #
 # Self-tests, which must make the check fail on its first page:
 #   BROWSER_CHECK_INJECT_OUTSIDE_REQUEST=1  the page requests another host

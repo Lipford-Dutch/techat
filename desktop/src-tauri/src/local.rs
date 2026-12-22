@@ -539,8 +539,7 @@ impl OutputTail {
         String::from_utf8_lossy(&bytes)
             .lines()
             .map(str::trim_end)
-            .filter(|line| !line.trim().is_empty())
-            .last()
+            .rfind(|line| !line.trim().is_empty())
             .map(str::to_string)
     }
 }

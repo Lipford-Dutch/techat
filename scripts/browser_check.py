@@ -138,6 +138,7 @@ class Run:
         self.logs = []  # every console line, for a failure's report
         self.pages = {}
         self.state = {}
+        self.pending = {}  # request -> (who, when), until it finishes or fails
 
     def watch_context(self, context):
         """Every request from the context stays on this host; a CSP violation is an error."""
@@ -150,6 +151,8 @@ class Run:
         self.pages.setdefault(who, []).append(page)
         page.on("pageerror", lambda e: self.errors.append((who, f"uncaught: {e}")))
         page.on("console", lambda m: self.console(who, m))
+        page.on("request", lambda r: self.pending.__setitem__(r, (who, time.monotonic())))
+        page.on("requestfinished", lambda r: self.pending.pop(r, None))
         page.on("requestfailed", lambda r: self.request_failed(who, r))
         page.on("response", lambda r: self.response(who, r))
         page.on("dialog", lambda d: d.accept())  # a native dialog, should one ever open
@@ -164,6 +167,7 @@ class Run:
         self.errors.append((who, f"console error: {text}"))
 
     def request_failed(self, who, request):
+        self.pending.pop(request, None)
         if request.resource_type in ("script", "stylesheet", "font"):
             self.errors.append((who, f"failed {request.resource_type}: {request.url} {request.failure}"))
 
@@ -3311,6 +3315,8 @@ def main():
     parser.add_argument("--shots", required=True, help="where a failure's screenshots go")
     parser.add_argument("--only", help="run checks up to and including the one whose name has this text")
     parser.add_argument("--engine", choices=["chromium", "webkit"], default="chromium")
+    parser.add_argument("--repeat", type=int, default=1,
+                        help="with --only, run the check it names this many times in a row")
     args = parser.parse_args()
 
     started = time.monotonic()
@@ -3340,18 +3346,21 @@ def main():
         name, passed, skipped = "start", 0, []
         try:
             for name, fn in CHECKS:
-                t = time.monotonic()
-                try:
-                    fn(run)
-                except Skipped as reason:
+                last = bool(args.only and args.only in name)
+                for round_ in range(args.repeat if last else 1):
+                    t = time.monotonic()
+                    try:
+                        fn(run)
+                    except Skipped as reason:
+                        run.clean()
+                        skipped.append(name)
+                        print(f"skip {name} (in {args.engine}: {reason})", flush=True)
+                        break
                     run.clean()
-                    skipped.append(name)
-                    print(f"skip {name} (in {args.engine}: {reason})", flush=True)
-                    continue
-                run.clean()
-                passed += 1
-                print(f"ok   {name} ({time.monotonic() - t:.1f}s)", flush=True)
-                if args.only and args.only in name:
+                    passed += 1
+                    again = f" [{round_ + 1} of {args.repeat}]" if last and args.repeat > 1 else ""
+                    print(f"ok   {name}{again} ({time.monotonic() - t:.1f}s)", flush=True)
+                if last:
                     break
         except Exception as error:  # noqa: BLE001 - every failure is reported the same way
             report(run, name, error)
@@ -3376,6 +3385,12 @@ def report(run, name, error):
         traceback.print_exc(limit=4, file=sys.stderr)
     for who, text in run.errors:
         print(f"  [{who}] {text}", file=sys.stderr)
+    # A navigation that never reaches "load" is waiting on one of these.
+    now = time.monotonic()
+    for request, (who, since) in list(run.pending.items()):
+        if now - since > 2:
+            print(f"  [{who}] still pending after {now - since:.0f}s: {request.resource_type} {request.url}",
+                  file=sys.stderr)
     print("  console (last 30 lines):", file=sys.stderr)
     for line in run.logs[-30:]:
         print(f"    {line}", file=sys.stderr)
