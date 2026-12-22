@@ -162,9 +162,9 @@ defmodule TechatWeb.Router do
 
   # The desktop app's notifications: the session cookie, read without
   # extending it or counting as activity (the page asks on a timer), JSON
-  # only, never cached (`TechatWeb.DesktopNotificationsController`).
+  # or an empty status whatever the request accepts, never cached
+  # (`TechatWeb.DesktopNotificationsController`).
   pipeline :desktop do
-    plug :accepts, ["json"]
     plug :fetch_session
     plug :no_store
     plug :fetch_current_scope_for_member, background: true

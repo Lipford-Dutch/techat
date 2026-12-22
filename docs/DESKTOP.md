@@ -75,6 +75,16 @@ The **local workspace** is a techat server the app runs on your computer:
   is one, **Restart**, **Switch server…** and **Open logs folder**. A
   server that fails while starting shows **Could not start techat** the
   same way, with **Retry**. The error's text can be selected and copied.
+- **Image thumbnails cost the local server little memory.** It makes them
+  one at a time, as any techat server does (`docs/CONFIG.md`), and gives
+  the memory back. On macOS 26.6 (arm64) the bundled release went from
+  104 MB to 117 MB with the first 16-megapixel progressive JPEG (the
+  largest kind the default budget accepts) and stayed between 117 and
+  127 MB through thirty, back to 105 MB a few seconds after the last; the
+  release's start script sets `MallocLargeCache=0` for this, and without
+  it the server sits about 90 MB higher. The desktop workflow's release
+  check fails if ten such images grow the server more than 32 MB after
+  the first, on macOS and Linux.
 - **If the app cannot make its own folder** (a read-only Application
   Support folder, a full disk), the window says which folder and what to
   check, and offers **Quit**.

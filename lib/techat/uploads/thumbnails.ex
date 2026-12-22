@@ -34,7 +34,8 @@ defmodule Techat.Uploads.Thumbnails do
   - `timeout`, `crashed`: the work took too long and was stopped, or its
     process died;
   - `queue_full`, `interrupted`: the queue was full (the worker tries again
-    when it has nothing to do), or the server stopped with it queued;
+    when it has nothing to do), or the server stopped with it queued (or
+    the worker died while making it);
   - `missing`: the row is there but its file is not on disk.
 
   Each of these is announced like a thumbnail made, so an open page shows
@@ -126,8 +127,9 @@ defmodule Techat.Uploads.Thumbnails do
   through the same worker, so it is safe beside a running server; each
   file is recorded as it is done, so a stopped run picks up where it left
   off. Returns
-  `{:ok, %{made: n, skipped: n, failed: n}}`; `on_each` is called with
-  each outcome.
+  `{:ok, %{made: n, skipped: n, failed: n, too_large: n, not_image: n,
+  missing: n}}`: `skipped` is the three after it together (and rows gone
+  or made meanwhile); `on_each` is called with each outcome.
   """
   def backfill(on_each \\ fn _ -> :ok end) do
     pending? = not Techat.ServingLock.held?(Techat.Data.dir!())
@@ -138,21 +140,40 @@ defmodule Techat.Uploads.Thumbnails do
         id -> {id, id}
       end
     end)
-    |> Enum.reduce(%{made: 0, skipped: 0, failed: 0}, fn id, counts ->
-      outcome = Thumbnailer.run(id)
-      on_each.(outcome)
-      Map.update!(counts, bucket(outcome), &(&1 + 1))
-    end)
+    |> Enum.reduce(
+      %{made: 0, skipped: 0, failed: 0, too_large: 0, not_image: 0, missing: 0},
+      fn id, counts ->
+        outcome = Thumbnailer.run(id)
+        on_each.(outcome)
+        Enum.reduce(buckets(outcome), counts, &Map.update!(&2, &1, fn n -> n + 1 end))
+      end
+    )
     |> then(&{:ok, &1})
   end
 
-  defp bucket(:made), do: :made
+  # A file libvips reads as another size than its header says is not the
+  # image it claims to be: not one techat makes a thumbnail of, and never
+  # tried again, so it is not counted as a failure.
+  defp buckets(:made), do: [:made]
+  defp buckets({:none, :too_large}), do: [:skipped, :too_large]
 
-  defp bucket({:none, reason})
-       when reason in [:too_large, :not_image, :missing, :gone, :already_made],
-       do: :skipped
+  defp buckets({:none, reason}) when reason in [:not_image, :size_mismatch],
+    do: [:skipped, :not_image]
 
-  defp bucket(_), do: :failed
+  defp buckets({:none, :missing}), do: [:skipped, :missing]
+  defp buckets({:none, reason}) when reason in [:gone, :already_made], do: [:skipped]
+  defp buckets(_), do: [:failed]
+
+  @doc """
+  What a backfill did, in one line for `techatctl uploads thumbnails`: how
+  many it made, and of the rest how many were too large, not an image
+  techat makes a thumbnail of, missing their file, or failed.
+  """
+  def summary(%{made: made} = counts) do
+    "Made #{made} #{if made == 1, do: "thumbnail", else: "thumbnails"}. " <>
+      "Too large: #{counts.too_large}. Not an image techat makes a thumbnail of: #{counts.not_image}. " <>
+      "File missing: #{counts.missing}. Failed (could not be read, too slow or crashed): #{counts.failed}."
+  end
 
   # The next image attachment after `after_id` with no thumbnail tried yet
   # (and, with `pending?`, one queued by a server that stopped).
@@ -194,6 +215,32 @@ defmodule Techat.Uploads.Thumbnails do
   end
 
   @doc false
+  # True once the database has the thumbnail columns. A contributor's
+  # database not yet migrated (dev does not migrate at start) has none, and
+  # the worker's start-up recovery must leave it alone so the server starts
+  # and Phoenix's page can say to run the migrations.
+  def migrated? do
+    case Repo.query("SELECT 1 FROM pragma_table_info('uploads') WHERE name = 'thumbnail_status'") do
+      {:ok, %{rows: [_ | _]}} -> true
+      _ -> false
+    end
+  end
+
+  @doc false
+  # Every row still waiting for a thumbnail whose message is saved, oldest
+  # first, with the member who posted it: `[{upload_id, member_id}]`. What
+  # a worker that restarted while the server ran takes back into its queue.
+  def pending do
+    Repo.all(
+      from(u in attachments(),
+        where: u.thumbnail_status == "pending",
+        order_by: [asc: u.id],
+        select: {u.id, u.uploader_id}
+      )
+    )
+  end
+
+  @doc false
   # Marks rows as having no thumbnail, `reason` saying why, unless one was
   # made meanwhile.
   def mark_none(ids, reason) do
@@ -209,8 +256,8 @@ defmodule Techat.Uploads.Thumbnails do
   end
 
   @doc false
-  # Rows a server's worker queued but never finished: the server stopped
-  # with them queued. They are retried by the backfill. Their messages go
+  # Rows a server's worker queued but never finished, at the server's next
+  # start: the server stopped with them queued. They are retried by the backfill. Their messages go
   # out again, for a page that stayed open while the worker restarted.
   def mark_interrupted do
     {_count, message_ids} =

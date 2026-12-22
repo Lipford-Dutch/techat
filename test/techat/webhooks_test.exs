@@ -491,6 +491,15 @@ defmodule Techat.WebhooksTest do
       # Test delivery cannot be retried.
       assert {:error, :not_found} = Webhooks.retry_delivery(ctx.scope, failed_test.id)
 
+      # A redirect is not followed, and the row says what to do about it.
+      FakePush.respond(ctx.service, {:redirect, "http://127.0.0.1:1/elsewhere"})
+      assert {:ok, redirected} = Webhooks.send_test_event(ctx.scope, webhook.id)
+      assert_receive {:push_request, _}
+      assert redirected.status == "failed"
+
+      assert redirected.result_text ==
+               "answered 301: techat does not follow redirects; give the final address"
+
       # Rate-limited per owner via ActionLimiter.
       prev = Application.get_env(:techat, Techat.Chat.ActionLimiter, [])
 
@@ -863,6 +872,14 @@ defmodule Techat.WebhooksTest do
       reloaded = Repo.get!(Webhooks.Delivery, pending.id)
       assert reloaded.status == "failed"
       assert reloaded.result_text == "interrupted by a restart"
+    end
+
+    test "fail_interrupted_deliveries_on_boot does nothing on a database not yet migrated (#170)" do
+      # A v1.3.0 database in dev, which does not migrate at start: the step
+      # must let the server start so Phoenix can say to run the migrations.
+      # SQLite rolls the drop back with the test's transaction.
+      Repo.query!("DROP TABLE webhook_deliveries")
+      assert :ignore = Webhooks.fail_interrupted_deliveries_on_boot()
     end
 
     test "fail_interrupted_deliveries marks pending rows as failed so they can be retried", ctx do

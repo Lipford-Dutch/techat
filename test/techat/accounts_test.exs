@@ -5,12 +5,36 @@ defmodule Techat.AccountsTest do
   alias Techat.Accounts.{Member, MemberToken, Scope, SignInLimiter}
   alias Techat.Accounts.Admin
 
-  # The fastest of five tries, in microseconds. One try can be preempted on a
-  # loaded machine and look several times slower; the fastest is what the
-  # code costs, so the ratio still catches a missing dummy hash (about 100
-  # times off) without failing on a busy machine (#126).
-  defp fastest(fun) do
-    1..5 |> Enum.map(fn _ -> fun |> :timer.tc() |> elem(0) end) |> Enum.min()
+  # The password hashing a call does, as `{digest, rounds, length}` for each
+  # PBKDF2 hash it computes, read by tracing the one function every hash
+  # goes through. Two calls that hash alike take as long, whatever the
+  # machine is doing: no clock is compared (#126, #157).
+  defp hash_work(fun) do
+    Code.ensure_loaded!(Pbkdf2.Base)
+    tracer = spawn_link(fn -> collect_hashes([]) end)
+    :erlang.trace_pattern({Pbkdf2.Base, :create_hash, 5}, true, [:local])
+    :erlang.trace(self(), true, [:call, {:tracer, tracer}])
+
+    try do
+      fun.()
+    after
+      :erlang.trace(self(), false, [:call])
+    end
+
+    # Sent after the trace messages, from the same process: it arrives last.
+    send(tracer, {:done, self()})
+    assert_receive {:hashes, hashes}
+    hashes
+  end
+
+  defp collect_hashes(acc) do
+    receive do
+      {:trace, _, :call, {Pbkdf2.Base, :create_hash, [_password, _salt, digest, rounds, length]}} ->
+        collect_hashes([{digest, rounds, length} | acc])
+
+      {:done, test} ->
+        send(test, {:hashes, Enum.reverse(acc)})
+    end
   end
 
   describe "first run" do
@@ -85,16 +109,18 @@ defmodule Techat.AccountsTest do
                Accounts.sign_in("nobody@example.com", "wrong password!", "1.1.1.2")
     end
 
-    test "a wrong email takes as long as a wrong password" do
-      # Tests hash with one round; use a real cost so the hash dominates.
-      Application.put_env(:pbkdf2_elixir, :rounds, 50_000)
+    test "a wrong email does the same hashing as a wrong password" do
+      # Rounds other than the tests' one, so a dummy hash at another cost
+      # than the stored one would show.
+      Application.put_env(:pbkdf2_elixir, :rounds, 7)
       on_exit(fn -> Application.put_env(:pbkdf2_elixir, :rounds, 1) end)
       member_fixture(%{"email" => "slow@example.com"})
 
-      known = fastest(fn -> Accounts.sign_in("slow@example.com", "x", "1.1.1.3") end)
-      unknown = fastest(fn -> Accounts.sign_in("no@example.com", "x", "1.1.1.4") end)
+      known = hash_work(fn -> Accounts.sign_in("slow@example.com", "x", "1.1.1.3") end)
+      unknown = hash_work(fn -> Accounts.sign_in("no@example.com", "x", "1.1.1.4") end)
 
-      assert unknown / known > 0.5 and unknown / known < 2
+      assert [{_digest, 7, _length}] = known
+      assert unknown == known
     end
 
     test "a deactivated member with the right password gets the generic answer", %{member: member} do
@@ -106,8 +132,8 @@ defmodule Techat.AccountsTest do
                Accounts.sign_in("sam@example.com", valid_member_password(), "127.0.0.1")
     end
 
-    test "a deactivated account takes as long as a wrong password" do
-      Application.put_env(:pbkdf2_elixir, :rounds, 50_000)
+    test "a deactivated account does the same hashing as a wrong password" do
+      Application.put_env(:pbkdf2_elixir, :rounds, 7)
       on_exit(fn -> Application.put_env(:pbkdf2_elixir, :rounds, 1) end)
       member = member_fixture(%{"email" => "gone@example.com"})
       member_fixture(%{"email" => "here@example.com"})
@@ -117,12 +143,13 @@ defmodule Techat.AccountsTest do
       )
 
       gone =
-        fastest(fn ->
+        hash_work(fn ->
           Accounts.sign_in("gone@example.com", valid_member_password(), "1.1.2.1")
         end)
 
-      wrong = fastest(fn -> Accounts.sign_in("here@example.com", "wrong", "1.1.2.2") end)
-      assert gone / wrong > 0.5 and gone / wrong < 2
+      wrong = hash_work(fn -> Accounts.sign_in("here@example.com", "wrong", "1.1.2.2") end)
+      assert [{_digest, 7, _length}] = wrong
+      assert gone == wrong
     end
 
     test "failures for one email from one address are limited there only" do

@@ -534,15 +534,19 @@ defmodule Techat.PushTest do
 
       FakePush.respond(push, fn _request ->
         send(test, {:holding, self()})
-        receive do: (:release -> 201), after: (5_000 -> 201)
+        # Held until the test lets go, so a post that waited for it could
+        # not return first.
+        receive do: (:release -> 201), after: (60_000 -> 201)
       end)
 
       post(sam, general, "@Lee first")
       assert_receive {:holding, holder}, 5_000
 
-      # While the service holds the first push, another post returns at once.
-      {micros, _} = :timer.tc(fn -> post(sam, general, "second, no mention") end)
-      assert micros < 1_000_000
+      # While the service holds the first push, another post returns: it
+      # does not wait for the push (no clock is compared).
+      second = Task.async(fn -> post(sam, general, "second, no mention") end)
+      assert {:ok, _} = Task.yield(second, 30_000)
+      assert Process.alive?(holder)
       send(holder, :release)
       outcomes = [done(), done()]
       assert [] in outcomes

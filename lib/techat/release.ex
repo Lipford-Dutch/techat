@@ -764,16 +764,9 @@ defmodule Techat.Release do
   """
   def thumbnail_uploads do
     start()
-    {:ok, %{made: made, skipped: skipped, failed: failed}} = Techat.Uploads.Thumbnails.backfill()
-
-    {:ok,
-     "Made #{made} #{plural(made, "thumbnail", "thumbnails")}. " <>
-       "Skipped #{skipped} (too large, not an image, or its file is missing). " <>
-       "#{failed} could not be read."}
+    {:ok, counts} = Techat.Uploads.Thumbnails.backfill()
+    {:ok, Techat.Uploads.Thumbnails.summary(counts)}
   end
-
-  defp plural(1, one, _many), do: one
-  defp plural(_n, _one, many), do: many
 
   @doc "Drops and rebuilds the search index."
   def rebuild_search do

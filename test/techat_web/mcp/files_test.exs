@@ -248,7 +248,10 @@ defmodule TechatWeb.Mcp.FilesTest do
           "list_rooms"
         )
 
-      assert conn.status == 413
+      # It sent the header: the answer says the token lacks write.
+      message = rpc_error!(conn, 413, -32_600)
+      assert message =~ "write scope"
+      refute message =~ "sent with the header"
     end
 
     test "the header must match the call in the body", ctx do

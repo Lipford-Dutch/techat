@@ -219,13 +219,14 @@ defmodule TechatWeb.ThumbnailsTest do
       assert_no_preview(ctx, upload, "queue_full")
     end
 
-    test "the worker stopped with it queued", ctx do
+    test "the server stopped with it queued", ctx do
+      # A server's next start marks what it left queued interrupted: a new
+      # serving lock, then a new worker under it (#169).
+      start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
       :sys.suspend(Thumbnailer)
       upload = send_image(ctx, image(:png, 64, 32), "queued.png")
-      old = Process.whereis(Thumbnailer)
-      ref = Process.monitor(old)
-      Process.exit(old, :kill)
-      assert_receive {:DOWN, ^ref, :process, _, :killed}
+      :ok = Supervisor.terminate_child(Techat.Supervisor, Thumbnailer)
+      {:ok, _} = Supervisor.restart_child(Techat.Supervisor, Thumbnailer)
       assert_no_preview(ctx, upload, "interrupted")
     end
 

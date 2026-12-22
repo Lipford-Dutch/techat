@@ -57,17 +57,18 @@ defmodule TechatWeb.Mcp.Controller do
          {:ok, body, conn} <- Plug.Conn.read_body(conn, length: max, read_length: 1_000_000) do
       {:ok, body, conn}
     else
-      _ -> {:reply, conn, Protocol.refusal(413, too_large())}
+      _ -> {:reply, conn, Protocol.refusal(413, too_large(conn, attach?))}
     end
   end
 
   @doc "The request header that lets a call to attach_file send a large body."
   def attach_header, do: "mcp-name"
 
-  defp attach_request?(conn) do
-    get_req_header(conn, attach_header()) == ["attach_file"] and
-      Techat.Accounts.Scope.allows?(conn.assigns.current_scope, "write")
-  end
+  defp attach_request?(conn),
+    do:
+      attach_header?(conn) and Techat.Accounts.Scope.allows?(conn.assigns.current_scope, "write")
+
+  defp attach_header?(conn), do: get_req_header(conn, attach_header()) == ["attach_file"]
 
   # The body must be the call its header named.
   defp attach_call(
@@ -96,10 +97,24 @@ defmodule TechatWeb.Mcp.Controller do
     encoded + (div(encoded, 64) + 1) * 4 + 70_000
   end
 
-  defp too_large,
+  # Says what to change: the file (too large even for attach_file), the
+  # token (it sent the header but may not write), or the request.
+  defp too_large(_conn, true = _attach?),
     do:
-      "The body is over 64 KB. Send less. A file up to #{div(TechatWeb.Mcp.Tools.attach_max_bytes(), 1_000_000)} MB goes with attach_file, " <>
+      "The body is over what attach_file reads for a file of #{attach_mb()} MB. " <>
+        "Send a larger file with POST /api/rooms/:room/files."
+
+  defp too_large(conn, false) do
+    if attach_header?(conn) do
+      "The body is over 64 KB. Mcp-Name: attach_file lets a larger body through only " <>
+        "from a token with the write scope, and this token does not have it."
+    else
+      "The body is over 64 KB. Send less. A file up to #{attach_mb()} MB goes with attach_file, " <>
         "sent with the header Mcp-Name: attach_file; a larger one with POST /api/rooms/:room/files."
+    end
+  end
+
+  defp attach_mb, do: div(TechatWeb.Mcp.Tools.attach_max_bytes(), 1_000_000)
 
   defp too_long?(conn, max) do
     case get_req_header(conn, "content-length") do
