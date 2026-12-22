@@ -907,7 +907,6 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
-    #[cfg(unix)]
     #[test]
     fn append_line_adds_lines_to_a_log_in_a_new_folder() {
         let dir = std::env::temp_dir().join(format!("techat-append-{}", std::process::id()));
@@ -920,6 +919,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_reused_pid_that_is_not_ours_is_left_alone() {
         let dir = temp_dir("not-ours");
