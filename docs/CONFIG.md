@@ -135,11 +135,12 @@ minute, or take it more than 128 MB above where it started (64 MB for the
 thumbnail, the rest for the upload beside it). Posting many large
 files at once takes memory for the uploads themselves, thumbnails or not:
 thirty 5 MB images at once took the server to about 640 MB for a moment.
-On Linux the release's start script sets the system allocator to return
-freed memory at once (`MALLOC_MMAP_THRESHOLD_=131072` and
-`MALLOC_ARENA_MAX=2`), which keeps the idle server about 35 MB smaller and
-what thumbnails leave behind about 10 MB smaller; set either yourself to
-override it.
+The release's start script sets the system allocator to return freed
+memory at once: on Linux (`MALLOC_MMAP_THRESHOLD_=131072` and
+`MALLOC_ARENA_MAX=2`) that keeps the idle server about 35 MB smaller and
+what thumbnails leave behind about 10 MB smaller; on macOS
+(`MallocLargeCache=0`) a 92 MB decode left 186 MB behind without it. Set
+any of them yourself to override it.
 Images stored before thumbnails existed show their
 original until `techatctl uploads thumbnails` (or `mix
 techat.uploads.thumbnails`) makes theirs; it can run while the chat runs,

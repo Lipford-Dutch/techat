@@ -1611,10 +1611,10 @@ Decided in M12 (2026-11-30):
     minute later, and `scripts/docker-check.sh` fails if twelve leave 40 MB
     or peak 128 MB above it. On Linux the release also fixes glibc's mmap
     threshold and arenas (`rel/env.sh.eex`), measured to keep the idle
-    server about 35 MB smaller and the residue about 10 MB smaller;
-    `MallocLargeCache=0` for macOS was dropped, as no measurement showed it
-    doing anything. The release check in CI still fails if a 92 MB decode
-    leaves more than 32 MB behind. The queue gives each member a lane of at most 20, taken in
+    server about 35 MB smaller and the residue about 10 MB smaller; on
+    macOS `MallocLargeCache=0` is what returns it (without it the
+    desktop workflow's release check kept 186 MB after a 92 MB decode,
+    against its 32 MB limit). The queue gives each member a lane of at most 20, taken in
     turn, and an image that found it full is queued again when the worker
     is idle; every "none" goes out to open pages like a thumbnail made, so
     they show "No preview". A thumbnail is sent `private, no-cache` with
