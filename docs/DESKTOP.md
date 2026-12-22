@@ -89,9 +89,15 @@ The app data folder is
 
 ## Links and downloads
 
-- A link in a message opens in your default browser. A link to the server in
-  use (an `?at=` link to another message, for example) opens in the app's
-  window instead. The app never opens a second window.
+- A link in a message opens in your default browser when you click it. A
+  link to the server in use (an `?at=` link to another message, for
+  example) opens in the app's window instead. The app never opens a second
+  window. Only `http` and `https` links open: `mailto:`, `tel:`, `file:`
+  and every other scheme do nothing, and so does a link with a user name or
+  password in it. To keep a page from opening tabs by itself, at most one
+  link opens every 2 seconds and 5 a minute for each server, and only while
+  the techat window is in front; the rest do nothing, with one line a
+  minute in `logs/desktop.log`.
 - An attachment's **Download** saves the file in your Downloads folder and
   shows it there (in Finder on a Mac), and a file is shown only if it landed
   in that folder. Downloads are taken only from the server in use. The
@@ -160,8 +166,29 @@ itself. It does not: that would copy your sign-in out of the webview into
 the app, and the app has no HTTP client of its own. The page already holds
 the sign-in, and a page can be given one narrow command.
 
-**What a server can make the app do.** Exactly two things: show a
-notification and set the number on the app's icon.
+**What a server can make the app do.** The page of the server in use, and
+only that origin, may:
+
+1. show a system notification, at most 10 a minute, a click on it opening
+   only a path on that same server;
+2. set the number on the app's icon;
+3. when you click a link in it to another site (a link with
+   `target="_blank"`, as every link in a message is), have that `http` or
+   `https` address open in your default browser: at most one every 2
+   seconds and 5 a minute, only while the techat window is in front.
+
+Nothing else. It cannot call any other command of the app (switch servers,
+read the server list, open the logs, quit), show the launcher, open a
+second window, open anything but `http` and `https` outside, or take the
+window to another site: a page, or a frame inside it, that sends itself to
+another origin goes nowhere and nothing opens. Tauri cannot tell the app
+whether a person clicked (it hands over the address alone, on every
+platform), which is why the third is bounded by focus and count rather
+than by the click itself: a page can still open a few tabs by itself while
+the window is in front, never more than that limit. On Windows, WebView2
+asks the app only about the top page, so an `<iframe>` of another site
+loads inside its frame there, as in any browser, with no access to the app
+and nothing opened outside.
 
 - `desktop_notify` is granted at run time to the server in use only, by its
   exact origin (scheme, host and port), the first time the app opens it:
@@ -272,11 +299,13 @@ it. **Workspace → Reload** (`Cmd+R` or `Ctrl+R`) reloads the current page.
   `http://` is accepted only for `localhost` and `127.0.0.1`. `javascript:`,
   `file:`, `data:`, `ftp:` and every other scheme are refused.
 - **The window stays on one server.** It shows only the exact origin in use
-  (scheme, host and port) and the app's own launcher. Any other `http` or
-  `https` link opens in your default browser, whether it is followed in the
-  page or asks for a new window (`target="_blank"`, every link in a message).
-  Other schemes, and links with a user name or password in them, are
-  blocked, and a page cannot open the launcher in a new window.
+  (scheme, host and port) and the app's own launcher. A page, or a frame in
+  it, that goes to any other address is stopped and nothing opens. A link
+  that asks for a new window (`target="_blank"`, every link in a message)
+  to another `http` or `https` address opens in your default browser,
+  within the limit above (see Notifications, "What a server can make the
+  app do"). Other schemes, and links with a user name or password in them,
+  are blocked, and a page cannot open the launcher in a new window.
 - **The local workspace is loopback only.** It listens on `127.0.0.1`, never
   on the network.
 - **No stored passwords.** The app never stores passwords or tokens. Each

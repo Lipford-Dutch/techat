@@ -1,7 +1,9 @@
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 use url::Url;
 
 pub const LOCAL_PROFILE_ID: &str = "local";
@@ -172,52 +174,129 @@ pub enum NavigationDecision {
     Block,
 }
 
-/// Decides whether the main webview may navigate to `target`.
+/// Decides whether the main webview may navigate to `target`. Tauri calls
+/// this for the top page and for every frame inside it, and does not say
+/// which (wry 0.58 passes the address alone; on Windows, WebView2 asks only
+/// for the top page), so the rule is the same for both:
 ///
 /// - Built-in Tauri UI origins are always allowed so the launcher/switcher works.
 /// - `http`/`https` URLs without embedded credentials matching `allowed_app_origin`
 ///   stay inside the webview.
-/// - Other `http`/`https` URLs without embedded credentials open in the system browser.
-/// - All other schemes (`javascript:`, `file:`, `data:`, `ftp:`, etc.) or URLs with
-///   embedded credentials are blocked.
+/// - Everything else is refused, and nothing is opened anywhere: a page (or
+///   a frame in it) that sends itself to another site goes nowhere. Only a
+///   new-window request, what a link with `target="_blank"` makes, may
+///   open in the browser (`evaluate_new_window`).
 pub fn evaluate_navigation(target: &Url, allowed_app_origin: Option<&str>) -> NavigationDecision {
     if is_bundled_ui_url(target) {
         return NavigationDecision::AllowInWebview;
     }
-
-    let scheme = target.scheme();
-    if scheme != "http" && scheme != "https" {
-        return NavigationDecision::Block;
+    match web_target(target, allowed_app_origin) {
+        Some(true) => NavigationDecision::AllowInWebview,
+        _ => NavigationDecision::Block,
     }
-
-    if !target.username().is_empty() || target.password().is_some() {
-        return NavigationDecision::Block;
-    }
-
-    let Some(target_origin) = canonical_http_origin(target) else {
-        return NavigationDecision::Block;
-    };
-
-    if let Some(allowed) = allowed_app_origin {
-        if target_origin == allowed {
-            return NavigationDecision::AllowInWebview;
-        }
-    }
-
-    NavigationDecision::OpenExternal
 }
 
 /// Decides what to do with a request for a new window, which is what a
 /// `target="_blank"` link (every link in a message) makes. The app has one
 /// window, so nothing opens a second one: a link to the server in use opens
-/// in this window, any other `http` or `https` link opens in the default
-/// browser, and everything else is blocked, by the same rules as
-/// `evaluate_navigation`. The launcher never opens from a page.
+/// in this window, any other `http` or `https` address without a user name
+/// or password opens in the default browser (within `OutsideOpens`), and
+/// everything else is blocked: `mailto:`, `tel:`, `file:` and every other
+/// scheme. The launcher never opens from a page.
 pub fn evaluate_new_window(target: &Url, allowed_app_origin: Option<&str>) -> NavigationDecision {
     if is_bundled_ui_url(target) {
         return NavigationDecision::Block;
     }
-    evaluate_navigation(target, allowed_app_origin)
+    match web_target(target, allowed_app_origin) {
+        Some(true) => NavigationDecision::AllowInWebview,
+        Some(false) => NavigationDecision::OpenExternal,
+        None => NavigationDecision::Block,
+    }
+}
+
+/// For an `http` or `https` address without a user name or password:
+/// whether it is on the server in use. None for anything else.
+fn web_target(target: &Url, allowed_app_origin: Option<&str>) -> Option<bool> {
+    let origin = canonical_http_origin(target)?;
+    Some(allowed_app_origin == Some(origin.as_str()))
+}
+
+/// The least time between two outside opens from one server.
+pub const OUTSIDE_GAP: Duration = Duration::from_secs(2);
+/// The most outside opens from one server in any minute.
+pub const OUTSIDE_PER_MINUTE: usize = 5;
+
+/// Why an outside open was dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutsideRefusal {
+    /// The app's window was not the one in front.
+    NotInFront,
+    /// Another opened less than `OUTSIDE_GAP` ago.
+    TooSoon,
+    /// `OUTSIDE_PER_MINUTE` opened in the last minute.
+    TooMany,
+}
+
+impl OutsideRefusal {
+    pub fn reason(self) -> &'static str {
+        match self {
+            OutsideRefusal::NotInFront => "the techat window was not in front",
+            OutsideRefusal::TooSoon => "another opened less than 2 seconds before",
+            OutsideRefusal::TooMany => "5 opened in the last minute",
+        }
+    }
+}
+
+/// The limit on opening outside addresses in the browser. Opening one is
+/// for a person's click on a link, but no platform tells the app whether a
+/// person clicked (wry 0.58 passes no navigation type or user gesture), so
+/// it is bounded instead: only while the window is in front, at most one in
+/// `OUTSIDE_GAP` and `OUTSIDE_PER_MINUTE` in a minute for each server. The
+/// rest are dropped.
+#[derive(Default)]
+pub struct OutsideOpens {
+    opened: HashMap<String, VecDeque<Instant>>,
+    noted: HashMap<String, Instant>,
+}
+
+impl OutsideOpens {
+    /// Takes one outside open from `server`'s page at `now`, or says why not.
+    /// A refusal uses up nothing.
+    pub fn admit(&mut self, server: &str, focused: bool, now: Instant) -> Result<(), OutsideRefusal> {
+        if !focused {
+            return Err(OutsideRefusal::NotInFront);
+        }
+        let times = self.opened.entry(server.to_string()).or_default();
+        while times
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60))
+        {
+            times.pop_front();
+        }
+        if times
+            .back()
+            .is_some_and(|t| now.duration_since(*t) < OUTSIDE_GAP)
+        {
+            return Err(OutsideRefusal::TooSoon);
+        }
+        if times.len() >= OUTSIDE_PER_MINUTE {
+            return Err(OutsideRefusal::TooMany);
+        }
+        times.push_back(now);
+        Ok(())
+    }
+
+    /// Whether a refusal from `server` at `now` gets a line in the app's log:
+    /// one a minute for each server, so a page cannot fill the disk.
+    pub fn note_refusal(&mut self, server: &str, now: Instant) -> bool {
+        match self.noted.get(server) {
+            Some(at) if now.duration_since(*at) < Duration::from_secs(60) => false,
+            _ => {
+                self.noted.insert(server.to_string(), now);
+                true
+            }
+        }
+    }
 }
 
 /// A download (an attachment's Download link) is saved only when it comes
@@ -685,7 +764,7 @@ mod tests {
     }
 
     #[test]
-    fn navigation_policy_enforces_active_origin_and_opens_external() {
+    fn a_navigation_of_any_frame_stays_on_the_server_and_never_opens_outside() {
         let allowed = Some("https://techat.example.org");
 
         assert_eq!(
@@ -714,11 +793,11 @@ mod tests {
                 &Url::parse("https://github.com/Lipford-Dutch/techat").unwrap(),
                 allowed
             ),
-            NavigationDecision::OpenExternal
+            NavigationDecision::Block
         );
         assert_eq!(
             evaluate_navigation(&Url::parse("http://techat.example.org/").unwrap(), allowed),
-            NavigationDecision::OpenExternal
+            NavigationDecision::Block
         );
         assert_eq!(
             evaluate_navigation(&Url::parse("javascript:alert(1)").unwrap(), allowed),
@@ -782,6 +861,95 @@ mod tests {
             evaluate_new_window(&Url::parse("http://127.0.0.1:4000/").unwrap(), None),
             NavigationDecision::OpenExternal
         );
+    }
+
+    #[test]
+    fn only_http_and_https_ever_open_outside() {
+        let allowed = Some("https://techat.example.org");
+        let check = |raw: &str| evaluate_new_window(&Url::parse(raw).unwrap(), allowed);
+        for refused in [
+            "mailto:sam@example.com",
+            "tel:+15555550100",
+            "sms:+15555550100",
+            "file:///etc/passwd",
+            "ftp://example.com/x",
+            "data:text/html,hi",
+            "blob:https://techat.example.org/0b2d",
+            "javascript:alert(1)",
+            "vscode://file/etc/passwd",
+            "x-apple.systempreferences:com.apple.preference.security",
+            "ms-settings:privacy",
+            "about:config",
+            "https://user@example.com/",
+            "https://user:pass@example.com/",
+            "https://:pass@example.com/",
+        ] {
+            assert_eq!(check(refused), NavigationDecision::Block, "{refused}");
+            assert_eq!(
+                evaluate_navigation(&Url::parse(refused).unwrap(), allowed),
+                NavigationDecision::Block,
+                "{refused}"
+            );
+        }
+        assert_eq!(check("HTTPS://Example.COM/"), NavigationDecision::OpenExternal);
+    }
+
+    fn opens() -> (OutsideOpens, Instant) {
+        (OutsideOpens::default(), Instant::now())
+    }
+
+    const SERVER: &str = "https://techat.example.org";
+
+    #[test]
+    fn an_outside_open_needs_the_window_in_front() {
+        let (mut o, start) = opens();
+        assert_eq!(
+            o.admit(SERVER, false, start),
+            Err(OutsideRefusal::NotInFront)
+        );
+        // A refusal does not use up the allowance.
+        assert_eq!(o.admit(SERVER, true, start), Ok(()));
+    }
+
+    #[test]
+    fn at_most_one_outside_open_in_two_seconds() {
+        let (mut o, start) = opens();
+        assert_eq!(o.admit(SERVER, true, start), Ok(()));
+        let soon = start + Duration::from_millis(1999);
+        assert_eq!(o.admit(SERVER, true, soon), Err(OutsideRefusal::TooSoon));
+        // A refused one does not push the next one further away.
+        assert_eq!(o.admit(SERVER, true, start + OUTSIDE_GAP), Ok(()));
+    }
+
+    #[test]
+    fn at_most_five_outside_opens_a_minute_for_each_server() {
+        let (mut o, start) = opens();
+        for n in 0..OUTSIDE_PER_MINUTE as u64 {
+            let at = start + Duration::from_secs(3 * n);
+            assert_eq!(o.admit(SERVER, true, at), Ok(()), "open {n}");
+        }
+        let sixth = start + Duration::from_secs(15);
+        assert_eq!(o.admit(SERVER, true, sixth), Err(OutsideRefusal::TooMany));
+        // Another server has its own allowance.
+        assert_eq!(o.admit("http://127.0.0.1:4000", true, sixth), Ok(()));
+        // A minute after the first, one more may open.
+        assert_eq!(
+            o.admit(SERVER, true, start + Duration::from_secs(60)),
+            Ok(())
+        );
+        assert_eq!(
+            o.admit(SERVER, true, start + Duration::from_secs(62)),
+            Err(OutsideRefusal::TooMany)
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_written_down_once_a_minute_for_each_server() {
+        let (mut o, start) = opens();
+        assert!(o.note_refusal(SERVER, start));
+        assert!(!o.note_refusal(SERVER, start + Duration::from_secs(59)));
+        assert!(o.note_refusal("http://127.0.0.1:4000", start));
+        assert!(o.note_refusal(SERVER, start + Duration::from_secs(60)));
     }
 
     #[test]
@@ -888,7 +1056,7 @@ mod tests {
         );
         assert_eq!(
             evaluate_navigation(&Url::parse("http://127.0.0.1:4000/").unwrap(), None),
-            NavigationDecision::OpenExternal
+            NavigationDecision::Block
         );
         assert_eq!(
             evaluate_navigation(&Url::parse("data:text/html,hi").unwrap(), None),
@@ -904,12 +1072,12 @@ mod tests {
                 &Url::parse("http://127.0.0.1:4001/").unwrap(),
                 Some("http://127.0.0.1:4000")
             ),
-            NavigationDecision::OpenExternal
+            NavigationDecision::Block
         );
         // The bundled UI host is only trusted on its own scheme/host pair.
         assert_eq!(
             evaluate_navigation(&Url::parse("https://localhost/").unwrap(), None),
-            NavigationDecision::OpenExternal
+            NavigationDecision::Block
         );
     }
 
