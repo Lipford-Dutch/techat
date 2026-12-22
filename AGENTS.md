@@ -11,14 +11,19 @@ connector alone is Go. "Done" for v1 is every row marked v1 in
 `docs/PLAN.md` §3 passing `scripts/accept.sh` on Linux and macOS.
 
 ## Status
-The server is at v1.2.0 (see `VERSION`). M0–M12 are complete. The
+The server is at v1.3.0 (see `VERSION`). M0–M12 are complete. The
 Tauri v2 desktop app lives in `desktop/`. The installed web app also
 works on phones. The first two-person deployment check is in
 `docs/DEPLOY.md` section 6.
 
-v1.2.0 fixed what the 2026-12-21 whole-app review found (#83 to #90); v1.3.0
-and v1.4.0 build the rest of it (#91 to #103), planned in
-`docs/features/review-2026-12-21/PLAN.md`. There can be more than one owner;
+v1.2.0 fixed what the 2026-12-21 whole-app review found (#83 to #90). v1.3.0
+built its first-hour and in-view work (#91 to #98): plain dates, agents in
+the sidebar, the Work tabs, an Every message level and signed-in devices,
+the guest role, room topics and readable pins, direct messages by activity,
+a live Mentions page, Connectors and tokens (`/settings/tokens`), Getting
+started and Connect an agent, and keyboard movement through messages with a
+shortcuts list (`?`). v1.4.0 builds the rest (#99 to #103). All of it is
+planned in `docs/features/review-2026-12-21/PLAN.md`. There can be more than one owner;
 `techatctl reset-link` gets a locked-out owner back in. First run asks
 for the setup code the server prints to its log, unless whoever starts the
 server sets `TECHAT_LOCAL_SETUP=true` (the desktop app does). A skeptic
@@ -27,7 +32,7 @@ and #133.
 
 Personal access tokens (`tcp_`)
 support `read`, `write`, `admin` (owners only) and `start_agents` on the
-API and MCP, rotatable on the profile or with `mix techat.token`. Agent
+API and MCP, rotatable under Connectors and tokens or with `mix techat.token`. Agent
 owners can rotate named `tca_` tokens independently on the Agents page or
 with `mix techat.agent token`. See `docs/AGENTS-API.md` for rotation and
 `POST /api/messages/:id/work`. Owners manage Standard Webhooks (outbound)
@@ -49,8 +54,8 @@ mix test
 mix format
 mix techat.owner --name N --email E   # first owner on a headless install; password on stdin
 mix techat.reset_link --email E       # a one-time password reset link; prints only the link
-mix techat.invite                     # a one-time invite link; prints only the link
-mix techat.members list | deactivate | reactivate | owner | member --email E   # people and owners; never the last owner
+mix techat.invite [--guest --rooms SLUG,SLUG]   # a one-time invite link; prints only the link
+mix techat.members list | deactivate | reactivate | owner | member | guest --email E   # people, owners and guests; never the last owner
 mix techat.search.rebuild             # drop and rebuild the search index from the messages
 mix techat.agent add --owner E --name N   # an agent for that person; prints only its token
 mix techat.agent list | revoke ID
