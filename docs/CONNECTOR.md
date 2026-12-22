@@ -94,14 +94,19 @@ Press Ctrl-C to stop. Restart the connector after editing its config.
 ### Or build it
 
 To build from this repository instead, use the Go version pinned in
-`mise.toml`:
+`mise.toml` (`mise exec --` runs it without activating mise in your shell).
+From the repository's folder:
 
 ```bash
 mise install
 cd connector
-CGO_ENABLED=0 go build -trimpath -o ~/.local/bin/techat-connector .
-techat-connector version   # techat-connector dev
+mkdir -p ~/.local/bin
+CGO_ENABLED=0 mise exec -- go build -trimpath -o ~/.local/bin/techat-connector .
+~/.local/bin/techat-connector version   # techat-connector dev
 ```
+
+This replaces a connector already installed at `~/.local/bin/techat-connector`;
+pick another `-o` path to keep both.
 
 A build from source says `dev`: only the release builds set a version, with
 `-ldflags "-X main.version=v1.3.0"`. The result is one static file with no runtime to install. To build for

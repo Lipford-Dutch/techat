@@ -149,6 +149,25 @@ const AppBadge = {
   },
 }
 
+// techat's desktop app: Tauri defines this on every page its webview shows.
+// The app is not sniffed from the user agent.
+const inDesktopApp = "__TAURI_INTERNALS__" in window
+// What the app cannot do is hidden by CSS under this attribute (the account
+// menu's "Install the app").
+if (inDesktopApp) document.documentElement.setAttribute("data-desktop-app", "")
+
+// Tells the page's LiveView, once it has joined (and again after it joins
+// anew), that it runs in the desktop app, as the getting-started strip's
+// hook tells it the browser runs installed: the strip leaves out what the
+// app cannot do, and Members says where its invite links work.
+const DesktopApp = {
+  mounted() { this.report() },
+  reconnected() { this.report() },
+  report() {
+    if (inDesktopApp) this.pushEvent("desktop_app", {}).catch(() => {})
+  },
+}
+
 // Where a WebSocket cannot get through, Phoenix falls back to long polling
 // and remembers that for as long as the tab lives, so one restart of the
 // server could leave a tab polling for days. Here every load tries a
@@ -164,7 +183,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   // unread count and title stay true.
   reconnectWhenHidden: true,
   params: connectParams,
-  hooks: {...colocatedHooks, AppBadge, LiveLog, Popover},
+  hooks: {...colocatedHooks, AppBadge, DesktopApp, LiveLog, Popover},
 })
 
 // Show progress bar on live navigation and form submits
@@ -401,15 +420,10 @@ window.addEventListener("phx:thread:closed", e => {
 // A profile photo that fails to load is removed, so the initials under it
 // show. A listener here, not an onerror attribute: the
 // Content-Security-Policy allows no inline handler. Load errors do not
-// bubble, so it listens while they travel down. A photo in the page as it
-// came from the server may have failed before this script ran (WebKit
-// tries it at once): one finished with nothing to show goes too.
+// bubble, so it listens while they travel down.
 document.addEventListener("error", e => {
   if (e.target instanceof HTMLImageElement && e.target.hasAttribute("data-avatar-photo")) e.target.remove()
 }, true)
-document.querySelectorAll("img[data-avatar-photo]").forEach(img => {
-  if (img.complete && img.naturalWidth === 0) img.remove()
-})
 
 // Every Copy button copies through `copyText` (#136): the Clipboard API
 // first, and when the browser refuses it (no permission, a page not in

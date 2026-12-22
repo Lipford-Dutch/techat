@@ -1410,6 +1410,8 @@ def profile_photo(run):
     expect(page.locator("#signed-in-member img")).to_have_attribute("src", re.compile(r"^/photos/"))
     expect(page.locator("#signed-in-member img")).to_have_js_property("complete", True)
     ensure(page.locator("#signed-in-member img").evaluate("el => el.naturalWidth") > 0, "the photo did not load")
+    skip_in(run, "webkit", "a photo request page.route aborts never ends in Playwright's WebKit: the <img> "
+            "gets neither load nor error, while the same 404 errors at once without the route")
     # A photo that fails to load gives way to the initials under it.
     page.route("**/photos/*", lambda route: route.abort())
     page = run.lee.goto("/profile")
@@ -2547,6 +2549,15 @@ def composer_up_edits(run):
     composer.fill("")
 
 
+# Two frames on, so a scroll the last key caused has run its handler (which
+# starts a load of older messages), then the room's log back to
+# aria-live="polite": LiveLog turns it off while older messages load and on
+# again only once the list has stopped changing (#152).
+def history_settled(page):
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    page.wait_for_function("() => document.getElementById('messages-log')?.getAttribute('aria-live') === 'polite'")
+
+
 @check("keyboard: moving up through history loads older messages and keeps focus where it was")
 def message_keys_history(run):
     page = run.owner.goto("/rooms/history")
@@ -2556,19 +2567,19 @@ def message_keys_history(run):
     page.keyboard.press("Shift+Tab")
     page.keyboard.press("Shift+Tab")
     message_focused(page, newest)
+    history_settled(page)
     loaded = items.count()
-    oldest = items.first.get_attribute("data-message-id")
+    # Each Up waits for any load it started to land, so the message it
+    # moved to is the one focus must stay on while older ones arrive.
     for _ in range(loaded + 40):
-        before = page.evaluate(FOCUSED_MESSAGE)
         page.keyboard.press("ArrowUp")
+        moved_to = page.evaluate(FOCUSED_MESSAGE)
+        history_settled(page)
         if items.count() > loaded:
             break
     ensure(items.count() > loaded, "moving up to the oldest message loaded no older ones")
-    page.wait_for_timeout(300)
     now = page.evaluate(FOCUSED_MESSAGE)
-    ensure(now in (oldest, before) or now == page.evaluate(
-        f"() => document.getElementById('message-{oldest}')?.previousElementSibling?.dataset.messageId"),
-        f"focus moved to message {now} as older ones loaded (it was on {before}, the oldest {oldest})")
+    ensure(now == moved_to, f"focus moved to message {now} as older ones loaded (Up had moved it to {moved_to})")
     ensure(page.evaluate("() => document.activeElement?.matches('[data-message-keys] li[data-message-id]')"),
            "focus left the messages as older ones loaded")
     page.keyboard.press("ArrowUp")
