@@ -646,13 +646,15 @@ window.addEventListener("keydown", e => {
 let tabbing = null
 window.addEventListener("keydown", e => { if (e.key === "Tab") tabbing = e.shiftKey ? "back" : "on" }, true)
 window.addEventListener("keyup", e => { if (e.key === "Tab") tabbing = null }, true)
-document.addEventListener("focusin", e => {
+// When the box comes first in the page, Shift+Tab takes focus out of the
+// page altogether, and nothing gets focusin: focusout notices that.
+document.addEventListener("focusout", e => {
   if (!tabbing) return
   const box = covering()
-  if (!box || box.contains(e.target) || !(e.relatedTarget instanceof Node && box.contains(e.relatedTarget))) return
+  if (!box || !box.contains(e.target) || (e.relatedTarget instanceof Node && box.contains(e.relatedTarget))) return
   const stops = stopsIn(box)
   const to = tabbing === "back" ? stops.at(-1) : stops[0]
-  to?.focus()
+  setTimeout(() => { if (!box.contains(document.activeElement)) to?.focus() })
 })
 
 // Closing the sidebar drawer puts focus back on the menu button. Escape
