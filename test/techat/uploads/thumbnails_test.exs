@@ -17,7 +17,7 @@ defmodule Techat.Uploads.ThumbnailsTest do
   alias Techat.{Chat, Repo}
   alias Techat.Accounts.Scope
   alias Techat.Uploads
-  alias Techat.Uploads.{Storage, Thumbnailer, Thumbnails, Upload}
+  alias Techat.Uploads.{FileType, Storage, Thumbnailer, Thumbnails, Upload}
   alias Techat.Uploads.Thumbnails.Vips
 
   setup do
@@ -51,6 +51,14 @@ defmodule Techat.Uploads.ThumbnailsTest do
   end
 
   defp thumbnail_bytes(%Upload{} = upload), do: File.read!(Uploads.thumbnail_path(upload))
+
+  defp eventually(fun, ms \\ 10_000) do
+    cond do
+      fun.() -> true
+      ms <= 0 -> false
+      true -> Process.sleep(20) && eventually(fun, ms - 20)
+    end
+  end
 
   # Counts each render the worker starts, by upload id.
   defp watch_renders do
@@ -186,6 +194,79 @@ defmodule Techat.Uploads.ThumbnailsTest do
       refute_received {:render, _}
     end
 
+    test "a 16-bit interlaced PNG and a progressive CMYK JPEG that decode whole to 400 MB never reach libvips",
+         ctx do
+      watch_renders()
+      # Each under 50 megapixels (7071 by 7071): only what decoding holds refuses them.
+      files = [
+        {interlaced_png16(7071, 7071), "deep.png"},
+        {progressive_cmyk_jpeg(7071, 7071), "plates.jpg"}
+      ]
+
+      uploads = settled(post(ctx, files))
+      assert length(uploads) == 2
+
+      for upload <- uploads do
+        assert {upload.width * upload.height, upload.thumbnail_reason} ==
+                 {49_999_041, "too_large"}
+
+        id = upload.id
+        refute_received {:render, ^id}
+      end
+    end
+
+    test "a 12 megapixel progressive JPEG still gets its thumbnail", ctx do
+      [upload] = settled(post(ctx, [{image(:jpeg, 4000, 3000, progressive: true), "web.jpg"}]))
+      assert %{sequential: false} = FileType.decoding(Uploads.path(upload))
+      assert upload.thumbnail_status == "made"
+    end
+
+    test "the decode budget holds back only what is decoded whole", ctx do
+      thumbnail_config(max_decode_mb: 8)
+      watch_renders()
+
+      [streamed, whole] =
+        settled(
+          post(ctx, [
+            {image(:jpeg, 2400, 1600), "baseline.jpg"},
+            {image(:jpeg, 2400, 1600, progressive: true), "progressive.jpg"}
+          ])
+        )
+
+      assert streamed.thumbnail_status == "made"
+      assert whole.thumbnail_reason == "too_large"
+      whole_id = whole.id
+      refute_received {:render, ^whole_id}
+    end
+
+    test "what each kind costs to decode, from its header" do
+      dir = test_files_dir()
+      File.mkdir_p!(dir)
+
+      cost = fn bytes, name ->
+        path = Path.join(dir, name)
+        File.write!(path, bytes)
+        {_type, w, h} = FileType.detect(path)
+        Thumbnails.decode_cost(FileType.decoding(path), w, h)
+      end
+
+      assert cost.(image(:jpeg, 4000, 3000), "a.jpg") == :streams
+      assert cost.(image(:png, 4000, 3000), "a.png") == :streams
+      # 4:2:0 at 4000 by 3000: 250 by 188 blocks of 16 pixels, 6 blocks each.
+      assert cost.(image(:jpeg, 4000, 3000, progressive: true), "p.jpg") ==
+               {:holds, 250 * 188 * 6 * 64 * 2}
+
+      assert cost.(image(:png, 400, 300, interlaced: true), "i.png") == {:holds, 400 * 300 * 3}
+      assert cost.(interlaced_png16(400, 300), "i16.png") == {:holds, 400 * 300 * 8}
+      assert cost.(progressive_cmyk_jpeg(400, 296), "c.jpg") == {:holds, 50 * 37 * 4 * 64 * 2}
+      assert cost.(image(:gif, 400, 300), "a.gif") == {:holds, 400 * 300 * 5}
+      assert cost.(image(:webp, 400, 300), "l.webp") == {:holds, 400 * 300 * 9}
+      {:ok, picture} = Vix.Vips.Image.new_from_buffer(image(:png, 400, 300))
+      {:ok, lossy} = Vix.Vips.Image.write_to_buffer(picture, ".webp[Q=80]")
+      assert cost.(lossy, "y.webp") == {:holds, 400 * 300 * 4}
+      assert cost.("\xFF\xD8\xFF\xD9", "n.jpg") == {:holds, :infinity}
+    end
+
     test "an image whose size is not in its header gets none", ctx do
       watch_renders()
       # A JPEG start with no frame header.
@@ -282,20 +363,75 @@ defmodule Techat.Uploads.ThumbnailsTest do
       end
     end
 
-    test "a full queue leaves no thumbnail, and the backfill makes it", ctx do
+    test "a full queue leaves none for now, and the worker queues it again when idle", ctx do
       thumbnail_config(max_queue: 1)
+      Chat.subscribe_room(ctx.scope, ctx.general)
       :sys.suspend(Thumbnailer)
       message = post(ctx, for(i <- 1..3, do: {image(:png, 64, 32), "q#{i}.png"}))
       :sys.resume(Thumbnailer)
 
-      [a, b, c] = settled(message)
-      assert a.thumbnail_status == "made"
-      assert b.thumbnail_status == "made"
+      # The third found the queue full, and open pages were told.
+      assert_receive {:message_updated, %{id: id, uploads: [_, _, c]}}
+                     when id == message.id and c.thumbnail_reason == "queue_full",
+                     5_000
+
+      # Once the other two are done, the worker takes it again by itself.
+      assert eventually(fn -> Repo.get!(Upload, c.id).thumbnail_status == "made" end)
+      assert Enum.all?(settled(message), &(&1.thumbnail_status == "made"))
+    end
+
+    test "a full queue that stays full leaves rows for the backfill", ctx do
+      thumbnail_config(max_queue: 0)
+      [c] = settled(post(ctx, [{image(:png, 64, 32), "q.png"}]))
       assert {c.thumbnail_status, c.thumbnail_reason} == {"none", "queue_full"}
 
       thumbnail_config(max_queue: 50)
       assert {:ok, %{made: 1, skipped: 0, failed: 0}} = Thumbnails.backfill()
       assert Repo.get!(Upload, c.id).thumbnail_status == "made"
+    end
+
+    test "one member's many photos wait in their own lane, taken in turn with others'", ctx do
+      thumbnail_config(max_queue_per_member: 2)
+      rae = member_fixture(%{name: "Rae"})
+      rae_scope = Scope.for_member(rae)
+      test = self()
+      id = "lanes-#{System.unique_integer()}"
+
+      :telemetry.attach(
+        id,
+        [:techat, :thumbnail, :render],
+        fn _, _, %{upload_id: upload_id}, _ -> send(test, {:render, upload_id}) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(id) end)
+
+      :sys.suspend(Thumbnailer)
+      sams = post(ctx, for(i <- 1..4, do: {image(:png, 64, 32), "s#{i}.png"}))
+
+      {:ok, raes} =
+        Chat.create_message(rae_scope, ctx.general, %{"body" => ""}, [
+          temp_file(image(:png, 64, 32), "r.png")
+        ])
+
+      :sys.resume(Thumbnailer)
+
+      [s1, s2, s3, s4] =
+        Repo.all(from(u in Upload, where: u.message_id == ^sams.id, order_by: u.id))
+
+      [r1] = settled(raes)
+      assert eventually(fn -> Enum.all?(settled(sams), &(&1.thumbnail_status == "made")) end)
+
+      order =
+        for _ <- 1..5 do
+          assert_receive {:render, upload_id}, 5_000
+          upload_id
+        end
+
+      # Sam's first was running and two more waited: the fourth found Sam's
+      # lane full. Rae's came next after one of Sam's, not after all of them;
+      # Sam's fourth was taken again once the worker was idle.
+      assert order == [s1.id, s2.id, r1.id, s3.id, s4.id]
     end
 
     test "a job killed mid-thumbnail leaves the message and a crashed row", ctx do
@@ -416,6 +552,37 @@ defmodule Techat.Uploads.ThumbnailsTest do
 
       assert {:ok, %{made: 3, skipped: 1, failed: 0}} = Thumbnails.backfill()
       assert {:ok, %{made: 0}} = Thumbnails.backfill()
+    end
+
+    test "a row whose file is missing is settled as missing, and not counted again", ctx do
+      [first | _] =
+        Repo.all(from(u in Upload, where: u.message_id == ^ctx.message.id, order_by: u.id))
+
+      File.rm!(Uploads.path(first))
+
+      assert {:ok, %{made: 3, skipped: 2, failed: 0}} = Thumbnails.backfill()
+      gone = Repo.get!(Upload, first.id)
+      assert {gone.thumbnail_status, gone.thumbnail_reason} == {"none", "missing"}
+      assert {:ok, %{made: 0, skipped: 0, failed: 0}} = Thumbnails.backfill()
+    end
+
+    test "with no server running it takes rows left pending; with one, it leaves them", ctx do
+      Repo.update_all(from(u in Upload, where: u.message_id == ^ctx.message.id),
+        set: [thumbnail_status: "pending"]
+      )
+
+      # A server holds the data folder: its worker owns what is pending.
+      {:ok, lock} = Techat.FileLock.take(Techat.ServingLock.path(Techat.Data.dir!()))
+      assert {:ok, %{made: 0, skipped: 1}} = Thumbnails.backfill()
+
+      assert Enum.all?(
+               Repo.all(from(u in Upload, where: u.message_id == ^ctx.message.id)),
+               &(&1.thumbnail_status == "pending")
+             )
+
+      Techat.FileLock.release(lock)
+      File.rm(Techat.ServingLock.path(Techat.Data.dir!()))
+      assert {:ok, %{made: 4, skipped: 0, failed: 0}} = Thumbnails.backfill()
     end
 
     test "the release command says what it did" do

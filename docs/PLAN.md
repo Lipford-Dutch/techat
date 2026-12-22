@@ -1590,7 +1590,27 @@ Decided in M12 (2026-11-30):
     `TECHAT_THUMBNAIL_MAX_MEGAPIXELS`) is checked against the size techat
     reads itself before libvips opens the file, and again against libvips's
     own header before any pixel is decoded; only the four loaders may run
-    and libvips's untrusted ones are blocked. **Known risk, accepted for
+    and libvips's untrusted ones are blocked. Pixels alone do not bound
+    memory: a progressive JPEG, an interlaced PNG, a GIF and a WebP are
+    decoded whole, so techat reads from the header what that holds (a
+    16-bit RGBA interlaced PNG or a progressive CMYK JPEG of 7071 by 7071,
+    under 50 megapixels and under 1 MB, took the VM up by about 400 MB) and
+    refuses more than 48 MB (`TECHAT_THUMBNAIL_MAX_DECODE_MB`), which keeps
+    the VM's growth for any accepted file near 64 MB, measured per kind on
+    macOS; a baseline JPEG and a plain PNG are read a strip at a time and
+    need only the pixel budget. Of 109,948 JPEG, PNG and WebP files on a
+    maintainer's Mac, 9 are refused by it (0.01%), all progressive JPEGs
+    of 12 to 25 megapixels. That memory goes back to the system when the
+    job ends only because the release sets the system allocator to return
+    it (`rel/env.sh.eex`: `MallocLargeCache=0` on macOS,
+    `MALLOC_MMAP_THRESHOLD_` and `MALLOC_ARENA_MAX` for glibc); the
+    release check in CI fails if a 92 MB decode leaves more than 32 MB
+    behind. The queue gives each member a lane of at most 20, taken in
+    turn, and an image that found it full is queued again when the worker
+    is idle; every "none" goes out to open pages like a thumbnail made, so
+    they show "No preview". A thumbnail is sent `private, no-cache` with
+    its stored name as ETag, so access is asked again on each use and a
+    kept copy costs a 304. **Known risk, accepted for
     v1.4.0:** libvips is a NIF in the server's own VM, so a decoder crash
     would take the server down; a separate VM (`:peer`, about 95 MB and a
     slow start in the spike) was not built, but the worker is the only

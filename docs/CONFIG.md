@@ -85,6 +85,7 @@ alerts](WEBHOOKS.md#retention)).
 | `TECHAT_MAX_PHOTO_MB` | `5` | A member's photo (PNG, JPEG or WebP). |
 | `TECHAT_MAX_UPLOAD_MB_PER_HOUR` | `500` | Everything one member uploads in any hour, counted when each upload starts. |
 | `TECHAT_THUMBNAIL_MAX_MEGAPIXELS` | `50` | The most pixels an image may have and get a thumbnail, in megapixels, a whole number from 1 to 1000. A bigger image is stored and posted as usual and shows "No preview" in the room; the image library never opens it. |
+| `TECHAT_THUMBNAIL_MAX_DECODE_MB` | `48` | The most memory reading one image for its thumbnail may take, in MB, a whole number from 8 to 4096, for the kinds read whole: a progressive JPEG, an interlaced PNG, a GIF or a WebP. techat works it out from the file's header before the image library opens it; a baseline JPEG and a plain PNG are read a strip at a time and need only the pixel limit. At 48 a progressive JPEG photo of up to about 16 megapixels gets a thumbnail, and the server grows by at most about 64 MB while it is made. An image over it shows "No preview", as above. |
 | `TECHAT_MAX_RESTORE_GB` | `100` | The most a restore may unpack, in gigabytes, a whole number from 1 to 100000. |
 | `TECHAT_WORK_QUEUE_TIMEOUT_HOURS` | `24` | How many hours a queued work request waits for a connector to take it before failing, a whole number from 1 to 720. |
 
@@ -123,7 +124,12 @@ original (a backup carries both): a small WebP with the orientation applied
 and no metadata at all. The room shows the thumbnail; the original loads
 only when someone opens the image or downloads it. One thumbnail is made at
 a time, by libvips inside the server, which uses about 10 MB for a 12 or 48
-megapixel photo. Images stored before thumbnails existed show their
+megapixel photo (a baseline JPEG, as cameras and phones save them) and at
+most about 64 MB for any image it accepts. The release's start script sets
+the system allocator to give that memory back when the thumbnail is done
+(`MallocLargeCache=0` on macOS; `MALLOC_MMAP_THRESHOLD_=131072` and
+`MALLOC_ARENA_MAX=2` on Linux); set any of them yourself to override it.
+Images stored before thumbnails existed show their
 original until `techatctl uploads thumbnails` (or `mix
 techat.uploads.thumbnails`) makes theirs; it can run while the chat runs,
 and again, and says how many it made, skipped and could not read.

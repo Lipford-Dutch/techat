@@ -4,7 +4,8 @@
 # installer and signs nothing: release-desktop.yml does that on tags. Each
 # job also builds the server release the app bundles and checks, from
 # another folder with a bare environment, that it makes an image thumbnail
-# with its own copy of libvips (#102, scripts/thumbnail_check.exs).
+# with its own copy of libvips and, on Linux and macOS, gives back the
+# memory a large decode took (#102, scripts/thumbnail_check.exs).
 name: Desktop
 
 on:
@@ -17,6 +18,7 @@ on:
       - "mix.exs"
       - "mix.lock"
       - "lib/techat/uploads/**"
+      - "rel/**"
       - "scripts/thumbnail_check.exs"
   workflow_dispatch:
 

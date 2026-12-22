@@ -14,7 +14,7 @@ defmodule TechatWeb.ThumbnailsTest do
   import Techat.ImageFixtures
 
   alias Techat.{Chat, Repo}
-  alias Techat.Uploads.{Thumbnails, Upload}
+  alias Techat.Uploads.{Thumbnailer, Thumbnails, Upload}
   alias TechatWeb.Api.{AgentAuth, FileAddress}
 
   @types [
@@ -175,21 +175,116 @@ defmodule TechatWeb.ThumbnailsTest do
     end
   end
 
+  describe "an open page when no thumbnail can be made" do
+    setup %{sam: sam} do
+      {:ok, view, _} = live(sign_in_member(build_conn(), sam), ~p"/rooms/general")
+      %{view: view}
+    end
+
+    test "too large to decode", ctx do
+      upload = send_image(ctx, progressive_cmyk_jpeg(7071, 7071), "plates.jpg")
+      assert_no_preview(ctx, upload, "too_large")
+    end
+
+    test "too slow, and stopped", ctx do
+      thumbnail_config(timeout_ms: 1)
+      upload = send_image(ctx, image(:png, 3000, 3000), "slow.png")
+      assert_no_preview(ctx, upload, "timeout")
+    end
+
+    test "its job crashed", ctx do
+      test = self()
+      id = "crash-#{System.unique_integer()}"
+
+      :telemetry.attach(
+        id,
+        [:techat, :thumbnail, :render],
+        fn _, _, _, _ -> send(test, :rendering) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(id) end)
+
+      # A large PNG has no shrink-on-load: time enough to catch it.
+      upload = send_image(ctx, image(:png, 6000, 6000), "slow.png")
+      assert_receive :rendering, 5_000
+      %{running: %{pid: job}} = :sys.get_state(Thumbnailer)
+      Process.exit(job, :kill)
+      assert_no_preview(ctx, upload, "crashed")
+    end
+
+    test "the queue was full", ctx do
+      thumbnail_config(max_queue: 0)
+      upload = send_image(ctx, image(:png, 64, 32), "later.png")
+      assert_no_preview(ctx, upload, "queue_full")
+    end
+
+    test "the worker stopped with it queued", ctx do
+      :sys.suspend(Thumbnailer)
+      upload = send_image(ctx, image(:png, 64, 32), "queued.png")
+      old = Process.whereis(Thumbnailer)
+      ref = Process.monitor(old)
+      Process.exit(old, :kill)
+      assert_receive {:DOWN, ^ref, :process, _, :killed}
+      assert_no_preview(ctx, upload, "interrupted")
+    end
+
+    test "its file is missing from the disk", ctx do
+      thumbnail_config(auto: false)
+      upload = send_image(ctx, image(:png, 64, 32), "lost.png")
+      assert has_element?(ctx.view, ~s(#room-upload-open-#{upload.id}[data-preview="pending"]))
+      File.rm!(Techat.Uploads.path(upload))
+      assert Thumbnailer.run(upload.id) == {:none, :missing}
+      assert_no_preview(ctx, upload, "missing")
+    end
+  end
+
   describe "who may fetch a thumbnail" do
     setup %{sam: sam, general: general} do
       {message, upload} = post_image(sam, general, :jpeg, "plan.jpg")
       %{message: message, upload: upload}
     end
 
-    test "a member who may read the room, privately cached; a missing one is 404", ctx do
+    test "a member who may read the room, asked again each time; a missing one is 404", ctx do
       conn = get(sign_in_member(build_conn(), ctx.sam), ~p"/uploads/#{ctx.upload.id}/thumbnail")
       assert_webp_thumbnail(conn)
-      assert get_resp_header(conn, "cache-control") == ["private, max-age=31536000, immutable"]
+      assert get_resp_header(conn, "cache-control") == ["private, no-cache"]
+      assert get_resp_header(conn, "etag") == [~s("#{ctx.upload.thumbnail_name}")]
       assert get_resp_header(conn, "content-disposition") == ["inline"]
 
       none = get(sign_in_member(build_conn(), ctx.sam), ~p"/uploads/999999/thumbnail")
       assert none.status == 404
       assert get_resp_header(none, "cache-control") == ["no-store"]
+    end
+
+    test "the copy a browser kept: 304 while the member may read the room, 404 once they left",
+         ctx do
+      private = room_fixture(ctx.sam, %{name: "Secret", kind: "private"})
+      rae = member_fixture(%{name: "Rae"})
+      {:ok, _} = Chat.add_member(Scope.for_member(ctx.sam), private.id, rae.id)
+      {_m, upload} = post_image(ctx.sam, private, :png, "kept.png")
+      path = ~p"/uploads/#{upload.id}/thumbnail"
+      rae_conn = fn -> sign_in_member(build_conn(), rae) end
+
+      first = get(rae_conn.(), path)
+      assert_webp_thumbnail(first)
+      assert [etag] = get_resp_header(first, "etag")
+      assert etag == ~s("#{upload.thumbnail_name}")
+
+      kept = rae_conn.() |> put_req_header("if-none-match", etag) |> get(path)
+      assert kept.status == 304
+      assert kept.resp_body == ""
+      assert get_resp_header(kept, "etag") == [etag]
+      assert get_resp_header(kept, "cache-control") == ["private, no-cache"]
+
+      # Another copy's tag gets the thumbnail itself.
+      other = rae_conn.() |> put_req_header("if-none-match", ~s("other")) |> get(path)
+      assert_webp_thumbnail(other)
+
+      {:ok, _} = Chat.leave_room(Scope.for_member(rae), private.id)
+      left = rae_conn.() |> put_req_header("if-none-match", etag) |> get(path)
+      assert left.status == 404
+      assert get_resp_header(left, "etag") == []
     end
 
     test "nobody signed out, and no one outside a private room", ctx do
@@ -258,6 +353,35 @@ defmodule TechatWeb.ThumbnailsTest do
       # The general picker still takes any file.
       refute has_element?(view, ~s(#attach-form input[accept]))
     end
+  end
+
+  defp thumbnail_config(opts) do
+    old = Application.get_env(:techat, Thumbnails, [])
+    Application.put_env(:techat, Thumbnails, Keyword.merge(old, opts))
+    on_exit(fn -> Application.put_env(:techat, Thumbnails, old) end)
+  end
+
+  defp send_image(ctx, content, name) do
+    {:ok, message} =
+      Chat.create_message(Scope.for_member(ctx.sam), ctx.general, %{"body" => ""}, [
+        temp_file(content, name)
+      ])
+
+    Repo.one!(from(u in Upload, where: u.message_id == ^message.id))
+  end
+
+  # The page that was open all along says "No preview", and the row why.
+  defp assert_no_preview(ctx, upload, reason) do
+    assert eventually(fn ->
+             has_element?(
+               ctx.view,
+               ~s(#room-upload-open-#{upload.id}[data-preview="none"]),
+               "No preview"
+             )
+           end),
+           "no \"No preview\" for #{reason}: #{inspect(Repo.get(Upload, upload.id))}"
+
+    assert Repo.get!(Upload, upload.id).thumbnail_reason == reason
   end
 
   defp eventually(fun, ms \\ 5_000) do

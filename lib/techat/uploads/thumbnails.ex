@@ -25,18 +25,25 @@ defmodule Techat.Uploads.Thumbnails do
   row says `"none"` with a reason (`thumbnail_reason`):
 
   - `too_large`: more than the pixel budget (`budget_pixels/0`, 50
-    megapixels by default), or a size techat cannot read from the header,
-    checked before libvips sees the file;
+    megapixels by default), more memory to decode than the decode budget
+    (`budget_decode_bytes/0`, for a kind decoded whole: `decode_cost/3`),
+    or a size techat cannot read from the header, all checked before
+    libvips sees the file;
   - `not_image`, `size_mismatch`, `decode_error`: libvips refused it, or
     its reading of the size disagreed with techat's;
   - `timeout`, `crashed`: the work took too long and was stopped, or its
     process died;
-  - `queue_full`, `interrupted`: the queue was full, or the server stopped
-    with it queued.
+  - `queue_full`, `interrupted`: the queue was full (the worker tries again
+    when it has nothing to do), or the server stopped with it queued;
+  - `missing`: the row is there but its file is not on disk.
+
+  Each of these is announced like a thumbnail made, so an open page shows
+  "No preview" in place of the placeholder.
 
   `backfill/1` (`techatctl uploads thumbnails`) makes thumbnails for files
   stored before thumbnails existed and tries again those that were
-  `queue_full` or `interrupted`.
+  `queue_full` or `interrupted`; with no server running, it also takes
+  those still `pending`.
   """
 
   import Ecto.Query, warn: false
@@ -54,11 +61,21 @@ defmodule Techat.Uploads.Thumbnails do
   @doc "The most pixels an image may have and get a thumbnail (`TECHAT_THUMBNAIL_MAX_MEGAPIXELS`)."
   def budget_pixels, do: config(:max_megapixels, 50) * 1_000_000
 
+  @doc """
+  The most memory decoding one image may hold at once, in bytes
+  (`TECHAT_THUMBNAIL_MAX_DECODE_MB`, 48 by default), for the kinds that
+  are decoded whole (`decode_cost/3`).
+  """
+  def budget_decode_bytes, do: config(:max_decode_mb, 48) * 1_048_576
+
   @doc "How long one thumbnail may take, in milliseconds."
   def timeout_ms, do: config(:timeout_ms, 30_000)
 
   @doc "How many thumbnails may wait for the worker."
   def max_queue, do: config(:max_queue, 50)
+
+  @doc "How many of one member's thumbnails may wait for the worker: two messages' worth."
+  def max_queue_per_member, do: config(:max_queue_per_member, 20)
 
   @doc false
   # False in tests that do not exercise thumbnails, so posting an image
@@ -92,8 +109,9 @@ defmodule Techat.Uploads.Thumbnails do
   """
   def queue(uploads) do
     if auto?() do
-      for %Upload{thumbnail_status: "pending", id: id} <- List.wrap(uploads),
-          do: Thumbnailer.enqueue(id)
+      for %Upload{thumbnail_status: "pending", id: id, uploader_id: member_id} <-
+            List.wrap(uploads),
+          do: Thumbnailer.enqueue(id, member_id)
     end
 
     :ok
@@ -102,15 +120,20 @@ defmodule Techat.Uploads.Thumbnails do
   @doc """
   Makes thumbnails for every image attachment that has none yet: those
   stored before thumbnails existed, and those left `queue_full` or
-  `interrupted`. One at a time, through the same worker, so it is safe
-  beside a running server; each file is recorded as it is done, so a
-  stopped run picks up where it left off. Returns
+  `interrupted`; and, when no server holds the data folder
+  (`Techat.ServingLock`), those left `pending` by one that stopped. While
+  a server runs, `pending` rows are its own worker's. One at a time,
+  through the same worker, so it is safe beside a running server; each
+  file is recorded as it is done, so a stopped run picks up where it left
+  off. Returns
   `{:ok, %{made: n, skipped: n, failed: n}}`; `on_each` is called with
   each outcome.
   """
   def backfill(on_each \\ fn _ -> :ok end) do
+    pending? = not Techat.ServingLock.held?(Techat.Data.dir!())
+
     Stream.unfold(0, fn after_id ->
-      case next_unmade(after_id) do
+      case next_unmade(after_id, pending?) do
         nil -> nil
         id -> {id, id}
       end
@@ -125,23 +148,47 @@ defmodule Techat.Uploads.Thumbnails do
 
   defp bucket(:made), do: :made
 
-  defp bucket({:none, reason}) when reason in [:too_large, :not_image, :gone, :already_made],
-    do: :skipped
+  defp bucket({:none, reason})
+       when reason in [:too_large, :not_image, :missing, :gone, :already_made],
+       do: :skipped
 
   defp bucket(_), do: :failed
 
-  # The next image attachment after `after_id` with no thumbnail tried yet.
-  defp next_unmade(after_id) do
+  # The next image attachment after `after_id` with no thumbnail tried yet
+  # (and, with `pending?`, one queued by a server that stopped).
+  defp next_unmade(after_id, pending?) do
+    statuses = if pending?, do: ["pending"], else: []
+
     Repo.one(
-      from(u in Upload,
-        where: u.id > ^after_id and u.kind == "attachment" and not is_nil(u.message_id),
-        where: u.content_type in ^FileType.image_types(),
+      from(u in attachments(),
+        where: u.id > ^after_id,
         where:
-          is_nil(u.thumbnail_status) or
+          is_nil(u.thumbnail_status) or u.thumbnail_status in ^statuses or
             (u.thumbnail_status == "none" and u.thumbnail_reason in ^@retry_reasons),
         order_by: [asc: u.id],
         limit: 1,
         select: u.id
+      )
+    )
+  end
+
+  defp attachments do
+    from(u in Upload,
+      where: u.kind == "attachment" and not is_nil(u.message_id),
+      where: u.content_type in ^FileType.image_types()
+    )
+  end
+
+  @doc false
+  # At most `limit` rows that found the queue full, oldest first, with the
+  # member who posted each: `[{upload_id, member_id}]`.
+  def queue_full(limit) do
+    Repo.all(
+      from(u in attachments(),
+        where: u.thumbnail_status == "none" and u.thumbnail_reason == "queue_full",
+        order_by: [asc: u.id],
+        limit: ^limit,
+        select: {u.id, u.uploader_id}
       )
     )
   end
@@ -163,33 +210,94 @@ defmodule Techat.Uploads.Thumbnails do
 
   @doc false
   # Rows a server's worker queued but never finished: the server stopped
-  # with them queued. They are retried by the backfill.
+  # with them queued. They are retried by the backfill. Their messages go
+  # out again, for a page that stayed open while the worker restarted.
   def mark_interrupted do
-    Repo.update_all(
-      from(u in Upload, where: u.thumbnail_status == "pending"),
-      set: [thumbnail_status: "none", thumbnail_reason: "interrupted"]
-    )
+    {_count, message_ids} =
+      Repo.update_all(
+        from(u in Upload, where: u.thumbnail_status == "pending", select: u.message_id),
+        set: [thumbnail_status: "none", thumbnail_reason: "interrupted"]
+      )
 
+    for id <- Enum.uniq(message_ids), id != nil, do: Techat.Chat.Messages.reannounce(id)
     :ok
   end
 
   @doc false
   # What the worker needs to make one thumbnail, decided before libvips
   # sees anything: `{:render, path, size_shown, target, budget}` or
-  # `{:none, reason}`. The size is read again from the file's own header.
+  # `{:none, reason}`. The size and the decoding facts are read again from
+  # the file's own header.
   def plan(upload_id) do
     with %Upload{} = upload <- Repo.get(Upload, upload_id) || {:none, :gone},
          true <- upload.thumbnail_status != "made" || {:none, :already_made},
-         true <- Storage.valid_name?(upload.stored_name) || {:none, :gone},
+         true <- Storage.valid_name?(upload.stored_name) || {:none, :missing},
          path = Storage.path!(upload.stored_name),
-         true <- File.regular?(path) || {:none, :gone},
+         true <- File.regular?(path) || {:none, :missing},
          {type, w, h} <- FileType.detect(path),
          true <- type in FileType.image_types() || {:none, :not_image},
          true <- (is_integer(w) and is_integer(h)) || {:none, :too_large},
-         true <- w * h <= budget_pixels() || {:none, :too_large} do
+         true <- w * h <= budget_pixels() || {:none, :too_large},
+         true <- fits_decode?(FileType.decoding(path), w, h) || {:none, :too_large} do
       {:render, path, {w, h}, target_size(w, h), budget_pixels()}
     end
   end
+
+  defp fits_decode?(facts, w, h) do
+    case decode_cost(facts, w, h) do
+      :streams -> true
+      {:holds, bytes} -> is_integer(bytes) and bytes <= budget_decode_bytes()
+    end
+  end
+
+  @doc """
+  What decoding an image costs in memory, from the facts of its header
+  (`Techat.Uploads.FileType.decoding/1`) and the size it is shown at:
+  `:streams` when the decoder reads it a strip at a time (a baseline JPEG,
+  a PNG that is not interlaced), so the pixel budget bounds it; otherwise
+  `{:holds, bytes}`, what the decoder holds for the whole image at once,
+  which must fit `budget_decode_bytes/0`. Unknown facts hold everything.
+
+  The bytes per pixel were measured as the growth of the VM's memory while
+  libvips made the thumbnail (decision 159 in docs/PLAN.md); at the
+  default budget, 48 MB, a file of each kind just under it grew the VM by
+  51 to 66 MB:
+
+  - a progressive JPEG keeps every DCT coefficient, two bytes each, per
+    component at its sampling, padded to whole blocks (3 bytes a pixel for
+    4:2:0, 6 for 4:4:4, 8 for CMYK);
+  - an interlaced PNG keeps the decoded image, channels times bytes per
+    sample;
+  - a GIF keeps the decoded frame and its indexes, 5 bytes a pixel;
+  - a lossy WebP without alpha keeps an RGBA frame, 4; lossless, with
+    alpha or animated, 9.
+  """
+  def decode_cost(%{format: :jpeg, sequential: true}, _w, _h), do: :streams
+  def decode_cost(%{format: :png, interlaced: false}, _w, _h), do: :streams
+
+  def decode_cost(%{format: :jpeg, width: w, height: h, components: components}, _w, _h) do
+    h_max = components |> Enum.map(&elem(&1, 0)) |> Enum.max()
+    v_max = components |> Enum.map(&elem(&1, 1)) |> Enum.max()
+    mcu_columns = ceil_div(w, 8 * h_max)
+    mcu_rows = ceil_div(h, 8 * v_max)
+
+    blocks =
+      components
+      |> Enum.map(fn {hs, vs} -> mcu_columns * hs * (mcu_rows * vs) end)
+      |> Enum.sum()
+
+    {:holds, blocks * 64 * 2}
+  end
+
+  def decode_cost(%{format: :png, channels: channels, sample_bytes: bytes}, w, h),
+    do: {:holds, w * h * channels * bytes}
+
+  def decode_cost(%{format: :gif}, w, h), do: {:holds, w * h * 5}
+  def decode_cost(%{format: :webp, coding: :lossy}, w, h), do: {:holds, w * h * 4}
+  def decode_cost(%{format: :webp}, w, h), do: {:holds, w * h * 9}
+  def decode_cost(_facts, _w, _h), do: {:holds, :infinity}
+
+  defp ceil_div(a, b), do: div(a + b - 1, b)
 
   @doc false
   # Stores a rendered thumbnail and records it on the row, unless the row

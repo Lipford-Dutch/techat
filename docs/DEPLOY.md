@@ -171,7 +171,7 @@ out of it):
 | `techatctl agent revoke ID` | Revokes an agent |
 | `techatctl search rebuild` | Rebuilds the search index |
 | `techatctl uploads strip` | Removes location, camera and other metadata from JPEG, PNG and WebP files stored before techat removed it on upload; says how many it changed |
-| `techatctl uploads thumbnails` | Makes thumbnails for images attached before techat made them, one at a time, while techat runs; says how many it made, skipped and could not read. Running it again makes only what is missing |
+| `techatctl uploads thumbnails` | Makes thumbnails for images attached before techat made them, one at a time, while techat runs; with techat stopped, also those it had queued when it stopped. Says how many it made, skipped (too large, not an image, or the file is missing) and could not read. Running it again makes only what is missing |
 | `techatctl push-keys [--rotate]` | Prints the push public key; `--rotate` makes a new pair and removes every device, so each person turns notifications on again |
 | `techatctl backup FILE` | Backs up everything; `-` writes to standard output |
 | `techatctl restore FILE [--force] [--keep-connections]` | Restores a backup; `-` reads standard input. Stop techat first. Outbound webhooks and push notifications are paused afterwards unless `--keep-connections` |

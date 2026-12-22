@@ -47,8 +47,10 @@ first.
 An image (PNG, JPEG, GIF or WebP) shows as a small preview under the message:
 a thumbnail techat makes just after you send it, the right way up, so the room
 loads quickly. The preview box is empty for a moment until it arrives. A very
-large image (over 50 megapixels unless your techat says otherwise) or one
-techat cannot read shows "No preview"; it is still there in full. An
+large image (over 50 megapixels unless your techat says otherwise, or one
+that would take too much memory to read, such as a progressive JPEG of
+more than about 16 megapixels) or one techat cannot read shows "No
+preview"; it is still there in full. An
 animated GIF or WebP shows its first frame with a play mark. Click a preview
 to open the original full size, with a **Download** link (the original, as
 sent) and **Close**; Escape closes it. Any other file shows as a row with a document icon, its name and

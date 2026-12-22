@@ -22,21 +22,41 @@ defmodule TechatWeb.UploadController do
   @doc """
   `GET /uploads/:id/thumbnail`: an image attachment's thumbnail, to whoever
   may fetch the attachment itself, and the same 404 otherwise (or while it
-  has none). Always `image/webp`, whatever the original was. A thumbnail
-  never changes, so the browser may keep it privately.
+  has none). Always `image/webp`, whatever the original was. The browser
+  may keep a private copy but must ask again before each use (`no-cache`),
+  with the stored name as a strong ETag: a 304 while access holds, a 404
+  once it does not.
   """
   def thumbnail(conn, %{"id" => id}) do
     with scope when not is_nil(scope) <- conn.assigns.current_scope,
          {:ok, upload} <- Uploads.get_attachment(scope, id),
          path when is_binary(path) <- Uploads.thumbnail_path(upload),
          true <- File.regular?(path) do
-      conn
-      |> put_thumbnail_headers()
-      |> put_resp_header("cache-control", "private, max-age=31536000, immutable")
-      |> send_file(200, path)
+      # Asked again on each use, so a member who leaves the room stops
+      # seeing it; the stored name never changes, so a copy the browser
+      # kept is confirmed with a 304 and no body.
+      etag = ~s("#{upload.thumbnail_name}")
+      conn = put_resp_header(conn, "cache-control", "private, no-cache")
+      conn = put_resp_header(conn, "etag", etag)
+
+      if not_modified?(conn, etag) do
+        send_resp(conn, 304, "")
+      else
+        conn |> put_thumbnail_headers() |> send_file(200, path)
+      end
     else
       _ -> not_found(conn)
     end
+  end
+
+  # Whether If-None-Match names `etag` (compared weakly, as RFC 9110 says
+  # for this header) or is "*".
+  defp not_modified?(conn, etag) do
+    conn
+    |> get_req_header("if-none-match")
+    |> Enum.flat_map(&String.split(&1, ","))
+    |> Enum.map(&(&1 |> String.trim() |> String.replace_prefix("W/", "")))
+    |> Enum.any?(&(&1 == etag or &1 == "*"))
   end
 
   @doc false

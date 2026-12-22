@@ -685,9 +685,10 @@ defmodule Techat.Release do
 
   @doc """
   Makes thumbnails for image attachments stored before thumbnails existed,
-  and tries again those the server could not queue, one at a time, and
-  says how many it made, skipped and could not make. Safe beside a running
-  server and safe to run again; a stopped run picks up where it left off.
+  and tries again those the server could not queue (and, with no server
+  running, those it left queued), one at a time, and says how many it
+  made, skipped and could not make. Safe beside a running server and safe
+  to run again; a stopped run picks up where it left off.
   """
   def thumbnail_uploads do
     start()
@@ -695,8 +696,7 @@ defmodule Techat.Release do
 
     {:ok,
      "Made #{made} #{plural(made, "thumbnail", "thumbnails")}. " <>
-       "Skipped #{skipped} (over #{div(Techat.Uploads.Thumbnails.budget_pixels(), 1_000_000)} " <>
-       "megapixels, not an image, or removed). " <>
+       "Skipped #{skipped} (too large, not an image, or its file is missing). " <>
        "#{failed} could not be read."}
   end
 
