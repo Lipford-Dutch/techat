@@ -24,6 +24,15 @@ defmodule Techat.Push.Payload do
   given and whose unread total is `badge` (left out when nil).
   """
   def build(target, count, show_text?, badge \\ nil) do
+    target |> fields(count, show_text?) |> put_badge(badge) |> encode()
+  end
+
+  @doc """
+  What `build/4` sends, as a map before it is encoded and without the
+  unread total: `"title"`, `"body"`, `"url"`, `"tag"` and `"icon"`. The
+  desktop app's feed (`Techat.Push.DesktopFeed`) shows exactly these.
+  """
+  def fields(target, count, show_text?) do
     text = if show_text? or not private_room?(target.room), do: plain(target.text), else: nil
     text = Enum.join(Enum.reject([text, target[:suffix]], &(&1 in [nil, ""])), ": ")
 
@@ -43,8 +52,6 @@ defmodule Techat.Push.Payload do
       "tag" => target.tag,
       "icon" => @icon
     }
-    |> put_badge(badge)
-    |> encode()
   end
 
   defp put_badge(map, badge) when is_integer(badge) and badge >= 0,

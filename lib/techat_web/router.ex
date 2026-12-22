@@ -158,6 +158,22 @@ defmodule TechatWeb.Router do
     post "/push/renew", PushController, :renew
   end
 
+  # The desktop app's notifications: the session cookie, read without
+  # extending it or counting as activity (the page asks on a timer), JSON
+  # only, never cached (`TechatWeb.DesktopNotificationsController`).
+  pipeline :desktop do
+    plug :accepts, ["json"]
+    plug :fetch_session
+    plug :no_store
+    plug :fetch_current_scope_for_member, background: true
+  end
+
+  scope "/", TechatWeb do
+    pipe_through [:desktop]
+
+    get "/desktop/notifications", DesktopNotificationsController, :index
+  end
+
   scope "/", TechatWeb do
     pipe_through [:files]
 

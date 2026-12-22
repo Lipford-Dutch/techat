@@ -1,12 +1,23 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The techat bundled launcher and switcher only. No \"remote\" entry: server pages never get desktop IPC.",
+  "description": "The techat bundled launcher and switcher only. No \"remote\" entry: server pages never get these. The server in use gets desktop_notify alone, granted at run time (main.rs, grant_server).",
   "windows": [
     "main"
   ],
   "permissions": [
-    "core:default"
+    "core:default",
+    "allow-get-desktop-state",
+    "allow-connect-profile",
+    "allow-retry-active",
+    "allow-add-remote-profile",
+    "allow-update-remote-profile",
+    "allow-remove-remote-profile",
+    "allow-return-to-active",
+    "allow-open-logs-folder",
+    "allow-quit-app",
+    "allow-set-update-check",
+    "allow-open-release-page"
   ],
   "local": true
 }

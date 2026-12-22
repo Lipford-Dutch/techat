@@ -79,7 +79,7 @@ defmodule TechatWeb.NotificationsLiveTest do
           {"denied", "Notifications are blocked for techat in this browser"},
           {"insecure", "need techat to be opened over HTTPS"},
           {"unsupported", "cannot show notifications from a website"},
-          {"desktop", "The desktop app does not show notifications yet"},
+          {"desktop", "The desktop app shows notifications itself while it is open"},
           {"off", "Notifications are off on this device"}
         ] do
       html = render_hook(device_hook(view), "device_state", %{"state" => state})

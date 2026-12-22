@@ -14,6 +14,8 @@ defmodule Techat.Chat.ActionLimiter do
   Pinning and unpinning share a limit (`pin`, 20 in 60 seconds). An agent
   or token fetching a file through a signed address or asking for one
   (`file`, 240 in 60 seconds: enough to read every file in a busy room).
+  The desktop app's notification feed is counted per session, not per
+  member (`desktop`, 30 in 60 seconds, keyed by the session's id).
   Set per action under this module in the config, as
   `limits: [typing: {count, seconds}, direct: {count, seconds}]`. The table
   is a `Techat.Limiter`, keyed by action and member id only.
@@ -37,7 +39,8 @@ defmodule Techat.Chat.ActionLimiter do
     delete: {30, 10},
     webhook_test: {10, 60},
     webhook_retry: {20, 60},
-    file: {240, 60}
+    file: {240, 60},
+    desktop: {30, 60}
   ]
   # The sweeper keeps two of its windows; the longest limit sets it.
   @sweep_window 60

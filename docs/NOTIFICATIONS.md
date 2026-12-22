@@ -61,6 +61,17 @@ Settings → Apps → (browser or techat) → Notifications.
 - On macOS, the system must also allow the browser (or the installed app) to
   show notifications: System Settings → Notifications.
 
+### The techat desktop app
+
+The desktop app (`docs/DESKTOP.md`) has no Web Push and needs nothing
+turned on: while it is open, it shows the same notifications itself, for
+the server on screen, by the same rules (each room's level and your choices
+on the Notifications page), and its icon shows the unread total. It asks
+the server with your sign-in, so nothing here (HTTPS, push services, keys)
+applies to it, and it shows nothing while it is closed: for that, turn
+notifications on in a browser or on your phone as well. On macOS, allow
+techat in System Settings → Notifications the first time it asks.
+
 ### Blocked?
 
 If you once chose Block, the page says notifications are blocked. Allow them

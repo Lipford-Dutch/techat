@@ -618,8 +618,9 @@ full row.
   browser. Allow them in the browser's settings for this site, then reload
   this page.", "Notifications need techat to be opened over HTTPS. …", "This
   browser cannot show notifications from a website. Try another browser."
-  (in the desktop app: "The desktop app does not show notifications yet.
-  Turn them on in your browser or on your phone.")
+  (in the desktop app: "The desktop app shows notifications itself while
+  it is open, by the choices below. To get them while it is closed, turn
+  them on in your browser or on your phone.")
   A refusal shows under it in `meta` `danger`. "Install the app"
   (`#install`, where the account menu's item goes) says in `body` what
   installing gives and how, per system, as a short list; running installed it
@@ -639,6 +640,19 @@ full row.
   as plain text, 120 characters at most with "…", or "4 new messages.
   Latest: …"; the app icon (`icon-192.png`). Words only; a notification has
   no colors of ours.
+- **The desktop app (#103):** its notifications are the system's own, with
+  the same title and body as the push (one per message, never "4 new
+  messages"). Its icon's badge is the same unread total; on Windows, which
+  has no number, a dot in `danger`. The launcher's update line is one `body`
+  `ink-muted` sentence on `surface-200` under the wordmark, "techat 1.4.1 is
+  available", with a `small` **Download**; its setting is a checkbox,
+  "Check for updates", at the foot of the server list with what it sends in
+  `meta` `ink-muted` under it. The app menu says "techat 1.4.1 is
+  available: Download…". After a sleep, what came meanwhile is one
+  notification titled "techat": "12 new messages while you were away"
+  ("1 new message…", "More than 200 new messages…"). A server the app
+  could not let notify says "Notifications are off for this server" under
+  its address in the server list, in `meta` size and `danger`.
 - **Installed app (M10):** the manifest names "techat", `standalone`, the
   three PNG icons (`icon-maskable.png` as `maskable`), and `surface-100` of
   the light theme as its background and theme color; the page carries
