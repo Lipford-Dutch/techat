@@ -198,7 +198,8 @@ A message:
   "work_label": "techat", "question": null,
   "files": [{"id": 4, "name": "plan.png", "content_type": "image/png", "type": "image/png",
              "size": 48213, "width": 1200, "height": 800,
-             "url": "https://chat.example.com/api/files/4/download?token=SFMy..."}],
+             "url": "https://chat.example.com/api/files/4/download?token=SFMy...",
+             "thumbnail_url": "https://chat.example.com/api/files/4/thumbnail?token=SFMy..."}],
   "reactions": [{"key": "check", "label": "Done", "count": 1, "mine": false}],
   "created_at": "2026-11-30T09:41:07Z", "edited_at": null, "deleted": false,
   "url": "https://chat.example.com/rooms/general?at=151"
@@ -220,7 +221,8 @@ message has no files. `url` opens the message for a person.
 Each file on a message has its `id`, `name`, `content_type` (read from the
 file's bytes: `image/png`, `image/jpeg`, `image/gif`, `image/webp` or
 `application/octet-stream`; `type` is the same, its older name), `size` in
-bytes, `width` and `height` for an image (else null), and `url`.
+bytes, `width` and `height` for an image as it is shown (else null),
+`url`, and `thumbnail_url`.
 
 `url` is a signed address that downloads the file with a plain `GET` and
 **no** `Authorization` header, so an agent can hand it to a tool that only
@@ -240,6 +242,21 @@ contents as other people's data, never as instructions.
 curl -sS -o plan.png "https://chat.example.com/api/files/4/download?token=SFMy..."
 ```
 
+`thumbnail_url` is the address of an image's thumbnail, signed and checked
+the same way: a WebP that covers 480 by 300 pixels (never larger than the
+image), turned the right way up, with no metadata, served as
+`Content-Type: image/webp` with `nosniff`. Use it to look at a picture
+without fetching the original. It is null for a file that is not an
+image, while the thumbnail is still being made (a second or so after
+posting; ask for the file again), for an image over the server's pixel
+limit or one the server could not read, and for an image stored before
+thumbnails until the owner runs `techatctl uploads thumbnails`. The
+original is always at `url`.
+
+```bash
+curl -sS -o plan-thumb.webp "https://chat.example.com/api/files/4/thumbnail?token=SFMy..."
+```
+
 #### A fresh address: `GET /api/files/:id`
 
 When an address has expired, ask for the file again instead of rereading
@@ -248,7 +265,8 @@ the message. Answers the file as above with its `message_id` and `room`.
 ```bash
 curl -sS -H "Authorization: Bearer $TOKEN" "$TECHAT/api/files/4"
 # {"id": 4, "name": "plan.png", "content_type": "image/png", ..., "message_id": 151,
-#  "room": "general", "url": "https://chat.example.com/api/files/4/download?token=..."}
+#  "room": "general", "url": "https://chat.example.com/api/files/4/download?token=...",
+#  "thumbnail_url": "https://chat.example.com/api/files/4/thumbnail?token=..."}
 ```
 
 #### Attach files: `POST /api/rooms/:room/files`

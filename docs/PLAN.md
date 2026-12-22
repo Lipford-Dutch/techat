@@ -195,6 +195,7 @@ daisyUI 5.5.20 as `config/config.exs` and `mix.exs` name them. Generated with
 | No Web Push library | Decided in M10: VAPID signing (ES256) and the `aes128gcm` encryption of RFC 8291 are written directly on Erlang's `:crypto` and `:public_key` (`lib/techat/push/`, about 150 lines), and sent over Erlang's own `:ssl`. Both candidates were checked on 2026-11-30 (`mix hex.info`, hex.pm): `web_push_elixir` 0.8.0 (May 2026; MIT; small, its 0.6 and 0.7 never released) needs `jose` and `req` (so `finch`, `mint`, `nimble_pool`); `ex_nudge` 1.0.2 (July 2025, no release since; MIT) needs `jose` and `httpoison` (so `hackney` and its own certificate bundle). Neither lets the caller pin the address a host resolved to, so neither can keep a send from reaching an inside address after a DNS change between the check and the connect, and both follow their HTTP client's redirect rules. What techat needs is two pieces of code the RFCs specify exactly, tested against a fake push service that decrypts what it receives (decision 116) |
 | No MCP library | Decided in M7: the endpoint is written directly, in `lib/techat_web/mcp/`. `ex_mcp` 1.8.1 (the community library; there is no official Elixir SDK) was compared. It would bring `plug_cowboy`, `mint`, `mint_web_socket`, `jose`, `ex_json_schema` and more into an app that serves with Bandit and needs none of them, it carries a client, stdio, SSE and an agent-control protocol techat does not use, and six of its last eight releases were retired within weeks. What techat needs is one controller and five methods of JSON-RPC (`server/discover`, `initialize`, `ping`, `tools/list`, `tools/call`), about the size of one API controller, with no new package (decision 91) |
 | `ex_mcp`, or no library | There is no official Elixir SDK for MCP. `ex_mcp` (1.8.1) is the community option; M7 evaluates it against writing the small HTTP endpoint directly |
+| `vix` (0.46, with its precompiled libvips 8.18.8) | Image thumbnails (#102): a thumbnail per JPEG, PNG, GIF and WebP attachment, its EXIF orientation applied to the pixels and no metadata kept. Writing image decoders is not worth it, and the browser cannot be trusted to make a server's thumbnail (an agent's upload and old files have no browser). `vix` downloads a precompiled NIF and one shared libvips (the sharp-libvips build) for every target techat ships: Docker amd64 and arm64 (glibc), desktop macOS arm64, Windows x64 and Linux x64, and a source install, so `mix deps.get` needs no compiler and no system library, and the Dockerfile is unchanged. Measured in the spike (`origin/spike/102-images`, run 50956407596): it adds about 22 MB to every build (the Docker image 139.8 to 162.7 MB on amd64, 157.3 to 179.8 MB on arm64; the desktop release 54.4 to 76.5 MB on macOS, about 9.6 MB more compressed, +22.2 MB on Windows, +21.6 MB on Linux) and about 0.15 s to a cold start (amd64 1.13 s to 1.28 s, arm64 1.39 s to 1.53 s). `image` (on top of `vix`) was not taken: two thirds of the added module load for nothing techat uses. The wrapper is MIT; libvips and some of what it bundles are LGPLv3, dynamically linked as one separate file, with their notices in `priv/precompiled_libvips/THIRD-PARTY-NOTICES.md`. libvips runs inside the server's VM: only `Techat.Uploads.Thumbnails.Vips` calls it, from one worker (decision 159) |
 | Go 1.27 (in `mise.toml`) and `github.com/pelletier/go-toml/v2` (2.4) | The connector (M9) only. Go builds one static file per platform with no runtime. Its standard library has no TOML parser and JSON allows no comments, so the commented sample config and "unknown key on line N" need one; go-toml v2 has no dependencies of its own and reports the line of a syntax error, a wrong type or an unknown key |
 
 ## 5. Data model
@@ -1576,6 +1577,30 @@ Decided in M12 (2026-11-30):
     reactions, pins and files over the API and MCP after the fixes (#99,
     #100). The gates learned to check what is drawn, not only attributes:
     reaction icons had never rendered and no test noticed.
+159. **Thumbnails with `vix`, HEIC still refused (#102, 2026-12-22).** Images
+    get a thumbnail on the server, whichever door they came through (the
+    page, the API, MCP): a WebP covering the 240 by 150 preview at 2x,
+    orientation in the pixels, no metadata; the original loads only in the
+    dialog and on Download. An animated GIF or WebP shows its first frame,
+    still, with a play mark; the dialog plays the original. One supervised
+    worker makes one at a time from a queue of 50, never in a request or a
+    LiveView; a bad image (too many pixels, a loader refusing it, a crash,
+    a timeout, a full queue) leaves the message with its original and a row
+    saying why, never a failed upload. The pixel budget (50 megapixels,
+    `TECHAT_THUMBNAIL_MAX_MEGAPIXELS`) is checked against the size techat
+    reads itself before libvips opens the file, and again against libvips's
+    own header before any pixel is decoded; only the four loaders may run
+    and libvips's untrusted ones are blocked. **Known risk, accepted for
+    v1.4.0:** libvips is a NIF in the server's own VM, so a decoder crash
+    would take the server down; a separate VM (`:peer`, about 95 MB and a
+    slow start in the spike) was not built, but the worker is the only
+    caller, so the work can move there later. **HEIC conversion is out for
+    now** and HEIC stays refused with the same sentence: the bundled libvips
+    cannot decode HEVC on any target, and Debian's libvips with the libde265
+    plugin would add about 157 MB to the Docker image and cannot reach the
+    desktop apps. Instead the composer has an "Attach photos" picker that
+    asks for JPEG, PNG, GIF or WebP only, which makes Safari on an iPhone
+    send JPEG. Keith will revisit HEIC if people using the app have trouble.
 <!-- decisions-next -->
 
 Proposed in planning, open to challenge:

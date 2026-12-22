@@ -1431,6 +1431,95 @@ def upload_paste(run):
     expect(dialog).to_have_count(0)
 
 
+# A 1200 by 800 JPEG stored sideways (EXIF orientation 6), so it is shown
+# 800 by 1200: its stored quarters are red, green, blue (bottom left) and
+# white, so shown upright the top left is blue. Drawn by libvips, as hex.
+PORTRAIT_JPEG = """
+alias Vix.Vips.{Image, MutableImage, Operation}
+block = fn w, h, [r, g, b] ->
+  {:ok, i} = Operation.black(w, h, bands: 3)
+  {:ok, i} = Operation.linear(i, [1.0, 1.0, 1.0], [r * 1.0, g * 1.0, b * 1.0])
+  {:ok, i} = Operation.cast(i, :VIPS_FORMAT_UCHAR)
+  i
+end
+join = fn a, b, d -> {:ok, j} = Operation.join(a, b, d); j end
+top = join.(block.(600, 400, [255, 0, 0]), block.(600, 400, [0, 255, 0]), :VIPS_DIRECTION_HORIZONTAL)
+bottom = join.(block.(600, 400, [0, 0, 255]), block.(600, 400, [255, 255, 255]), :VIPS_DIRECTION_HORIZONTAL)
+{:ok, i} = Operation.copy(join.(top, bottom, :VIPS_DIRECTION_VERTICAL), interpretation: :VIPS_INTERPRETATION_sRGB)
+{:ok, i} = Image.mutate(i, fn m -> MutableImage.set(m, "orientation", :gint, 6) end)
+{:ok, bytes} = Image.write_to_buffer(i, ".jpg[Q=90,keep=exif]")
+IO.puts(Base.encode16(bytes))
+"""
+
+
+@check("uploads: a portrait photo by Attach photos gets an upright thumbnail, no jump; the original only in the dialog; axe; 390px")
+def upload_thumbnail(run):
+    page, other = run.owner.goto(ROOM), run.lee.goto(ROOM)
+    photo = bytes.fromhex(mix_run(PORTRAIT_JPEG).strip().splitlines()[-1])
+    # The photo picker asks for the four image types, JPEG first.
+    expect(page.locator("#attach-button-photo-input")).to_have_attribute(
+        "accept", "image/jpeg,image/png,image/gif,image/webp")
+    originals = []
+
+    def watch(request):
+        if re.search(r"/uploads/\d+$", request.url):
+            originals.append(request.url)
+
+    other.on("request", watch)
+    with page.expect_file_chooser() as chooser:
+        page.get_by_role("button", name="Attach photos").click()
+    chooser.value.set_files({"name": "portrait.jpg", "mimeType": "image/jpeg", "buffer": photo})
+    uploaded(page, "portrait.jpg")
+    post(page, "a portrait photo")
+
+    message = message_by_text(other, "a portrait photo")
+    preview = message.get_by_role("button", name="Open portrait.jpg full size")
+    expect(preview).to_be_visible()
+    before = message.bounding_box()
+    box = preview.bounding_box()
+    ensure(round(box["width"]) == 240 and round(box["height"]) == 150, f"the preview box is {box}")
+    thumb = preview.locator("img")
+    expect(thumb).to_have_attribute("src", re.compile(r"^/uploads/\d+/thumbnail$"))
+    expect(thumb).to_have_js_property("complete", True)
+    size = thumb.evaluate("el => [el.naturalWidth, el.naturalHeight]")
+    ensure(size == [480, 720], f"the thumbnail is {size}, not 480 by 720")
+    corner = thumb.evaluate(
+        """el => { const c = document.createElement('canvas'); c.width = el.naturalWidth; c.height = el.naturalHeight;
+                   const g = c.getContext('2d'); g.drawImage(el, 0, 0);
+                   return Array.from(g.getImageData(4, 4, 1, 1).data).slice(0, 3) }""")
+    ensure(corner[2] > 180 and corner[0] < 80 and corner[1] < 80, f"the thumbnail is not upright: top left is {corner}")
+    after = message.bounding_box()
+    ensure(abs(after["height"] - before["height"]) < 1, f"the message moved when the thumbnail came: {before} then {after}")
+    other.remove_listener("request", watch)
+    ensure(originals == [], f"the room fetched the original: {originals}")
+
+    preview.click()
+    dialog = other.locator("dialog[open]")
+    expect(dialog).to_be_visible()
+    original = dialog.locator("img")
+    expect(original).to_have_attribute("src", re.compile(r"^/uploads/\d+$"))
+    expect(original).to_have_js_property("complete", True)
+    ensure(original.evaluate("el => [el.naturalWidth, el.naturalHeight]") == [800, 1200],
+           "the dialog does not show the original upright")
+    axe(other, "the room with the image dialog open")
+    href = dialog.get_by_role("link", name="Download").get_attribute("href")
+    ensure(href == original.get_attribute("src"), f"Download gets {href}, not the original")
+    download = other.request.get(run.base + href)
+    ensure(download.status == 200 and download.headers["content-type"] == "image/jpeg"
+           and download.body()[:2] == b"\xff\xd8", "Download did not get the original JPEG")
+    other.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    axe(page, "the room's composer with Attach photos")
+
+    other.set_viewport_size({"width": 390, "height": 844})
+    try:
+        other = run.lee.goto(ROOM)
+        expect(message_by_text(other, "a portrait photo").locator("img")).to_be_visible()
+        no_sideways_overflow(other, "the room with a photo, 390px")
+    finally:
+        other.set_viewport_size({"width": 1280, "height": 800})
+
+
 @check("uploads: an oversize file is refused with the limit named")
 def upload_oversize(run):
     page = run.owner.page

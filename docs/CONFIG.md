@@ -84,6 +84,7 @@ alerts](WEBHOOKS.md#retention)).
 | `TECHAT_MAX_UPLOAD_MB` | `25` | One file attached to a message, in megabytes (a message carries up to 10 files). An image over 64 MB is stored with its metadata, as stripping reads a file whole. |
 | `TECHAT_MAX_PHOTO_MB` | `5` | A member's photo (PNG, JPEG or WebP). |
 | `TECHAT_MAX_UPLOAD_MB_PER_HOUR` | `500` | Everything one member uploads in any hour, counted when each upload starts. |
+| `TECHAT_THUMBNAIL_MAX_MEGAPIXELS` | `50` | The most pixels an image may have and get a thumbnail, in megapixels, a whole number from 1 to 1000. A bigger image is stored and posted as usual and shows "No preview" in the room; the image library never opens it. |
 | `TECHAT_MAX_RESTORE_GB` | `100` | The most a restore may unpack, in gigabytes, a whole number from 1 to 100000. |
 | `TECHAT_WORK_QUEUE_TIMEOUT_HOURS` | `24` | How many hours a queued work request waits for a connector to take it before failing, a whole number from 1 to 720. |
 
@@ -115,6 +116,17 @@ it covered WebP) are stripped by `techatctl uploads strip`, which says how many
 it changed and also corrects the stored width and height of a photo turned a
 quarter by its orientation. A deactivated member's photo and files stay
 available to the members who could already see them.
+
+Each JPEG, PNG, GIF or WebP attachment also gets a thumbnail, made by the
+server after the message is posted and kept in `uploads/` beside the
+original (a backup carries both): a small WebP with the orientation applied
+and no metadata at all. The room shows the thumbnail; the original loads
+only when someone opens the image or downloads it. One thumbnail is made at
+a time, by libvips inside the server, which uses about 10 MB for a 12 or 48
+megapixel photo. Images stored before thumbnails existed show their
+original until `techatctl uploads thumbnails` (or `mix
+techat.uploads.thumbnails`) makes theirs; it can run while the chat runs,
+and again, and says how many it made, skipped and could not read.
 
 ## Started by another program
 
