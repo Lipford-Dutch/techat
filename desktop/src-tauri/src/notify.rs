@@ -44,7 +44,8 @@ pub struct Item {
 }
 
 /// An item fit to show, or none: an id, a title and a path on this server
-/// are required; text is cut to size and stripped of control characters.
+/// are required; text is cut to size, control characters become spaces and
+/// invisible format characters are taken out (`is_invisible`).
 pub fn sanitize(item: Item) -> Option<Item> {
     let id = clean(&item.id, ID_MAX);
     let title = clean(&item.title, TITLE_MAX);
@@ -65,9 +66,29 @@ pub fn sanitize(item: Item) -> Option<Item> {
     })
 }
 
+/// Characters a notification never shows: the bidi embeddings, overrides,
+/// isolates and marks, which can make a title display reversed or pass for
+/// another name, and the zero-width space, non-joiner and byte order mark.
+/// The zero-width joiner stays: emoji need it. The same set as
+/// `Techat.Push.Payload.visible/1`.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{061C}'
+            | '\u{200B}'
+            | '\u{200C}'
+            | '\u{FEFF}'
+    )
+}
+
 fn clean(text: &str, max: usize) -> String {
     let plain: String = text
         .chars()
+        .filter(|c| !is_invisible(*c))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let plain = plain.trim();
@@ -374,6 +395,30 @@ mod tests {
         let mut no_title = item("general", None);
         no_title.title = " \n ".into();
         assert!(sanitize(no_title).is_none());
+    }
+
+    #[test]
+    fn direction_overrides_and_zero_width_characters_are_taken_out() {
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        let it = Item {
+            id: "message-5\u{202E}".into(),
+            title: "Sam\u{202E}\u{2066} in #general\u{200F}\u{061C}".into(),
+            body: format!(
+                "pay\u{200B}\u{200C}\u{FEFF}\u{202D}now\u{2069}\u{200E}\u{202A}\u{202B}\u{202C}\u{2067}\u{2068} {family}"
+            ),
+            url: "/rooms/general".into(),
+            room: Some("gen\u{202E}eral".into()),
+            thread: None,
+        };
+        let clean = sanitize(it).unwrap();
+        assert_eq!(clean.title, "Sam in #general");
+        assert_eq!(clean.body, format!("paynow {family}"));
+        assert_eq!(clean.id, "message-5");
+        assert_eq!(clean.room.as_deref(), Some("general"));
+        // Nothing but invisible characters is no title.
+        let mut blank = item("general", None);
+        blank.title = "\u{202E}\u{200B}\u{FEFF}".into();
+        assert!(sanitize(blank).is_none());
     }
 
     #[test]

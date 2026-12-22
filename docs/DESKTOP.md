@@ -205,7 +205,10 @@ and nothing opened outside.
   page asking is on the server in use; a server you switched away from, or
   edited, gets nothing. The window never shows any other site anyway.
 - What a page hands over is treated as untrusted: a title and body are cut
-  to 120 and 240 characters and stripped of control characters, a click
+  to 120 and 240 characters and stripped of control characters and of the
+  invisible characters that can reverse text or hide in a name (bidi
+  overrides, isolates and marks, the zero-width space and non-joiner, the
+  byte order mark; the zero-width joiner emoji need stays), a click
   opens only a path on that same server, at most 20 items are taken from one
   call and at most 10 notifications are shown in a minute, and the same item
   is never shown twice.
