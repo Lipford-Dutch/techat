@@ -95,6 +95,50 @@ defmodule Techat.Uploads.Storage do
   end
 
   @doc """
+  Every entry in the pending folder (a file, or a folder an API upload
+  writes into) whose newest change is before `cutoff` (a Unix time in
+  seconds). Whatever left it there, nothing still uploading is that old.
+  """
+  def list_pending_older_than(cutoff) do
+    dir = pending_dir()
+
+    case File.ls(dir) do
+      {:ok, names} ->
+        names
+        |> Enum.map(&Path.join(dir, &1))
+        |> Enum.filter(&(newest_mtime(&1) < cutoff))
+
+      _ ->
+        []
+    end
+  end
+
+  defp newest_mtime(path) do
+    case File.lstat(path, time: :posix) do
+      {:ok, %{type: :directory, mtime: mtime}} ->
+        path
+        |> Path.join("*")
+        |> Path.wildcard(match_dot: true)
+        |> Enum.map(&mtime/1)
+        |> Enum.max(fn -> mtime end)
+        |> max(mtime)
+
+      {:ok, %{mtime: mtime}} ->
+        mtime
+
+      _ ->
+        0
+    end
+  end
+
+  defp mtime(path) do
+    case File.lstat(path, time: :posix) do
+      {:ok, %{mtime: mtime}} -> mtime
+      _ -> 0
+    end
+  end
+
+  @doc """
   Every file in the uploads folder last changed before `cutoff` (a Unix
   time in seconds), as `{:stored, name}` or `{:other, path}`: a temporary
   file left by a copy that never finished, or anything else.

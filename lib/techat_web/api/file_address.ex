@@ -21,7 +21,9 @@ defmodule TechatWeb.Api.FileAddress do
 
   Fetching an address and asking for a file's metadata
   (`GET /api/files/:id`, MCP `get_file`) count against the member's `file`
-  limit in `Techat.Chat.ActionLimiter`.
+  limit in `Techat.Chat.ActionLimiter`. An address is counted only once its
+  token is known to be live, so a dead address is always the 404 and never
+  uses up the member's limit.
   """
 
   import Ecto.Query, warn: false
@@ -74,8 +76,8 @@ defmodule TechatWeb.Api.FileAddress do
          true <- is_binary(token) and byte_size(token) <= 2_000,
          {:ok, {^id, member_id, credential}} <-
            Phoenix.Token.decrypt(TechatWeb.Endpoint, @salt, token, max_age: @max_age),
-         :ok <- limit(member_id),
-         %Member{} = member <- holder(credential, member_id) do
+         %Member{} = member <- holder(credential, member_id),
+         :ok <- limit(member_id) do
       Uploads.get_attachment(Scope.for_member(member), id)
     else
       {:error, :too_fast} -> {:error, :too_fast}

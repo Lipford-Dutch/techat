@@ -206,11 +206,16 @@ defmodule TechatWeb.Router do
     post "/work/:id/cancel", WorkController, :cancel
   end
 
+  # The address carries a credential in its query: nothing it answers may
+  # pass it on as a Referer.
+  defp no_referrer(conn, _opts), do: put_resp_header(conn, "referrer-policy", "no-referrer")
+
   # A signed file address works with no Authorization header: the token in
   # its query names the file, member and bearer token, and access is checked
   # again when it is fetched (`TechatWeb.Api.FileAddress`).
   pipeline :api_file_address do
     plug :no_store
+    plug :no_referrer
   end
 
   scope "/api", TechatWeb.Api do

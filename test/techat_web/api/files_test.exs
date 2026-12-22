@@ -16,7 +16,12 @@ defmodule TechatWeb.Api.FilesTest do
 
   setup do
     limits = Application.get_env(:techat, Techat.Chat.ActionLimiter)
-    on_exit(fn -> Application.put_env(:techat, Techat.Chat.ActionLimiter, limits) end)
+
+    on_exit(fn ->
+      Application.put_env(:techat, Techat.Chat.ActionLimiter, limits)
+      Application.delete_env(:techat, TechatWeb.Api.Multipart)
+    end)
+
     :ok
   end
 
@@ -597,5 +602,251 @@ defmodule TechatWeb.Api.FilesTest do
       assert body["type"] == "message.created"
       assert body["data"]["message"]["id"] == attached["id"]
     end
+  end
+
+  ## Review round 1
+
+  defp pending_entries do
+    case File.ls(Storage.pending_dir()) do
+      {:ok, names} -> Enum.filter(names, &String.starts_with?(&1, "api-"))
+      _ -> []
+    end
+  end
+
+  # Waits up to `ms` for `fun` to be true.
+  defp eventually(fun, ms \\ 3_000) do
+    cond do
+      fun.() -> true
+      ms <= 0 -> false
+      true -> Process.sleep(50) && eventually(fun, ms - 50)
+    end
+  end
+
+  # The API on a real socket, so a client can go away mid-body.
+  defp live_server do
+    server =
+      start_supervised!(
+        {Bandit, plug: TechatWeb.Endpoint, ip: :loopback, port: 0, startup_log: false}
+      )
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+    port
+  end
+
+  # Sends the headers and the first `sent` bytes of a body that says it is
+  # `body`'s full length; returns the open socket.
+  defp partial_upload(port, token, body, sent) do
+    {:ok, socket} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], 1_000)
+    {boundary, full} = body
+
+    head =
+      "POST /api/rooms/general/files HTTP/1.1\r\nhost: localhost\r\n" <>
+        "authorization: Bearer #{token}\r\n" <>
+        "content-type: multipart/form-data; boundary=#{boundary}\r\n" <>
+        "content-length: #{byte_size(full)}\r\n\r\n"
+
+    :ok = :gen_tcp.send(socket, head <> binary_part(full, 0, sent))
+    socket
+  end
+
+  describe "an upload that fails leaves nothing and costs nothing" do
+    test "a truncated body: 400, no files left, its bytes given back", ctx do
+      put_upload_config(max_upload_mb_per_hour: 1)
+
+      {boundary, full} =
+        multipart([
+          {:file, "a.bin", :binary.copy("a", 100_000)},
+          {:file, "b.bin", :binary.copy("b", 500_000)}
+        ])
+
+      cut = binary_part(full, 0, byte_size(full) - 200_000)
+
+      conn =
+        ctx.token
+        |> api_conn([{"content-type", "multipart/form-data; boundary=#{boundary}"}])
+        |> Phoenix.ConnTest.dispatch(TechatWeb.Endpoint, :post, "/api/rooms/general/files", cut)
+
+      assert error!(conn, 400) == "bad_request"
+      assert pending_entries() == []
+
+      # The 400 KB read were given back: 900 KB still fit in the hour.
+      body =
+        json!(
+          post_files(ctx.token, "general", [{:file, "c.bin", :binary.copy("c", 900_000)}]),
+          201
+        )
+
+      assert [_] = body["files"]
+    end
+
+    test "bytes count as they arrive: past the hour's allowance the read stops", ctx do
+      put_upload_config(max_upload_mb_per_hour: 1)
+      conn = post_files(ctx.token, "general", [{:file, "big.bin", :binary.copy("x", 1_500_000)}])
+      assert error!(conn, 429) == "upload_bytes_exceeded"
+      assert pending_entries() == []
+
+      assert json!(
+               post_files(ctx.token, "general", [{:file, "ok.bin", :binary.copy("x", 900_000)}]),
+               201
+             )
+    end
+
+    test "a refused upload gives its bytes back (HEIC)", ctx do
+      put_upload_config(max_upload_mb_per_hour: 1)
+      heic_600k = heic() <> :binary.copy("x", 600_000)
+
+      assert error!(post_files(ctx.token, "general", [{:file, "p.heic", heic_600k}]), 415) ==
+               "heic"
+
+      assert json!(
+               post_files(ctx.token, "general", [{:file, "p.bin", :binary.copy("x", 600_000)}]),
+               201
+             )
+    end
+
+    test "an idempotent replay gives the new copy's bytes back", ctx do
+      put_upload_config(max_upload_mb_per_hour: 1)
+      headers = [{"idempotency-key", "replay-bytes"}]
+      file = [{:file, "a.bin", :binary.copy("x", 400_000)}]
+      first = json!(post_files(ctx.token, "general", file, headers), 201)
+      second = json!(post_files(ctx.token, "general", file, headers), 201)
+      assert first["id"] == second["id"]
+      # 400 KB charged once: 550 KB more still fit.
+      assert json!(
+               post_files(ctx.token, "general", [{:file, "b.bin", :binary.copy("x", 550_000)}]),
+               201
+             )
+    end
+
+    test "the request process dying after the read removes its files and gives the bytes back",
+         ctx do
+      put_upload_config(max_upload_mb_per_hour: 1)
+      {boundary, body} = multipart([{:file, "a.bin", :binary.copy("x", 600_000)}])
+      test = self()
+
+      reader =
+        spawn(fn ->
+          conn =
+            Phoenix.ConnTest.build_conn(:post, "/api/rooms/general/files", body)
+            |> Plug.Conn.put_req_header(
+              "content-type",
+              "multipart/form-data; boundary=#{boundary}"
+            )
+
+          {:ok, form, _conn} = TechatWeb.Api.Multipart.read(conn, ctx.agent.id)
+          send(test, {:form, form})
+          Process.sleep(:infinity)
+        end)
+
+      assert_receive {:form, %{files: [%{path: path}], guard: guard}}, 5_000
+      assert File.exists?(path)
+      ref = Process.monitor(guard)
+      Process.exit(reader, :kill)
+      assert_receive {:DOWN, ^ref, :process, _, _}, 2_000
+      refute File.exists?(path)
+      assert pending_entries() == []
+      assert :ok = Techat.Uploads.ByteLimiter.reserve(ctx.agent.id, 900_000)
+    end
+
+    test "a client that goes away mid-body leaves nothing", ctx do
+      port = live_server()
+      body = multipart([{:file, "a.bin", :binary.copy("x", 300_000)}])
+      socket = partial_upload(port, ctx.token, body, 150_000)
+      assert eventually(fn -> pending_entries() != [] end)
+      :gen_tcp.close(socket)
+      assert eventually(fn -> pending_entries() == [] end)
+    end
+
+    test "a body sent too slowly is ended, and leaves nothing", ctx do
+      Application.put_env(:techat, TechatWeb.Api.Multipart,
+        grace_ms: 300,
+        min_bytes_per_second: 10_000_000
+      )
+
+      port = live_server()
+      body = multipart([{:file, "a.bin", :binary.copy("x", 300_000)}])
+      socket = partial_upload(port, ctx.token, body, 150_000)
+      # The server ends the request: the socket closes without an answer.
+      assert {:error, :closed} = :gen_tcp.recv(socket, 0, 5_000)
+      assert eventually(fn -> pending_entries() == [] end)
+    end
+
+    test "the sweep removes what a dead upload left in the pending folder" do
+      dir = Storage.pending_dir()
+      File.mkdir_p!(dir)
+      old_dir = Path.join(dir, "api-old")
+      File.mkdir_p!(old_dir)
+      File.write!(Path.join(old_dir, "0"), "x")
+      old_file = Path.join(dir, "stale")
+      File.write!(old_file, "x")
+      fresh = Path.join(dir, "api-fresh")
+      File.mkdir_p!(fresh)
+      past = System.os_time(:second) - 7200
+
+      for path <- [old_dir, Path.join(old_dir, "0"), old_file],
+          do: File.touch!(path, past)
+
+      :ok = Techat.Uploads.sweep(3600)
+      refute File.exists?(old_dir)
+      refute File.exists?(old_file)
+      assert File.exists?(fresh)
+      File.rm_rf!(fresh)
+    end
+  end
+
+  test "a refused send on the page's path gives back what it counted (HEIC)", ctx do
+    put_upload_config(max_upload_mb_per_hour: 1)
+    scope = Scope.for_member(ctx.sam)
+    heic_file = temp_file(heic() <> :binary.copy("x", 600_000), "photo.jpg")
+    assert {:error, :heic} = Chat.create_message(scope, ctx.general, %{}, [heic_file])
+    ok_file = temp_file(:binary.copy("x", 600_000), "ok.bin")
+    assert {:ok, _} = Chat.create_message(scope, ctx.general, %{}, [ok_file])
+  end
+
+  test "a revoked token's address never uses up the member's limit", ctx do
+    limits = Application.get_env(:techat, Techat.Chat.ActionLimiter, [])[:limits] || []
+
+    Application.put_env(:techat, Techat.Chat.ActionLimiter,
+      limits: Keyword.put(limits, :file, {2, 60})
+    )
+
+    message = message_with_files(ctx.sam, ctx.general, [{"x", "x.txt"}])
+    [upload] = message.uploads
+
+    {record, pat} = pat_fixture(ctx.sam, ["read"])
+    dead = FileAddress.url(upload.id, token_scope(pat))
+    assert :ok = PersonalTokens.revoke_token(Scope.for_member(ctx.sam), record.id)
+
+    for _ <- 1..3, do: assert(error!(fetch(dead), 404) == "not_found")
+
+    {_, live} = pat_fixture(ctx.sam, ["read"], "Live")
+    assert fetch(FileAddress.url(upload.id, token_scope(live))).status == 200
+  end
+
+  test "filename* with UTF-8 in capitals names the file", ctx do
+    conn =
+      post_files(ctx.token, "general", [
+        {:raw_file, ~s(form-data; name="file"; filename*=UTF-8''caf%C3%A9.txt), "x"}
+      ])
+
+    assert [%{"name" => "café.txt"}] = json!(conn, 201)["files"]
+
+    assert TechatWeb.Api.Multipart.filename(%{"filename*" => "utf-8'en'na%C3%AFve.txt"}) ==
+             "naïve.txt"
+
+    assert TechatWeb.Api.Multipart.filename(%{"filename*" => "latin1''x", "filename" => "y"}) ==
+             "y"
+  end
+
+  test "the address never sends a Referer: on a download, a 404 and a 400", ctx do
+    message = message_with_files(ctx.sam, ctx.general, [{"x", "x.txt"}])
+    [upload] = message.uploads
+    url = FileAddress.url(upload.id, token_scope(ctx.token))
+    assert get_resp_header(fetch(url), "referrer-policy") == ["no-referrer"]
+    missing = get(build_conn(), "/api/files/#{upload.id}/download?token=nope")
+    assert get_resp_header(missing, "referrer-policy") == ["no-referrer"]
+    bad = get(build_conn(), "/api/files/#{upload.id}/download?token=%FF")
+    assert bad.status == 400
+    assert get_resp_header(bad, "referrer-policy") == ["no-referrer"]
   end
 end

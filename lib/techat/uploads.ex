@@ -388,7 +388,8 @@ defmodule Techat.Uploads do
   @doc """
   Removes what a failure left behind, older than `age_seconds`: temporary
   files from a copy that never finished, files with no row, attachment rows
-  whose message is gone, and photos no member uses.
+  whose message is gone, photos no member uses, and anything in the
+  pending folder (an upload whose request died before it cleaned up).
   """
   def sweep(age_seconds \\ 3600) do
     cutoff = System.os_time(:second) - age_seconds
@@ -419,6 +420,8 @@ defmodule Techat.Uploads do
           File.rm(path)
       end
     end
+
+    Enum.each(Storage.list_pending_older_than(cutoff), &File.rm_rf/1)
 
     :ok
   end

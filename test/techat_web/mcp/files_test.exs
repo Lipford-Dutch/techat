@@ -15,12 +15,37 @@ defmodule TechatWeb.Mcp.FilesTest do
     get(build_conn(), path <> "?" <> query)
   end
 
+  # Calls attach_file as a client should: with `Mcp-Name: attach_file`.
   defp attach(token, args) do
-    token
-    |> call_tool("attach_file", Map.merge(%{"room" => "general", "name" => "a.txt"}, args))
+    conn = attach_raw(token, Map.merge(%{"room" => "general", "name" => "a.txt"}, args))
+    %{"result" => result} = rpc!(conn, 200)
+    result
+  end
+
+  defp attach_raw(token, args, headers \\ [{"mcp-name", "attach_file"}], name \\ "attach_file") do
+    body =
+      Jason.encode!(%{
+        "jsonrpc" => "2.0",
+        "id" => 1,
+        "method" => "tools/call",
+        "params" => %{"name" => name, "arguments" => args}
+      })
+
+    mcp_raw(token, body, [{"mcp-protocol-version", "2025-11-25"} | headers])
   end
 
   defp b64(bytes), do: Base.encode64(bytes)
+
+  # Base64 in lines of `n` characters, CRLF between them.
+  defp wrap(text, n),
+    do: text |> lines(n, []) |> Enum.intersperse("\r\n") |> IO.iodata_to_binary()
+
+  defp lines(text, n, acc) when byte_size(text) <= n, do: Enum.reverse([text | acc])
+
+  defp lines(text, n, acc) do
+    <<line::binary-size(n), rest::binary>> = text
+    lines(rest, n, [line | acc])
+  end
 
   test "tools/list has get_file and attach_file; attach_file needs write", ctx do
     %{"result" => %{"tools" => tools}} = rpc!(legacy(ctx.token, 1, "tools/list"), 200)
@@ -185,5 +210,86 @@ defmodule TechatWeb.Mcp.FilesTest do
       })
 
     refute match?(%{"result" => %{"isError" => false}}, Jason.decode!(conn.resp_body))
+  end
+
+  describe "large bodies (review round 1)" do
+    setup do
+      old = Application.get_env(:techat, Techat.Accounts.AgentLimiter)
+
+      on_exit(fn ->
+        if old,
+          do: Application.put_env(:techat, Techat.Accounts.AgentLimiter, old),
+          else: Application.delete_env(:techat, Techat.Accounts.AgentLimiter)
+      end)
+
+      :ok
+    end
+
+    test "without Mcp-Name: attach_file, a large body is refused before it is read", ctx do
+      args = %{
+        "room" => "general",
+        "name" => "a.txt",
+        "content_base64" => b64(:binary.copy("x", 100_000))
+      }
+
+      conn = attach_raw(ctx.token, args, [])
+      assert rpc_error!(conn, 413, -32_600) =~ "Mcp-Name: attach_file"
+    end
+
+    test "a read-only token cannot send a large body, header or not", ctx do
+      {_, read_only} = pat_fixture(ctx.sam, ["read"])
+      big = String.duplicate("A", 6_000_000)
+
+      conn =
+        attach_raw(
+          read_only,
+          %{"room" => "general", "pad" => big},
+          [{"mcp-name", "attach_file"}],
+          "list_rooms"
+        )
+
+      assert conn.status == 413
+    end
+
+    test "the header must match the call in the body", ctx do
+      big = String.duplicate("A", 100_000)
+      conn = attach_raw(ctx.token, %{"pad" => big}, [{"mcp-name", "attach_file"}], "list_rooms")
+      assert rpc_error!(conn, 400, -32_600) =~ "not a call to attach_file"
+    end
+
+    test "the agent's limit is charged before a large body is read", ctx do
+      Application.put_env(:techat, Techat.Accounts.AgentLimiter, posts_per_minute: 1)
+      assert ctx.token |> attach(%{"content_base64" => b64("one")}) |> tool_ok!()
+
+      big = %{
+        "room" => "general",
+        "name" => "b.txt",
+        "content_base64" => b64(:binary.copy("x", 3_000_000))
+      }
+
+      conn = attach_raw(ctx.token, big)
+      assert conn.status == 429
+      assert get_resp_header(conn, "retry-after") != []
+    end
+
+    test "5 MB of base64 wrapped at 76 characters with CRLF is taken", ctx do
+      put_upload_config(max_upload_mb_per_hour: 100)
+
+      wrapped =
+        :binary.copy("x", 5_000_000)
+        |> Base.encode64()
+        |> wrap(76)
+
+      assert byte_size(wrapped) > 6_736_666
+      {_, message} = ctx.token |> attach(%{"content_base64" => wrapped}) |> tool_ok!()
+      assert [%{"size" => 5_000_000}] = message["files"]
+
+      over =
+        :binary.copy("x", 5_000_001)
+        |> Base.encode64()
+        |> wrap(64)
+
+      assert ctx.token |> attach(%{"content_base64" => over}) |> tool_error!() =~ "over 5 MB"
+    end
   end
 end

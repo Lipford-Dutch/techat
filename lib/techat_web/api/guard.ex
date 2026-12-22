@@ -40,12 +40,19 @@ defmodule TechatWeb.Api.Guard do
   # `/api/connector`, an agent token or personal access token elsewhere), then the 400.
   # A signed file address takes no token, so it gets the 400 as it is.
   defp refuse(conn, message) do
-    if signed_address?(conn) or token_ok?(conn) do
-      Errors.bad_request(conn, message)
-    else
-      conn
-      |> Plug.Conn.put_resp_header("www-authenticate", ~s(Bearer realm="techat"))
-      |> Errors.send_error(401, "unauthorized", "Send a valid token as Authorization: Bearer.")
+    cond do
+      signed_address?(conn) ->
+        conn
+        |> Plug.Conn.put_resp_header("referrer-policy", "no-referrer")
+        |> Errors.bad_request(message)
+
+      token_ok?(conn) ->
+        Errors.bad_request(conn, message)
+
+      true ->
+        conn
+        |> Plug.Conn.put_resp_header("www-authenticate", ~s(Bearer realm="techat"))
+        |> Errors.send_error(401, "unauthorized", "Send a valid token as Authorization: Bearer.")
     end
   end
 

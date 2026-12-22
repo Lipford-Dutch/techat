@@ -150,7 +150,7 @@ defmodule TechatWeb.Mcp.Tools do
       "name" => "attach_file",
       "title" => "Attach a file",
       "description" =>
-        "Post a message carrying one file, in a room or a thread, under the same rules as the page: what the file is is read from its bytes, metadata is removed from photos, HEIC photos are refused, and uploads per hour are limited. Send the file's bytes in base64, at most 5 MB once decoded; for a larger file, or several files in one message, use POST /api/rooms/:room/files with multipart/form-data. " <>
+        "Post a message carrying one file, in a room or a thread, under the same rules as the page: what the file is is read from its bytes, metadata is removed from photos, HEIC photos are refused, and uploads per hour are limited. Send the file's bytes in base64, at most 5 MB once decoded, and send the HTTP header `Mcp-Name: attach_file` with the request (a body over 64 KB is refused without it); for a larger file, or several files in one message, use POST /api/rooms/:room/files with multipart/form-data. " <>
           @only_added,
       "annotations" => @write_annotations,
       "inputSchema" => %{
@@ -450,6 +450,16 @@ defmodule TechatWeb.Mcp.Tools do
 
   @doc "The largest file attach_file takes, in bytes once decoded."
   def attach_max_bytes, do: @attach_max_bytes
+
+  @doc "The length of the largest file's base64, unwrapped."
+  def attach_max_encoded, do: div(@attach_max_bytes + 2, 3) * 4
+
+  @doc """
+  The longest `content_base64` read before decoding: the largest file's
+  base64 wrapped in lines of 64 (the shortest common wrapping) with CRLF.
+  The real limit is #{div(@attach_max_bytes, 1_000_000)} MB once decoded.
+  """
+  def attach_max_text, do: attach_max_encoded() + (div(attach_max_encoded(), 64) + 1) * 2
 
   @doc "Every tool's definition, in a fixed order, as `tools/list` sends it."
   def list, do: @tools
@@ -864,7 +874,7 @@ defmodule TechatWeb.Mcp.Tools do
 
   # Standard base64, whitespace allowed; refused past the size before decoding.
   defp decode_file(encoded) do
-    if byte_size(encoded) > div(@attach_max_bytes * 4, 3) + 8_192 do
+    if byte_size(encoded) > attach_max_text() do
       {:error, attach_too_large()}
     else
       case Base.decode64(encoded, ignore: :whitespace) do

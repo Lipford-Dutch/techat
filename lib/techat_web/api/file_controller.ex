@@ -88,13 +88,21 @@ defmodule TechatWeb.Api.FileController do
     # when the message is saved.
     with {:ok, room} <- Chat.get_room(scope, slug),
          :ok <- Chat.check_post(scope, room) do
-      case Multipart.read(conn) do
+      case Multipart.read(conn, scope.member.id) do
         {:ok, form, conn} ->
-          try do
-            post(conn, scope, room, form)
-          after
-            Multipart.cleanup(form)
-          end
+          # Posted means a new message took the bytes: they stay counted.
+          # A refusal, or a replay of an earlier request, gives them back.
+          {conn, posted?} =
+            try do
+              post(conn, scope, room, form)
+            rescue
+              error ->
+                Multipart.finish(form, false)
+                reraise error, __STACKTRACE__
+            end
+
+          Multipart.finish(form, posted?)
+          conn
 
         {:error, reason, conn} ->
           refuse(conn, reason)
@@ -117,19 +125,23 @@ defmodule TechatWeb.Api.FileController do
         Idempotency.run(scope, idempotency_key(conn), "files", fn ->
           Chat.create_message(scope, room, attrs, files)
         end)
-        |> replayed(scope)
       end
 
-    case result do
+    posted? = match?({:ok, _}, result)
+
+    case replayed(result, scope) do
       {:ok, message} ->
         {:ok, message} = Chat.get_message(scope, message.id)
 
-        conn
-        |> put_status(:created)
-        |> json(JSON.message(message, room.slug, scope))
+        conn =
+          conn
+          |> put_status(:created)
+          |> json(JSON.message(message, room.slug, scope))
+
+        {conn, posted?}
 
       error ->
-        refuse(conn, error)
+        {refuse(conn, error), false}
     end
   end
 

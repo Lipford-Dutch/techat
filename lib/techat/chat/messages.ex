@@ -183,7 +183,8 @@ defmodule Techat.Chat.Messages do
 
   Order matters: everything that can refuse cheaply runs before any file's
   bytes are read, and a send refused by the upload limits does not count
-  against the post limit. The message, its mentions and its file rows are
+  against the post limit; a send refused after the files were counted
+  gives them back. The message, its mentions and its file rows are
   saved in one transaction that checks access again, so a room archived or
   left a moment ago refuses it; then it is broadcast. Mentions are resolved
   against the room's members other than the author.
@@ -209,13 +210,16 @@ defmodule Techat.Chat.Messages do
          true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
          {:ok, files} <- Uploads.check_attachments(files),
          :ok <- Uploads.count_against_limits(scope, files),
-         :ok <- hit_post_limit(scope, files),
-         {:ok, files} <- Uploads.describe_all(files),
          {:ok, message} <-
-           Uploads.with_stored(
-             files,
-             &insert_message(scope, room, changeset, attrs, &1, after_insert)
-           ) do
+           refund_unless_posted(scope, files, fn ->
+             with :ok <- PostLimiter.hit(scope.member.id),
+                  {:ok, files} <- Uploads.describe_all(files) do
+               Uploads.with_stored(
+                 files,
+                 &insert_message(scope, room, changeset, attrs, &1, after_insert)
+               )
+             end
+           end) do
       message = Repo.preload(message, @preload)
       Direct.unhide_direct(room)
       Events.message(:message_created, message)
@@ -252,12 +256,23 @@ defmodule Techat.Chat.Messages do
     end
   end
 
-  # A post refused here gives back the files it counted.
-  defp hit_post_limit(scope, files) do
-    with {:error, _} = error <- PostLimiter.hit(scope.member.id) do
-      Uploads.refund_limits(scope, files)
-      error
+  # Files are counted against the upload limits before their bytes are
+  # read. A send refused after that (posting too fast, an HEIC photo, a
+  # file that could not be stored, a room archived a moment ago) gives back
+  # what it counted, so a refusal never uses up the member's allowance.
+  defp refund_unless_posted(scope, files, fun) do
+    case fun.() do
+      {:ok, _} = ok ->
+        ok
+
+      other ->
+        Uploads.refund_limits(scope, files)
+        other
     end
+  rescue
+    error ->
+      Uploads.refund_limits(scope, files)
+      reraise error, __STACKTRACE__
   end
 
   # The checks run again under the write lock (decision 47).
