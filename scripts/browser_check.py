@@ -1562,12 +1562,12 @@ def add_agent(run):
     room.check()
     expect(room).to_be_checked()
     expect(page.locator("#flash-info")).to_contain_text("Builder was added to Browser check.")
-    run.owner.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    allow_clipboard(run, run.owner.context)
     snippet = page.locator("#connect-snippet-claude").input_value()
     ensure(token in snippet and "/mcp" in snippet, f"the command is {snippet!r}")
     panel.get_by_role("button", name="Copy").click()
     expect(panel.locator("#connect-copied")).to_be_visible()
-    copied = page.evaluate("() => navigator.clipboard.readText()")
+    copied = clipboard_text(run, page)
     ensure(copied == snippet, f"the clipboard holds {copied!r}")
     panel.get_by_role("button", name="Codex").click()
     expect(page.locator("#connect-snippet-codex")).to_have_value(re.compile("codex mcp add techat"))
@@ -1580,6 +1580,34 @@ def add_agent(run):
     page = run.owner.goto(f"/agents/{run.state['agent_id']}")
     expect(page.locator("#connect-rooms label", has_text="Browser check").locator("input")).to_be_checked()
     expect(page.locator("#connect-snippet-claude")).to_have_value(re.compile("YOUR_TOKEN"))
+
+
+def allow_clipboard(run, context):
+    """Lets pages copy and the check read the clipboard. WebKit has no such
+    permissions to grant: a copy in a click is allowed there already."""
+    if run.engine != "webkit":
+        context.grant_permissions(["clipboard-read", "clipboard-write"])
+
+
+def clipboard_text(run, page):
+    """What is on the clipboard. WebKit refuses navigator.clipboard.readText()
+    to a page, so there it is pasted into a field made for it and read back."""
+    if run.engine != "webkit":
+        return page.evaluate("() => navigator.clipboard.readText()")
+    page.evaluate("""() => {
+      const area = document.createElement("textarea")
+      area.id = "check-paste"
+      area.style.cssText = "position: fixed; left: 0; top: 0; width: 4px; height: 4px; opacity: 0.01"
+      document.body.appendChild(area)
+      area.focus()
+    }""")
+    page.keyboard.press("Meta+V" if sys.platform == "darwin" else "Control+V")
+    return page.evaluate("""() => {
+      const area = document.getElementById("check-paste")
+      const text = area.value
+      area.remove()
+      return text
+    }""")
 
 
 # Makes the page's clipboard refuse every write: the Clipboard API rejects,
@@ -1617,10 +1645,10 @@ def copy_refused(run):
     ensure(selected == snippet, f"the selected text is {selected!r}")
     # Allowed: the clipboard holds the command and the note says Copied.
     page = run.owner.goto(f"/agents/{run.state['agent_id']}")
-    run.owner.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    allow_clipboard(run, run.owner.context)
     page.locator("#connect-copy").click()
     expect(page.locator("#connect-copied")).to_have_text("Copied.")
-    copied = page.evaluate("() => navigator.clipboard.readText()")
+    copied = clipboard_text(run, page)
     ensure(copied == snippet, f"the clipboard holds {copied!r}")
 
 
@@ -3080,7 +3108,7 @@ def axe(page, where):
 @check("long posts & quick copy: collapse/expand survives patches; copy code & copy link work; 390px touch & axe")
 def long_posts_and_quick_copy(run):
     page = run.owner.page
-    run.owner.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    allow_clipboard(run, run.owner.context)
     run.owner.goto(ROOM)
 
     # Post a tall message (> 460px) and a message with a fenced code block.
@@ -3132,7 +3160,7 @@ def long_posts_and_quick_copy(run):
     copy_code_btn.click()
     expect(copy_code_btn).to_have_text("Copied")
     expect(page.locator("#clipboard-status")).to_have_text("Code copied")
-    copied_code = page.evaluate("() => navigator.clipboard.readText()")
+    copied_code = clipboard_text(run, page)
     ensure(copied_code.strip() == code_snippet, f"copied code mismatch: {copied_code!r}")
 
     code_msg.hover()
@@ -3141,7 +3169,7 @@ def long_posts_and_quick_copy(run):
     copy_link_btn.click()
     expect(copy_link_btn).to_have_text("Copied")
     expect(page.locator("#clipboard-status")).to_have_text("Link copied")
-    copied_url = page.evaluate("() => navigator.clipboard.readText()")
+    copied_url = clipboard_text(run, page)
     expected_url = f"{run.base}{ROOM}?at={code_id}"
     ensure(copied_url == expected_url, f"copied link mismatch: {copied_url!r} != {expected_url!r}")
 
