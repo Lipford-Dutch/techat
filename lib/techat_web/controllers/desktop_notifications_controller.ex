@@ -16,17 +16,21 @@ defmodule TechatWeb.DesktopNotificationsController do
     `POST /push/renew`, and a `Sec-Fetch-Site`, when there is one, must
     say `same-origin`;
   - signed out, deactivated or an agent: 401 and an empty body;
+  - it reads the session without extending it or counting it as activity
+    (`fetch_current_scope_for_member/2` with `background: true`): the page
+    asks on a timer, not the person;
+  - a cursor that is not a message id (out of range, not digits) is no
+    cursor: the answer starts from now;
   - more than 30 asks in 60 seconds from one session: 429.
   """
   use TechatWeb, :controller
 
-  alias Techat.Accounts
   alias Techat.Chat.ActionLimiter
   alias Techat.Push.DesktopFeed
 
   def index(conn, params) do
     with :ok <- same_site(conn),
-         {:ok, session_id} <- session_id(conn),
+         session_id when is_integer(session_id) <- conn.assigns[:current_session_id],
          :ok <- ActionLimiter.hit(:desktop, session_id),
          {:ok, feed} <- DesktopFeed.since(conn.assigns.current_scope, cursor(params)) do
       json(conn, feed)
@@ -52,20 +56,14 @@ defmodule TechatWeb.DesktopNotificationsController do
     if marked? and origin_ok? and fetch_ok?, do: :ok, else: :forbidden
   end
 
-  # The limit is per session: the row the cookie names.
-  defp session_id(conn) do
-    with %{} <- conn.assigns.current_scope,
-         token when is_binary(token) <- get_session(conn, :member_token),
-         {_member, session} <- Accounts.get_member_by_session_token(token) do
-      {:ok, session.id}
-    else
-      _ -> :error
-    end
-  end
+  # A message id as `Techat.Accounts.parse_id/1` reads one, or 0 for an
+  # empty install; anything else (out of range, not digits) is no cursor,
+  # and the answer starts from now.
+  defp cursor(%{"after" => "0"}), do: 0
 
-  defp cursor(%{"after" => value}) when is_binary(value) do
-    case Integer.parse(value) do
-      {n, ""} when n >= 0 -> n
+  defp cursor(%{"after" => value}) do
+    case Techat.Accounts.parse_id(value) do
+      {:ok, id} -> id
       _ -> nil
     end
   end

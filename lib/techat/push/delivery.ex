@@ -40,11 +40,9 @@ defmodule Techat.Push.Delivery do
     :ok
   end
 
-  @doc """
-  The member's unread total, as the sidebar counts it, for the app's
-  badge; nil when it cannot be had, and the badge is then left alone.
-  """
-  def unread_total(member_id) do
+  # The member's unread total, as the sidebar counts it, for the app's
+  # badge; nil when it cannot be had, and the badge is then left alone.
+  defp unread_total(member_id) do
     case Techat.Repo.get(Techat.Accounts.Member, member_id) do
       %Techat.Accounts.Member{} = member ->
         member

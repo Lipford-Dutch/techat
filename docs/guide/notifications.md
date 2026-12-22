@@ -65,7 +65,9 @@ The techat desktop app shows notifications itself while it is open: there
 is nothing to turn on, and the Notifications page says so. It follows the
 same choices (the kinds under **What to send**, **Show message text** and
 each room's level), shows nothing for the room or thread on screen while
-its window is focused, and a click opens the room or thread. Only the
+its window is focused, and a click opens the room or thread (on a Mac it
+brings techat forward). After your computer sleeps, what came meanwhile
+is one notification, such as "12 new messages while you were away". Only the
 server on screen notifies, and nothing comes while the app is closed: turn
 notifications on in a browser or on your phone for that. On a Mac, allow
 techat when the system asks the first time.

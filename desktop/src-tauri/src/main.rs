@@ -18,7 +18,8 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -87,11 +88,15 @@ struct AppState {
     local_start: Arc<Mutex<()>>,
     /// The origins granted `desktop_notify` so far (`grant_server`).
     granted: Arc<Mutex<HashSet<String>>>,
+    /// The origins that could not be granted it: their notifications are off.
+    notifications_off: Arc<Mutex<HashSet<String>>>,
     /// The notifications shown: ids, the limit per minute, click addresses.
     shown: Arc<Mutex<notify::Shown>>,
     /// `desktop-settings.json` in the app config folder.
     settings_path: PathBuf,
     check_for_updates: Arc<AtomicBool>,
+    /// Numbers the "while you were away" notifications.
+    away_seq: Arc<AtomicU32>,
     /// A newer release, once the update check found one.
     update: Arc<Mutex<Option<Update>>>,
     /// The menu item that says so.
@@ -118,6 +123,9 @@ struct DesktopStateSnapshot {
     /// A newer release, when the update check found one.
     update: Option<Update>,
     check_for_updates: bool,
+    /// The servers (origins) whose notifications are off: the app could
+    /// not grant their pages `desktop_notify`.
+    notifications_off: Vec<String>,
 }
 
 impl AppState {
@@ -143,6 +151,11 @@ impl AppState {
             version: env!("CARGO_PKG_VERSION").to_string(),
             update: self.update.lock().ok().and_then(|u| u.clone()),
             check_for_updates: self.check_for_updates.load(Ordering::SeqCst),
+            notifications_off: self
+                .notifications_off
+                .lock()
+                .map(|off| off.iter().cloned().collect())
+                .unwrap_or_default(),
         }
     }
 
@@ -160,6 +173,11 @@ impl AppState {
 
     fn log_path(&self) -> PathBuf {
         self.logs_dir().join(local::LOG_FILE)
+    }
+
+    /// The app's own log, beside the server's.
+    fn desktop_log_path(&self) -> PathBuf {
+        self.logs_dir().join("desktop.log")
     }
 
     fn crash_dump_path(&self) -> PathBuf {
@@ -723,13 +741,32 @@ fn grant_server(handle: &AppHandle, state: &AppState, origin: &str) {
     if granted.contains(origin) {
         return;
     }
-    let capability = CapabilityBuilder::new(format!("server-{}", granted.len() + 1))
-        .remote(server_pattern(origin))
-        .local(false)
-        .window("main")
-        .permission(SERVER_PERMISSION);
-    if handle.add_capability(capability).is_ok() {
-        granted.insert(origin.to_string());
+    // Checked first: Tauri gives up on a pattern it cannot read by
+    // stopping the app, not with an error.
+    let result = server_pattern(origin).and_then(|pattern| {
+        let capability = CapabilityBuilder::new(format!("server-{}", granted.len() + 1))
+            .remote(pattern)
+            .local(false)
+            .window("main")
+            .permission(SERVER_PERMISSION);
+        handle.add_capability(capability).map_err(|e| e.to_string())
+    });
+    match result {
+        Ok(()) => {
+            granted.insert(origin.to_string());
+            if let Ok(mut off) = state.notifications_off.lock() {
+                off.remove(origin);
+            }
+        }
+        Err(reason) => {
+            if let Ok(mut off) = state.notifications_off.lock() {
+                off.insert(origin.to_string());
+            }
+            local::append_line(
+                &state.desktop_log_path(),
+                &format!("Notifications are off for {origin}: {reason}"),
+            );
+        }
     }
 }
 
@@ -751,9 +788,33 @@ fn set_badge(win: &WebviewWindow, unread: i64) {
     }
 }
 
-/// The pages a grant covers: every path on exactly `origin`.
-fn server_pattern(origin: &str) -> String {
-    format!("{origin}/*")
+/// The pages a grant covers: every path on exactly `origin`, written as a
+/// URLPattern with every character URLPattern reads specially escaped, so
+/// a host is matched as the letters it has and nothing else. Checked to
+/// read as a pattern and to match the origin itself; an error says why not.
+fn server_pattern(origin: &str) -> Result<String, String> {
+    let url = Url::parse(origin).map_err(|e| format!("not an address ({e})"))?;
+    let host = url.host_str().ok_or("no host")?;
+    let mut pattern = format!("{}://", url.scheme());
+    for c in host.chars() {
+        if "\\*()?+{}[]:#/@".contains(c) {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    if let Some(port) = url.port() {
+        pattern.push_str(&format!(":{port}"));
+    }
+    pattern.push_str("/*");
+
+    let compiled = tauri::utils::url::UrlPattern::from_str(&pattern)
+        .map_err(|e| format!("its address cannot be granted ({e})"))?;
+    let home = url.join("/").map_err(|e| e.to_string())?;
+    if compiled.test(&home) {
+        Ok(pattern)
+    } else {
+        Err("its address cannot be granted exactly".to_string())
+    }
 }
 
 /// The origin of a page, as the app writes a server's address.
@@ -1421,6 +1482,8 @@ fn desktop_notify(
     state: State<'_, AppState>,
     items: Vec<notify::Item>,
     unread: Option<i64>,
+    skipped: Option<u32>,
+    skipped_more: Option<bool>,
 ) -> Result<(), String> {
     let page = webview.url().map_err(|_| "No page.".to_string())?;
     let active = state
@@ -1440,11 +1503,18 @@ fn desktop_notify(
     }
     let focused = win.is_focused().unwrap_or(false);
     let now = Instant::now();
-    for item in items
-        .into_iter()
-        .take(notify::MAX_ITEMS_PER_CALL)
-        .filter_map(notify::sanitize)
-    {
+    // What came while the computer slept, as one notification.
+    let away = notify::away_summary(
+        skipped.unwrap_or(0),
+        skipped_more.unwrap_or(false),
+        state.away_seq.fetch_add(1, Ordering::SeqCst),
+    );
+    for item in away.into_iter().chain(
+        items
+            .into_iter()
+            .take(notify::MAX_ITEMS_PER_CALL)
+            .filter_map(notify::sanitize),
+    ) {
         if notify::on_screen(&item, Some(&page), focused) {
             continue;
         }
@@ -1588,9 +1658,11 @@ fn main() {
                 app_data_dir,
                 local_start: Arc::new(Mutex::new(())),
                 granted: Arc::new(Mutex::new(HashSet::new())),
+                notifications_off: Arc::new(Mutex::new(HashSet::new())),
                 shown: Arc::new(Mutex::new(notify::Shown::default())),
                 settings_path,
                 check_for_updates: Arc::new(AtomicBool::new(settings.check_for_updates)),
+                away_seq: Arc::new(AtomicU32::new(0)),
                 update: Arc::new(Mutex::new(None)),
                 update_item: Arc::new(Mutex::new(None)),
             };
@@ -1719,16 +1791,22 @@ fn main() {
             });
 
             // A click on a notification brings the window forward and opens
-            // its room or thread.
-            let state_for_click = state.clone();
-            let handle_for_click = handle.clone();
-            let _ = app.notification().on_action(move |performed| {
-                if performed.action_id() == "tap" {
-                    if let Some(shown) = performed.notification() {
-                        open_notification(&handle_for_click, &state_for_click, shown.id());
+            // its room or thread. Not on a Mac: there the plugin learns of a
+            // click by keeping a thread waiting for each notification until
+            // it leaves Notification Center, which one left there never does
+            // (`notify::CLICKS_TRACKED`). A click on a Mac still brings
+            // techat forward; the system does that.
+            if notify::CLICKS_TRACKED {
+                let state_for_click = state.clone();
+                let handle_for_click = handle.clone();
+                let _ = app.notification().on_action(move |performed| {
+                    if performed.action_id() == "tap" {
+                        if let Some(shown) = performed.notification() {
+                            open_notification(&handle_for_click, &state_for_click, shown.id());
+                        }
                     }
-                }
-            });
+                });
+            }
 
             if !setup_failed {
                 start_update_checks(handle.clone(), state.clone());
@@ -1759,7 +1837,6 @@ fn main() {
 mod tests {
     use super::*;
     use std::net::TcpListener;
-    use std::str::FromStr;
 
     #[test]
     fn only_the_server_in_use_may_notify() {
@@ -1800,28 +1877,87 @@ mod tests {
         ));
     }
 
+    fn grant_matches(origin: &str, url: &str) -> bool {
+        let pattern = server_pattern(origin).unwrap();
+        tauri::utils::url::UrlPattern::from_str(&pattern)
+            .unwrap()
+            .test(&Url::parse(url).unwrap())
+    }
+
     #[test]
     fn the_grant_names_exactly_the_servers_origin() {
-        let matches = |origin: &str, url: &str| {
-            tauri::utils::url::UrlPattern::from_str(&server_pattern(origin))
-                .unwrap()
-                .test(&Url::parse(url).unwrap())
-        };
         let local = "http://127.0.0.1:53817";
-        assert!(matches(local, "http://127.0.0.1:53817/"));
-        assert!(matches(
+        assert!(grant_matches(local, "http://127.0.0.1:53817/"));
+        assert!(grant_matches(
             local,
             "http://127.0.0.1:53817/rooms/general/threads/3?at=4"
         ));
-        assert!(!matches(local, "http://127.0.0.1:53818/"));
-        assert!(!matches(local, "https://127.0.0.1:53817/"));
-        assert!(!matches(local, "http://localhost:53817/"));
+        assert!(!grant_matches(local, "http://127.0.0.1:53818/"));
+        assert!(!grant_matches(local, "https://127.0.0.1:53817/"));
+        assert!(!grant_matches(local, "http://localhost:53817/"));
 
         let team = "https://techat.example.org";
-        assert!(matches(team, "https://techat.example.org/rooms/general"));
-        assert!(!matches(team, "https://evil.example/"));
-        assert!(!matches(team, "https://sub.techat.example.org/"));
-        assert!(!matches(team, "https://techat.example.org:8443/"));
+        assert!(grant_matches(
+            team,
+            "https://techat.example.org/rooms/general"
+        ));
+        assert!(!grant_matches(team, "https://evil.example/"));
+        assert!(!grant_matches(team, "https://sub.techat.example.org/"));
+        assert!(!grant_matches(team, "https://techat.example.org:8443/"));
+    }
+
+    #[test]
+    fn a_grant_for_an_ipv6_server_works() {
+        for (origin, page, other) in [
+            (
+                "http://[::1]:4000",
+                "http://[::1]:4000/rooms/x",
+                "http://[::2]:4000/",
+            ),
+            (
+                "https://[2001:db8::1]",
+                "https://[2001:db8::1]/",
+                "https://[2001:db8::2]/",
+            ),
+        ] {
+            assert!(grant_matches(origin, page), "{origin}");
+            assert!(!grant_matches(origin, other), "{origin}");
+        }
+    }
+
+    #[test]
+    fn special_characters_in_a_host_match_only_themselves() {
+        // URLPattern reads `*` as anything and `(` as a group: escaped,
+        // each is only itself.
+        let star = "https://a*b.example";
+        assert!(grant_matches(star, "https://a*b.example/"));
+        assert!(!grant_matches(star, "https://aEVILb.example/"));
+        assert!(!grant_matches(star, "https://ab.example/"));
+        let paren = "https://x(y).example";
+        assert!(grant_matches(paren, "https://x(y).example/"));
+        assert!(!grant_matches(paren, "https://xy.example/"));
+    }
+
+    #[test]
+    fn a_port_upper_case_and_a_trailing_dot() {
+        let ported = "https://techat.example.org:8443";
+        assert!(grant_matches(ported, "https://techat.example.org:8443/x"));
+        assert!(!grant_matches(ported, "https://techat.example.org/x"));
+
+        // The app keeps addresses as the url crate writes them: lower case.
+        let upper = origin_of(&Url::parse("https://TeChat.Example.ORG").unwrap());
+        assert_eq!(upper, "https://techat.example.org");
+        assert!(grant_matches(&upper, "https://TECHAT.example.org/"));
+
+        let dotted = "https://techat.example.org.";
+        assert!(grant_matches(dotted, "https://techat.example.org./"));
+        assert!(!grant_matches(dotted, "https://techat.example.org/"));
+    }
+
+    #[test]
+    fn an_address_that_is_no_origin_is_refused_with_a_reason() {
+        assert!(server_pattern("not an address").is_err());
+        assert!(server_pattern("file:///tmp/x").is_err());
     }
 
     #[cfg_attr(not(unix), allow(dead_code))]

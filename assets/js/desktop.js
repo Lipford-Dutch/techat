@@ -2,8 +2,9 @@
 // few seconds the page asks this install what the person would have been
 // pushed (`GET /desktop/notifications`, with the session cookie it already
 // has) and hands the answer to the app through its one command for server
-// pages, `desktop_notify`, which shows each item as a notification and the
-// unread total on the app's icon. The app grants that command to the
+// pages, `desktop_notify`, which shows each item as a notification. The
+// unread total on the app's icon is the page's own (the sidebar's count),
+// handed over whenever it changes. The app grants that command to the
 // server in use only, and it can do nothing else.
 //
 // In a browser, or before anyone signs in, this does nothing. The cursor
@@ -22,13 +23,45 @@ const writeCursor = cursor => {
   try { sessionStorage.setItem(CURSOR_KEY, String(cursor)) } catch (_error) {}
 }
 
+// The unread total the sidebar counts, as the page shows it (`#app-badge`,
+// which LiveView keeps current); null when the page has none.
+const pageUnread = () => {
+  const count = Number.parseInt(document.getElementById("app-badge")?.dataset.count ?? "", 10)
+  return Number.isInteger(count) && count >= 0 ? count : null
+}
+
 export const startDesktopNotifications = () => {
   const invoke = window.__TAURI_INTERNALS__?.invoke
   if (!window.isTauri || typeof invoke !== "function") return
   // Only a signed-in page carries the unread total.
-  if (!document.getElementById("app-badge")) return
+  const badge = document.getElementById("app-badge")
+  if (!badge) return
 
-  let lastUnread = null
+  let stopped = false
+  const tell = async args => {
+    if (stopped) return false
+    try {
+      await invoke("desktop_notify", {items: [], unread: pageUnread(), skipped: 0, skippedMore: false, ...args})
+      return true
+    } catch (_error) {
+      // An app without the command (an older build) or one that refuses
+      // this page: stop.
+      stopped = true
+      return false
+    }
+  }
+
+  // The badge follows the page's own count, so the server never counts it
+  // again for the app.
+  let shownUnread = null
+  const showUnread = () => {
+    const unread = pageUnread()
+    if (unread === null || unread === shownUnread) return
+    shownUnread = unread
+    tell({unread})
+  }
+  new MutationObserver(showUnread).observe(badge, {attributes: true, attributeFilter: ["data-count"]})
+  showUnread()
 
   const tick = async () => {
     const cursor = readCursor()
@@ -51,20 +84,14 @@ export const startDesktopNotifications = () => {
     let feed
     try { feed = await response.json() } catch (_error) { return POLL_MS }
     const items = Array.isArray(feed.items) ? feed.items : []
-    const unread = Number.isInteger(feed.unread) ? feed.unread : null
+    const skipped = Number.isInteger(feed.skipped) && feed.skipped > 0 ? feed.skipped : 0
 
-    if (items.length > 0 || unread !== lastUnread) {
-      try {
-        await invoke("desktop_notify", {items, unread})
-      } catch (_error) {
-        // An app without the command (an older build) or one that refuses
-        // this page: stop asking.
-        return null
-      }
-      lastUnread = unread
+    // What came while the computer slept is one notification, not a replay.
+    if ((items.length > 0 || skipped > 0) && !(await tell({items, skipped, skippedMore: feed.skipped_more === true}))) {
+      return null
     }
     if (feed.cursor !== undefined && feed.cursor !== null) writeCursor(feed.cursor)
-    return POLL_MS
+    return stopped ? null : POLL_MS
   }
 
   const loop = async () => {

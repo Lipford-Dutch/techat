@@ -135,6 +135,43 @@ pub fn on_screen(item: &Item, page: Option<&Url>, focused: bool) -> bool {
     }
 }
 
+/// Whether the app asks to hear of clicks. Asking makes the notification
+/// plugin track every notification: on Windows until its toast leaves the
+/// screen, on Linux on one shared connection, both bounded. On macOS it
+/// parks a thread per notification until the notification is clicked or
+/// leaves Notification Center, so threads would pile up for as long as the
+/// app runs; there the app does not ask, and a click only brings techat
+/// forward (the system does that), without opening the room.
+pub const CLICKS_TRACKED: bool = !cfg!(target_os = "macos");
+
+/// The most passed-over messages the server counts (`DesktopFeed`).
+const SKIP_COUNTED: u32 = 200;
+
+/// One notification for what came while the computer slept or the app sat
+/// idle: "12 new messages while you were away", opening the server's start
+/// page. None when nothing was passed over.
+pub fn away_summary(skipped: u32, more: bool, seq: u32) -> Option<Item> {
+    if skipped == 0 {
+        return None;
+    }
+    let skipped = skipped.min(SKIP_COUNTED);
+    let body = if more {
+        format!("More than {skipped} new messages while you were away")
+    } else if skipped == 1 {
+        "1 new message while you were away".to_string()
+    } else {
+        format!("{skipped} new messages while you were away")
+    };
+    Some(Item {
+        id: format!("away-{seq}"),
+        title: "techat".to_string(),
+        body,
+        url: "/".to_string(),
+        room: None,
+        thread: None,
+    })
+}
+
 /// The badge for an unread total: none at zero (which clears it), at most
 /// `BADGE_MAX`.
 pub fn badge_count(unread: i64) -> Option<i64> {
@@ -362,6 +399,31 @@ mod tests {
         assert_eq!(shown.admit(&one_more, origin, start), None);
         let later = start + Duration::from_secs(61);
         assert!(shown.admit(&one_more, origin, later).is_some());
+    }
+
+    #[test]
+    fn what_came_while_away_is_one_notification() {
+        assert_eq!(away_summary(0, false, 1), None);
+        let one = away_summary(1, false, 1).unwrap();
+        assert_eq!(one.body, "1 new message while you were away");
+        let many = away_summary(12, false, 2).unwrap();
+        assert_eq!(many.title, "techat");
+        assert_eq!(many.body, "12 new messages while you were away");
+        assert_eq!(many.url, "/");
+        assert_eq!(many.room, None);
+        assert_ne!(one.id, many.id);
+        let lots = away_summary(200, true, 3).unwrap();
+        assert_eq!(lots.body, "More than 200 new messages while you were away");
+        assert_eq!(
+            away_summary(u32::MAX, false, 4).unwrap().body,
+            "200 new messages while you were away"
+        );
+        // It is never hidden as "on screen": it is about no room.
+        assert!(!on_screen(
+            &many,
+            Some(&Url::parse("https://t.example/").unwrap()),
+            true
+        ));
     }
 
     #[test]

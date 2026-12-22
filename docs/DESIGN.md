@@ -648,7 +648,11 @@ full row.
   available", with a `small` **Download**; its setting is a checkbox,
   "Check for updates", at the foot of the server list with what it sends in
   `meta` `ink-muted` under it. The app menu says "techat 1.4.1 is
-  available: Download…".
+  available: Download…". After a sleep, what came meanwhile is one
+  notification titled "techat": "12 new messages while you were away"
+  ("1 new message…", "More than 200 new messages…"). A server the app
+  could not let notify says "Notifications are off for this server" under
+  its address in the server list, in `meta` size and `danger`.
 - **Installed app (M10):** the manifest names "techat", `standalone`, the
   three PNG icons (`icon-maskable.png` as `maskable`), and `surface-100` of
   the light theme as its background and theme color; the page carries

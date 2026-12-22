@@ -15,7 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -126,8 +126,16 @@ pub fn interpret(status: u16, body: &str, current: &str) -> Option<Update> {
 /// Asks `url` with `curl`: the status and the body, or none when it could
 /// not be asked (no `curl`, offline, a timeout).
 pub fn fetch(url: &str, timeout: Duration) -> Option<(u16, String)> {
-    let mut cmd = Command::new(curl_program());
+    let mut cmd = Command::new(curl_path()?);
+    // `-q` first: no `.curlrc` or `CURL_HOME` of the user's can add to or
+    // change the request, and no proxy setting can send it elsewhere.
+    for name in CLEARED_ENV {
+        cmd.env_remove(name);
+    }
     cmd.args([
+        "-q",
+        "--noproxy",
+        "*",
         "--silent",
         "--show-error",
         "--location",
@@ -165,12 +173,51 @@ pub fn fetch(url: &str, timeout: Duration) -> Option<(u16, String)> {
     Some((status.trim().parse().ok()?, body.to_string()))
 }
 
-fn curl_program() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "curl.exe"
+/// What the request runs without: proxies and curl's own configuration.
+const CLEARED_ENV: &[&str] = &[
+    "http_proxy",
+    "HTTP_PROXY",
+    "https_proxy",
+    "HTTPS_PROXY",
+    "all_proxy",
+    "ALL_PROXY",
+    "no_proxy",
+    "NO_PROXY",
+    "CURL_HOME",
+];
+
+/// The system's own `curl`, by its full path, never the first one on
+/// `PATH`: none when it is not there, and then there is no check.
+pub fn curl_path() -> Option<PathBuf> {
+    let os = if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
     } else {
-        "curl"
-    }
+        "linux"
+    };
+    let root = std::env::var_os("SystemRoot").map(PathBuf::from);
+    choose_curl(os, root.as_deref(), |p| p.is_file())
+}
+
+/// Where the system keeps `curl` on `os`, in order, the first that
+/// `exists`: `System32\curl.exe` in the Windows folder (`SystemRoot`,
+/// never a drive letter written here), `/usr/bin/curl` on macOS, and
+/// `/usr/bin/curl` then `/bin/curl` on Linux.
+pub fn choose_curl(
+    os: &str,
+    system_root: Option<&Path>,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let candidates: Vec<PathBuf> = match os {
+        "windows" => system_root
+            .filter(|root| root.is_absolute())
+            .map(|root| vec![root.join("System32").join("curl.exe")])
+            .unwrap_or_default(),
+        "macos" => vec![PathBuf::from("/usr/bin/curl")],
+        _ => vec![PathBuf::from("/usr/bin/curl"), PathBuf::from("/bin/curl")],
+    };
+    candidates.into_iter().find(|p| exists(p))
 }
 
 /// One check against `url` for an app at `current`.
@@ -311,13 +358,76 @@ mod tests {
     }
 
     fn curl_present() -> bool {
-        Command::new(curl_program())
-            .arg("--version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+        curl_path().is_some()
+    }
+
+    #[test]
+    fn curl_is_the_systems_own_by_its_full_path() {
+        let all = |_: &Path| true;
+        let none = |_: &Path| false;
+        assert_eq!(
+            choose_curl("macos", None, all),
+            Some(PathBuf::from("/usr/bin/curl"))
+        );
+        assert_eq!(choose_curl("macos", None, none), None);
+        assert_eq!(
+            choose_curl("linux", None, all),
+            Some(PathBuf::from("/usr/bin/curl"))
+        );
+        assert_eq!(
+            choose_curl("linux", None, |p: &Path| p == Path::new("/bin/curl")),
+            Some(PathBuf::from("/bin/curl"))
+        );
+        assert_eq!(choose_curl("linux", None, none), None);
+
+        let root = if cfg!(windows) {
+            r"D:\Windows"
+        } else {
+            "/windows"
+        };
+        assert_eq!(
+            choose_curl("windows", Some(Path::new(root)), all),
+            Some(Path::new(root).join("System32").join("curl.exe"))
+        );
+        assert_eq!(choose_curl("windows", None, all), None);
+        assert_eq!(
+            choose_curl("windows", Some(Path::new("Windows")), all),
+            None
+        );
+
+        // Whatever `PATH` says: a curl in the working folder is never run.
+        assert!(curl_path().is_none_or(|p| p.is_absolute()));
+    }
+
+    #[test]
+    fn a_users_curl_config_and_proxy_cannot_redirect_the_check() {
+        if !curl_present() {
+            return;
+        }
+        let home = std::env::temp_dir().join(format!("techat-curlrc-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        // A config that would send every request to a closed port.
+        fs::write(home.join(".curlrc"), "proxy = \"http://127.0.0.1:9\"\n").unwrap();
+        fs::write(home.join("_curlrc"), "proxy = \"http://127.0.0.1:9\"\n").unwrap();
+        let tag = r#"{"tag_name":"v1.4.1","prerelease":false,"draft":false}"#.to_string();
+        let url = stand_in(200, tag, false);
+        // The variables are put back at once; curl reads them when started.
+        let saved: Vec<_> = ["CURL_HOME", "http_proxy", "ALL_PROXY"]
+            .iter()
+            .map(|k| (*k, std::env::var_os(k)))
+            .collect();
+        std::env::set_var("CURL_HOME", &home);
+        std::env::set_var("http_proxy", "http://127.0.0.1:9");
+        std::env::set_var("ALL_PROXY", "http://127.0.0.1:9");
+        let found = check(&url, "1.4.0", Duration::from_secs(3));
+        for (k, v) in saved {
+            match v {
+                Some(v) => std::env::set_var(k, v),
+                None => std::env::remove_var(k),
+            }
+        }
+        let _ = fs::remove_dir_all(&home);
+        assert_eq!(found.map(|u| u.version), Some("1.4.1".to_string()));
     }
 
     #[test]

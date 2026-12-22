@@ -483,6 +483,21 @@ impl RotatingLog {
     }
 }
 
+/// Adds one line, with the time, to a log of the app's own (`logs/desktop.log`),
+/// making its private folder first. Nothing happens if it cannot be written.
+pub fn append_line(path: &Path, line: &str) {
+    if let Some(dir) = path.parent() {
+        let _ = create_private_dir(dir);
+    }
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "unix time {at}: {line}");
+    }
+}
+
 /// Copies what the server writes on one of its outputs into the log until
 /// the output closes.
 pub fn pump_into_log(mut from: impl Read + Send + 'static, log: Arc<Mutex<RotatingLog>>) {
@@ -893,6 +908,18 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn append_line_adds_lines_to_a_log_in_a_new_folder() {
+        let dir = std::env::temp_dir().join(format!("techat-append-{}", std::process::id()));
+        let path = dir.join("logs").join("desktop.log");
+        append_line(&path, "one");
+        append_line(&path, "two");
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.lines().next().unwrap().ends_with(": one"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_reused_pid_that_is_not_ours_is_left_alone() {
         let dir = temp_dir("not-ours");

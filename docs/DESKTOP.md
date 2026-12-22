@@ -117,8 +117,19 @@ instead:
 - **Not for what you are looking at.** Nothing is shown for the room on
   screen while the window has focus; for a reply only in its thread, while
   that thread is open. This is the rule Web Push follows for any device.
-- **A click** brings the window forward and opens the room or thread, if
-  that server is still the one in use.
+- **Only what is new.** A message saved more than two minutes before the
+  app asks is never shown on its own: Web Push already sent it when it
+  happened. After the computer slept, or the app sat unable to reach the
+  server, what came meanwhile is one notification, "12 new messages while
+  you were away" (counted over at most 200), which opens the server's start
+  page.
+- **A click** brings the window forward and, on Windows and Linux, opens
+  the room or thread, if that server is still the one in use. On a Mac a
+  click brings techat forward and does not open the room: to learn of a
+  click there, the notification plugin keeps a thread waiting for each
+  notification until it leaves Notification Center, so they would pile up
+  for as long as the app runs. On Windows that wait ends when the toast
+  leaves the screen, and on Linux all of them share one connection.
 - **Permission.** The app asks nothing at launch. macOS asks you the first
   time techat shows a notification; allow or turn it off later in System
   Settings → Notifications → techat. Windows and Linux show them as the
@@ -135,8 +146,14 @@ cookie it already has, and hands the answer to the app through one command,
 the header `x-techat-desktop: 1`, which another site cannot send, and any
 `Origin` must be the server's own; it answers nothing to someone signed out
 or deactivated, is never cached, and takes at most 30 requests a minute per
-sign-in. Its cursor is a message id, so no message is shown twice or missed
-between two asks.
+sign-in. It reads the sign-in without extending it or counting it as
+activity: an app left open on an unattended computer still signs out after
+30 days, and **Signed-in devices** on the profile does not show it as just
+active. Its cursor is a message id, so no message is shown twice or missed
+between two asks; a cursor that is not a message id starts from now. It
+does not count your unread messages: the page already shows that number
+and hands it to the app whenever it changes, so an ask costs the server
+next to nothing when nothing is new.
 
 The app could instead have read the webview's cookie and asked the server
 itself. It does not: that would copy your sign-in out of the webview into
@@ -148,7 +165,12 @@ notification and set the number on the app's icon.
 
 - `desktop_notify` is granted at run time to the server in use only, by its
   exact origin (scheme, host and port), the first time the app opens it:
-  never a pattern of hosts, never every site. Every other command of the app
+  never a pattern of hosts, never every site. The grant is written with
+  every character the pattern language reads specially escaped, so a host
+  matches only itself (`*` in a name is a star, not "anything"), and an
+  IPv6 address works. If a server cannot be granted, its notifications are
+  off: the server list says "Notifications are off for this server" under
+  it, and `logs/desktop.log` in the app data folder says why. Every other command of the app
   stays with the bundled launcher (`capabilities/default.json`, with each
   command named in `build.rs`), so a server page still cannot switch
   servers, read the server list or quit.
@@ -168,7 +190,8 @@ installed web app's badge shows: the badge on the Dock on a Mac, a red dot
 over the taskbar button on Windows (Windows has no number for an app's
 icon), and the launcher's count on Linux desktops that have one (silently
 nothing elsewhere). Zero clears it, and switching servers clears it until
-the new one reports.
+the new one reports. The number comes from the page itself (the count its
+sidebar shows, live), not from asking the server again.
 
 ## Updating
 
@@ -183,8 +206,12 @@ elsewhere) gets an item that does the same. **Download** opens the release
 page in your browser. Pre-releases and drafts are ignored. Offline, a
 refusal (GitHub allows 60 such requests an hour per address) or a timeout
 (10 seconds) does nothing, silently. The app makes the request with the
-system's `curl` (part of macOS, Windows 10 and later, and Linux desktops);
-without it there is no check.
+system's own `curl`, by its full path (`/usr/bin/curl` on a Mac,
+`/usr/bin/curl` or `/bin/curl` on Linux, `System32\curl.exe` in the
+Windows folder), never one found first on `PATH`; without it there is no
+check. It runs with `-q` and without proxy settings, so no `.curlrc`,
+`CURL_HOME` or proxy can change or redirect the request (behind a proxy
+that is the only way out, the check finds nothing).
 
 To turn the check off, open **Workspace → Switch Server / Workspace…** and
 clear **Check for updates**. The choice is kept in `desktop-settings.json`

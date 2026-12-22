@@ -217,13 +217,92 @@ defmodule TechatWeb.DesktopNotificationsControllerTest do
     assert %{"items" => []} = feed(conn, "nonsense")
   end
 
-  test "the unread total is the one the app's badge shows",
-       %{conn: conn, lee: lee, sam: sam, general: general} do
-    post_message(sam, general, %{"body" => "Hello"})
-    post_message(sam, general, %{"body" => "Again"})
+  # Messages saved before the window, as after a computer's sleep.
+  defp age(messages, seconds) do
+    ids = Enum.map(messages, & &1.id)
+    at = DateTime.add(DateTime.utc_now(), -seconds, :second)
+    Repo.update_all(from(m in Chat.Message, where: m.id in ^ids), set: [inserted_at: at])
+  end
 
-    assert feed(conn)["unread"] == Techat.Push.Delivery.unread_total(lee.id)
-    assert feed(conn)["unread"] == 2
+  test "after a gap, old messages are counted, not replayed, and the cursor moves to now",
+       %{conn: conn, sam: sam, general: general} do
+    %{"cursor" => cursor} = feed(conn)
+
+    old =
+      for n <- 1..3, do: post_message(sam, general, %{"body" => "@Lee while away #{n}"})
+
+    post_message(sam, general, %{"body" => "Not for Lee"})
+    age(old, 10 * 60)
+    fresh = post_message(sam, general, %{"body" => "@Lee back now"})
+
+    answer = feed(conn, cursor)
+    assert Enum.map(answer["items"], & &1["id"]) == ["message-#{fresh.id}"]
+    assert answer["skipped"] == 3
+    assert answer["skipped_more"] == false
+    assert answer["cursor"] == fresh.id
+
+    assert %{"items" => [], "skipped" => 0} = feed(conn, answer["cursor"])
+  end
+
+  test "a message just inside the window still comes as an item",
+       %{conn: conn, sam: sam, general: general} do
+    %{"cursor" => cursor} = feed(conn)
+    message = post_message(sam, general, %{"body" => "@Lee a minute ago"})
+    age([message], Techat.Push.DesktopFeed.window_seconds() - 30)
+
+    assert %{"items" => [%{"id" => id}], "skipped" => 0} = feed(conn, cursor)
+    assert id == "message-#{message.id}"
+  end
+
+  test "a long gap counts at most so many and says there were more",
+       %{conn: conn, lee: lee, sam: sam, general: general} do
+    {:ok, _} = Chat.set_notification_level(scope(lee), general, "everything")
+    %{"cursor" => cursor} = feed(conn)
+    count = Techat.Push.DesktopFeed.skip_counted() + 5
+    many_messages(sam, general, count)
+
+    Repo.update_all(from(m in Chat.Message, where: m.id > ^cursor),
+      set: [inserted_at: DateTime.add(DateTime.utc_now(), -3600, :second)]
+    )
+
+    answer = feed(conn, cursor)
+    assert answer["items"] == []
+    assert answer["skipped"] == Techat.Push.DesktopFeed.skip_counted()
+    assert answer["skipped_more"] == true
+    assert answer["cursor"] > cursor
+    assert %{"items" => [], "skipped" => 0} = feed(conn, answer["cursor"])
+  end
+
+  test "a cursor that is not a message id starts from now, never an error",
+       %{conn: conn, sam: sam, general: general} do
+    post_message(sam, general, %{"body" => "@Lee hello"})
+
+    for bad <- ["99999999999999999999999", "9223372036854775808", "-1", "1e3", "01", "abc", ""] do
+      assert %{"items" => [], "cursor" => cursor} = feed(conn, bad), "after=#{bad}"
+      assert is_integer(cursor)
+    end
+  end
+
+  test "asking neither extends the session nor counts as activity", %{conn: conn} do
+    token = get_session(conn, :member_token)
+    long_ago = DateTime.add(DateTime.utc_now(:second), -10 * 24 * 3600, :second)
+
+    Repo.update_all(
+      from(t in Techat.Accounts.MemberToken, where: t.token == ^token),
+      set: [used_at: long_ago, last_active_at: long_ago]
+    )
+
+    # The test's own session is written once; the next ask carries the
+    # cookie as a browser does, and gets none back.
+    first = ask(conn, nil)
+    assert json_response(first, 200)
+    asked = first |> recycle() |> ask(nil)
+    assert json_response(asked, 200)
+    assert get_resp_header(asked, "set-cookie") == []
+
+    session = Repo.get_by!(Techat.Accounts.MemberToken, token: token)
+    assert session.used_at == long_ago
+    assert session.last_active_at == long_ago
   end
 
   test "a guest sees only their own rooms' items", %{sam: sam, general: general} do

@@ -188,6 +188,7 @@
       -webkit-user-select: text;
       user-select: text;
     }
+    .profile-note { font-size: 12px; line-height: 16px; color: var(--danger); }
     .tag {
       font-size: 12px;
       line-height: 16px;
@@ -488,6 +489,14 @@
             ? (address || "On this computer") + (state.local_running ? " · running" : "")
             : profile.url || "";
           meta.appendChild(origin);
+          // The app could not let this server's pages notify (docs/DESKTOP.md).
+          var served = local ? address : profile.url;
+          if (served && Array.isArray(state.notifications_off) && state.notifications_off.indexOf(served) !== -1) {
+            var off = document.createElement("div");
+            off.className = "profile-note";
+            off.textContent = "Notifications are off for this server";
+            meta.appendChild(off);
+          }
 
           var actions = document.createElement("div");
           actions.className = "profile-actions";

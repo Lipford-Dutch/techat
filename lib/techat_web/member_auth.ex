@@ -59,17 +59,38 @@ defmodule TechatWeb.MemberAuth do
     |> put_session(:live_socket_id, Accounts.session_topic(token))
   end
 
-  @doc "Plug: assigns `current_scope` from the session, nil member when signed out."
-  def fetch_current_scope_for_member(conn, _opts) do
+  @doc """
+  Plug: assigns `current_scope` from the session, nil member when signed
+  out, and `current_session_id`, the session's row.
+
+  A request a person makes keeps their session alive and says they were
+  active. With `background: true`, for what a page asks by itself on a
+  timer (the desktop app's notifications), it only reads the session: it
+  neither extends it nor sends the cookie again nor counts as activity, so
+  a window left open on an unattended computer still signs out in time.
+  """
+  def fetch_current_scope_for_member(conn, opts) do
+    background? = Keyword.get(List.wrap(opts), :background, false)
+
     with token when is_binary(token) <- get_session(conn, :member_token),
          {member, session} <- Accounts.get_member_by_session_token(token) do
-      Accounts.note_session_active(session, conn |> get_req_header("user-agent") |> List.first())
+      conn =
+        conn
+        |> assign(:current_scope, Scope.for_member(member))
+        |> assign(:current_session_id, session.id)
 
-      conn
-      |> assign(:current_scope, Scope.for_member(member))
-      |> maybe_touch_session(token, session.used_at)
+      if background? do
+        conn
+      else
+        Accounts.note_session_active(
+          session,
+          conn |> get_req_header("user-agent") |> List.first()
+        )
+
+        maybe_touch_session(conn, token, session.used_at)
+      end
     else
-      _ -> assign(conn, :current_scope, nil)
+      _ -> conn |> assign(:current_scope, nil) |> assign(:current_session_id, nil)
     end
   end
 

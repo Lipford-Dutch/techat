@@ -21,8 +21,19 @@ defmodule Techat.Push.DesktopFeed do
   saved (SQLite has one writer), so reading every message of the person's
   rooms above the cursor, up to the newest id read first, never repeats or
   skips one. Without a cursor the answer starts from now: no items, and
-  the cursor to ask with next. A result reads at most 50 messages;
-  the cursor then stops at the last one read and the app asks again.
+  the cursor to ask with next. A result holds at most 50 messages; the
+  cursor then stops at the last one and the app asks again.
+
+  Only what is new comes as an item: a message saved more than two
+  minutes ago (longer than a missed ask or two, shorter than a computer's
+  sleep) is never one. Web Push sent those when they happened; shown now
+  they would be a replay. After a gap the answer moves the cursor to now
+  and says how many were passed over (`"skipped"`, counted over at most
+  200 messages, with `"skipped_more"` when there were more), and the app
+  shows one notification for them all.
+
+  The unread total is not here: the page already shows it, live, and
+  hands it to the app itself.
 
   Work that ended is not in this feed yet: it has no ordered id to follow,
   and its thread's messages are.
@@ -33,65 +44,93 @@ defmodule Techat.Push.DesktopFeed do
   alias Techat.Repo
   alias Techat.Accounts.{Member, Scope}
   alias Techat.Chat.{Membership, Message}
-  alias Techat.Push.{Delivery, Dispatch, Notifications, Payload, Subscriptions}
+  alias Techat.Push.{Dispatch, Notifications, Payload, Subscriptions}
 
   @batch 50
+  @window_seconds 120
+  @skip_counted 200
 
-  @doc "The most messages one answer reads."
+  @doc "The most messages one answer holds."
   def batch, do: @batch
 
+  @doc "How old, in seconds, a message may be and still come as an item."
+  def window_seconds, do: @window_seconds
+
+  @doc "The most passed-over messages one answer counts."
+  def skip_counted, do: @skip_counted
+
   @doc """
-  For the person in `scope`, the items after `cursor` (a message id, or nil
-  to start from now): `%{"items" => [...], "cursor" => next, "unread" =>
-  total}`. Each item has `"id"` (`"message-<id>"`), `"title"`, `"body"`,
-  `"url"` (a path on this install), `"tag"`, `"room"` (the room's slug)
-  and `"thread"` (the thread a person would be looking at, or nil). An
-  agent, or a person no longer active, gets `:error`.
+  For the person in `scope`, what is new after `cursor` (a message id, or
+  nil to start from now), as of `now`: `%{"items" => [...], "cursor" =>
+  next, "skipped" => n, "skipped_more" => boolean}`. Each item has `"id"`
+  (`"message-<id>"`), `"title"`, `"body"`, `"url"` (a path on this
+  install), `"tag"`, `"room"` (the room's slug) and `"thread"` (the thread
+  a person would be looking at, or nil). An agent, or a person no longer
+  active, gets `:error`.
   """
-  def since(%Scope{member: %Member{kind: "person", deactivated_at: nil} = member}, cursor) do
+  def since(scope, cursor, now \\ DateTime.utc_now())
+
+  def since(%Scope{member: %Member{kind: "person", deactivated_at: nil} = member}, cursor, now) do
     newest = newest_id()
 
-    {items, next} =
+    answer =
       case cursor do
-        after_id when is_integer(after_id) and after_id >= 0 ->
-          read(member, after_id, newest)
+        after_id when is_integer(after_id) and after_id >= 0 and after_id < newest ->
+          read(member, after_id, newest, now)
 
         _ ->
-          {[], newest}
+          %{"items" => [], "cursor" => newest, "skipped" => 0, "skipped_more" => false}
       end
 
-    {:ok,
-     %{"items" => items, "cursor" => next, "unread" => Delivery.unread_total(member.id) || 0}}
+    {:ok, answer}
   end
 
-  def since(_scope, _cursor), do: :error
+  def since(_scope, _cursor, _now), do: :error
 
   defp newest_id, do: Repo.one(from(m in Message, select: max(m.id))) || 0
 
   # The person's rooms' messages above the cursor and up to `newest`, the
   # newest id when this answer began: a message saved meanwhile waits for
-  # the next call, so none is skipped. A cursor above `newest` (a restored
-  # database) comes back as `newest`.
-  defp read(member, after_id, newest) do
-    messages =
-      from(m in Message,
-        join: ms in Membership,
-        on: ms.room_id == m.room_id and ms.member_id == ^member.id,
-        where: m.id > ^after_id and m.id <= ^newest and m.author_id != ^member.id,
-        where: is_nil(m.deleted_at),
-        order_by: [asc: m.id],
-        limit: @batch,
-        preload: [:room, :mentions, question: [], author: :owner]
-      )
+  # the next call, so none is skipped. A cursor at or above `newest` (none
+  # new, or a restored database) comes back as `newest`.
+  defp read(member, after_id, newest, now) do
+    cutoff = DateTime.add(now, -@window_seconds, :second)
+    settings = Subscriptions.settings_for(member.id)
+
+    old = member |> pending(after_id, newest) |> where([m], m.inserted_at < ^cutoff)
+    old = old |> limit(^(@skip_counted + 1)) |> Repo.all()
+    {counted, more} = Enum.split(old, @skip_counted)
+    skipped = Enum.count(counted, &(item(member, settings, &1) != []))
+
+    recent =
+      member
+      |> pending(after_id, newest)
+      |> where([m], m.inserted_at >= ^cutoff)
+      |> limit(@batch)
       |> Repo.all()
 
     next =
-      if length(messages) == @batch,
-        do: List.last(messages).id,
+      if length(recent) == @batch,
+        do: List.last(recent).id,
         else: newest
 
-    settings = Subscriptions.settings_for(member.id)
-    {Enum.flat_map(messages, &item(member, settings, &1)), next}
+    %{
+      "items" => Enum.flat_map(recent, &item(member, settings, &1)),
+      "cursor" => next,
+      "skipped" => skipped,
+      "skipped_more" => more != []
+    }
+  end
+
+  defp pending(member, after_id, newest) do
+    from(m in Message,
+      join: ms in Membership,
+      on: ms.room_id == m.room_id and ms.member_id == ^member.id,
+      where: m.id > ^after_id and m.id <= ^newest and m.author_id != ^member.id,
+      where: is_nil(m.deleted_at),
+      order_by: [asc: m.id],
+      preload: [:room, :mentions, question: [], author: :owner]
+    )
   end
 
   defp item(member, settings, message) do
