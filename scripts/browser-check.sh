@@ -9,6 +9,10 @@
 # /usr/bin/chromium when it exists (not in CI), else Playwright's own
 # download (`uvx --with playwright==VERSION python -m playwright install
 # chromium`).
+# BROWSER=webkit runs the same checks in Playwright's WebKit (the engine of
+# Safari, iPhones and the macOS desktop app; install it once with
+# `... python -m playwright install webkit`); a check the engine cannot run
+# says "skip" and why. The default, and CI, is Chromium.
 # On a failure the screenshots stay in the folder it prints
 # (BROWSER_CHECK_SCREENSHOTS names one, as CI does); everything else it
 # made is removed. `--only TEXT` stops after the check whose name
@@ -53,6 +57,15 @@ prog=browser-check
 if [ -z "${CHROMIUM:-}" ] && [ -z "${CI:-}" ] && [ -x /usr/bin/chromium ]; then CHROMIUM=/usr/bin/chromium; fi
 export CHROMIUM="${CHROMIUM:-}"
 
+# BROWSER often names a desktop's own browser (xdg-open, firefox): anything
+# but webkit runs Chromium, saying so when it named something else.
+engine=chromium
+case "${BROWSER:-}" in
+  webkit) engine=webkit ;;
+  "" | chromium) ;;
+  *) echo "browser-check: BROWSER=$BROWSER is not an engine this check drives (chromium or webkit); using chromium" >&2 ;;
+esac
+
 data="$scratch/data"
 mkdir -p "$data"
 export MIX_ENV=dev TECHAT_DATA="$data"
@@ -88,7 +101,7 @@ wait_for_http "http://127.0.0.1:$port/healthz" 120 "$scratch/server.log"
 
 if uvx --with "playwright==$PLAYWRIGHT_VERSION" --with "axe-playwright-python==$AXE_VERSION" \
   python scripts/browser_check.py \
-  --base "http://localhost:$port" --scratch "$scratch" --shots "$shots" "$@"; then
+  --base "http://localhost:$port" --scratch "$scratch" --shots "$shots" --engine "$engine" "$@"; then
   status=0
 else
   echo "browser-check: the server's log ends:" >&2

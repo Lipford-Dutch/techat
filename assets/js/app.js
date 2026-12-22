@@ -401,10 +401,15 @@ window.addEventListener("phx:thread:closed", e => {
 // A profile photo that fails to load is removed, so the initials under it
 // show. A listener here, not an onerror attribute: the
 // Content-Security-Policy allows no inline handler. Load errors do not
-// bubble, so it listens while they travel down.
+// bubble, so it listens while they travel down. A photo in the page as it
+// came from the server may have failed before this script ran (WebKit
+// tries it at once): one finished with nothing to show goes too.
 document.addEventListener("error", e => {
   if (e.target instanceof HTMLImageElement && e.target.hasAttribute("data-avatar-photo")) e.target.remove()
 }, true)
+document.querySelectorAll("img[data-avatar-photo]").forEach(img => {
+  if (img.complete && img.naturalWidth === 0) img.remove()
+})
 
 // Every Copy button copies through `copyText` (#136): the Clipboard API
 // first, and when the browser refuses it (no permission, a page not in
@@ -540,12 +545,14 @@ document.addEventListener("click", async e => {
 // The "techat was updated" bar's Reload.
 window.addEventListener("techat:reload", () => window.location.reload())
 
-// Signing out on purpose leaves no unsent drafts on a shared computer, and
-// no push subscription: this browser stops taking notifications, and the
-// sign-out names its endpoint so the server removes that device too (one
-// saved before devices belonged to a session would otherwise stay). The
-// link's own DELETE is sent here, once the subscription is dealt with, or
-// after two seconds whatever happens.
+// Signing out on purpose leaves no unsent drafts on a shared computer.
+// The link's own DELETE is sent at once, in the click, and never waits on
+// anything: the server removes the push device this session turned on as
+// the session ends. Dropping this browser's push subscription is only a
+// courtesy, started after the form is on its way and never awaited, and
+// only where notifications were allowed (so there can be a subscription):
+// in WebKit `pushManager.getSubscription()` can stop the page answering
+// (#149), so nothing on the way out may depend on it.
 document.addEventListener("click", e => {
   const link = e.target instanceof Element && e.target.closest("#sign-out")
   if (!link || e.defaultPrevented) return
@@ -557,38 +564,29 @@ document.addEventListener("click", e => {
   signOut(link)
 }, true)
 
-async function dropPushSubscription() {
+function dropPushSubscription() {
   try {
-    if (!("serviceWorker" in navigator)) return null
-    const registration = await navigator.serviceWorker.getRegistration("/")
-    const subscription = await registration?.pushManager?.getSubscription()
-    if (!subscription) return null
-    const endpoint = subscription.endpoint
-    await subscription.unsubscribe()
-    return endpoint
-  } catch (_error) {
-    return null
-  }
+    if (!("serviceWorker" in navigator) || !("Notification" in window)) return
+    if (Notification.permission !== "granted") return
+    navigator.serviceWorker.getRegistration("/")
+      .then(registration => registration?.pushManager?.getSubscription())
+      .then(subscription => subscription?.unsubscribe())
+      .catch(() => {})
+  } catch (_error) {}
 }
 
 let signingOut = false
-async function signOut(link) {
+function signOut(link) {
   if (signingOut) return
   signingOut = true
   // The server closes this page's socket as the session ends; the reload
   // that would follow must not cut off the sign-out's own navigation.
   checkingSession = true
-  const endpoint = await Promise.race([
-    dropPushSubscription(),
-    new Promise(resolve => setTimeout(() => resolve(null), 2000)),
-  ])
   const form = document.createElement("form")
   form.method = "post"
   form.action = link.getAttribute("data-to") || link.getAttribute("href")
   form.style.display = "none"
-  const fields = [["_method", "delete"], ["_csrf_token", link.getAttribute("data-csrf") || ""]]
-  if (typeof endpoint === "string") fields.push(["endpoint", endpoint])
-  for (const [name, value] of fields) {
+  for (const [name, value] of [["_method", "delete"], ["_csrf_token", link.getAttribute("data-csrf") || ""]]) {
     const input = document.createElement("input")
     input.type = "hidden"
     input.name = name
@@ -597,6 +595,7 @@ async function signOut(link) {
   }
   document.body.appendChild(form)
   form.submit()
+  dropPushSubscription()
 }
 
 // What covers the page below 1024px keeps Tab inside it: the sidebar drawer,

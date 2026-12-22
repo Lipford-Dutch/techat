@@ -1,5 +1,6 @@
 """The real-browser check, run by scripts/browser-check.sh against a server
-on a scratch install. Drives Chromium with Playwright: up to three people in
+on a scratch install. Drives Chromium with Playwright (or WebKit, with
+`--engine webkit`): up to three people in
 their own browser contexts, each page checked for a connected LiveView, no
 uncaught error, no failed script, style or font, no Content-Security-Policy
 violation and no request to another host. One line per check; the first
@@ -50,6 +51,16 @@ def check(name):
 
 class Failure(Exception):
     pass
+
+
+class Skipped(Exception):
+    """A check this engine cannot run, for a reason in the test, not the app."""
+
+
+def skip_in(run, engine, reason):
+    """Skips the rest of the check when the run drives `engine`."""
+    if run.engine == engine:
+        raise Skipped(reason)
 
 
 def ensure(condition, message):
@@ -3258,6 +3269,7 @@ def axe_opened(run):
 
 @check("origin: a page opened at an address the install does not expect says where; a loopback spelling goes live")
 def origin_hint(run):
+    skip_in(run, "webkit", "WebKit has no host resolver rules, so the check has no other name for this machine")
     port = urllib.parse.urlsplit(run.base).port
     # Not watched: its refused socket is the point, and its host is not ours.
     context = run.browser.new_context()
@@ -3287,19 +3299,26 @@ def main():
     parser.add_argument("--scratch", required=True)
     parser.add_argument("--shots", required=True, help="where a failure's screenshots go")
     parser.add_argument("--only", help="run checks up to and including the one whose name has this text")
+    parser.add_argument("--engine", choices=["chromium", "webkit"], default="chromium")
     args = parser.parse_args()
 
     started = time.monotonic()
     with sync_playwright() as p:
-        # The system browser when named, else Playwright's full Chromium build:
-        # its smaller "headless shell" says notifications are always denied.
-        options = {"headless": True, "args": [f"--host-resolver-rules=MAP {ORIGIN_CHECK_HOST} 127.0.0.1"]}
-        if os.environ.get("CHROMIUM"):
-            options["executable_path"] = os.environ["CHROMIUM"]
+        if args.engine == "webkit":
+            # Playwright's WebKit: the engine of Safari, iPhones and the
+            # macOS desktop app, though not Safari itself.
+            browser = p.webkit.launch(headless=True)
         else:
-            options["channel"] = "chromium"
-        browser = p.chromium.launch(**options)
+            # The system browser when named, else Playwright's full Chromium build:
+            # its smaller "headless shell" says notifications are always denied.
+            options = {"headless": True, "args": [f"--host-resolver-rules=MAP {ORIGIN_CHECK_HOST} 127.0.0.1"]}
+            if os.environ.get("CHROMIUM"):
+                options["executable_path"] = os.environ["CHROMIUM"]
+            else:
+                options["channel"] = "chromium"
+            browser = p.chromium.launch(**options)
         run = Run(browser, args.base, args.scratch)
+        run.engine = args.engine
         run.shots = args.shots
         run.owner = Person(run, "owner", "Ada Owner", "ada@example.com")
         run.lee = Person(run, "lee", "Lee Park", "lee@example.com", timezone_id="Asia/Kolkata")
@@ -3307,11 +3326,17 @@ def main():
 
         run.push = PushStandIn()
 
-        name, passed = "start", 0
+        name, passed, skipped = "start", 0, []
         try:
             for name, fn in CHECKS:
                 t = time.monotonic()
-                fn(run)
+                try:
+                    fn(run)
+                except Skipped as reason:
+                    run.clean()
+                    skipped.append(name)
+                    print(f"skip {name} (in {args.engine}: {reason})", flush=True)
+                    continue
                 run.clean()
                 passed += 1
                 print(f"ok   {name} ({time.monotonic() - t:.1f}s)", flush=True)
@@ -3324,11 +3349,13 @@ def main():
             sys.exit(1)
         browser.close()
         run.push.close()
-    # Every check defined must have run and passed; --only is never a pass.
-    if passed != len(CHECKS):
+    # Every check defined must have run and passed, or be one this engine
+    # skips for a reason it names; --only is never a pass.
+    if passed + len(skipped) != len(CHECKS):
         print(f"browser-check: FAIL: {passed} of {len(CHECKS)} checks ran and passed", file=sys.stderr)
         sys.exit(1)
-    print(f"browser-check: ok, {passed} of {len(CHECKS)} checks ({time.monotonic() - started:.0f}s)")
+    also = f", {len(skipped)} skipped in {args.engine}" if skipped else ""
+    print(f"browser-check: ok, {passed} of {len(CHECKS)} checks{also} ({time.monotonic() - started:.0f}s)")
 
 
 def report(run, name, error):

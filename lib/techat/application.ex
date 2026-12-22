@@ -142,7 +142,7 @@ defmodule Techat.Application do
         :ok
 
       {:error, sentence} ->
-        IO.puts(:stderr, sentence)
+        Techat.SchemaCheck.print_refusal(sentence)
         System.halt(1)
     end
   end

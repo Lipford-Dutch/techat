@@ -97,12 +97,47 @@ defmodule Techat.Accounts.SetupCodeTest do
   end
 
   test "at start, a server with no owner logs a new code; with an owner it logs nothing" do
-    log = ExUnit.CaptureLog.capture_log(fn -> SetupCode.announce() end)
+    log = ExUnit.CaptureLog.capture_log(fn -> SetupCode.announce(false) end)
     [_, code] = Regex.run(~r/setup code: ([1-9A-Za-z-]+)/, log)
     assert SetupCode.valid?(code)
     assert log =~ "techatctl setup-code"
 
     owner_fixture()
-    assert ExUnit.CaptureLog.capture_log(fn -> SetupCode.announce() end) == ""
+    assert ExUnit.CaptureLog.capture_log(fn -> SetupCode.announce(false) end) == ""
+  end
+
+  test "a server only this computer can reach, asking it no code, makes none and says so" do
+    log = ExUnit.CaptureLog.capture_log(fn -> SetupCode.announce(true) end)
+    assert log =~ "techat has no owner yet. Open techat on this computer."
+    refute log =~ "setup code"
+    assert stored_hash() == nil
+  end
+
+  test "only local setup on a loopback address counts as this computer only" do
+    endpoint = Application.get_env(:techat, TechatWeb.Endpoint)
+    local_setup = Application.get_env(:techat, :local_setup)
+
+    on_exit(fn ->
+      Application.put_env(:techat, TechatWeb.Endpoint, endpoint)
+      Application.put_env(:techat, :local_setup, local_setup)
+    end)
+
+    for {local_setup, ip, expected} <- [
+          {true, {127, 0, 0, 1}, true},
+          {true, {0, 0, 0, 0, 0, 0, 0, 1}, true},
+          {true, {0, 0, 0, 0, 0, 0, 0, 0}, false},
+          {true, {192, 168, 1, 4}, false},
+          {false, {127, 0, 0, 1}, false}
+        ] do
+      Application.put_env(:techat, :local_setup, local_setup)
+
+      Application.put_env(
+        :techat,
+        TechatWeb.Endpoint,
+        Keyword.put(endpoint, :http, Keyword.put(endpoint[:http] || [], :ip, ip))
+      )
+
+      assert SetupCode.local_only?() == expected, inspect({local_setup, ip})
+    end
   end
 end

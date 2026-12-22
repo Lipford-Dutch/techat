@@ -196,8 +196,16 @@ if config_env() == :prod do
 
   # The database file lives in the folder TECHAT_DATA names (see Techat.Data),
   # which prod requires; fail at boot rather than on the first query.
+  server? = System.get_env("PHX_SERVER")
+  opens_nothing? = System.get_env("TECHAT_CTL_OPENS_NOTHING") == "true"
+
+  # `techatctl help` and `version` open nothing, so they run with none
+  # (the script sets TECHAT_CTL_OPENS_NOTHING for those two alone).
   data_dir =
     case String.trim(System.get_env("TECHAT_DATA", "")) do
+      "" when server? == nil and opens_nothing? ->
+        nil
+
       "" ->
         raise "TECHAT_DATA is not set; set it to the folder that holds techat's database and uploads, " <>
                 "for example TECHAT_DATA=/var/lib/techat."
@@ -213,10 +221,11 @@ if config_env() == :prod do
   # kept in the data folder readable by its owner only, so an install needs
   # no secret pasted in. Written to a temporary name and renamed, so a
   # half-written file is never read as the key. Made by the server only.
-  server? = System.get_env("PHX_SERVER")
-
   secret_key_base =
     case System.get_env("SECRET_KEY_BASE", "") do
+      "" when data_dir == nil ->
+        Base.encode64(:crypto.strong_rand_bytes(48))
+
       "" ->
         path = Path.join(Path.expand(data_dir), "secret_key_base")
 
