@@ -22,17 +22,25 @@ defmodule TechatWeb.Api.Multipart do
   was counted as `:reserved`, so a posted message is charged once; the
   caller gives the bytes back with `finish/2` when no message was made.
 
-  A small watcher process outlives the request: whatever ends it (a
-  refusal, a body cut short, the client going away, the request process
-  being killed), the request's folder is removed and bytes counted for an
-  upload that made no message are given back. It also ends a read that is
-  too slow: after a #{div(60_000, 1000)} s grace the body must keep an average of at
-  least 64 KB/s (512 kbit/s, a slow mobile uplink). A full upload of the
-  largest message at that rate still fits; a client sending a byte now and
-  then is stopped within about a minute. A body that blocks mid-chunk
-  cannot be interrupted from inside the request, so the watcher ends the
-  request process itself. Anything a crash of the whole server leaves
-  behind is removed by `Techat.Uploads.sweep/1`.
+  The request and a small watcher process share the count of bytes read
+  and a flag saying the cleanup was done, so it is done exactly once, by
+  whichever of them gets there first: the request in `finish/2` or on a
+  failed read (also when the watcher is no longer alive), the watcher
+  when the request process goes away (the client leaving, the request
+  being killed). Either way the request's folder is removed and bytes
+  counted for an upload that made no message are given back. A read that
+  finds the watcher gone stops, since nothing would then end it if it
+  were too slow.
+
+  The watcher also ends a read that is too slow: after a
+  #{div(60_000, 1000)} s grace the body must keep an average of at least
+  64 KB/s (512 kbit/s, a slow mobile uplink), checked once a second on a
+  timer of its own that arriving bytes cannot put off. A full upload of
+  the largest message at that rate still fits; a client sending a byte
+  now and then is stopped within about a minute. A body that blocks
+  mid-chunk cannot be interrupted from inside the request, so the watcher
+  ends the request process itself. Anything a crash of the whole server
+  leaves behind is removed by `Techat.Uploads.sweep/1`.
   """
 
   alias Techat.Uploads
@@ -59,7 +67,7 @@ defmodule TechatWeb.Api.Multipart do
 
   @doc """
   Reads the body for `member_id`:
-  `{:ok, %{files: [%{path:, name:, reserved:}], fields: %{}, guard: pid}, conn}`,
+  `{:ok, %{files: [%{path:, name:, reserved:}], fields: %{}, upload: upload}, conn}`,
   or `{:error, reason, conn}` with everything already removed and given
   back. `reason` is `:not_multipart`, `:malformed`, `:headers_too_long`,
   `{:duplicate, name}`, `{:unknown_part, name}`, `{:field_too_long, name}`,
@@ -75,29 +83,34 @@ defmodule TechatWeb.Api.Multipart do
         )
 
       File.mkdir_p!(dir)
-      guard = start_guard(self(), dir, member_id)
-      state = %{dir: dir, guard: guard, member_id: member_id}
+      # Slot 1: bytes counted; slot 2: 1 once the cleanup was done.
+      shared = :atomics.new(2, signed: false)
+      upload = %{dir: dir, member_id: member_id, shared: shared, guard: nil}
+      upload = %{upload | guard: start_guard(self(), upload)}
 
       result =
         try do
-          parts(conn, state, %{files: [], fields: %{}})
+          parts(conn, upload, %{files: [], fields: %{}})
         rescue
           # A body cut short (Plug raises "invalid multipart") or a read
           # that timed out (Bandit raises a 4xx).
           error ->
             if Plug.Exception.status(error) in 400..499 or
-                 match?(%RuntimeError{message: "invalid multipart" <> _}, error),
-               do: {:error, :malformed, conn},
-               else: reraise(error, __STACKTRACE__)
+                 match?(%RuntimeError{message: "invalid multipart" <> _}, error) do
+              {:error, :malformed, conn}
+            else
+              finish(%{upload: upload}, false)
+              reraise(error, __STACKTRACE__)
+            end
         end
 
       case result do
         {:ok, form, conn} ->
-          send(guard, :read_done)
-          {:ok, %{form | files: Enum.reverse(form.files)} |> Map.put(:guard, guard), conn}
+          send(upload.guard, :read_done)
+          {:ok, %{form | files: Enum.reverse(form.files)} |> Map.put(:upload, upload), conn}
 
         {:error, reason, conn} ->
-          finish(%{guard: guard}, false)
+          finish(%{upload: upload}, false)
           {:error, reason, conn}
       end
     else
@@ -106,22 +119,27 @@ defmodule TechatWeb.Api.Multipart do
   end
 
   @doc """
-  Ends the upload: removes its folder and, unless `posted?` (its bytes
-  went into a message), gives back the bytes it counted. Waits for it, so
-  the folder is gone when this returns.
+  Ends the upload: stops its watcher, removes its folder and, unless
+  `posted?` (its bytes went into a message), gives back the bytes it
+  counted. Done here, in the calling process, so the folder is gone when
+  this returns, whether or not the watcher is still alive.
   """
-  def finish(%{guard: guard}, posted?) when is_pid(guard) do
-    ref = Process.monitor(guard)
-    send(guard, {:finish, posted?})
-
-    receive do
-      {:DOWN, ^ref, :process, _, _} -> :ok
-    after
-      5_000 -> :ok
-    end
+  def finish(%{upload: upload}, posted?) do
+    Process.exit(upload.guard, :kill)
+    clean_up(upload, posted?)
   end
 
   def finish(_form, _posted?), do: :ok
+
+  # Done once, by the request or the watcher, whichever claims it first.
+  defp clean_up(upload, posted?) do
+    if :atomics.compare_exchange(upload.shared, 2, 0, 1) == :ok do
+      unless posted?, do: ByteLimiter.release(upload.member_id, :atomics.get(upload.shared, 1))
+      File.rm_rf(upload.dir)
+    end
+
+    :ok
+  end
 
   defp multipart?(conn) do
     with [type | _] <- Plug.Conn.get_req_header(conn, "content-type"),
@@ -175,14 +193,13 @@ defmodule TechatWeb.Api.Multipart do
   def filename(%{"filename*" => value} = params) do
     with [charset, _language, encoded] <- String.split(value, "'", parts: 3),
          "utf-8" <- String.downcase(charset),
+         false <- Regex.match?(~r/%(?![0-9A-Fa-f]{2})/, encoded),
          name = URI.decode(encoded),
          true <- String.valid?(name) do
       name
     else
       _ -> filename(Map.delete(params, "filename*"))
     end
-  rescue
-    ArgumentError -> filename(Map.delete(params, "filename*"))
   end
 
   def filename(%{"filename" => name}), do: name
@@ -226,6 +243,10 @@ defmodule TechatWeb.Api.Multipart do
   end
 
   defp copy(conn, state, io, size, max) do
+    # The watcher is what ends a read that is too slow; without it the read
+    # does not go on.
+    unless Process.alive?(state.guard), do: raise("the upload's watcher stopped")
+
     case Plug.Conn.read_part_body(conn, length: @chunk, read_length: @chunk) do
       {:done, conn} ->
         {:error, :malformed, conn}
@@ -241,7 +262,7 @@ defmodule TechatWeb.Api.Multipart do
             {:error, :upload_bytes_exceeded, conn}
 
           true ->
-            send(state.guard, {:counted, byte_size(data)})
+            :atomics.add(state.shared, 1, byte_size(data))
 
             cond do
               :ok != IO.binwrite(io, data) -> {:error, :malformed, conn}
@@ -254,51 +275,46 @@ defmodule TechatWeb.Api.Multipart do
 
   ## The watcher
 
-  defp start_guard(owner, dir, member_id) do
+  defp start_guard(owner, upload) do
     spawn(fn ->
       ref = Process.monitor(owner)
+      grace_ms = grace_ms()
+      tick = min(1_000, grace_ms)
+      Process.send_after(self(), :tick, tick)
 
       guard(%{
+        upload: upload,
         owner: owner,
         ref: ref,
-        dir: dir,
-        member_id: member_id,
-        counted: 0,
         started: System.monotonic_time(:millisecond),
-        grace_ms: grace_ms(),
+        grace_ms: grace_ms,
+        tick: tick,
         rate: min_bytes_per_second(),
         reading?: true
       })
     end)
   end
 
+  # The rate is checked on a timer of its own, so nothing the request does
+  # can put the check off.
   defp guard(state) do
     receive do
-      {:counted, bytes} ->
-        guard(%{state | counted: state.counted + bytes})
+      :tick ->
+        if state.reading? and too_slow?(state), do: Process.exit(state.owner, :kill)
+        Process.send_after(self(), :tick, state.tick)
+        guard(state)
 
       :read_done ->
         guard(%{state | reading?: false})
 
-      {:finish, posted?} ->
-        done(state, posted?)
-
       {:DOWN, ref, :process, _, _} when ref == state.ref ->
-        done(state, false)
-    after
-      min(1_000, state.grace_ms) ->
-        if state.reading? and too_slow?(state), do: Process.exit(state.owner, :kill)
-        guard(state)
+        clean_up(state.upload, false)
     end
   end
 
   defp too_slow?(state) do
     elapsed = System.monotonic_time(:millisecond) - state.started
-    elapsed > state.grace_ms + div(state.counted * 1000, state.rate)
-  end
-
-  defp done(state, posted?) do
-    unless posted?, do: ByteLimiter.release(state.member_id, state.counted)
-    File.rm_rf(state.dir)
+    counted = :atomics.get(state.upload.shared, 1)
+    elapsed > state.grace_ms + div(counted * 1000, state.rate)
   end
 end

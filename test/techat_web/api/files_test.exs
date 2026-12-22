@@ -738,7 +738,7 @@ defmodule TechatWeb.Api.FilesTest do
           Process.sleep(:infinity)
         end)
 
-      assert_receive {:form, %{files: [%{path: path}], guard: guard}}, 5_000
+      assert_receive {:form, %{files: [%{path: path}], upload: %{guard: guard}}}, 5_000
       assert File.exists?(path)
       ref = Process.monitor(guard)
       Process.exit(reader, :kill)
@@ -769,6 +769,62 @@ defmodule TechatWeb.Api.FilesTest do
       # The server ends the request: the socket closes without an answer.
       assert {:error, :closed} = :gen_tcp.recv(socket, 0, 5_000)
       assert eventually(fn -> pending_entries() == [] end)
+    end
+
+    test "a steady body below the slowest rate is ended, however often it sends", ctx do
+      Application.put_env(:techat, TechatWeb.Api.Multipart,
+        grace_ms: 1_000,
+        min_bytes_per_second: 1_000_000
+      )
+
+      port = live_server()
+      {boundary, full} = multipart([{:file, "a.bin", :binary.copy("x", 3_000_000)}])
+      socket = partial_upload(port, ctx.token, {boundary, full}, 1_000)
+      started = System.monotonic_time(:millisecond)
+
+      # 70 KB every 400 ms, about 175 KB/s: each chunk arrives well inside
+      # the watcher's tick, so a check that waited for a quiet tick would
+      # never come.
+      result =
+        Enum.reduce_while(0..14, :open, fn i, _ ->
+          if i > 0, do: Process.sleep(400)
+          chunk = binary_part(full, 1_000 + i * 70_000, 70_000)
+
+          case :gen_tcp.send(socket, chunk) do
+            :ok -> {:cont, :open}
+            {:error, _} -> {:halt, :closed}
+          end
+        end)
+
+      closed =
+        result == :closed or match?({:error, _}, :gen_tcp.recv(socket, 0, 1_000))
+
+      assert closed
+      assert System.monotonic_time(:millisecond) - started < 5_000
+      assert eventually(fn -> pending_entries() == [] end)
+    end
+
+    test "when the watcher is gone, finishing still removes the files and gives the bytes back",
+         ctx do
+      put_upload_config(max_upload_mb_per_hour: 1)
+      {boundary, body} = multipart([{:file, "a.bin", :binary.copy("x", 600_000)}])
+
+      conn =
+        Phoenix.ConnTest.build_conn(:post, "/api/rooms/general/files", body)
+        |> Plug.Conn.put_req_header("content-type", "multipart/form-data; boundary=#{boundary}")
+
+      {:ok, %{files: [%{path: path}], upload: %{guard: guard}} = form, _conn} =
+        TechatWeb.Api.Multipart.read(conn, ctx.agent.id)
+
+      ref = Process.monitor(guard)
+      Process.exit(guard, :kill)
+      assert_receive {:DOWN, ^ref, :process, _, _}
+      assert File.exists?(path)
+
+      assert :ok = TechatWeb.Api.Multipart.finish(form, false)
+      refute File.exists?(path)
+      assert pending_entries() == []
+      assert :ok = Techat.Uploads.ByteLimiter.reserve(ctx.agent.id, 900_000)
     end
 
     test "the sweep removes what a dead upload left in the pending folder" do
@@ -836,6 +892,22 @@ defmodule TechatWeb.Api.FilesTest do
 
     assert TechatWeb.Api.Multipart.filename(%{"filename*" => "latin1''x", "filename" => "y"}) ==
              "y"
+
+    # A bad percent sequence is not a name: the plain filename is used.
+    for bad <- ["bad%ZZ.txt", "bad%2.txt", "bad%"] do
+      assert TechatWeb.Api.Multipart.filename(%{
+               "filename*" => "UTF-8''" <> bad,
+               "filename" => "plain.txt"
+             }) == "plain.txt"
+    end
+
+    conn =
+      post_files(ctx.token, "general", [
+        {:raw_file, ~s(form-data; name="file"; filename*=UTF-8''bad%ZZ.txt; filename="ok.txt"),
+         "x"}
+      ])
+
+    assert [%{"name" => "ok.txt"}] = json!(conn, 201)["files"]
   end
 
   test "the address never sends a Referer: on a download, a 404 and a 400", ctx do
