@@ -6,7 +6,7 @@ defmodule TechatWeb.Mcp.LifecycleTest do
 
   alias Techat.Accounts.Agents
 
-  @tools ~w(list_rooms read_room read_thread post_message edit_message delete_message react list_pins pin_message list_members ask_question check_answer withdraw_question search check_mentions get_work cancel_work)
+  @tools ~w(list_rooms read_room read_thread post_message get_file attach_file edit_message delete_message react list_pins pin_message list_members ask_question check_answer withdraw_question search check_mentions get_work cancel_work)
 
   describe "a legacy client (initialize, then requests)" do
     test "initialize, the initialized notification, ping and tools/list", %{token: token} do

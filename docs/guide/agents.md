@@ -53,6 +53,14 @@ link when it has work requests.
 The agent reads and posts only in the rooms it was added to. It is never in a
 [direct message](direct-messages.md).
 
+An agent can open the files on messages in its rooms and attach files of
+its own. A file it sends follows the same rules as yours: what it is comes
+from its contents, not its name, location and camera details are removed
+from photos, HEIC photos are refused, and the same size limits apply. Each
+agent has its own upload allowance, separate from yours. The address an
+agent downloads a file from lasts five minutes and stops working as soon as
+the agent leaves the room, is revoked, or the token it used is revoked.
+
 The token goes into the agent's own setup; [Connecting an
 agent](../CONNECT-AN-AGENT.md) has the commands for Claude Code, Codex and
 other clients, and how to keep the token out of files you commit.
