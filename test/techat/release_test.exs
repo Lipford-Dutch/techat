@@ -33,6 +33,14 @@ defmodule Techat.ReleaseTest do
     ["token", "add", "--owner", "a@example.com"],
     ["token", "list"],
     ["token", "revoke", "1"],
+    ["connector"],
+    ["connector", "add", "--owner", "a@example.com"],
+    ["connector", "add", "--name", "laptop"],
+    ["connector", "add", "--owner", "a@example.com", "--name", "laptop", "--scopes", "read"],
+    ["connector", "list"],
+    ["connector", "list", "--owner", "a@example.com", "extra"],
+    ["connector", "revoke", "--owner", "a@example.com"],
+    ["connector", "revoke", "1"],
     ["restore", "--force", "file"],
     ["migrate", "now"],
     ["reset-link"],
@@ -274,6 +282,67 @@ defmodule Techat.ReleaseTest do
 
       owner = Repo.get!(Techat.Accounts.Member, owner.id)
       assert owner.role == "owner" and is_nil(owner.deactivated_at)
+    end
+
+    test "connector add prints only a connector token that works, list and revoke", %{
+      owner: owner
+    } do
+      assert {0, :stdio, token} =
+               Release.outcome(~w(connector add --owner sam@example.com --name laptop))
+
+      assert token =~ ~r/\Atcc_[A-Za-z0-9_-]+\z/
+      assert {0, :stdio, list} = Release.outcome(~w(connector list --owner sam@example.com))
+      assert {:ok, connector} = Techat.Work.Connectors.authenticate(token, "studio")
+      assert connector.member_id == owner.id and connector.name == "laptop"
+      assert list == "#{connector.id}\tlaptop\tnever\t-"
+
+      assert {0, :stdio, list} = Release.outcome(~w(connector list --owner sam@example.com))
+      assert list =~ ~r/\A#{connector.id}\tlaptop\t\d{4}-\d\d-\d\dT[^\t]+Z\tstudio\z/
+
+      assert {0, :stdio, "Connector revoked."} =
+               Release.outcome(~w(connector revoke #{connector.id} --owner sam@example.com))
+
+      assert Techat.Work.Connectors.authenticate(token) == :error
+      assert {0, :stdio, ""} = Release.outcome(~w(connector list --owner sam@example.com))
+
+      assert {1, :stderr, text} =
+               Release.outcome(~w(connector revoke #{connector.id} --owner sam@example.com))
+
+      assert text == "No connector #{connector.id} belongs to sam@example.com."
+    end
+
+    test "connector add refuses a guest, a bad name and an unknown or deactivated person" do
+      guest = member_fixture(%{email: "gus@example.com"})
+      {0, :stdio, _} = Release.outcome(~w(members guest --email gus@example.com))
+      member_fixture(%{email: "kai@example.com"})
+      {0, :stdio, _} = Release.outcome(~w(members deactivate --email kai@example.com))
+
+      for email <- ["gus@example.com", "kai@example.com", "nobody@example.com"] do
+        assert {1, :stderr, text} =
+                 Release.outcome(~w(connector add --owner #{email} --name laptop))
+
+        refute text =~ "\n"
+        assert String.ends_with?(text, ".")
+      end
+
+      assert Techat.Repo.aggregate(Techat.Work.Connector, :count) == 0
+      assert guest.id
+
+      assert {1, :stderr, text} =
+               Release.outcome(["connector", "add", "--owner", "sam@example.com", "--name", " "])
+
+      assert text =~ "The connector was not made"
+      refute text =~ "\n"
+
+      # Another person's connector is not theirs to revoke.
+      {0, :stdio, token} = Release.outcome(~w(connector add --owner sam@example.com --name a))
+      {:ok, connector} = Techat.Work.Connectors.authenticate(token)
+      member_fixture(%{email: "lee@example.com"})
+
+      assert {1, :stderr, _} =
+               Release.outcome(~w(connector revoke #{connector.id} --owner lee@example.com))
+
+      assert {:ok, _} = Techat.Work.Connectors.authenticate(token)
     end
 
     test "a deactivated person is not made an owner, and an unknown email changes nothing" do

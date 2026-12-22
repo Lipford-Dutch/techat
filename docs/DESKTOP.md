@@ -89,9 +89,15 @@ The app data folder is
 
 ## Links and downloads
 
-- A link in a message opens in your default browser. A link to the server in
-  use (an `?at=` link to another message, for example) opens in the app's
-  window instead. The app never opens a second window.
+- A link in a message opens in your default browser when you click it. A
+  link to the server in use (an `?at=` link to another message, for
+  example) opens in the app's window instead. The app never opens a second
+  window. Only `http` and `https` links open: `mailto:`, `tel:`, `file:`
+  and every other scheme do nothing, and so does a link with a user name or
+  password in it. To keep a page from opening tabs by itself, at most one
+  link opens every 2 seconds and 5 a minute for each server, and only while
+  the techat window is in front; the rest do nothing, with one line a
+  minute in `logs/desktop.log`.
 - An attachment's **Download** saves the file in your Downloads folder and
   shows it there (in Finder on a Mac), and a file is shown only if it landed
   in that folder. Downloads are taken only from the server in use. The
@@ -123,6 +129,9 @@ instead:
   server, what came meanwhile is one notification, "12 new messages while
   you were away" (counted over at most 200), which opens the server's start
   page.
+- **At most 10 a minute.** More in one minute are held back and counted;
+  when the minute is over they are one notification, "5 more messages",
+  which opens the server's start page.
 - **A click** brings the window forward and, on Windows and Linux, opens
   the room or thread, if that server is still the one in use. On a Mac a
   click brings techat forward and does not open the room: to learn of a
@@ -160,8 +169,29 @@ itself. It does not: that would copy your sign-in out of the webview into
 the app, and the app has no HTTP client of its own. The page already holds
 the sign-in, and a page can be given one narrow command.
 
-**What a server can make the app do.** Exactly two things: show a
-notification and set the number on the app's icon.
+**What a server can make the app do.** The page of the server in use, and
+only that origin, may:
+
+1. show a system notification, at most 10 a minute, a click on it opening
+   only a path on that same server;
+2. set the number on the app's icon;
+3. when you click a link in it to another site (a link with
+   `target="_blank"`, as every link in a message is), have that `http` or
+   `https` address open in your default browser: at most one every 2
+   seconds and 5 a minute, only while the techat window is in front.
+
+Nothing else. It cannot call any other command of the app (switch servers,
+read the server list, open the logs, quit), show the launcher, open a
+second window, open anything but `http` and `https` outside, or take the
+window to another site: a page, or a frame inside it, that sends itself to
+another origin goes nowhere and nothing opens. Tauri cannot tell the app
+whether a person clicked (it hands over the address alone, on every
+platform), which is why the third is bounded by focus and count rather
+than by the click itself: a page can still open a few tabs by itself while
+the window is in front, never more than that limit. On Windows, WebView2
+asks the app only about the top page, so an `<iframe>` of another site
+loads inside its frame there, as in any browser, with no access to the app
+and nothing opened outside.
 
 - `desktop_notify` is granted at run time to the server in use only, by its
   exact origin (scheme, host and port), the first time the app opens it:
@@ -178,10 +208,14 @@ notification and set the number on the app's icon.
   page asking is on the server in use; a server you switched away from, or
   edited, gets nothing. The window never shows any other site anyway.
 - What a page hands over is treated as untrusted: a title and body are cut
-  to 120 and 240 characters and stripped of control characters, a click
+  to 120 and 240 characters and stripped of control characters and of the
+  invisible characters that can reverse text or hide in a name (bidi
+  overrides, isolates and marks, the zero-width space and non-joiner, the
+  byte order mark; the zero-width joiner emoji need stays), a click
   opens only a path on that same server, at most 20 items are taken from one
-  call and at most 10 notifications are shown in a minute, and the same item
-  is never shown twice.
+  call and at most 10 notifications are shown in a minute (the rest become
+  one "5 more messages" when the minute is over), and the same item is
+  never shown twice.
 
 ## The unread count
 
@@ -215,7 +249,9 @@ fixed `User-Agent: techat-desktop`. When a newer version than the app's own
 exists, the launcher shows a quiet line, "techat 1.4.1 is available", with
 **Download**, and the app menu (the **techat** menu on a Mac, **Workspace**
 elsewhere) gets an item that does the same. **Download** opens the release
-page in your browser. Pre-releases and drafts are ignored. Offline, a
+page in your browser. Pre-releases and drafts are ignored, and an app that
+is itself a pre-release (`1.4.0-rc1`) is told when its release (`1.4.0`)
+is out. Offline, a
 refusal (GitHub allows 60 such requests an hour per address) or a timeout
 (10 seconds) does nothing, silently. The app makes the request with the
 system's own `curl`, by its full path (`/usr/bin/curl` on a Mac,
@@ -223,7 +259,9 @@ system's own `curl`, by its full path (`/usr/bin/curl` on a Mac,
 Windows folder), never one found first on `PATH`; without it there is no
 check. It runs with `-q` and without proxy settings, so no `.curlrc`,
 `CURL_HOME` or proxy can change or redirect the request (behind a proxy
-that is the only way out, the check finds nothing).
+that is the only way out, the check finds nothing), and over `https` only,
+redirects included (`--proto =https --proto-redir =https`), so a redirect
+cannot take it down to plain `http`.
 
 To turn the check off, open **Workspace → Switch Server / Workspace…** and
 clear **Check for updates**. The choice is kept in `desktop-settings.json`
@@ -272,11 +310,13 @@ it. **Workspace → Reload** (`Cmd+R` or `Ctrl+R`) reloads the current page.
   `http://` is accepted only for `localhost` and `127.0.0.1`. `javascript:`,
   `file:`, `data:`, `ftp:` and every other scheme are refused.
 - **The window stays on one server.** It shows only the exact origin in use
-  (scheme, host and port) and the app's own launcher. Any other `http` or
-  `https` link opens in your default browser, whether it is followed in the
-  page or asks for a new window (`target="_blank"`, every link in a message).
-  Other schemes, and links with a user name or password in them, are
-  blocked, and a page cannot open the launcher in a new window.
+  (scheme, host and port) and the app's own launcher. A page, or a frame in
+  it, that goes to any other address is stopped and nothing opens. A link
+  that asks for a new window (`target="_blank"`, every link in a message)
+  to another `http` or `https` address opens in your default browser,
+  within the limit above (see Notifications, "What a server can make the
+  app do"). Other schemes, and links with a user name or password in them,
+  are blocked, and a page cannot open the launcher in a new window.
 - **The local workspace is loopback only.** It listens on `127.0.0.1`, never
   on the network.
 - **No stored passwords.** The app never stores passwords or tokens. Each
@@ -288,6 +328,14 @@ it. **Workspace → Reload** (`Cmd+R` or `Ctrl+R`) reloads the current page.
   remote, cannot call them. The server in use may call one command,
   `desktop_notify`, which shows a notification and sets the unread count
   and nothing else (see Notifications).
+- **System programs by their full path.** What the app runs to open a link
+  or a folder, or to check on and stop its server, is the system's own copy,
+  never one found first on `PATH`: `/usr/bin/open` and `/bin/kill` on a
+  Mac; `xdg-open` and `kill` from `/usr/bin`, else `/bin`, on Linux;
+  `taskkill.exe` and `rundll32.exe` in `System32`, PowerShell in
+  `System32\WindowsPowerShell\v1.0` and `explorer.exe` in the Windows
+  folder (found from `SystemRoot`, never a drive letter). Where one is
+  missing, what needed it does nothing.
 
 ## Where it lives
 

@@ -15,6 +15,11 @@ defmodule Techat.Push.Payload do
   @max_bytes 3_000
   @icon "/images/icon-192.png"
 
+  # Bidi embeddings, overrides, isolates and marks, which can make a title
+  # display reversed or pass for another name, and the zero-width space,
+  # non-joiner and byte order mark. The zero-width joiner stays: emoji need it.
+  @invisible ~r/[\x{202A}-\x{202E}\x{2066}-\x{2069}\x{200E}\x{200F}\x{061C}\x{200B}\x{200C}\x{FEFF}]/u
+
   @doc "The largest payload ever sent, in bytes."
   def max_bytes, do: @max_bytes
 
@@ -46,8 +51,8 @@ defmodule Techat.Push.Payload do
       end
 
     %{
-      "title" => cut(target.title),
-      "body" => cut(body),
+      "title" => target.title |> visible() |> cut(),
+      "body" => body |> visible() |> cut(),
       "url" => path!(target.url),
       "tag" => target.tag,
       "icon" => @icon
@@ -80,6 +85,18 @@ defmodule Techat.Push.Payload do
 
   defp plain(nil), do: nil
   defp plain(markdown), do: Techat.Search.PlainText.from_markdown(markdown)
+
+  @doc """
+  Text as a notification shows it: without the characters in `@invisible`,
+  and with each run of control characters one space. The desktop app does
+  the same to what a page hands it (`desktop/src-tauri/src/notify.rs`).
+  """
+  def visible(text) when is_binary(text) do
+    text
+    |> String.replace(@invisible, "")
+    |> String.replace(~r/[[:cntrl:]]+/u, " ")
+    |> String.trim()
+  end
 
   @doc """
   Cuts text to #{@text_max} characters and #{@text_max_bytes} bytes, ending

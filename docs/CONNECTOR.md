@@ -125,6 +125,14 @@ another machine, set `GOOS` (`linux`, `darwin` or `windows`) and `GOARCH` (`amd6
    # then paste the token into that file with your editor
    ```
 
+   On a computer with no browser, whoever runs the techat server can make
+   the token for you instead, and it prints only the token:
+   `techatctl connector add --owner you@example.com --name laptop` (in
+   Docker, `docker compose exec techat techatctl connector add …`; from a
+   clone, `mix techat.connector add …`). `techatctl connector list --owner
+   EMAIL` and `techatctl connector revoke ID --owner EMAIL` do what the page
+   does.
+
    That is the folder `init` writes to on Linux. On macOS, or with
    `XDG_CONFIG_HOME` set, put the file in the folder step 2 names instead
    (the sample's `token_file` points there), or change `token_file`.

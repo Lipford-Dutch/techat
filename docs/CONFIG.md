@@ -160,6 +160,7 @@ The image sets these and you should not need to: `TECHAT_DATA=/data`,
 `PORT=4000`, `LANG=C.UTF-8`, `RELEASE_TMP=/tmp` (the release writes its
 runtime settings there, since its own files are read-only) and
 `RELEASE_DISTRIBUTION=none` (no Erlang distribution port, so the web port is
-the only one open). `bin/server`, which the image starts, sets
+the only one open; a release started without Docker defaults to it too, see
+`docs/DEPLOY.md`, "Erlang distribution"). `bin/server`, which the image starts, sets
 `PHX_SERVER=true`; `techatctl` unsets it, so a command never starts a second
 web server.

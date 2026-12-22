@@ -54,6 +54,10 @@ defmodule Techat.Release do
     token list --owner EMAIL            id, name, scopes and last use of a person's tokens
     token rotate TOKEN_ID --owner EMAIL a new value for a token; prints only the token
     token revoke TOKEN_ID --owner EMAIL revoke a personal access token
+    connector add --owner EMAIL --name NAME
+                                        a connector token for that person; prints only the token
+    connector list --owner EMAIL        id, name, last check-in and machine of a person's connectors
+    connector revoke ID --owner EMAIL   revoke a connector; its token stops working at once
     migrate                             run database migrations
     version                             the version of techat this is
   """
@@ -246,6 +250,43 @@ defmodule Techat.Release do
       pat_command(opts.owner, fn scope ->
         with :ok <- Techat.Accounts.PersonalTokens.revoke_token(scope, id),
              do: {:ok, "Token revoked."}
+      end)
+    end
+  end
+
+  defp command(["connector", "add" | args]) do
+    with {:ok, %{owner: owner, name: name}} <- options(args, [:owner, :name]) do
+      connector_command(owner, fn scope ->
+        case Techat.Work.Connectors.add_connector(scope, %{"name" => name}) do
+          {:ok, _connector, token} -> {:ok, token}
+          {:error, :not_found} -> {:error, :guest}
+          error -> error
+        end
+      end)
+    end
+  end
+
+  defp command(["connector", "list" | args]) do
+    with {:ok, %{owner: owner}} <- options(args, [:owner]) do
+      connector_command(owner, fn scope ->
+        {:ok,
+         scope
+         |> Techat.Work.Connectors.list_connectors()
+         |> Enum.map_join("\n", fn c ->
+           seen = if c.last_seen_at, do: DateTime.to_iso8601(c.last_seen_at), else: "never"
+           Enum.join([c.id, c.name, seen, c.machine || "-"], "\t")
+         end)}
+      end)
+    end
+  end
+
+  defp command(["connector", "revoke", id | args]) do
+    with {:ok, %{owner: owner}} <- options(args, [:owner]) do
+      connector_command(owner, fn scope ->
+        case Techat.Work.Connectors.revoke_connector(scope, id) do
+          :ok -> {:ok, "Connector revoked."}
+          _ -> {:error, "No connector #{id} belongs to #{owner}."}
+        end
       end)
     end
   end
@@ -600,6 +641,37 @@ defmodule Techat.Release do
       {:error, :too_many} -> {:error, "That person has too many tokens. Revoke one first."}
       {:error, %Ecto.Changeset{} = cs} -> {:error, "The token was not made: #{errors(cs)}"}
       _ -> {:error, "Check the owner email and token id."}
+    end
+  end
+
+  # A person's connectors, as on Connectors and tokens (`/settings/tokens`),
+  # through the same context functions (`Techat.Work.Connectors`).
+  defp connector_command(email, action) do
+    start()
+    person = active_person(email)
+
+    case person && action.(Scope.for_member(person)) do
+      nil ->
+        {:error, "No active person signs in with #{email}."}
+
+      {:ok, text} ->
+        {:ok, text}
+
+      {:error, :guest} ->
+        {:error, "A guest has no connectors. Make #{email} a member first."}
+
+      {:error, :too_fast} ->
+        {:error, "Too many connectors made just now. Try again in a minute."}
+
+      {:error, :too_many} ->
+        {:error,
+         "That person has #{Techat.Work.Connectors.max_per_person()} connectors. Revoke one first."}
+
+      {:error, %Ecto.Changeset{} = cs} ->
+        {:error, "The connector was not made: #{errors(cs)}"}
+
+      {:error, text} when is_binary(text) ->
+        {:error, text}
     end
   end
 

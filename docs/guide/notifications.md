@@ -67,7 +67,9 @@ same choices (the kinds under **What to send**, **Show message text** and
 each room's level), shows nothing for the room or thread on screen while
 its window is focused, and a click opens the room or thread (on a Mac it
 brings techat forward). After your computer sleeps, what came meanwhile
-is one notification, such as "12 new messages while you were away". Only the
+is one notification, such as "12 new messages while you were away". It
+shows at most 10 in a minute; any more become one notification, such as
+"5 more messages", when the minute is over. Only the
 server on screen notifies, and nothing comes while the app is closed: turn
 notifications on in a browser or on your phone for that. On a Mac, allow
 techat when the system asks the first time.

@@ -120,6 +120,27 @@ defmodule Techat.PushTest do
       assert String.length(title) <= 120
     end
 
+    test "the text loses direction overrides, zero-width characters and control characters" do
+      room = %Techat.Chat.Room{kind: "open", name: "general", slug: "general"}
+      # A family emoji needs its zero-width joiners.
+      family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"
+
+      target = %{
+        kind: :mentions,
+        room: room,
+        title: "Sam\u202E\u2066 in #general\u200F\u061C",
+        text: "pay\u200B\u200C\uFEFF\u202Dnow\u2069\u200E\u0007\e[31mred #{family}",
+        suffix: nil,
+        url: "/rooms/general",
+        tag: "room-1"
+      }
+
+      %{"title" => title, "body" => body} = Jason.decode!(Payload.build(target, 1, true))
+      assert title == "Sam in #general"
+      assert body == "paynow [31mred #{family}"
+      refute body =~ ~r/[\x{202A}-\x{202E}\x{2066}-\x{2069}\x{200B}\x{200C}\x{FEFF}]/u
+    end
+
     test "the address is always a path on this install" do
       assert Payload.path!("/rooms/general?at=4") == "/rooms/general?at=4"
 
