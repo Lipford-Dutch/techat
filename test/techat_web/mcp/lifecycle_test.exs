@@ -6,7 +6,7 @@ defmodule TechatWeb.Mcp.LifecycleTest do
 
   alias Techat.Accounts.Agents
 
-  @tools ~w(list_rooms read_room read_thread post_message edit_message ask_question check_answer withdraw_question search check_mentions)
+  @tools ~w(list_rooms read_room read_thread post_message edit_message delete_message react list_pins pin_message list_members ask_question check_answer withdraw_question search check_mentions get_work cancel_work)
 
   describe "a legacy client (initialize, then requests)" do
     test "initialize, the initialized notification, ping and tools/list", %{token: token} do
@@ -51,7 +51,8 @@ defmodule TechatWeb.Mcp.LifecycleTest do
 
       annotations_by_name = Map.new(tools, &{&1["name"], &1["annotations"]})
 
-      for name <- ~w(list_rooms read_room read_thread check_answer search check_mentions) do
+      for name <-
+            ~w(list_rooms read_room read_thread list_pins list_members check_answer search check_mentions get_work) do
         assert annotations_by_name[name] == %{
                  "readOnlyHint" => true,
                  "destructiveHint" => false,
@@ -60,14 +61,23 @@ defmodule TechatWeb.Mcp.LifecycleTest do
                }
       end
 
-      assert annotations_by_name["edit_message"] == %{
+      for name <- ~w(edit_message react pin_message withdraw_question) do
+        assert annotations_by_name[name] == %{
+                 "readOnlyHint" => false,
+                 "destructiveHint" => false,
+                 "idempotentHint" => true,
+                 "openWorldHint" => false
+               }
+      end
+
+      assert annotations_by_name["delete_message"] == %{
                "readOnlyHint" => false,
-               "destructiveHint" => false,
+               "destructiveHint" => true,
                "idempotentHint" => true,
                "openWorldHint" => false
              }
 
-      for name <- ~w(post_message ask_question) do
+      for name <- ~w(post_message ask_question cancel_work) do
         assert annotations_by_name[name] == %{
                  "readOnlyHint" => false,
                  "destructiveHint" => false,

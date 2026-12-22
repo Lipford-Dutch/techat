@@ -20,7 +20,7 @@ defmodule Techat.Chat.Pins do
       join: r in subquery(Access.readable_rooms(scope)),
       on: r.id == m.room_id,
       order_by: [desc: m.pinned_at],
-      preload: [:uploads, author: :owner]
+      preload: ^Message.shown()
     )
     |> Repo.all()
   end
@@ -102,7 +102,7 @@ defmodule Techat.Chat.Pins do
     with {:ok, message} <- Messages.get_message(scope, id),
          :ok <- Access.check_post(scope, message.room),
          # A guest reads the pins but does not change them.
-         true <- Access.full_member?(scope) || {:error, :not_found} do
+         true <- not Access.guest?(scope) || {:error, :not_found} do
       cond do
         message.deleted_at || message.parent_id ->
           {:error, :not_found}

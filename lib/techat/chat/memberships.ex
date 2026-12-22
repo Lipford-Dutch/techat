@@ -218,9 +218,17 @@ defmodule Techat.Chat.Memberships do
   def list_room_members(scope, %Room{} = room) do
     if Access.can_read?(scope, room) do
       from(m in Member,
+        as: :member,
         join: ms in Membership,
         on: ms.member_id == m.id and ms.room_id == ^room.id,
         where: is_nil(m.deactivated_at),
+        where:
+          is_nil(m.owner_id) or
+            exists(
+              from(o in Member,
+                where: o.id == parent_as(:member).owner_id and is_nil(o.deactivated_at)
+              )
+            ),
         order_by: [asc: fragment("lower(?)", m.name), asc: m.id],
         limit: @addable_limit,
         preload: :owner

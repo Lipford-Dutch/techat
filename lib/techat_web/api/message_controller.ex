@@ -21,16 +21,62 @@ defmodule TechatWeb.Api.MessageController do
          {:ok, after_id} <- param(Params.id(params, "after")),
          {:ok, messages, more?} <- page(scope, room, before, after_id, limit) do
       json(conn, %{
-        messages: Enum.map(messages, &JSON.message(&1, room.slug)),
+        messages: Enum.map(messages, &JSON.message(&1, room.slug, scope.member.id)),
         more: more?
       })
     end
   end
 
   def update(conn, %{"id" => id} = params) do
+    scope = conn.assigns.current_scope
+
     with {:ok, body} <- param(Params.text(params, "body", true)),
-         {:ok, message} <- Chat.edit_agent_message(conn.assigns.current_scope, id, body) do
-      json(conn, JSON.message(message, message.room.slug))
+         {:ok, message} <- Chat.update_message(scope, id, %{"body" => body}) do
+      json(conn, JSON.message(message, message.room.slug, scope.member.id))
+    end
+  end
+
+  @doc "`DELETE /api/messages/:id`: removes the caller's own message (idempotent)."
+  def delete(conn, %{"id" => id}) do
+    with {:ok, _status, _message} <-
+           Chat.delete_message_idempotent(conn.assigns.current_scope, id) do
+      send_resp(conn, :no_content, "")
+    end
+  end
+
+  @doc "`PUT /api/messages/:id/reactions/:key`: adds a reaction (idempotent)."
+  def put_reaction(conn, %{"id" => id, "key" => key}) do
+    scope = conn.assigns.current_scope
+
+    with {:ok, message} <- Chat.set_reaction(scope, id, key, true) do
+      json(conn, JSON.message(message, message.room.slug, scope.member.id))
+    end
+  end
+
+  @doc "`DELETE /api/messages/:id/reactions/:key`: removes a reaction (idempotent)."
+  def delete_reaction(conn, %{"id" => id, "key" => key}) do
+    scope = conn.assigns.current_scope
+
+    with {:ok, message} <- Chat.set_reaction(scope, id, key, false) do
+      json(conn, JSON.message(message, message.room.slug, scope.member.id))
+    end
+  end
+
+  @doc "`PUT /api/messages/:id/pin`: pins a top-level message (idempotent)."
+  def pin(conn, %{"id" => id}) do
+    scope = conn.assigns.current_scope
+
+    with {:ok, message} <- Chat.pin_message(scope, id) do
+      json(conn, JSON.message(message, message.room.slug, scope.member.id))
+    end
+  end
+
+  @doc "`DELETE /api/messages/:id/pin`: unpins a message (idempotent)."
+  def unpin(conn, %{"id" => id}) do
+    scope = conn.assigns.current_scope
+
+    with {:ok, message} <- Chat.unpin_message(scope, id) do
+      json(conn, JSON.message(message, message.room.slug, scope.member.id))
     end
   end
 
@@ -67,7 +113,7 @@ defmodule TechatWeb.Api.MessageController do
            |> replayed(scope) do
       conn
       |> put_status(:created)
-      |> json(JSON.message(message, room.slug))
+      |> json(JSON.message(message, room.slug, scope.member.id))
     end
   end
 
@@ -80,8 +126,8 @@ defmodule TechatWeb.Api.MessageController do
          {:ok, parent} <- Chat.get_thread(scope, message.room, message.id),
          {:ok, replies, more?} <- Chat.list_replies(scope, parent, before: before) do
       json(conn, %{
-        parent: JSON.message(parent, parent.room.slug),
-        replies: Enum.map(replies, &JSON.message(&1, parent.room.slug)),
+        parent: JSON.message(parent, parent.room.slug, scope.member.id),
+        replies: Enum.map(replies, &JSON.message(&1, parent.room.slug, scope.member.id)),
         more: more?
       })
     end

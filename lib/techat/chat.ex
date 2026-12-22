@@ -109,10 +109,12 @@ defmodule Techat.Chat do
   defdelegate edit_agent_message(scope, id, body), to: Messages
   defdelegate update_message(scope, id, attrs), to: Messages
   defdelegate delete_message(scope, id), to: Messages
+  defdelegate delete_message_idempotent(scope, id), to: Messages
 
   ## Reactions
 
   defdelegate toggle_reaction(scope, message_id, key), to: Reactions
+  defdelegate set_reaction(scope, message_id, key, on?), to: Reactions
   defdelegate reaction_palette, to: Reactions, as: :palette
   defdelegate reaction_summary(message, viewer_id), to: Reactions, as: :summary
 

@@ -108,7 +108,10 @@ Two ways, both in a room the agent is in:
 
 Both work in a thread too: the thread's box has the **Ask to start** button,
 and the parent message and each reply have the play-icon action. The session's
-posts then land in that thread. A message can have one request for each agent.
+posts then land in that thread. When asked on a thread reply, the work
+request carries the thread's parent message above the reply as plain text
+(`In reply to Sam: …`) so the session knows what the reply refers to. A
+message can have one request for each agent.
 
 The connector starts the agent on its owner's machine, in a folder the owner
 set up in advance. The chat supplies only the message's text: never a

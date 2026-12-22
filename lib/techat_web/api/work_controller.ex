@@ -34,6 +34,27 @@ defmodule TechatWeb.Api.WorkController do
     end
   end
 
+  @doc "`GET /api/work/:id`: follow a work request for whoever asked, the agent, or the agent's owner."
+  def show(conn, %{"id" => id}) do
+    with {:ok, request} <- Work.get_request(conn.assigns.current_scope, id) do
+      json(conn, JSON.work_request(request))
+    end
+  end
+
+  @doc "`POST /api/work/:id/cancel`: cancel a work request for whoever may cancel it on the page."
+  def cancel(conn, %{"id" => id}) do
+    case Work.cancel(conn.assigns.current_scope, id) do
+      {:ok, request} ->
+        json(conn, JSON.work_request(request))
+
+      {:error, :closed} ->
+        Errors.send_error(conn, 422, "closed", "This work request has already ended.")
+
+      error ->
+        error
+    end
+  end
+
   defp people_only(conn, %{member: %{kind: "person"}}), do: conn
 
   defp people_only(conn, _scope),

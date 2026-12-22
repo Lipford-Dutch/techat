@@ -57,6 +57,69 @@ defmodule Techat.Chat.Reactions do
     end
   end
 
+  @doc """
+  Sets the acting member's `key` reaction on the message (`on? == true`) or
+  removes it (`on? == false`), idempotently. Returns `{:ok, message}` with
+  the message reloaded (including `:room`). Enforces the same access,
+  removal and rate-limit rules as `toggle_reaction/3`.
+  """
+  def set_reaction(scope, message_id, key, on?) when is_boolean(on?) do
+    with true <- key in @keys || {:error, :unknown_reaction},
+         {:ok, message} <- Techat.Chat.Messages.get_message(scope, message_id),
+         true <- not Message.deleted?(message) || {:error, :not_found},
+         :ok <- Access.check_post(scope, message.room),
+         :ok <- Techat.Chat.ActionLimiter.hit(:react, scope.member.id),
+         {:ok, change} <- Repo.transact(fn -> apply_reaction(scope, message.id, key, on?) end) do
+      message = reload(message.id)
+
+      if change != :unchanged do
+        Events.to_room(message.room_id, {:reactions_changed, message})
+      end
+
+      {:ok, message}
+    end
+  end
+
+  defp apply_reaction(scope, message_id, key, on?) do
+    me = scope.member.id
+
+    with %Message{deleted_at: nil} = message <-
+           Repo.get(Message, message_id) || {:error, :not_found},
+         message = Repo.preload(message, :room),
+         :ok <- Access.check_post(scope, message.room) do
+      if on? do
+        case Repo.insert_all(
+               Reaction,
+               [
+                 %{
+                   message_id: message_id,
+                   member_id: me,
+                   reaction: key,
+                   inserted_at: DateTime.utc_now(:second)
+                 }
+               ],
+               on_conflict: :nothing,
+               conflict_target: [:message_id, :member_id, :reaction]
+             ) do
+          {1, _} -> {:ok, :added}
+          {0, _} -> {:ok, :unchanged}
+        end
+      else
+        case Repo.delete_all(
+               from(r in Reaction,
+                 where: r.message_id == ^message_id and r.member_id == ^me and r.reaction == ^key
+               )
+             ) do
+          {0, _} -> {:ok, :unchanged}
+          {_, _} -> {:ok, :removed}
+        end
+      end
+    else
+      %Message{} -> {:error, :not_found}
+      error -> error
+    end
+  end
+
   # Checked again under the write lock: a message removed or a room left a
   # moment ago refuses it.
   defp toggle(scope, message_id, key) do
@@ -84,7 +147,7 @@ defmodule Techat.Chat.Reactions do
   end
 
   defp reload(message_id),
-    do: Message |> Repo.get!(message_id) |> Repo.preload(Message.shown())
+    do: Message |> Repo.get!(message_id) |> Repo.preload([:room | Message.shown()])
 
   @doc false
   # The preload function `Message.shown/0` names: the reactions on these
@@ -97,6 +160,9 @@ defmodule Techat.Chat.Reactions do
     )
     |> Repo.all()
   end
+
+  @doc "Preloads reactions onto a list of messages (for queries that do not use `Message.shown/0`)."
+  def preload(messages), do: Repo.preload(messages, reactions: &for_messages/1)
 
   @doc false
   # Takes every reaction off a message being removed. Runs inside its

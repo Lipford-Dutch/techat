@@ -58,5 +58,10 @@ defmodule TechatWeb.Api.Errors do
   def refusal(:agent_not_in_room), do: "That agent is not in this room."
   def refusal(:not_joined), do: "Join the room first."
   def refusal(:one_agent), do: "Mention exactly one agent in the room."
+
+  def refusal(:unknown_reaction),
+    do: "Unknown reaction. Use one of: #{Enum.join(Techat.Chat.Reactions.keys(), ", ")}."
+
+  def refusal(:pin_limit), do: "This room already has 5 pinned messages. Unpin one first."
   def refusal(_), do: "The request was refused."
 end

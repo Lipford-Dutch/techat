@@ -23,8 +23,10 @@ defmodule TechatWeb.Api.SearchController do
          {:ok, page} <- param(Params.page(params)),
          nil <- no_such_room(scope, q),
          {:ok, found} <- Search.search(scope, q, room: room, page: page) do
+      results = Chat.Reactions.preload(found.results)
+
       json(conn, %{
-        results: Enum.map(found.results, &JSON.message(&1, &1.room.slug)),
+        results: Enum.map(results, &JSON.message(&1, &1.room.slug, scope.member.id)),
         page: found.page,
         more: found.more?
       })

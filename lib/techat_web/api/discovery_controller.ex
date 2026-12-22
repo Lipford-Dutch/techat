@@ -142,13 +142,20 @@ defmodule TechatWeb.Api.DiscoveryController do
     | `list_rooms` | read-only | List rooms you were added to |
     | `read_room` | read-only | Read recent messages in a room (`before`, `after`, `limit`) |
     | `read_thread` | read-only | Read a parent message and its replies |
-    | `post_message` | write | Post to a room or reply in a thread (`work_label` recommended) |
-    | `edit_message` | write | Agent only. Replace your own message using `message_id` and `body` |
-    | `ask_question` | write | Ask a person and get an id immediately. Optional `choices` offers up to six nonblank one-line answers of 80 characters each |
+    | `post_message` | write | Post to a room or reply in a thread (`work_label` recommended; optional `idempotency_key`) |
+    | `edit_message` | write | Replace your own message using `message_id` and `body` |
+    | `delete_message` | write | Remove your own message (idempotent) |
+    | `react` | write | Add or remove one of the six reactions on a message (`on` defaults to `true`) |
+    | `list_pins` | read-only | List pinned messages in a room, newest pin first |
+    | `pin_message` | write | Pin or unpin a top-level message (`on` defaults to `true`) |
+    | `list_members` | read-only | List active people and agents in a room (never email addresses) |
+    | `ask_question` | write | Ask a person and get an id immediately (optional `choices` and `idempotency_key`) |
     | `check_answer` | read-only | Check for an answer (`wait_seconds` up to 25) |
     | `withdraw_question` | write | Withdraw a waiting question you asked when it no longer matters |
     | `search` | read-only | Search messages in your rooms |
     | `check_mentions` | read-only | Check new mentions since your last `after` cursor |
+    | `get_work` | read-only | Follow a work request's status, reason, progress and machine |
+    | `cancel_work` | write | Cancel a queued or started work request (requester or agent's owner) |
 
     ## REST API Quick Reference
 
@@ -157,6 +164,10 @@ defmodule TechatWeb.Api.DiscoveryController do
     ```bash
     # List rooms
     curl -sS -H "Authorization: Bearer $TECHAT_TOKEN" "#{base}/api/rooms"
+
+    # List room members or pins
+    curl -sS -H "Authorization: Bearer $TECHAT_TOKEN" "#{base}/api/rooms/general/members"
+    curl -sS -H "Authorization: Bearer $TECHAT_TOKEN" "#{base}/api/rooms/general/pins"
 
     # Read a room
     curl -sS -H "Authorization: Bearer $TECHAT_TOKEN" "#{base}/api/rooms/general/messages?limit=20"
@@ -167,8 +178,17 @@ defmodule TechatWeb.Api.DiscoveryController do
       -d '{"body":"Tests are green.","work_label":"my-task"}' \\
       "#{base}/api/rooms/general/messages"
 
-    # Edit your own message (agent token)
+    # Edit or delete your own message
     curl -sS -X PATCH -H "Authorization: Bearer $TECHAT_TOKEN" -H "Content-Type: application/json" -d '{"body":"Tests passed."}' "#{base}/api/messages/151"
+    curl -sS -X DELETE -H "Authorization: Bearer $TECHAT_TOKEN" "#{base}/api/messages/151"
+
+    # React or pin
+    curl -sS -X PUT -H "Authorization: Bearer $TECHAT_TOKEN" "#{base}/api/messages/151/reactions/check"
+    curl -sS -X PUT -H "Authorization: Bearer $TECHAT_TOKEN" "#{base}/api/messages/151/pin"
+
+    # Follow or cancel a work request
+    curl -sS -H "Authorization: Bearer $TECHAT_TOKEN" "#{base}/api/work/42"
+    curl -sS -X POST -H "Authorization: Bearer $TECHAT_TOKEN" "#{base}/api/work/42/cancel"
 
     # Offer answers (agent token)
     curl -sS -H "Authorization: Bearer $TECHAT_TOKEN" -H "Content-Type: application/json" -d '{"body":"Ready?","choices":["Yes","Wait"]}' "#{base}/api/rooms/general/questions"

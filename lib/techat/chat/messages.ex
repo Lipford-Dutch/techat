@@ -11,7 +11,19 @@ defmodule Techat.Chat.Messages do
 
   import Ecto.Query, warn: false
   alias Techat.Repo
-  alias Techat.Chat.{Access, Direct, Events, Mentions, Message, PostLimiter, Room, Threads}
+
+  alias Techat.Chat.{
+    Access,
+    ActionLimiter,
+    Direct,
+    Events,
+    Mentions,
+    Message,
+    PostLimiter,
+    Room,
+    Threads
+  }
+
   alias Techat.Uploads
   alias Techat.Search.Index
 
@@ -338,12 +350,15 @@ defmodule Techat.Chat.Messages do
   in its parent's reply count or latest reply.
   """
   def delete_message(scope, id) do
-    with {:ok, message} <- own_message(scope, id) do
-      # A reply's parent counts it out in the same transaction.
-      {:ok, {message, stored_names}} =
+    with {:ok, message} <- own_message(scope, id),
+         :ok <- ActionLimiter.hit(:delete, scope.member.id) do
+      # A reply's parent counts it out in the same transaction; a waiting
+      # question on the message is withdrawn in the same transaction.
+      {:ok, {message, stored_names, withdrawn}} =
         Repo.transaction(fn ->
           Mentions.put_mentions(message, [])
           Techat.Chat.Reactions.delete_for_message(message.id)
+          withdrawn = Techat.Questions.withdraw_for([message_id: message.id], "message_deleted")
 
           removed =
             message
@@ -358,7 +373,7 @@ defmodule Techat.Chat.Messages do
 
           :ok = Index.delete(removed.id)
           if removed.parent_id, do: Threads.recount(removed.parent_id)
-          {removed, Uploads.delete_attachment_rows!(removed.id)}
+          {removed, Uploads.delete_attachment_rows!(removed.id), withdrawn}
         end)
 
       Uploads.remove_files(stored_names)
@@ -366,8 +381,32 @@ defmodule Techat.Chat.Messages do
       Events.message(:message_deleted, message)
       Events.activity(message.room_id, :changed, message)
       if message.parent_id, do: Threads.parent_changed(message.parent_id)
+      if withdrawn != [], do: Techat.Questions.announce(withdrawn)
       Techat.Work.recheck(:message_id, message.id)
       {:ok, message}
+    end
+  end
+
+  @doc """
+  Removes the acting member's own message, or succeeds when it is already
+  removed (while they may still post in its room). Used by the API and MCP
+  so retries are idempotent.
+  """
+  def delete_message_idempotent(scope, id) do
+    case delete_message(scope, id) do
+      {:ok, message} ->
+        {:ok, :deleted, message}
+
+      {:error, :not_found} ->
+        with {:ok, message} <- get_message(scope, id),
+             true <- message.author_id == scope.member.id || {:error, :not_found},
+             true <- Message.deleted?(message) || {:error, :not_found},
+             :ok <- Access.check_post(scope, message.room) do
+          {:ok, :already_deleted, message}
+        end
+
+      error ->
+        error
     end
   end
 

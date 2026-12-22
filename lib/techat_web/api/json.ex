@@ -20,8 +20,8 @@ defmodule TechatWeb.Api.JSON do
     }
   end
 
-  @doc "A message, with its room's slug."
-  def message(%Message{} = message, room_slug) do
+  @doc "A message, with its room's slug and reactions (with `mine` for `viewer_id`)."
+  def message(%Message{} = message, room_slug, viewer_id \\ nil) do
     %{
       id: message.id,
       room: room_slug,
@@ -34,11 +34,41 @@ defmodule TechatWeb.Api.JSON do
       work_label: message.work_label,
       question: question_ref(message.question),
       files: files(message.uploads),
+      reactions: reactions(message, viewer_id),
       created_at: iso(message.inserted_at),
       edited_at: iso(message.edited_at),
       deleted: Message.deleted?(message),
       url: url(message, room_slug)
     }
+  end
+
+  @doc "A pinned message: the full message shape plus its plain-text first-line `preview`."
+  def pin(%Message{} = message, room_slug, viewer_id \\ nil) do
+    message
+    |> message(room_slug, viewer_id)
+    |> Map.put(:preview, Techat.Chat.Pins.preview(message))
+  end
+
+  defp reactions(%Message{} = message, viewer_id) do
+    for r <- Techat.Chat.Reactions.summary(message, viewer_id) do
+      %{key: r.key, label: r.label, count: r.count, mine: r.mine?}
+    end
+  end
+
+  @doc "A member in a room's member list; never includes an email address."
+  def member(%Member{kind: "agent"} = m) do
+    owner =
+      case m.owner do
+        %Member{id: id, name: name} -> %{id: id, name: name}
+        _ -> nil
+      end
+
+    %{id: m.id, name: m.name, kind: "agent", owner: owner}
+  end
+
+  def member(%Member{} = m) do
+    base = %{id: m.id, name: m.name, kind: m.kind}
+    if m.role == "guest", do: Map.put(base, :role, "guest"), else: base
   end
 
   # Where a person opens the message: the room at it, or its thread.
@@ -110,7 +140,7 @@ defmodule TechatWeb.Api.JSON do
 
   defp author(%Member{} = member), do: %{id: member.id, name: member.name, kind: member.kind}
 
-  @doc "A work request just asked for: its id, status, agent, message and thread."
+  @doc "A work request: its id, status, agent, message, thread, progress and machine."
   def work_request(request) do
     %{
       id: request.id,
@@ -119,6 +149,9 @@ defmodule TechatWeb.Api.JSON do
       message_id: request.message_id,
       thread_id: request.thread_id,
       title: request.title,
+      reason: request.reason,
+      progress: request.progress,
+      machine: request.machine,
       created_at: iso(request.inserted_at)
     }
   end

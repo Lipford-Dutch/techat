@@ -22,6 +22,7 @@ defmodule Techat.Work do
   defdelegate ask_to_start(scope, message_id, agent_id), to: Requests
   defdelegate post_and_ask(scope, room, attrs, files \\ []), to: Requests
   defdelegate startable_agents(scope, room), to: Requests
+  defdelegate get_request(scope, id), to: Requests
   defdelegate cancel(scope, id), to: Requests
   defdelegate retry(scope, id), to: Requests
   defdelegate list_requests(scope, page \\ 1), to: Requests
