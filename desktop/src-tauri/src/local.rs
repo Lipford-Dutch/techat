@@ -243,10 +243,9 @@ fn process_open_files(pid: u32) -> Vec<PathBuf> {
 /// first), or every open file. `-F n` prints one `n<path>` line each.
 #[cfg(all(unix, not(target_os = "linux")))]
 fn lsof_names(pid: u32, txt_only: bool) -> Vec<PathBuf> {
-    let lsof = ["/usr/sbin/lsof", "/usr/bin/lsof"]
-        .into_iter()
-        .find(|p| Path::new(p).is_file())
-        .unwrap_or("lsof");
+    let Some(lsof) = system_program("lsof") else {
+        return Vec::new();
+    };
     let mut cmd = Command::new(lsof);
     cmd.args(["-w", "-n", "-P", "-a", "-p", &pid.to_string()]);
     if txt_only {
@@ -330,7 +329,10 @@ pub fn windows_process_is_ours(exe: &str, command_line: &str, release_dir: &str)
 
 #[cfg(unix)]
 fn process_alive(pid: u32) -> bool {
-    Command::new("kill")
+    let Some(kill) = system_program("kill") else {
+        return false;
+    };
+    Command::new(kill)
         .args(["-0", &pid.to_string()])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -344,8 +346,11 @@ fn process_alive(pid: u32) -> bool {
 /// of the data folder), then kills it if it is still there after 15 seconds.
 #[cfg(unix)]
 fn end_process(pid: u32) {
+    let Some(kill) = system_program("kill") else {
+        return;
+    };
     let signal = |sig: &str| {
-        let _ = Command::new("kill")
+        let _ = Command::new(&kill)
             .args([sig, &pid.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -375,7 +380,10 @@ fn is_our_server(pid: u32, _data_dir: &Path, release_dir: &Path) -> bool {
     let script = format!(
         "$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; if ($p) {{ $p.ExecutablePath; $p.CommandLine }}"
     );
-    let Ok(out) = Command::new("powershell")
+    let Some(powershell) = system_program("powershell") else {
+        return false;
+    };
+    let Ok(out) = Command::new(powershell)
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
@@ -393,7 +401,10 @@ fn is_our_server(pid: u32, _data_dir: &Path, release_dir: &Path) -> bool {
 
 #[cfg(target_os = "windows")]
 fn end_process(pid: u32) {
-    let _ = Command::new("taskkill")
+    let Some(taskkill) = system_program("taskkill") else {
+        return;
+    };
+    let _ = Command::new(taskkill)
         .args(["/F", "/T", "/PID", &pid.to_string()])
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
@@ -593,20 +604,74 @@ pub fn pump_into_log(
     });
 }
 
+/// A program of the system's own, by its full path: never one found first
+/// on `PATH` or in the working folder. None when it is not there, and then
+/// what needed it does nothing.
+pub fn system_program(name: &str) -> Option<PathBuf> {
+    let os = if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    };
+    let root = std::env::var_os("SystemRoot").map(PathBuf::from);
+    choose_program(os, name, root.as_deref(), |p| p.is_file())
+}
+
+/// Where `os` keeps the program `name`, in order, the first that `exists`.
+/// On Windows every one is under the Windows folder (`SystemRoot`, never a
+/// drive letter written here, and never a relative one): `System32` for
+/// `taskkill`, `rundll32` and `curl`, `System32\WindowsPowerShell\v1.0`
+/// for `powershell`, the folder itself for `explorer`. On macOS `open` is
+/// `/usr/bin/open`, `kill` `/bin/kill` and `lsof` `/usr/sbin/lsof`. Linux
+/// has no one place for `xdg-open` or `kill`: `/usr/bin` then `/bin`.
+pub fn choose_program(
+    os: &str,
+    name: &str,
+    system_root: Option<&Path>,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let candidates: Vec<PathBuf> = if os == "windows" {
+        let root = system_root.filter(|root| root.is_absolute())?;
+        let system32 = root.join("System32");
+        match name {
+            "taskkill" | "rundll32" | "curl" => vec![system32.join(format!("{name}.exe"))],
+            "powershell" => vec![system32
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe")],
+            "explorer" => vec![root.join("explorer.exe")],
+            _ => return None,
+        }
+    } else {
+        let paths: &[&str] = match (os, name) {
+            ("macos", "open") => &["/usr/bin/open"],
+            ("macos", "kill") => &["/bin/kill"],
+            ("macos", "lsof") => &["/usr/sbin/lsof", "/usr/bin/lsof"],
+            ("linux", "xdg-open") => &["/usr/bin/xdg-open", "/bin/xdg-open"],
+            ("linux", "kill") => &["/usr/bin/kill", "/bin/kill"],
+            _ => return None,
+        };
+        paths.iter().map(PathBuf::from).collect()
+    };
+    candidates.into_iter().find(|p| exists(p))
+}
+
 /// Opens a folder in the system file manager. The path is one argument,
 /// never part of a shell string.
 pub fn open_folder(path: &Path) {
     #[cfg(target_os = "macos")]
-    {
-        let _ = Command::new("open").arg(path).spawn();
+    if let Some(open) = system_program("open") {
+        let _ = Command::new(open).arg(path).spawn();
     }
     #[cfg(target_os = "linux")]
-    {
-        let _ = Command::new("xdg-open").arg(path).spawn();
+    if let Some(xdg_open) = system_program("xdg-open") {
+        let _ = Command::new(xdg_open).arg(path).spawn();
     }
     #[cfg(target_os = "windows")]
-    {
-        let _ = Command::new("explorer")
+    if let Some(explorer) = system_program("explorer") {
+        let _ = Command::new(explorer)
             .arg(path)
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
@@ -616,20 +681,18 @@ pub fn open_folder(path: &Path) {
 /// Shows a downloaded file in the system file manager.
 pub fn reveal_file(path: &Path) {
     #[cfg(target_os = "macos")]
-    {
-        let _ = Command::new("open").arg("-R").arg(path).spawn();
+    if let Some(open) = system_program("open") {
+        let _ = Command::new(open).arg("-R").arg(path).spawn();
     }
     #[cfg(target_os = "linux")]
-    {
-        if let Some(dir) = path.parent() {
-            let _ = Command::new("xdg-open").arg(dir).spawn();
-        }
+    if let (Some(dir), Some(xdg_open)) = (path.parent(), system_program("xdg-open")) {
+        let _ = Command::new(xdg_open).arg(dir).spawn();
     }
     #[cfg(target_os = "windows")]
-    {
+    if let Some(explorer) = system_program("explorer") {
         let mut arg = std::ffi::OsString::from("/select,");
         arg.push(path.as_os_str());
-        let _ = Command::new("explorer")
+        let _ = Command::new(explorer)
             .arg(arg)
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
@@ -641,6 +704,75 @@ mod tests {
     use super::*;
     use rand::RngCore;
     use std::env;
+
+    #[test]
+    fn system_programs_are_run_by_their_full_path() {
+        let all = |_: &Path| true;
+        let none = |_: &Path| false;
+        let mac = |name| choose_program("macos", name, None, all);
+        assert_eq!(mac("open"), Some(PathBuf::from("/usr/bin/open")));
+        assert_eq!(mac("kill"), Some(PathBuf::from("/bin/kill")));
+        assert_eq!(mac("lsof"), Some(PathBuf::from("/usr/sbin/lsof")));
+        assert_eq!(choose_program("macos", "open", None, none), None);
+
+        let linux = |name, exists: &dyn Fn(&Path) -> bool| {
+            choose_program("linux", name, None, exists)
+        };
+        assert_eq!(
+            linux("xdg-open", &all),
+            Some(PathBuf::from("/usr/bin/xdg-open"))
+        );
+        assert_eq!(
+            linux("xdg-open", &|p: &Path| p == Path::new("/bin/xdg-open")),
+            Some(PathBuf::from("/bin/xdg-open"))
+        );
+        assert_eq!(linux("xdg-open", &none), None);
+        assert_eq!(linux("kill", &all), Some(PathBuf::from("/usr/bin/kill")));
+        assert_eq!(
+            linux("kill", &|p: &Path| p == Path::new("/bin/kill")),
+            Some(PathBuf::from("/bin/kill"))
+        );
+
+        let root = if cfg!(windows) {
+            r"D:\Windows"
+        } else {
+            "/windows"
+        };
+        let root = Path::new(root);
+        let win = |name| choose_program("windows", name, Some(root), all);
+        assert_eq!(
+            win("taskkill"),
+            Some(root.join("System32").join("taskkill.exe"))
+        );
+        assert_eq!(
+            win("powershell"),
+            Some(
+                root.join("System32")
+                    .join("WindowsPowerShell")
+                    .join("v1.0")
+                    .join("powershell.exe")
+            )
+        );
+        assert_eq!(
+            win("rundll32"),
+            Some(root.join("System32").join("rundll32.exe"))
+        );
+        assert_eq!(win("explorer"), Some(root.join("explorer.exe")));
+        // No Windows folder, or a relative one, is no program at all.
+        assert_eq!(choose_program("windows", "taskkill", None, all), None);
+        assert_eq!(
+            choose_program("windows", "taskkill", Some(Path::new("Windows")), all),
+            None
+        );
+        // A name with no known place is never looked for on `PATH`.
+        for os in ["macos", "linux", "windows"] {
+            assert_eq!(choose_program(os, "sh", Some(root), all), None, "{os}");
+        }
+        // Whatever `PATH` holds, what is run is a full path.
+        for name in ["open", "xdg-open", "kill", "lsof", "taskkill", "powershell"] {
+            assert!(system_program(name).is_none_or(|p| p.is_absolute()), "{name}");
+        }
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let mut bytes = [0u8; 6];

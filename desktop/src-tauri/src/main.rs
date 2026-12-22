@@ -516,14 +516,16 @@ fn kill_child(mut child: Child) {
     }
     #[cfg(target_os = "windows")]
     {
-        let pid = child.id().to_string();
-        let mut tk = Command::new("taskkill");
-        tk.args(["/F", "/T", "/PID", &pid])
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let _ = tk.status();
+        if let Some(taskkill) = local::system_program("taskkill") {
+            let pid = child.id().to_string();
+            let mut tk = Command::new(taskkill);
+            tk.args(["/F", "/T", "/PID", &pid])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let _ = tk.status();
+        }
     }
 
     let _ = child.kill();
@@ -667,17 +669,18 @@ fn open_external_url(url: &Url) {
     }
 
     // The URL is one argument to the opener, never part of a shell string.
+    // Each opener by its full path (`local::system_program`).
     #[cfg(target_os = "macos")]
-    {
-        let _ = Command::new("open").arg(url.as_str()).spawn();
+    if let Some(open) = local::system_program("open") {
+        let _ = Command::new(open).arg(url.as_str()).spawn();
     }
     #[cfg(target_os = "linux")]
-    {
-        let _ = Command::new("xdg-open").arg(url.as_str()).spawn();
+    if let Some(xdg_open) = local::system_program("xdg-open") {
+        let _ = Command::new(xdg_open).arg(url.as_str()).spawn();
     }
     #[cfg(target_os = "windows")]
-    {
-        let mut cmd = Command::new("rundll32");
+    if let Some(rundll32) = local::system_program("rundll32") {
+        let mut cmd = Command::new(rundll32);
         cmd.args(["url.dll,FileProtocolHandler", url.as_str()])
             .creation_flags(CREATE_NO_WINDOW);
         let _ = cmd.spawn();

@@ -324,6 +324,14 @@ it. **Workspace → Reload** (`Cmd+R` or `Ctrl+R`) reloads the current page.
   remote, cannot call them. The server in use may call one command,
   `desktop_notify`, which shows a notification and sets the unread count
   and nothing else (see Notifications).
+- **System programs by their full path.** What the app runs to open a link
+  or a folder, or to check on and stop its server, is the system's own copy,
+  never one found first on `PATH`: `/usr/bin/open` and `/bin/kill` on a
+  Mac; `xdg-open` and `kill` from `/usr/bin`, else `/bin`, on Linux;
+  `taskkill.exe` and `rundll32.exe` in `System32`, PowerShell in
+  `System32\WindowsPowerShell\v1.0` and `explorer.exe` in the Windows
+  folder (found from `SystemRoot`, never a drive letter). Where one is
+  missing, what needed it does nothing.
 
 ## Where it lives
 
