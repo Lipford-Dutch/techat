@@ -36,7 +36,10 @@ type Item struct {
 	Started    int // times started was accepted
 	Declined   string
 	Progress   []string // "kind: message" for every progress line accepted
-	Work       Work
+	// Interval is the progress_interval_seconds the accepted started report
+	// stated, as decoded from JSON (nil when it stated none).
+	Interval any
+	Work     Work
 }
 
 // Server is the fake API.
@@ -51,6 +54,9 @@ type Server struct {
 	// features in X-Connector-Features. Off, it is a v1.0 server: agent_ids
 	// is ignored, progress is 404 and no features are named.
 	V11 atomic.Bool
+	// NoInterval leaves progress_interval out of a V11 server's features:
+	// techat 1.1 to 1.3, which time a quiet session at 60 s.
+	NoInterval atomic.Bool
 	// Down makes every request fail at the connection.
 	Down atomic.Bool
 	// RetryAfter, when set, is sent with every 204.
@@ -262,7 +268,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.V11.Load() {
-		w.Header().Set("X-Connector-Features", "agent_ids, progress, machine")
+		features := "agent_ids, progress, machine, progress_interval"
+		if s.NoInterval.Load() {
+			features = "agent_ids, progress, machine"
+		}
+		w.Header().Set("X-Connector-Features", features)
 	}
 	if s.TooMany.Load() {
 		w.Header().Set("Retry-After", "1")
@@ -381,6 +391,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, id int64, what s
 		Reason     any `json:"reason"`
 		Kind       any `json:"kind"`
 		Message    any `json:"message"`
+		Interval   any `json:"progress_interval_seconds"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, 400, map[string]any{"error": "not JSON"})
@@ -437,12 +448,18 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, id int64, what s
 		writeJSON(w, 201, map[string]any{"work_id": it.ID, "kind": kind, "message": msg})
 		return
 	case "started", "declined":
+		takesInterval := s.V11.Load() && !s.NoInterval.Load()
+		if n, ok := body.Interval.(float64); what == "started" && takesInterval && body.Interval != nil &&
+			(!ok || n != float64(int(n)) || n < 10 || n > 3600) {
+			writeJSON(w, 422, map[string]any{"error": "progress_interval_seconds must be a whole number from 10 to 3600."})
+			return
+		}
 		if it.Status != "queued" || !it.HandedOut || claim != it.Claim {
 			conflict("This request is not waiting to start.")
 			return
 		}
 		if what == "started" {
-			it.Status, it.Started = "started", it.Started+1
+			it.Status, it.Started, it.Interval = "started", it.Started+1, body.Interval
 		} else {
 			reason, _ := body.Reason.(string)
 			it.Status, it.Declined, it.Reason = "failed", reason, "declined: "+reason

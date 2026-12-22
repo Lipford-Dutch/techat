@@ -403,6 +403,110 @@ defmodule Techat.WorkTest do
       assert %{status: "failed", reason: "no word from the connector on omarchy for 30 minutes"} =
                Repo.get!(Request, request.id)
     end
+
+    test "an old connector that states no interval is timed at 60 seconds, as before",
+         %{sam: sam, general: g, agent: agent} do
+      {connector, _} = connector_fixture(sam)
+      request = request_fixture(sam, g, agent)
+      {:ok, _, claim} = Work.take(connector, 0)
+      {:ok, started} = Work.report_started(connector, request.id, claim)
+      assert started.progress_interval_seconds == nil
+      {:ok, _} = Work.report_progress(connector, request.id, claim, "info", "running")
+      at = progress_at!(request)
+
+      Work.sweep(DateTime.add(at, 179))
+      assert Repo.get!(Request, request.id).silent_warned_at == nil
+      Work.sweep(DateTime.add(at, 180))
+      assert Repo.get!(Request, request.id).silent_warned_at != nil
+    end
+
+    for interval <- [120, 300] do
+      test "a connector reporting every #{interval} seconds on work that runs 10 minutes is never silent",
+           %{sam: sam, general: g, agent: agent} do
+        interval = unquote(interval)
+        {connector, _} = connector_fixture(sam)
+        request = request_fixture(sam, g, agent)
+        {:ok, _, claim} = Work.take(connector, 0)
+        {:ok, started} = Work.report_started(connector, request.id, claim, interval)
+        assert started.progress_interval_seconds == interval
+        {:ok, _} = Work.report_progress(connector, request.id, claim, "info", "running")
+        first = progress_at!(request)
+
+        # A report every interval for 10 minutes; each sweep lands just
+        # before the next report, the longest the request is ever quiet.
+        # Timed at a fixed 60 s, the request read silent after 180 s.
+        for n <- 0..(div(600, interval) - 1) do
+          at = DateTime.add(first, n * interval)
+          set_progress_at!(request, at)
+          quiet = DateTime.add(at, interval - 1)
+          Work.sweep(quiet)
+          r = Repo.get!(Request, request.id)
+          assert r.status == "started"
+          assert r.silent_warned_at == nil
+          refute TechatWeb.WorkComponents.state_text(r, quiet, "Etc/UTC") =~ "no word"
+        end
+
+        {:ok, finished} = Work.report_finished(connector, request.id, claim, 0)
+        assert finished.status == "finished"
+        assert finished.silent_warned_at == nil
+      end
+    end
+
+    test "a connector that said 120 seconds and goes quiet is silent after 3 intervals",
+         %{sam: sam, general: g, agent: agent} do
+      {connector, _} = connector_fixture(sam)
+      request = request_fixture(sam, g, agent)
+      {:ok, _, claim} = Work.take(connector, 0)
+      {:ok, _} = Work.report_started(connector, request.id, claim, 120)
+      {:ok, _} = Work.report_progress(connector, request.id, claim, "info", "running")
+      at = progress_at!(request)
+      r = Repo.get!(Request, request.id)
+
+      refute TechatWeb.WorkComponents.state_text(r, DateTime.add(at, 359), "Etc/UTC") =~
+               "no word"
+
+      assert TechatWeb.WorkComponents.state_text(r, DateTime.add(at, 360), "Etc/UTC") =~
+               "no word since"
+
+      Work.sweep(DateTime.add(at, 359))
+      assert Repo.get!(Request, request.id).silent_warned_at == nil
+      Work.sweep(DateTime.add(at, 360))
+      assert %{status: "started", silent_warned_at: %DateTime{}} = Repo.get!(Request, request.id)
+
+      # Ten intervals is 20 minutes, under the 30-minute floor.
+      Work.sweep(DateTime.add(at, 30 * 60 - 1))
+      assert Repo.get!(Request, request.id).status == "started"
+      Work.sweep(DateTime.add(at, 30 * 60))
+
+      assert %{status: "failed", reason: "no word from the connector for 30 minutes"} =
+               Repo.get!(Request, request.id)
+    end
+
+    test "a connector that said 300 seconds fails after ten intervals of silence",
+         %{sam: sam, general: g, agent: agent} do
+      {connector, _} = connector_fixture(sam)
+      request = request_fixture(sam, g, agent)
+      {:ok, _, claim} = Work.take(connector, 0)
+      {:ok, _} = Work.report_started(connector, request.id, claim, 300)
+      {:ok, _} = Work.report_progress(connector, request.id, claim, "info", "running")
+      at = progress_at!(request)
+
+      Work.sweep(DateTime.add(at, 899))
+      assert Repo.get!(Request, request.id).silent_warned_at == nil
+      Work.sweep(DateTime.add(at, 3000 - 1))
+      assert %{status: "started", silent_warned_at: %DateTime{}} = Repo.get!(Request, request.id)
+      Work.sweep(DateTime.add(at, 3000))
+
+      assert %{status: "failed", reason: "no word from the connector for 50 minutes"} =
+               Repo.get!(Request, request.id)
+    end
+  end
+
+  defp progress_at!(request), do: Repo.get!(Request, request.id).progress_at
+
+  defp set_progress_at!(request, at) do
+    {1, _} =
+      Repo.update_all(from(r in Request, where: r.id == ^request.id), set: [progress_at: at])
   end
 
   describe "multi-connector declines" do

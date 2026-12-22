@@ -160,8 +160,14 @@ const (
 func (l *serverLoop) reportStarted(ctx context.Context, w api.Work) startedOutcome {
 	deadline := time.Now().Add(l.opts.StartedWindow)
 	unsure := false // an earlier try may have landed
+	// Say how often progress comes, to a server that times silence from
+	// it, while this connector sends progress there at all.
+	var every time.Duration
+	if l.statesInterval.Load() && !l.noProgress.Load() {
+		every = l.opts.ProgressEvery
+	}
 	for n := 0; ; n++ {
-		res, err := l.client.Started(ctx, w.ID, w.Claim)
+		res, err := l.client.Started(ctx, w.ID, w.Claim, every)
 		var why string
 		switch {
 		case err != nil:

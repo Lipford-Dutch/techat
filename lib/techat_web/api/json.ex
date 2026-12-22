@@ -148,7 +148,7 @@ defmodule TechatWeb.Api.JSON do
 
   defp author(%Member{} = member), do: %{id: member.id, name: member.name, kind: member.kind}
 
-  @doc "A work request: its id, status, agent, message, thread, progress and machine."
+  @doc "A work request: its id, status, agent, message, thread, progress, its connector's progress interval and machine."
   def work_request(request) do
     %{
       id: request.id,
@@ -159,6 +159,7 @@ defmodule TechatWeb.Api.JSON do
       title: request.title,
       reason: request.reason,
       progress: request.progress,
+      progress_interval_seconds: request.progress_interval_seconds,
       machine: request.machine,
       created_at: iso(request.inserted_at)
     }

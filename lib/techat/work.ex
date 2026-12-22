@@ -54,7 +54,11 @@ defmodule Techat.Work do
   ## The connector's routes
 
   defdelegate take(connector, wait, agent_ids \\ nil), to: Queue
-  defdelegate report_started(connector, id, claim), to: Queue, as: :started
+  defdelegate report_started(connector, id, claim, progress_interval \\ nil),
+    to: Queue,
+    as: :started
+
+  defdelegate progress_interval_range, to: Timeouts
   defdelegate report_finished(connector, id, claim, exit_status), to: Queue, as: :finished
   defdelegate report_declined(connector, id, claim, code), to: Queue, as: :declined
   defdelegate report_progress(connector, id, claim, kind, message), to: Queue, as: :progress
