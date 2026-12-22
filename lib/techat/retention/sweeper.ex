@@ -2,10 +2,9 @@ defmodule Techat.Retention.Sweeper do
   @moduledoc """
   Runs `sweep/1` once an hour (`:every` under this module in the config),
   pruning expired webhook deliveries (`Techat.Webhooks.Pruning`) and Link
-  outbox and activity rows (`Techat.Link.Pruning`). At server startup, marks
-  any webhook deliveries left `pending` by a restart as failed so they can
-  be retried. A GenServer only so the timer lives as long as the app; a
-  failed sweep is logged and the next one runs.
+  outbox and activity rows (`Techat.Link.Pruning`). A GenServer only so the
+  timer lives as long as the app; a failed sweep is logged and the next one
+  runs.
   """
   use GenServer
 
@@ -24,17 +23,6 @@ defmodule Techat.Retention.Sweeper do
 
   @impl true
   def init(_opts) do
-    if Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint) do
-      try do
-        Techat.Webhooks.fail_interrupted_deliveries()
-      rescue
-        error ->
-          Logger.warning(
-            "Could not mark interrupted webhook deliveries: #{Exception.message(error)}"
-          )
-      end
-    end
-
     schedule()
     {:ok, nil}
   end

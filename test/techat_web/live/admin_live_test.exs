@@ -245,6 +245,7 @@ defmodule TechatWeb.AdminLiveTest do
       Techat.FakePush.respond(service, 500)
       {:ok, _} = Techat.Chat.create_message(scope, general, %{"body" => "Boom"})
       for _ <- 1..3, do: assert_receive({:push_request, _})
+      send(view.pid, :flush_webhooks_reload)
 
       assert has_element?(view, "#webhook-deliveries-#{webhook.id}", "message.created")
       assert has_element?(view, "#webhook-deliveries-#{webhook.id}", "answered 500")
@@ -266,6 +267,7 @@ defmodule TechatWeb.AdminLiveTest do
       Techat.FakePush.respond(service, 500)
       {:ok, doomed} = Techat.Chat.create_message(scope, general, %{"body" => "Doomed"})
       for _ <- 1..3, do: assert_receive({:push_request, _})
+      send(view.pid, :flush_webhooks_reload)
       [%{deliveries: [doomed_delivery | _]}] = Webhooks.list_webhooks(scope)
       assert has_element?(view, "#retry-delivery-#{doomed_delivery.id}", "Retry")
 
@@ -280,6 +282,27 @@ defmodule TechatWeb.AdminLiveTest do
              )
 
       refute has_element?(view, "#retry-delivery-#{doomed_delivery.id}")
+
+      # Hand-sent retry on a delivery whose message was removed flashes a clear sentence.
+      html = render_hook(view, "retry_delivery", %{"id" => "#{doomed_delivery.id}"})
+      assert html =~ "Its message was removed."
+
+      # Burst of :webhooks_changed messages coalesces reloads instead of reloading once per message.
+      counter = :counters.new(1, [])
+      handler_id = "admin-live-coalesce-#{System.unique_integer()}"
+
+      :telemetry.attach(
+        handler_id,
+        [:techat, :repo, :query],
+        fn _event, _meas, _meta, _cfg -> :counters.add(counter, 1, 1) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      for _ <- 1..10, do: send(view.pid, :webhooks_changed)
+      _ = render(view)
+      assert :counters.get(counter, 1) <= 10
 
       # Paused refusal on Send test event.
       Instance.pause_outbound("manual")

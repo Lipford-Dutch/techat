@@ -14,8 +14,8 @@ defmodule Techat.Link.Pruning do
 
   Each room's 20th-newest activity id boundary is computed once per sweep
   via the `(room_id, id)` index, then older rows are deleted in batches of
-  500 so a large backlog runs in linear time without holding SQLite's write
-  lock for long.
+  500 walking forward by `id > cursor` so kept rows are passed at most once
+  without holding SQLite's write lock for long.
   """
 
   import Ecto.Query, warn: false
@@ -44,11 +44,12 @@ defmodule Techat.Link.Pruning do
       |> Map.put(:microsecond, {0, 6})
       |> DateTime.to_iso8601()
 
-    delete_in_batches(Delivery, batch_size, fn limit ->
+    delete_in_batches(Delivery, batch_size, fn cursor, limit ->
       from(d in Delivery,
         where:
-          is_nil(d.due) and is_nil(d.error) and d.attempts > 0 and
+          d.id > ^cursor and is_nil(d.due) and is_nil(d.error) and d.attempts > 0 and
             not is_nil(d.attempted_at) and d.attempted_at < ^cutoff_iso,
+        order_by: [asc: d.id],
         select: d.id,
         limit: ^limit
       )
@@ -67,11 +68,12 @@ defmodule Techat.Link.Pruning do
 
         boundary ->
           acc +
-            delete_in_batches(Activity, batch_size, fn limit ->
+            delete_in_batches(Activity, batch_size, fn cursor, limit ->
               from(a in Activity,
                 where:
-                  a.room_id == ^room_id and a.id < ^boundary and
+                  a.room_id == ^room_id and a.id > ^cursor and a.id < ^boundary and
                     not is_nil(a.inserted_at) and a.inserted_at < ^cutoff,
+                order_by: [asc: a.id],
                 select: a.id,
                 limit: ^limit
               )
@@ -94,10 +96,10 @@ defmodule Techat.Link.Pruning do
   end
 
   defp delete_in_batches(schema, batch_size, fetch_ids),
-    do: do_delete(schema, batch_size, fetch_ids, 0)
+    do: do_delete(schema, batch_size, fetch_ids, 0, 0)
 
-  defp do_delete(schema, batch_size, fetch_ids, total) do
-    case fetch_ids.(batch_size) do
+  defp do_delete(schema, batch_size, fetch_ids, cursor, total) do
+    case fetch_ids.(cursor, batch_size) do
       [] ->
         total
 
@@ -106,7 +108,7 @@ defmodule Techat.Link.Pruning do
 
         if length(ids) < batch_size,
           do: total + count,
-          else: do_delete(schema, batch_size, fetch_ids, total + count)
+          else: do_delete(schema, batch_size, fetch_ids, List.last(ids), total + count)
     end
   end
 end

@@ -8,8 +8,8 @@ defmodule Techat.Webhooks.Pruning do
 
   Each webhook's 5th-newest delivery id boundary is computed once per sweep
   via the `(webhook_id, id)` index, then older rows are deleted in batches
-  of 500 so a large backlog runs in linear time without holding SQLite's
-  write lock for long.
+  of 500 walking forward by `id > cursor` so kept rows are passed at most
+  once without holding SQLite's write lock for long.
   """
 
   import Ecto.Query, warn: false
@@ -42,11 +42,12 @@ defmodule Techat.Webhooks.Pruning do
 
         boundary ->
           acc +
-            delete_in_batches(batch_size, fn limit ->
+            delete_in_batches(batch_size, fn cursor, limit ->
               from(d in Delivery,
                 where:
-                  d.webhook_id == ^webhook_id and d.id < ^boundary and
+                  d.webhook_id == ^webhook_id and d.id > ^cursor and d.id < ^boundary and
                     d.status == "delivered" and d.inserted_at < ^cutoff,
+                order_by: [asc: d.id],
                 select: d.id,
                 limit: ^limit
               )
@@ -71,9 +72,10 @@ defmodule Techat.Webhooks.Pruning do
   defp prune_failed(now, batch_size) do
     cutoff = DateTime.add(now, -@failed_days * 86_400, :second)
 
-    delete_in_batches(batch_size, fn limit ->
+    delete_in_batches(batch_size, fn cursor, limit ->
       from(d in Delivery,
-        where: d.status in ["failed", "pending"] and d.inserted_at < ^cutoff,
+        where: d.id > ^cursor and d.status in ["failed", "pending"] and d.inserted_at < ^cutoff,
+        order_by: [asc: d.id],
         select: d.id,
         limit: ^limit
       )
@@ -81,10 +83,10 @@ defmodule Techat.Webhooks.Pruning do
     end)
   end
 
-  defp delete_in_batches(batch_size, fetch_ids), do: do_delete(batch_size, fetch_ids, 0)
+  defp delete_in_batches(batch_size, fetch_ids), do: do_delete(batch_size, fetch_ids, 0, 0)
 
-  defp do_delete(batch_size, fetch_ids, total) do
-    case fetch_ids.(batch_size) do
+  defp do_delete(batch_size, fetch_ids, cursor, total) do
+    case fetch_ids.(cursor, batch_size) do
       [] ->
         total
 
@@ -93,7 +95,7 @@ defmodule Techat.Webhooks.Pruning do
 
         if length(ids) < batch_size,
           do: total + count,
-          else: do_delete(batch_size, fetch_ids, total + count)
+          else: do_delete(batch_size, fetch_ids, List.last(ids), total + count)
     end
   end
 end

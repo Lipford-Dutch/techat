@@ -41,7 +41,9 @@ defmodule TechatWeb.AdminLive do
        adding_webhook?: false,
        adding_hook?: false,
        testing_webhook_ids: MapSet.new(),
-       open_deliveries: MapSet.new()
+       open_deliveries: MapSet.new(),
+       webhooks_reload_cooldown?: false,
+       webhooks_reload_dirty?: false
      )
      |> assign(webhook_form: to_form(Webhooks.change_webhook(), as: :webhook))
      |> assign(hook_form: to_form(%{"name" => "", "room_id" => ""}, as: :hook))
@@ -84,7 +86,40 @@ defmodule TechatWeb.AdminLive do
   end
 
   def handle_info(:outbound_changed, socket), do: {:noreply, load(socket)}
-  def handle_info(:webhooks_changed, socket), do: {:noreply, load(socket)}
+
+  # Coalesce bursts of delivery updates: reload immediately on the first
+  # broadcast, then at most once per second while more arrive.
+  def handle_info(:webhooks_changed, socket) do
+    if socket.assigns.webhooks_reload_cooldown? do
+      {:noreply, assign(socket, :webhooks_reload_dirty?, true)}
+    else
+      Process.send_after(self(), :flush_webhooks_reload, 1_000)
+
+      {:noreply,
+       socket
+       |> assign(
+         webhooks: Webhooks.list_webhooks(socket.assigns.current_scope),
+         webhooks_reload_cooldown?: true,
+         webhooks_reload_dirty?: false
+       )}
+    end
+  end
+
+  def handle_info(:flush_webhooks_reload, socket) do
+    if socket.assigns.webhooks_reload_dirty? do
+      Process.send_after(self(), :flush_webhooks_reload, 1_000)
+
+      {:noreply,
+       socket
+       |> assign(
+         webhooks: Webhooks.list_webhooks(socket.assigns.current_scope),
+         webhooks_reload_dirty?: false
+       )}
+    else
+      {:noreply, assign(socket, :webhooks_reload_cooldown?, false)}
+    end
+  end
+
   def handle_info(_msg, socket), do: {:noreply, socket}
 
   @impl true
@@ -838,20 +873,11 @@ defmodule TechatWeb.AdminLive do
            "You are retrying deliveries too fast. Wait a minute and try again."
          )}
 
-      {:error, :message_removed} ->
+      {:error, reason} ->
         {:noreply,
          socket
          |> load()
-         |> put_flash(:error, "Its message was removed, so it cannot be retried.")}
-
-      {:error, :room_inaccessible} ->
-        {:noreply,
-         socket
-         |> load()
-         |> put_flash(:error, "This webhook can no longer read that room, so nothing was sent.")}
-
-      {:error, _} ->
-        {:noreply, load(socket)}
+         |> put_flash(:error, Webhooks.reason_sentence(reason))}
     end
   end
 

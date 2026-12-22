@@ -8,6 +8,7 @@ defmodule Techat.Repo.Migrations.AddWebhookDeliveriesAndLinkTimestamps do
       add :event_type, :string, null: false
       add :subject_type, :string
       add :subject_id, :integer
+      add :subject_status, :string
       add :status, :string, null: false
       add :http_status, :integer
       add :result_text, :string

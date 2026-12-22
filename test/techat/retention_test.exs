@@ -138,6 +138,36 @@ defmodule Techat.RetentionTest do
       assert %{delivered: 14, failed: 0} = Webhooks.Pruning.prune(now, 3)
       assert Repo.aggregate(WebhookDelivery, :count) == 10
     end
+
+    test "walks forward by id across interleaved kept failed rows and pruned delivered rows",
+         %{webhook: webhook, now: now} do
+      over_7d = DateTime.add(now, -8 * 86_400, :second)
+      under_30d = DateTime.add(now, -10 * 86_400, :second)
+
+      # Interleave 10 old delivered rows with 10 kept failed rows, plus 5 newest kept rows.
+      for _ <- 1..10 do
+        insert_webhook_delivery!(webhook, %{
+          status: "delivered",
+          inserted_at: over_7d,
+          attempted_at: over_7d
+        })
+
+        insert_webhook_delivery!(webhook, %{
+          status: "failed",
+          http_status: 500,
+          result_text: "answered 500",
+          inserted_at: under_30d,
+          attempted_at: under_30d
+        })
+      end
+
+      for _ <- 1..5 do
+        insert_webhook_delivery!(webhook, %{inserted_at: now, attempted_at: now})
+      end
+
+      assert %{delivered: 10, failed: 0} = Webhooks.Pruning.prune(now, 3)
+      assert Repo.aggregate(WebhookDelivery, :count) == 15
+    end
   end
 
   describe "Link retention" do

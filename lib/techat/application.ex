@@ -43,6 +43,12 @@ defmodule Techat.Application do
           Techat.Repo,
           {Ecto.Migrator,
            repos: Application.fetch_env!(:techat, :ecto_repos), skip: skip_migrations?()},
+          # One-shot startup sweep before Techat.Webhooks.Tasks begins work.
+          %{
+            id: :fail_interrupted_webhooks,
+            start: {Techat.Webhooks, :fail_interrupted_deliveries_on_boot, []},
+            restart: :temporary
+          },
           # While there is no owner, a server prints a new setup code
           # for /setup from another machine.
           Techat.Accounts.SetupCode,
@@ -82,12 +88,17 @@ defmodule Techat.Application do
         do: Enum.reject(children, &(child_module(&1) in @server_only)),
         else: children
 
-    # The setup code is printed by a server only: not by a command, and not
-    # in tests or `mix run`, where no endpoint serves.
+    # The setup code and startup interrupted-delivery sweep run in a server
+    # only: not in commands, tests or `mix run`, where no endpoint serves.
     children =
-      if not tool? and Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint),
-        do: children,
-        else: List.delete(children, Techat.Accounts.SetupCode)
+      if not tool? and Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint) do
+        children
+      else
+        Enum.reject(
+          children,
+          &(child_module(&1) in [Techat.Accounts.SetupCode, :fail_interrupted_webhooks])
+        )
+      end
 
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options
@@ -149,6 +160,7 @@ defmodule Techat.Application do
     end
   end
 
+  defp child_module(%{id: id}), do: id
   defp child_module({module, _opts}), do: module
   defp child_module(module), do: module
 

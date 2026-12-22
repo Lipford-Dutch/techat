@@ -618,7 +618,7 @@ defmodule Techat.WebhooksTest do
       assert failed.retryable == false
 
       FakePush.respond(ctx.service, 200)
-      assert {:error, :room_inaccessible} = Webhooks.retry_delivery(ctx.scope, failed.id)
+      assert {:error, :not_found} = Webhooks.retry_delivery(ctx.scope, failed.id)
       refute_receive {:push_request, _}, 50
     end
 
@@ -651,10 +651,218 @@ defmodule Techat.WebhooksTest do
 
       [%{deliveries: [delivery]}] = Webhooks.list_webhooks(ctx.scope)
       assert delivery.status == "failed"
-      assert delivery.result_text == "skipped"
+      assert delivery.result_text == "Its message was removed."
       assert delivery.attempts == 1
       assert delivery.retryable == false
-      assert delivery.retry_note == "Its message was removed."
+      assert is_nil(delivery.retry_note)
+    end
+
+    test "work.updated keeps its triggering status across automatic retries and manual Retry",
+         ctx do
+      add(ctx.scope, ctx.service, %{"events" => ["work.updated"]})
+      {agent, _} = agent_fixture(ctx.owner, %{name: "Claude", rooms: [ctx.general]})
+      {:ok, connector, _} = Techat.Work.add_connector(ctx.scope, %{"name" => "laptop"})
+      msg = message_fixture(ctx.owner, ctx.general, "Build")
+
+      {:ok, req} = Techat.Work.ask_to_start(ctx.scope, msg.id, agent.id)
+      assert_receive {:push_request, queued_req}
+      assert Jason.decode!(queued_req.body)["data"]["work"]["status"] == "queued"
+
+      {:ok, _req, claim} = Techat.Work.take(connector, 0)
+
+      prev = Application.get_env(:techat, Techat.Webhooks, [])
+
+      # When `started` fails try 1, finish the work before try 2 and let receiver recover.
+      Application.put_env(
+        :techat,
+        Techat.Webhooks,
+        Keyword.put(prev, :wait_fn, fn _delay ->
+          Application.put_env(:techat, Techat.Webhooks, prev)
+          FakePush.respond(ctx.service, 200)
+          {:ok, _} = Techat.Work.report_finished(connector, req.id, claim, 0)
+        end)
+      )
+
+      on_exit(fn -> Application.put_env(:techat, Techat.Webhooks, prev) end)
+
+      FakePush.respond(ctx.service, 500)
+      {:ok, _} = Techat.Work.report_started(connector, req.id, claim)
+
+      # We receive: try 1 of started (500), finished (200), and try 2 of started (200).
+      reqs =
+        for _ <- 1..3 do
+          assert_receive {:push_request, r}
+          r
+        end
+
+      by_status =
+        reqs
+        |> Enum.map(&{&1.headers["webhook-id"], Jason.decode!(&1.body)["data"]["work"]["status"]})
+        |> Enum.uniq()
+
+      # Exactly two distinct event ids: one for started, one for finished (never finished twice).
+      assert length(by_status) == 2
+      assert Enum.sort(Enum.map(by_status, &elem(&1, 1))) == ["finished", "started"]
+    end
+
+    test "when the webhook task supervisor is full, delivery ends failed and can be retried",
+         ctx do
+      add(ctx.scope, ctx.service, %{"events" => ["message.created"]})
+
+      prev = Application.get_env(:techat, Techat.Webhooks, [])
+
+      Application.put_env(
+        :techat,
+        Techat.Webhooks,
+        prev
+        |> Keyword.put(:inline, false)
+        |> Keyword.put(:start_task_fn, fn _fun -> {:error, :max_children} end)
+      )
+
+      on_exit(fn -> Application.put_env(:techat, Techat.Webhooks, prev) end)
+
+      {:ok, _} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Busy"})
+      refute_receive {:push_request, _}, 50
+
+      [%{deliveries: [delivery]}] = Webhooks.list_webhooks(ctx.scope)
+      assert delivery.status == "failed"
+      assert delivery.result_text == "not started: too many deliveries in progress"
+      assert delivery.retryable == true
+
+      # Retrying while still full returns {:error, :overloaded} and leaves it failed/retryable.
+      assert {:error, :overloaded} = Webhooks.retry_delivery(ctx.scope, delivery.id)
+      reloaded = Repo.get!(Webhooks.Delivery, delivery.id)
+      assert reloaded.status == "failed"
+      assert reloaded.result_text == "not started: too many deliveries in progress"
+
+      # Once capacity clears, Retry succeeds with the same event_id.
+      Application.put_env(:techat, Techat.Webhooks, prev)
+      assert :ok = Webhooks.retry_delivery(ctx.scope, delivery.id)
+      assert_receive {:push_request, req}
+      assert req.headers["webhook-id"] == delivery.event_id
+    end
+
+    test "mention.created whose mention is edited out is not retryable and explains why", ctx do
+      _sam = member_fixture(%{name: "Sam"})
+      add(ctx.scope, ctx.service, %{"events" => ["mention.created"]})
+      FakePush.respond(ctx.service, 500)
+
+      {:ok, msg} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Hi @Sam"})
+      for _ <- 1..3, do: assert_receive({:push_request, _})
+
+      # Remove the mention via edit.
+      {:ok, _} = Techat.Chat.update_message(ctx.scope, msg.id, %{"body" => "Hi everyone"})
+
+      [%{deliveries: [delivery]}] = Webhooks.list_webhooks(ctx.scope)
+      assert delivery.retryable == false
+      assert delivery.retry_note == "The message no longer mentions anyone."
+      assert {:error, :no_mentions} = Webhooks.retry_delivery(ctx.scope, delivery.id)
+    end
+
+    test "an owner not in a private room sees no subject note and cannot retry its deliveries",
+         ctx do
+      other_owner = owner_fixture(%{name: "Other"})
+      other_scope = Scope.for_member(other_owner)
+      room = room_fixture(ctx.owner, %{"name" => "secret-ops", "kind" => "private"})
+      add(ctx.scope, ctx.service, %{"room_id" => room.id, "events" => ["message.created"]})
+
+      FakePush.respond(ctx.service, 500)
+      {:ok, msg} = Techat.Chat.create_message(ctx.scope, room, %{"body" => "Top secret"})
+      for _ <- 1..3, do: assert_receive({:push_request, _})
+      {:ok, _} = Techat.Chat.delete_message(ctx.scope, msg.id)
+
+      # Owner who is in the room sees the removal note.
+      [%{deliveries: [owner_view]}] = Webhooks.list_webhooks(ctx.scope)
+      assert owner_view.retry_note == "Its message was removed."
+
+      # Another owner who is NOT in the private room sees no note and cannot retry.
+      [%{deliveries: [other_view]}] = Webhooks.list_webhooks(other_scope)
+      assert other_view.retryable == false
+      assert is_nil(other_view.retry_note)
+      refute other_view.result_text =~ "removed"
+      assert {:error, :not_found} = Webhooks.retry_delivery(other_scope, other_view.id)
+    end
+
+    test "list_webhooks uses a fixed small query count even with 20 private webhooks and 100 failed deliveries",
+         ctx do
+      room = room_fixture(ctx.owner, %{"name" => "private-scale", "kind" => "private"})
+      {:ok, msg} = Techat.Chat.create_message(ctx.scope, room, %{"body" => "Scale"})
+      now = DateTime.utc_now(:second)
+
+      for i <- 1..20 do
+        {w, _} =
+          add(ctx.scope, ctx.service, %{
+            "name" => "hook-#{i}",
+            "room_id" => room.id,
+            "events" => ["message.created"]
+          })
+
+        for j <- 1..5 do
+          Repo.insert!(%Webhooks.Delivery{
+            webhook_id: w.id,
+            event_id: "msg_scale_#{i}_#{j}",
+            event_type: "message.created",
+            subject_type: "message",
+            subject_id: msg.id,
+            status: "failed",
+            http_status: 500,
+            result_text: "answered 500",
+            attempts: 3,
+            is_test: false,
+            attempted_at: now,
+            inserted_at: now
+          })
+        end
+      end
+
+      counter = :counters.new(1, [])
+      handler_id = "webhooks-query-count-#{System.unique_integer()}"
+
+      :telemetry.attach(
+        handler_id,
+        [:techat, :repo, :query],
+        fn _event, _meas, _meta, _cfg -> :counters.add(counter, 1, 1) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      webhooks = Webhooks.list_webhooks(ctx.scope)
+      assert length(webhooks) == 20
+      assert Enum.all?(webhooks, &(length(&1.deliveries) == 5))
+      assert :counters.get(counter, 1) <= 10
+    end
+
+    test "fail_interrupted_deliveries_on_boot returns :ignore and Sweeper.init leaves pending rows alone",
+         ctx do
+      {webhook, _} = add(ctx.scope, ctx.service, %{"events" => ["message.created"]})
+      {:ok, msg} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "In flight"})
+      assert_receive {:push_request, _}
+
+      now = DateTime.utc_now(:second)
+
+      pending =
+        Repo.insert!(%Webhooks.Delivery{
+          webhook_id: webhook.id,
+          event_id: "msg_inflight_1",
+          event_type: "message.created",
+          subject_type: "message",
+          subject_id: msg.id,
+          status: "pending",
+          attempts: 0,
+          is_test: false,
+          inserted_at: now
+        })
+
+      # Sweeper init must NOT fail in-flight pending deliveries.
+      assert {:ok, nil} = Techat.Retention.Sweeper.init([])
+      assert Repo.get!(Webhooks.Delivery, pending.id).status == "pending"
+
+      # Boot-only step marks them failed and returns :ignore.
+      assert :ignore = Webhooks.fail_interrupted_deliveries_on_boot()
+      reloaded = Repo.get!(Webhooks.Delivery, pending.id)
+      assert reloaded.status == "failed"
+      assert reloaded.result_text == "interrupted by a restart"
     end
 
     test "fail_interrupted_deliveries marks pending rows as failed so they can be retried", ctx do

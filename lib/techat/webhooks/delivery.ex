@@ -15,6 +15,7 @@ defmodule Techat.Webhooks.Delivery do
     field :event_type, :string
     field :subject_type, :string
     field :subject_id, :integer
+    field :subject_status, :string
     field :status, :string
     field :http_status, :integer
     field :result_text, :string
