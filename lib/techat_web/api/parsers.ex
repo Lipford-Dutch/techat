@@ -5,8 +5,8 @@ defmodule TechatWeb.Api.Parsers do
   a body over 64 KB is refused before any of it is parsed (by its
   `Content-Length`, and while reading when there is none), and a malformed
   body answers a JSON 400 rather than an exception. The path and query
-  string were checked first, by `TechatWeb.Api.Guard`. `/mcp` is left
-  unread for its controller.
+  string were checked first, by `TechatWeb.Api.Guard`. `/mcp` and
+  `POST /api/rooms/:room/files` are left unread for their controllers.
   """
   @behaviour Plug
 
@@ -38,6 +38,11 @@ defmodule TechatWeb.Api.Parsers do
 
   @impl true
   def call(%Plug.Conn{path_info: ["api", "link" | _]} = conn, _opts), do: conn
+
+  # Attaching files reads its own multipart body (`TechatWeb.Api.Multipart`),
+  # after the token is checked, with the page's file limits.
+  def call(%Plug.Conn{method: "POST", path_info: ["api", "rooms", _, "files"]} = conn, _opts),
+    do: conn
 
   def call(%Plug.Conn{path_info: ["api" | _]} = conn, opts) do
     # TechatWeb.Api.Guard has set the format and checked the path and query.

@@ -21,7 +21,7 @@ defmodule TechatWeb.Api.MessageController do
          {:ok, after_id} <- param(Params.id(params, "after")),
          {:ok, messages, more?} <- page(scope, room, before, after_id, limit) do
       json(conn, %{
-        messages: Enum.map(messages, &JSON.message(&1, room.slug, scope.member.id)),
+        messages: Enum.map(messages, &JSON.message(&1, room.slug, scope)),
         more: more?
       })
     end
@@ -32,7 +32,7 @@ defmodule TechatWeb.Api.MessageController do
 
     with {:ok, body} <- param(Params.text(params, "body", true)),
          {:ok, message} <- Chat.update_message(scope, id, %{"body" => body}) do
-      json(conn, JSON.message(message, message.room.slug, scope.member.id))
+      json(conn, JSON.message(message, message.room.slug, scope))
     end
   end
 
@@ -49,7 +49,7 @@ defmodule TechatWeb.Api.MessageController do
     scope = conn.assigns.current_scope
 
     with {:ok, message} <- Chat.set_reaction(scope, id, key, true) do
-      json(conn, JSON.message(message, message.room.slug, scope.member.id))
+      json(conn, JSON.message(message, message.room.slug, scope))
     end
   end
 
@@ -58,7 +58,7 @@ defmodule TechatWeb.Api.MessageController do
     scope = conn.assigns.current_scope
 
     with {:ok, message} <- Chat.set_reaction(scope, id, key, false) do
-      json(conn, JSON.message(message, message.room.slug, scope.member.id))
+      json(conn, JSON.message(message, message.room.slug, scope))
     end
   end
 
@@ -67,7 +67,7 @@ defmodule TechatWeb.Api.MessageController do
     scope = conn.assigns.current_scope
 
     with {:ok, message} <- Chat.pin_message(scope, id) do
-      json(conn, JSON.message(message, message.room.slug, scope.member.id))
+      json(conn, JSON.message(message, message.room.slug, scope))
     end
   end
 
@@ -76,7 +76,7 @@ defmodule TechatWeb.Api.MessageController do
     scope = conn.assigns.current_scope
 
     with {:ok, message} <- Chat.unpin_message(scope, id) do
-      json(conn, JSON.message(message, message.room.slug, scope.member.id))
+      json(conn, JSON.message(message, message.room.slug, scope))
     end
   end
 
@@ -113,7 +113,7 @@ defmodule TechatWeb.Api.MessageController do
            |> replayed(scope) do
       conn
       |> put_status(:created)
-      |> json(JSON.message(message, room.slug, scope.member.id))
+      |> json(JSON.message(message, room.slug, scope))
     end
   end
 
@@ -126,8 +126,8 @@ defmodule TechatWeb.Api.MessageController do
          {:ok, parent} <- Chat.get_thread(scope, message.room, message.id),
          {:ok, replies, more?} <- Chat.list_replies(scope, parent, before: before) do
       json(conn, %{
-        parent: JSON.message(parent, parent.room.slug, scope.member.id),
-        replies: Enum.map(replies, &JSON.message(&1, parent.room.slug, scope.member.id)),
+        parent: JSON.message(parent, parent.room.slug, scope),
+        replies: Enum.map(replies, &JSON.message(&1, parent.room.slug, scope)),
         more: more?
       })
     end

@@ -26,7 +26,7 @@ defmodule TechatWeb.Api.SearchController do
       results = Chat.Reactions.preload(found.results)
 
       json(conn, %{
-        results: Enum.map(results, &JSON.message(&1, &1.room.slug, scope.member.id)),
+        results: Enum.map(results, &JSON.message(&1, &1.room.slug, scope)),
         page: found.page,
         more: found.more?
       })

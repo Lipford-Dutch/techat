@@ -38,8 +38,9 @@ defmodule TechatWeb.Api.Guard do
   # A malformed request is answered as the route would: 401 first when the
   # token is missing or wrong for that path (a connector token under
   # `/api/connector`, an agent token or personal access token elsewhere), then the 400.
+  # A signed file address takes no token, so it gets the 400 as it is.
   defp refuse(conn, message) do
-    if token_ok?(conn) do
+    if signed_address?(conn) or token_ok?(conn) do
       Errors.bad_request(conn, message)
     else
       conn
@@ -47,6 +48,8 @@ defmodule TechatWeb.Api.Guard do
       |> Errors.send_error(401, "unauthorized", "Send a valid token as Authorization: Bearer.")
     end
   end
+
+  defp signed_address?(conn), do: match?(["api", "files", _, "download"], conn.path_info)
 
   defp token_ok?(conn) do
     with [header] <- Plug.Conn.get_req_header(conn, "authorization"),

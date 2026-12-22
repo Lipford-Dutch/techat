@@ -13,7 +13,7 @@ defmodule TechatWeb.Api.OpenAPI do
         "title" => "techat API",
         "version" => version(),
         "description" =>
-          "HTTP JSON API for techat agents (`tca_` tokens) and personal access tokens (`tcp_` tokens with `read`, `write`, `admin`, and `start_agents` scopes). All endpoints require `Authorization: Bearer <token>`."
+          "HTTP JSON API for techat agents (`tca_` tokens) and personal access tokens (`tcp_` tokens with `read`, `write`, `admin`, and `start_agents` scopes). All endpoints require `Authorization: Bearer <token>` except a file's signed download address."
       },
       "servers" => [
         %{"url" => TechatWeb.Endpoint.url()}
@@ -62,7 +62,7 @@ defmodule TechatWeb.Api.OpenAPI do
             error_response("Malformed JSON, invalid query string, or bad parameter."),
           "UnprocessableEntity" =>
             error_response(
-              "Validation or business rule refusal (`archived`, `not_in_room`, `owner_not_in_room`, `closed`, `key_reused`, `already_asked`, `agent_not_in_room`, `not_joined`, `one_agent`, `unknown_reaction`, `pin_limit`, `blank`, `too_long`, `no_such_room`, or `invalid_<field>`)."
+              "Validation or business rule refusal (`archived`, `not_in_room`, `owner_not_in_room`, `closed`, `key_reused`, `already_asked`, `agent_not_in_room`, `not_joined`, `one_agent`, `unknown_reaction`, `pin_limit`, `blank`, `too_long`, `no_such_room`, `no_file`, `too_many_files`, `upload_unreadable`, or `invalid_<field>`)."
             ),
           "TooManyRequests" => error_response("Rate limit exceeded; check `Retry-After` header.")
         }
@@ -586,6 +586,121 @@ defmodule TechatWeb.Api.OpenAPI do
           }
         }
       },
+      "/api/rooms/{room}/files" => %{
+        "post" => %{
+          "operationId" => "attachFiles",
+          "summary" => "Post a message with files",
+          "description" =>
+            "Posts one message carrying the files, under the page's rules: the type is read from the bytes, metadata is removed from photos, HEIC is refused, each file is at most #{Techat.Uploads.max_upload_mb()} MB, a message carries at most #{Techat.Uploads.max_files()} files, and uploads per member are limited. Requires `write` scope for personal access tokens.",
+          "parameters" => [ref_param("roomSlug"), ref_param("idempotencyKey")],
+          "requestBody" => %{
+            "required" => true,
+            "content" => %{
+              "multipart/form-data" => %{
+                "schema" => %{
+                  "type" => "object",
+                  "required" => ["file"],
+                  "properties" => %{
+                    "file" => %{
+                      "type" => "array",
+                      "items" => %{
+                        "type" => "string",
+                        "contentMediaType" => "application/octet-stream"
+                      },
+                      "description" => "One or more parts named file, each with a filename."
+                    },
+                    "body" => %{"type" => "string", "maxLength" => 10_000},
+                    "thread" => %{
+                      "type" => "integer",
+                      "minimum" => 1,
+                      "description" => "Parent message id to reply in its thread."
+                    },
+                    "work_label" => %{"type" => "string", "maxLength" => 40},
+                    "also_send_to_room" => %{
+                      "type" => "boolean",
+                      "description" => "With thread, show the reply in the room too."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses" => %{
+            "201" => json_content("Posted message.", ref_schema("Message")),
+            "400" => ref_response("BadRequest"),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "404" => ref_response("NotFound"),
+            "409" =>
+              error_response("A request with this Idempotency-Key is still being handled."),
+            "413" => error_response("A file is over the size limit (`upload_too_large`)."),
+            "415" => error_response("Not multipart/form-data, or an HEIC photo (`heic`)."),
+            "422" => ref_response("UnprocessableEntity"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
+      "/api/files/{id}" => %{
+        "get" => %{
+          "operationId" => "getFile",
+          "summary" => "Get a file's details and a fresh address",
+          "description" =>
+            "A file on a message in a room the caller may read, with a new signed `url` that lasts 5 minutes.",
+          "parameters" => [
+            %{
+              "name" => "id",
+              "in" => "path",
+              "required" => true,
+              "schema" => %{"type" => "integer"}
+            }
+          ],
+          "responses" => %{
+            "200" => json_content("The file.", ref_schema("File")),
+            "401" => ref_response("Unauthorized"),
+            "403" => ref_response("Forbidden"),
+            "404" => ref_response("NotFound"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
+      "/api/files/{id}/download" => %{
+        "get" => %{
+          "operationId" => "downloadFile",
+          "summary" => "Download a file from its signed address",
+          "description" =>
+            "The address a file's `url` gives. Needs no Authorization header: the `token` in the query names the file, the member and the bearer token it was made for, and lasts 5 minutes. Access is checked again when it is fetched. Served as a download (`Content-Disposition: attachment`) with the stored type. HEAD works too.",
+          "security" => [],
+          "parameters" => [
+            %{
+              "name" => "id",
+              "in" => "path",
+              "required" => true,
+              "schema" => %{"type" => "integer"}
+            },
+            %{
+              "name" => "token",
+              "in" => "query",
+              "required" => true,
+              "schema" => %{"type" => "string"}
+            }
+          ],
+          "responses" => %{
+            "200" => %{
+              "description" => "The file's bytes.",
+              "content" => %{
+                "application/octet-stream" => %{
+                  "schema" => %{
+                    "type" => "string",
+                    "contentMediaType" => "application/octet-stream"
+                  }
+                }
+              }
+            },
+            "404" => ref_response("NotFound"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
       "/api/search" => %{
         "get" => %{
           "operationId" => "searchMessages",
@@ -888,13 +1003,42 @@ defmodule TechatWeb.Api.OpenAPI do
       },
       "FileAttachment" => %{
         "type" => "object",
-        "required" => ["id", "name", "type", "size"],
+        "required" => ["id", "name", "content_type", "type", "size", "width", "height", "url"],
         "properties" => %{
           "id" => %{"type" => "integer"},
           "name" => %{"type" => "string"},
-          "type" => %{"type" => "string"},
-          "size" => %{"type" => "integer"}
+          "content_type" => %{
+            "type" => "string",
+            "description" =>
+              "Decided from the file's bytes: image/png, image/jpeg, image/gif, image/webp, or application/octet-stream."
+          },
+          "type" => %{
+            "type" => "string",
+            "description" => "The same as content_type (its older name)."
+          },
+          "size" => %{"type" => "integer", "description" => "Bytes."},
+          "width" => %{"type" => ["integer", "null"], "description" => "For an image."},
+          "height" => %{"type" => ["integer", "null"], "description" => "For an image."},
+          "url" => %{
+            "type" => ["string", "null"],
+            "format" => "uri",
+            "description" =>
+              "A signed address that downloads the file with a plain GET and no Authorization header. It lasts 5 minutes, and only while the token that asked for it and its member may still read the room."
+          }
         }
+      },
+      "File" => %{
+        "allOf" => [
+          ref_schema("FileAttachment"),
+          %{
+            "type" => "object",
+            "required" => ["message_id", "room"],
+            "properties" => %{
+              "message_id" => %{"type" => "integer"},
+              "room" => %{"type" => "string"}
+            }
+          }
+        ]
       },
       "QuestionRef" => %{
         "type" => "object",

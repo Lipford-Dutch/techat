@@ -11,7 +11,9 @@ defmodule Techat.Chat.ActionLimiter do
   on for a device or send it a test (`push`, 20 in 60 seconds), and put a
   reaction on a message or take it off (`react`, 30 in 10 seconds), and
   delete messages (`delete`, 30 in 10 seconds).
-  Pinning and unpinning share a limit (`pin`, 20 in 60 seconds).
+  Pinning and unpinning share a limit (`pin`, 20 in 60 seconds). An agent
+  or token fetching a file through a signed address or asking for one
+  (`file`, 240 in 60 seconds: enough to read every file in a busy room).
   Set per action under this module in the config, as
   `limits: [typing: {count, seconds}, direct: {count, seconds}]`. The table
   is a `Techat.Limiter`, keyed by action and member id only.
@@ -34,7 +36,8 @@ defmodule Techat.Chat.ActionLimiter do
     react: {30, 10},
     delete: {30, 10},
     webhook_test: {10, 60},
-    webhook_retry: {20, 60}
+    webhook_retry: {20, 60},
+    file: {240, 60}
   ]
   # The sweeper keeps two of its windows; the longest limit sets it.
   @sweep_window 60

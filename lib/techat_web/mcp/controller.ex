@@ -4,7 +4,7 @@ defmodule TechatWeb.Mcp.Controller do
   personal access token. The router has already found who is acting from
   the bearer token (`TechatWeb.Api.AgentAuth`)
   and checked any `Origin`. This reads the body (at most 64 KB, which the
-  endpoint left unread), counts the request against the agent's limits, and
+  endpoint left unread, or a few MB for a call to `attach_file`), counts the request against the agent's limits, and
   hands the one JSON-RPC message to `TechatWeb.Mcp.Protocol`. Every answer
   is `application/json`, or 202 with no body for a notification. Anything
   but POST is 405.
@@ -41,17 +41,39 @@ defmodule TechatWeb.Mcp.Controller do
     |> reply(Protocol.refusal(405, "Send MCP messages with POST."))
   end
 
-  # The body, refused past 64 KB by its length or while it is read.
+  # The body, refused past 64 KB by its length or while it is read. A call
+  # to attach_file carries the file in base64, so a body up to
+  # `attach_body_max/0` is read, and anything over 64 KB that is not such a
+  # call is refused once it is.
   defp read(conn) do
-    max = Parsers.max_body()
+    max = attach_body_max()
 
     with false <- too_long?(conn, max),
-         {:ok, body, conn} <- Plug.Conn.read_body(conn, length: max, read_length: max) do
+         {:ok, body, conn} <- Plug.Conn.read_body(conn, length: max, read_length: 1_000_000),
+         true <- byte_size(body) <= Parsers.max_body() or attach_call?(body) do
       {:ok, body, conn}
     else
-      _ -> {:reply, conn, Protocol.refusal(413, "The body is over 64 KB. Send less.")}
+      _ -> {:reply, conn, Protocol.refusal(413, too_large())}
     end
   end
+
+  @doc """
+  The largest body `/mcp` reads: a call to attach_file with a file of
+  #{div(TechatWeb.Mcp.Tools.attach_max_bytes(), 1_000_000)} MB in base64, and room for its other arguments.
+  """
+  def attach_body_max, do: div(TechatWeb.Mcp.Tools.attach_max_bytes() * 4, 3) + 70_000
+
+  defp attach_call?(body) do
+    case Jason.decode(body) do
+      {:ok, %{"method" => "tools/call", "params" => %{"name" => "attach_file"}}} -> true
+      _ -> false
+    end
+  end
+
+  defp too_large,
+    do:
+      "The body is over 64 KB. Send less. A file up to #{div(TechatWeb.Mcp.Tools.attach_max_bytes(), 1_000_000)} MB goes with attach_file; " <>
+        "a larger one with POST /api/rooms/:room/files."
 
   defp too_long?(conn, max) do
     case get_req_header(conn, "content-length") do

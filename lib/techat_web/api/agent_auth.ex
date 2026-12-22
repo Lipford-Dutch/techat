@@ -25,7 +25,7 @@ defmodule TechatWeb.Api.AgentAuth do
          true <- byte_size(header) <= @header_max,
          {:ok, token} <- Techat.Bearer.token(header),
          {:ok, scope} <- authenticate_token(token) do
-      assign(conn, :current_scope, scope)
+      assign(conn, :current_scope, %{scope | credential: credential(token)})
     else
       _ ->
         conn
@@ -48,6 +48,25 @@ defmodule TechatWeb.Api.AgentAuth do
     case Agents.authenticate(token) do
       {:ok, %{agent: agent}} -> {:ok, Scope.for_member(agent)}
       :error -> :error
+    end
+  end
+
+  @doc """
+  Which token a request came with, as its stored hash: `{:personal, hash}`
+  for `tcp_`, `{:agent, hash}` for `tca_`. Signed file addresses carry it
+  (`TechatWeb.Api.FileAddress`), so revoking the token ends them.
+  """
+  def credential("tcp_" <> _ = token) do
+    case Techat.Accounts.PersonalToken.hash_token(token) do
+      {:ok, hash} -> {:personal, hash}
+      _ -> nil
+    end
+  end
+
+  def credential(token) do
+    case Techat.Accounts.AgentToken.hash_token(token) do
+      {:ok, hash} -> {:agent, hash}
+      _ -> nil
     end
   end
 
