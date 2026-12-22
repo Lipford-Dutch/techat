@@ -1979,6 +1979,16 @@ def no_sideways_overflow(page, where):
     ensure(width[0] <= width[1], f"{where} is {width[0]}px wide in a {width[1]}px window")
 
 
+def open_drawer(page):
+    """Opens the phone drawer and waits for it to finish sliding in (its
+    transition classes gone), as a person would before closing it: in WebKit
+    a close sent during the 150 ms opening transition leaves it open."""
+    page.locator("#sidebar-open").click()
+    sidebar = page.locator("#sidebar")
+    expect(sidebar).to_be_visible()
+    expect(sidebar).not_to_have_class(re.compile(r"max-lg:transition-transform"))
+
+
 @check("phone (390px): the sidebar is a drawer; the composer works; nothing overflows sideways")
 def phone(run):
     person = run.lee
@@ -1988,20 +1998,15 @@ def phone(run):
         page = person.goto(ROOM)
         sidebar = page.locator("#sidebar")
         expect(sidebar).to_be_hidden()
-        page.locator("#sidebar-open").click()
-        expect(sidebar).to_be_visible()
+        open_drawer(page)
         expect(page.locator("#sidebar-open")).to_have_attribute("aria-expanded", "true")
         ensure(focus_inside(page, "#sidebar"), "focus did not move into the drawer")
         page.keyboard.press("Escape")
         expect(sidebar).to_be_hidden()
-        # Each close waits for the drawer to be open, as a person would: a
-        # close inside the 150 ms opening transition is lost in WebKit.
-        page.locator("#sidebar-open").click()
-        expect(sidebar).to_be_visible()
+        open_drawer(page)
         page.get_by_role("button", name="Close the menu").click()
         expect(sidebar).to_be_hidden()
-        page.locator("#sidebar-open").click()
-        expect(sidebar).to_be_visible()
+        open_drawer(page)
         page.locator("#sidebar-backdrop").click(position={"x": 370, "y": 400})
         expect(sidebar).to_be_hidden()
         post(page, "sent from a phone")
