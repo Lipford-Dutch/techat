@@ -15,11 +15,8 @@ defmodule TechatWeb.Api.FilesTest do
   alias TechatWeb.Api.{AgentAuth, FileAddress}
 
   setup do
-    on_exit(fn ->
-      Application.delete_env(:techat, Techat.Chat.ActionLimiter)
-      Application.delete_env(:techat, Techat.Uploads.UploadLimiter)
-    end)
-
+    limits = Application.get_env(:techat, Techat.Chat.ActionLimiter)
+    on_exit(fn -> Application.put_env(:techat, Techat.Chat.ActionLimiter, limits) end)
     :ok
   end
 
@@ -305,7 +302,12 @@ defmodule TechatWeb.Api.FilesTest do
     end
 
     test "fetches are limited per member", ctx do
-      Application.put_env(:techat, Techat.Chat.ActionLimiter, limits: [file: {2, 60}])
+      limits = Application.get_env(:techat, Techat.Chat.ActionLimiter, [])[:limits] || []
+
+      Application.put_env(:techat, Techat.Chat.ActionLimiter,
+        limits: Keyword.put(limits, :file, {2, 60})
+      )
+
       url = FileAddress.url(ctx.upload.id, ctx.scope)
       assert fetch(url).status == 200
       assert fetch(url).status == 200
