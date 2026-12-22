@@ -224,3 +224,24 @@ jobs:
             done
             docker rm "c-$t" > /dev/null
           done
+
+  # Debian's own libvips with the libde265 HEIF plugin, in the runtime base
+  # image: what it adds, and whether it decodes the HEIC fixture.
+  spike-debian-heic:
+    name: spike debian heic
+    if: github.event_name == 'workflow_dispatch' && inputs.spike_only == 'debian'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          docker run --rm -v "$PWD/spike/102-images:/probe:ro" debian:trixie-20261123-slim sh -c '
+            apt-get update -qq >/dev/null
+            echo "--- runtime: libvips42t64 + libheif-plugin-libde265"
+            apt-get install -s --no-install-recommends libvips42t64 libheif-plugin-libde265 | grep -E "^Inst" | wc -l
+            apt-get install -y --no-install-recommends libvips42t64 libheif-plugin-libde265 libvips-tools 2>&1 | grep -E "additional disk space|newly installed"
+            vips --version
+            vips heifload /probe/fixtures/photo.heic /tmp/out.jpg && vipsheader /tmp/out.jpg && ls -l /tmp/out.jpg
+            vips thumbnail /probe/fixtures/photo.heic /tmp/t.jpg 512 && vipsheader /tmp/t.jpg
+            echo "--- build-only: libvips-dev"
+            apt-get install -s --no-install-recommends libvips-dev | grep -cE "^Inst"'
