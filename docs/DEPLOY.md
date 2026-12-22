@@ -185,6 +185,36 @@ Each exits 0 when it worked, 1 with one sentence on standard error when it
 failed, and 2 with the usage on standard error when the command or its
 arguments were wrong, so a script can tell them apart.
 
+### Erlang distribution
+
+Erlang distribution, the way one Erlang VM connects to another over the
+network, is off in every techat release unless you turn it on: the image
+sets `RELEASE_DISTRIBUTION=none`, and so does the release's own start
+script (`rel/env.sh.eex`) when nothing else has, so a release started
+without Docker (`bin/server`, or `PHX_SERVER=true bin/techat start`) opens
+the web port only: no `epmd` on port 4369, no distribution port, and no
+node name. Its cookie, which would let anyone who knows it run any code in
+the server, is then a stand-in, so the real one never shows in the process
+list. Nothing techat itself runs needs distribution: `bin/server`, every
+`techatctl` command and `bin/techat eval` start a VM of their own, and the
+desktop app starts and stops its server through the process itself.
+
+Only `bin/techat rpc`, `bin/techat remote` (a shell inside the running
+server) and `bin/techat stop` need it. Without it, stop a server you
+started yourself with `kill` (SIGTERM), which stops it cleanly, or Ctrl+C
+twice in its terminal. To use them, start the server and run them with the
+same setting, for a node on this machine only:
+
+```bash
+RELEASE_DISTRIBUTION=sname PHX_SERVER=true bin/techat start
+RELEASE_DISTRIBUTION=sname bin/techat remote
+RELEASE_DISTRIBUTION=sname bin/techat stop
+```
+
+`epmd` then listens on every network interface on port 4369, and the
+node on a port of its own: keep both closed in your firewall, and turn
+distribution off again when you are done.
+
 ### Locked out
 
 Anyone who forgets their password asks an owner for a reset link on the
