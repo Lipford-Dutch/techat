@@ -65,12 +65,20 @@ defmodule TechatWeb.RoomLiveUploadsTest do
     notes = Enum.find(message.uploads, &(&1.original_name == "notes.txt"))
     refute has_element?(sam_view, "#chosen-files")
 
-    # The other client: a preview with its size known ahead, lazily loaded,
-    # named by its alt text, opening a dialog labelled with the name; and a
-    # download row with the name and size.
+    # The other client: the preview box waits for its thumbnail (#102;
+    # tests make none unless they ask), the original only in the dialog,
+    # loaded when it opens, with its size known ahead; and a download row
+    # with the name and size.
     assert has_element?(
              rae_view,
-             ~s(#message-#{message.id} img[src="/uploads/#{image.id}"][alt="shot.png"][width="640"][height="480"][loading="lazy"])
+             ~s(#room-upload-open-#{image.id}[data-preview="pending"][aria-busy="true"])
+           )
+
+    refute has_element?(rae_view, ~s(#message-#{message.id} img[src="/uploads/#{image.id}"]))
+
+    assert has_element?(
+             rae_view,
+             ~s|#room-upload-dialog-#{image.id} img[data-src="/uploads/#{image.id}"][alt="shot.png"][width="640"][height="480"]:not([src])|
            )
 
     # `.upload--image`: a fixed 240 by 150 box, so the list never jumps.

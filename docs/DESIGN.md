@@ -689,11 +689,20 @@ full row.
 - **Upload preview (M5):** under a message or reply, after its text
   (`.upload` and `.upload--image` in `docs/design/components-reference.css`).
   An image (PNG, JPEG, GIF, WebP) is a 240 by 150px box (`space-1` above,
-  `radius-md`, a `line` border, on `surface-300`) that the image covers, so
-  the list never jumps; loaded lazily, its alt text the original file name.
-  Clicking it (or Enter on it) opens the image full size in a dialog
-  (`radius-lg`, labelled with the file name, a Download link and a Close
-  button; Escape or a click outside closes it). Any other file is a row at
+  `radius-md`, a `line` border, on `surface-300`) that its thumbnail covers,
+  so the list never jumps; loaded lazily, its alt text the original file
+  name. The thumbnail (#102) is made on the server just after the message
+  is posted: until it arrives the box is empty `surface-300` (`aria-busy`),
+  and it then appears in place without anything moving. An image with no
+  thumbnail (over the pixel limit, or unreadable) shows a photo icon over
+  "No preview" in `meta` `ink-muted`, centred; one stored before thumbnails
+  existed shows its original until the backfill. An animated GIF or WebP
+  shows its first frame, still, with a 40px round play mark centred on it
+  (`neutral` at 70%, a solid play icon), and its button is labelled "Play
+  <name>". The original loads only in the dialog: clicking the box (or
+  Enter on it) opens the image full size in a dialog (`radius-lg`, labelled
+  with the file name, a Download link and a Close button; Escape or a click
+  outside closes it), which fetches the original then. Any other file is a row at
   most 320px wide (`space-1` above, `space-3` between its parts, `space-2`
   by `space-3` padding, a `line` border, `radius-md`, on `surface-100`): a
   document icon, the name in `body` semibold cut with an ellipsis, the size
@@ -701,7 +710,11 @@ full row.
   icon; the whole row downloads. Built in `upload_components.ex`.
 - **Attaching files (M5):** the room's composer and the thread panel's work
   alike. An icon-only "Attach files" button (paper clip) beside the box
-  opens the file picker; files can also be dropped on the composer (or the
+  opens the file picker for any file; beside it an icon-only "Attach
+  photos" button (a photo icon, #102) opens a picker that asks for JPEG,
+  PNG, GIF or WebP only (`accept`, JPEG first), so a phone offers its
+  photo library and an iPhone converts an HEIC photo to JPEG as it hands
+  it over. Both add to the same list of chosen files; files can also be dropped on the composer (or the
   room's message list), or pasted into the box. Chosen files sit over the
   box, each a 240px chip with a `radius-md` thumbnail (or a document icon),
   the name in `meta`, a `progress-primary` bar while it uploads and a
@@ -983,7 +996,8 @@ full row.
   where it was. Its list (`TechatWeb.ShortcutsComponents.groups/0`) is the
   one source: `docs/guide/keyboard.md` carries the same tables, and a test
   holds them together. Nothing here changes what a pointer or touch does.
-- **Icon-only buttons** (the theme toggle, the composer's attach) carry
+- **Icon-only buttons** (the theme toggle, the composer's attach and
+  photo buttons) carry
   an `aria-label` that says what they do.
 - **Icons:** Heroicons (MIT), which Phoenix 1.8 already ships.
 

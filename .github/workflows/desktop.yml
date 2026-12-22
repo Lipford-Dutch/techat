@@ -1,8 +1,11 @@
 # Runs the desktop app's Rust tests (desktop/src-tauri: navigation and
 # new-window rules, server profiles, the kept port, stale-server cleanup and
 # the server log) on pull requests that change desktop/. It builds no
-# installer and signs nothing: release-desktop.yml does that on tags. The
-# bundled server is not needed to test, so it is not built here.
+# installer and signs nothing: release-desktop.yml does that on tags. Each
+# job also builds the server release the app bundles and checks, from
+# another folder with a bare environment, that it makes an image thumbnail
+# with its own copy of libvips and, on Linux and macOS, gives back the
+# memory a large decode took (#102, scripts/thumbnail_check.exs).
 name: Desktop
 
 on:
@@ -11,6 +14,12 @@ on:
     paths:
       - "desktop/**"
       - ".github/workflows/desktop.yml"
+      # The server release the app bundles must still make thumbnails.
+      - "mix.exs"
+      - "mix.lock"
+      - "lib/techat/uploads/**"
+      - "rel/**"
+      - "scripts/thumbnail_check.exs"
   workflow_dispatch:
 
 concurrency:
@@ -71,3 +80,64 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
         if: runner.os == 'Linux'
       - run: cargo test --locked
+
+      # The bundled server release: libvips must load from the release's
+      # own files and make a thumbnail (#102).
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29.1.3"
+          elixir-version: "1.20.5"
+
+      - name: Build the server release (Unix)
+        if: runner.os != 'Windows'
+        working-directory: .
+        env:
+          MIX_ENV: prod
+        run: |
+          set -euo pipefail
+          mix local.hex --force && mix local.rebar --force
+          mix deps.get --only prod
+          mix compile
+          mix release --overwrite
+
+      - name: Build the server release (Windows)
+        if: runner.os == 'Windows'
+        working-directory: .
+        shell: pwsh
+        env:
+          MIX_ENV: prod
+        run: |
+          $ErrorActionPreference = "Stop"
+          mix local.hex --force; if ($LASTEXITCODE -ne 0) { throw "hex" }
+          mix local.rebar --force; if ($LASTEXITCODE -ne 0) { throw "rebar" }
+          mix deps.get --only prod; if ($LASTEXITCODE -ne 0) { throw "deps.get" }
+          mix compile; if ($LASTEXITCODE -ne 0) { throw "compile" }
+          mix release --overwrite; if ($LASTEXITCODE -ne 0) { throw "release" }
+
+      - name: The release makes a thumbnail (Unix)
+        if: runner.os != 'Windows'
+        working-directory: .
+        run: |
+          set -euo pipefail
+          REL="$RUNNER_TEMP/rel"; cp -R _build/prod/rel/techat "$REL"
+          E="$RUNNER_TEMP/elsewhere"; mkdir -p "$E"; cd "$E"
+          env -i HOME="$E" PATH=/usr/bin:/bin TECHAT_DATA="$E/data" RELEASE_TMP="$E" CHECK_TMP="$E" \
+            CHECK_FILE="$GITHUB_WORKSPACE/scripts/thumbnail_check.exs" \
+            "$REL/bin/techat" eval 'Code.eval_file(System.get_env(Atom.to_string(:CHECK_FILE)))' | tee check.out
+          grep -q "^THUMBNAIL CHECK ok" check.out
+
+      - name: The release makes a thumbnail (Windows)
+        if: runner.os == 'Windows'
+        working-directory: .
+        shell: pwsh
+        run: |
+          $rel = "$env:RUNNER_TEMP\rel"; Copy-Item "_build\prod\rel\techat" -Destination $rel -Recurse
+          $e = "$env:RUNNER_TEMP\elsewhere"; New-Item -ItemType Directory -Force -Path $e | Out-Null; Set-Location $e
+          $env:TECHAT_DATA = "$e\data"; $env:CHECK_TMP = $e
+          $env:CHECK_FILE = "$env:GITHUB_WORKSPACE\scripts\thumbnail_check.exs"
+          $env:PATH = "C:\Windows\system32;C:\Windows"
+          # No "!" in the expression: techat.bat's delayed expansion eats it.
+          $out = & "$rel\bin\techat.bat" eval "Code.eval_file(System.get_env(Atom.to_string(:CHECK_FILE)))"
+          $out
+          if ($LASTEXITCODE -ne 0) { throw "the check exited $LASTEXITCODE" }
+          if (-not ($out -match "^THUMBNAIL CHECK ok")) { throw "no THUMBNAIL CHECK ok line" }

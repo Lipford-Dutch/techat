@@ -78,6 +78,9 @@ config :techat, Techat.Accounts.AccessWatch, every: :timer.hours(24)
 # the time, and the sweep could remove that test's files; the tests call
 # `Techat.Uploads.sweep/1` and `Techat.Checkpointer.checkpoint/0` themselves.
 config :techat, Techat.Uploads.Sweeper, every: :timer.hours(24)
+# Posting an image in a test queues no thumbnail (its row stays "pending"):
+# the worker is outside the test's sandbox. Thumbnail tests turn it on.
+config :techat, Techat.Uploads.Thumbnails, auto: false
 config :techat, Techat.Retention.Sweeper, every: :timer.hours(24)
 config :techat, Techat.Checkpointer, every: :timer.hours(24)
 

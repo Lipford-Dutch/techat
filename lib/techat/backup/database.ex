@@ -113,12 +113,26 @@ defmodule Techat.Backup.Database do
     _ -> {:error, "its database is not one techat made"}
   end
 
-  @doc "The stored names of every upload the database at `path` has a row for."
+  @doc "The stored names of every upload (and its thumbnail) the database at `path` has a row for."
   def upload_names(path) do
     with_db(path, fn db ->
       case rows(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'uploads'") do
         [_] ->
-          db |> rows("SELECT stored_name FROM uploads ORDER BY stored_name") |> Enum.map(&hd/1)
+          # A thumbnail (#102) is a stored file too, carried with its upload.
+          thumbnails? =
+            db
+            |> rows("SELECT name FROM pragma_table_info('uploads') WHERE name = 'thumbnail_name'")
+            |> Enum.any?()
+
+          query =
+            if thumbnails?,
+              do:
+                "SELECT stored_name FROM uploads UNION " <>
+                  "SELECT thumbnail_name FROM uploads WHERE thumbnail_name IS NOT NULL " <>
+                  "ORDER BY 1",
+              else: "SELECT stored_name FROM uploads ORDER BY stored_name"
+
+          db |> rows(query) |> Enum.map(&hd/1)
 
         [] ->
           []

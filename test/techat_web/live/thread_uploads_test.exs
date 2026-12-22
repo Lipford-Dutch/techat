@@ -75,7 +75,7 @@ defmodule TechatWeb.ThreadUploadsTest do
 
     assert has_element?(
              rae_view,
-             ~s(#thread-replies img[src="/uploads/#{image.id}"][alt="shot.png"])
+             ~s(#thread-replies img[data-src="/uploads/#{image.id}"][alt="shot.png"])
            )
 
     assert has_element?(rae_view, ~s(#thread-replies a[href="/uploads/#{notes.id}"]), "notes.txt")

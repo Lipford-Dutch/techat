@@ -288,6 +288,37 @@ sign_in
 [ "$(visit "$base/photos/$photo_id")" = "200" ] || fail "the photo is not back"
 cmp -s "$scratch/page.html" "$scratch/photo-before" || fail "the photo came back with other bytes"
 
+step "an image posted through the API gets a thumbnail, made inside the image (#102)"
+# A real 300 by 200 PNG, written with Python's own zlib.
+python3 - "$scratch/check.png" <<'PY'
+import struct, sys, zlib
+w, h = 300, 200
+raw = b"".join(b"\x00" + b"".join(bytes((x % 256, y % 256, 128)) for x in range(w)) for y in range(h))
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+open(sys.argv[1], "wb").write(png)
+PY
+[ "$(api -F "file=@$scratch/check.png" "$base/api/rooms/general/files")" = "201" ] || fail "attaching an image through the API did not answer 201: $(cat "$scratch/api.json")"
+file_id="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["files"][0]["id"])' "$scratch/api.json")"
+tries=0
+thumb_url=""
+while [ -z "$thumb_url" ]; do
+  tries=$((tries + 1))
+  [ "$tries" -le 30 ] || fail "no thumbnail_url after 30s: $(cat "$scratch/api.json")"
+  [ "$(api "$base/api/files/$file_id")" = "200" ] || fail "GET /api/files/$file_id did not answer 200"
+  thumb_url="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("thumbnail_url") or "")' "$scratch/api.json")"
+  [ -n "$thumb_url" ] || sleep 1
+done
+# The address names the server's public origin; fetch it on this port.
+thumb_path="/${thumb_url#*://*/}"
+curl -sS -D "$scratch/thumb.headers" -o "$scratch/thumb.webp" "$base$thumb_path" || fail "could not fetch the thumbnail"
+grep -qi '^content-type: image/webp' "$scratch/thumb.headers" || fail "the thumbnail is not served as image/webp"
+[ "$(head -c 4 "$scratch/thumb.webp")" = "RIFF" ] && [ "$(dd if="$scratch/thumb.webp" bs=1 skip=8 count=4 2>/dev/null)" = "WEBP" ] ||
+  fail "the thumbnail is not a WebP"
+ctl uploads thumbnails >"$scratch/backfill.out" || fail "techatctl uploads thumbnails failed"
+grep -q '^Made 0 thumbnails\.' "$scratch/backfill.out" || fail "the backfill said: $(cat "$scratch/backfill.out")"
+
 step "behind a proxy that ends HTTPS (PHX_HOST=chat.example.com, the network trusted)"
 PHX_HOST=chat.example.com TECHAT_TRUSTED_PROXIES="$TECHAT_SUBNET" compose up -d techat >/dev/null 2>&1
 container="$(compose ps -q techat)"

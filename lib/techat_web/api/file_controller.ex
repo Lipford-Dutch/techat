@@ -77,6 +77,26 @@ defmodule TechatWeb.Api.FileController do
   end
 
   @doc """
+  `GET` (and `HEAD`) `/api/files/:id/thumbnail?token=...`: an image's
+  thumbnail, always `image/webp`, while the address holds
+  (`TechatWeb.Api.FileAddress.thumbnail_url/3`). A file with no thumbnail
+  is the API's 404.
+  """
+  def thumbnail(conn, %{"id" => id} = params) do
+    with {:ok, upload} <- FileAddress.fetch(id, params["token"], :thumbnail),
+         path when is_binary(path) <- Uploads.thumbnail_path(upload) || {:error, :not_found},
+         true <- File.regular?(path) || {:error, :not_found} do
+      conn
+      |> TechatWeb.UploadController.put_thumbnail_headers()
+      |> put_resp_header("cache-control", "private, no-store")
+      |> send_file(200, path)
+    else
+      {:error, :too_fast} -> too_fast(conn)
+      _ -> Errors.not_found(conn)
+    end
+  end
+
+  @doc """
   `POST /api/rooms/:room/files`: one or more `file` parts, with optional
   `body`, `thread`, `work_label` and `also_send_to_room`, as one new
   message. Honours `Idempotency-Key` as posting a message does.

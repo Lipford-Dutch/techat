@@ -663,6 +663,41 @@ defmodule TechatWeb.Api.OpenAPI do
           }
         }
       },
+      "/api/files/{id}/thumbnail" => %{
+        "get" => %{
+          "operationId" => "getFileThumbnail",
+          "summary" => "Get an image's thumbnail from its signed address",
+          "description" =>
+            "The address a file's `thumbnail_url` gives, checked as the download address is. Always `image/webp`. HEAD works too.",
+          "security" => [],
+          "parameters" => [
+            %{
+              "name" => "id",
+              "in" => "path",
+              "required" => true,
+              "schema" => %{"type" => "integer"}
+            },
+            %{
+              "name" => "token",
+              "in" => "query",
+              "required" => true,
+              "schema" => %{"type" => "string"}
+            }
+          ],
+          "responses" => %{
+            "200" => %{
+              "description" => "The thumbnail's bytes.",
+              "content" => %{
+                "image/webp" => %{
+                  "schema" => %{"type" => "string", "contentMediaType" => "image/webp"}
+                }
+              }
+            },
+            "404" => ref_response("NotFound"),
+            "429" => ref_response("TooManyRequests")
+          }
+        }
+      },
       "/api/files/{id}/download" => %{
         "get" => %{
           "operationId" => "downloadFile",
@@ -1003,7 +1038,17 @@ defmodule TechatWeb.Api.OpenAPI do
       },
       "FileAttachment" => %{
         "type" => "object",
-        "required" => ["id", "name", "content_type", "type", "size", "width", "height", "url"],
+        "required" => [
+          "id",
+          "name",
+          "content_type",
+          "type",
+          "size",
+          "width",
+          "height",
+          "url",
+          "thumbnail_url"
+        ],
         "properties" => %{
           "id" => %{"type" => "integer"},
           "name" => %{"type" => "string"},
@@ -1024,6 +1069,12 @@ defmodule TechatWeb.Api.OpenAPI do
             "format" => "uri",
             "description" =>
               "A signed address that downloads the file with a plain GET and no Authorization header. It lasts 5 minutes, and only while the token that asked for it and its member may still read the room."
+          },
+          "thumbnail_url" => %{
+            "type" => ["string", "null"],
+            "format" => "uri",
+            "description" =>
+              "For an image with a thumbnail: a signed address of it (a WebP that covers 480 by 300 pixels, its orientation applied, no metadata), made and checked as url is. Null while there is none: one is still being made, the image is over the pixel limit or could not be read, or it was stored before thumbnails and the backfill has not run."
           }
         }
       },

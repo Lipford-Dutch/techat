@@ -25,6 +25,9 @@ defmodule Techat.Uploads.FileType do
   # Most photos put it well inside this; one that does not keeps its type.
   @read_bytes 65_536
 
+  # The most WebP chunk headers walked to find one chunk.
+  @webp_max_chunks 1_000
+
   @doc "The content types served inline as images."
   def image_types, do: @images
 
@@ -55,6 +58,146 @@ defmodule Techat.Uploads.FileType do
 
       _ ->
         other()
+    end
+  end
+
+  @doc """
+  What a decoder needs to know about the image at `path` before it reads
+  the pixels, from the same first bytes `detect/1` reads, or nil when they
+  are not found:
+
+  - PNG: `%{format: :png, interlaced: boolean, channels: n, sample_bytes: 1 | 2}`,
+    channels as a decoder hands them out (a palette counts as four);
+  - JPEG: `%{format: :jpeg, sequential: boolean, width: w, height: h,
+    components: [{h_sampling, v_sampling}]}`, the coded size, and
+    `sequential` true only for a baseline or extended sequential frame
+    (SOF0, SOF1), which a decoder reads a strip at a time;
+  - GIF: `%{format: :gif}`;
+  - WebP: `%{format: :webp, coding: :lossy | :lossless | :alpha | :animated}`,
+    from the first image chunk and, in an extended WebP, its flags.
+  """
+  def decoding(path) do
+    case File.open(path, [:read, :binary], &decoding_open/1) do
+      {:ok, facts} -> facts
+      _ -> nil
+    end
+  end
+
+  defp decoding_open(io) do
+    case IO.binread(io, @read_bytes) do
+      <<0x89, "PNG\r\n", 0x1A, "\n", _len::32, "IHDR", _w::32, _h::32, depth, color, _compression,
+        _filter, interlace, _::binary>> ->
+        png_facts(depth, color, interlace)
+
+      <<"GIF8", v, "a", _::binary>> when v in [?7, ?9] ->
+        %{format: :gif}
+
+      <<"RIFF", _::little-32, "WEBP", _::binary>> ->
+        webp_facts(&pread(io, &1, &2))
+
+      <<0xFF, 0xD8, 0xFF, _::binary>> = data ->
+        jpeg_facts(jpeg_frame(binary_part(data, 2, byte_size(data) - 2)))
+
+      _ ->
+        nil
+    end
+  end
+
+  # Colour types 0 (grey), 2 (RGB), 3 (palette), 4 (grey and alpha) and 6
+  # (RGBA); a palette is expanded to RGB or RGBA when decoded.
+  @png_channels %{0 => 1, 2 => 3, 3 => 4, 4 => 2, 6 => 4}
+
+  defp png_facts(depth, color, interlace) when is_map_key(@png_channels, color) do
+    %{
+      format: :png,
+      interlaced: interlace == 1,
+      channels: Map.fetch!(@png_channels, color),
+      sample_bytes: if(depth == 16, do: 2, else: 1)
+    }
+  end
+
+  defp png_facts(_depth, _color, _interlace), do: nil
+
+  defp jpeg_facts({marker, <<_precision, h::16, w::16, n, rest::binary>>})
+       when n in 1..4 and byte_size(rest) >= n * 3 and w > 0 and h > 0 do
+    components =
+      for <<_id, hs::4, vs::4, _table <- binary_part(rest, 0, n * 3)>>,
+        do: {max(hs, 1), max(vs, 1)}
+
+    %{
+      format: :jpeg,
+      sequential: marker in [0xC0, 0xC1],
+      width: w,
+      height: h,
+      components: components
+    }
+  end
+
+  defp jpeg_facts(_), do: nil
+
+  # The frame header's marker and payload, walking the segments as
+  # `jpeg_segments/2` does (each step consumes at least one byte).
+  defp jpeg_frame(<<0xFF, rest::binary>>), do: jpeg_frame_marker(rest)
+  defp jpeg_frame(_), do: nil
+
+  defp jpeg_frame_marker(<<0xFF, rest::binary>>), do: jpeg_frame_marker(rest)
+
+  defp jpeg_frame_marker(<<marker, len::16, rest::binary>>)
+       when marker in 0xC0..0xCF and marker not in [0xC4, 0xC8, 0xCC] and len >= 2 and
+              byte_size(rest) >= len - 2,
+       do: {marker, binary_part(rest, 0, len - 2)}
+
+  defp jpeg_frame_marker(<<marker, rest::binary>>) when marker in 0xD0..0xD8 or marker == 0x01,
+    do: jpeg_frame(rest)
+
+  defp jpeg_frame_marker(<<_marker, len::16, rest::binary>>)
+       when len >= 2 and byte_size(rest) >= len - 2,
+       do: jpeg_frame(binary_part(rest, len - 2, byte_size(rest) - (len - 2)))
+
+  defp jpeg_frame_marker(_), do: nil
+
+  # A simple WebP is one image chunk; an extended one (VP8X) says in its
+  # flags whether it is animated or has alpha, and its image chunk follows
+  # other chunks (ICCP), found by the same bounded walk as the EXIF.
+  defp webp_facts(read) do
+    coding =
+      case read.(12, 9) do
+        <<"VP8 ", _::binary>> ->
+          :lossy
+
+        <<"VP8L", _::binary>> ->
+          :lossless
+
+        <<"VP8X", _len::little-32, flags>> ->
+          cond do
+            Bitwise.band(flags, 0x02) != 0 -> :animated
+            webp_find_chunk(read, 12, ["VP8L"], @webp_max_chunks) -> :lossless
+            Bitwise.band(flags, 0x10) != 0 -> :alpha
+            true -> :lossy
+          end
+
+        _ ->
+          nil
+      end
+
+    if coding, do: %{format: :webp, coding: coding}
+  end
+
+  # True when a chunk named one of `names` comes before the first image
+  # chunk (VP8 or VP8L), walking at most `left` chunk headers.
+  defp webp_find_chunk(_read, _at, _names, 0), do: false
+
+  defp webp_find_chunk(read, at, names, left) do
+    case read.(at, 8) do
+      <<fourcc::binary-size(4), len::little-32>> ->
+        cond do
+          fourcc in names -> true
+          fourcc in ["VP8 ", "VP8L"] -> false
+          true -> webp_find_chunk(read, at + 8 + len + rem(len, 2), names, left - 1)
+        end
+
+      _ ->
+        false
     end
   end
 
@@ -140,8 +283,7 @@ defmodule Techat.Uploads.FileType do
   # is set), from its first EXIF chunk. `read.(at, length)` gives the bytes
   # at an offset, fewer at the end. Each step moves past a whole chunk, at
   # most @webp_max_chunks of them, so the walk is bounded whatever the
-  # sizes say.
-  @webp_max_chunks 1_000
+  # sizes say (@webp_max_chunks, at the top).
   @webp_exif_read 4_096
 
   defp webp_orientation(read) do

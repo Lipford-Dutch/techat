@@ -35,7 +35,9 @@ the [deployment guide](docs/DEPLOY.md).
 ### From source
 
 You need [mise](https://mise.jdx.dev); it installs the pinned Erlang,
-Elixir and Go.
+Elixir and Go. Nothing else: no C compiler and no system library. The image
+library for thumbnails (libvips, through `vix`) arrives precompiled for
+Linux, macOS and Windows when `mix setup` fetches the dependencies.
 
 ```bash
 git clone https://github.com/Lipford-Dutch/techat.git

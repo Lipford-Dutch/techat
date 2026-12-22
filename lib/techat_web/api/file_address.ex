@@ -34,6 +34,7 @@ defmodule TechatWeb.Api.FileAddress do
   alias Techat.Uploads
 
   @salt "api file address"
+  @thumbnail_salt "api file thumbnail address"
   @max_age 300
 
   @doc "How long an address lasts, in seconds."
@@ -67,15 +68,45 @@ defmodule TechatWeb.Api.FileAddress do
   def url(_upload_id, _scope, _opts), do: nil
 
   @doc """
-  The attachment an address names, as `{:ok, upload}`, when everything in
-  the moduledoc holds now. `{:error, :too_fast}` past the member's limit;
+  The address of `upload_id`'s thumbnail (`/api/files/:id/thumbnail`), made
+  and checked as `url/3`'s, under its own salt so neither address opens the
+  other; nil as `url/3` is.
+  """
+  def thumbnail_url(upload_id, scope, opts \\ [])
+
+  def thumbnail_url(
+        upload_id,
+        %Scope{member: %Member{id: member_id}, credential: {_, _} = credential},
+        opts
+      )
+      when is_integer(upload_id) do
+    token =
+      Phoenix.Token.encrypt(
+        TechatWeb.Endpoint,
+        @thumbnail_salt,
+        {upload_id, member_id, credential},
+        Keyword.take(opts, [:signed_at]) ++ [max_age: @max_age]
+      )
+
+    TechatWeb.Endpoint.url() <>
+      "/api/files/#{upload_id}/thumbnail?" <> URI.encode_query(%{"token" => token})
+  end
+
+  def thumbnail_url(_upload_id, _scope, _opts), do: nil
+
+  @doc """
+  The attachment an address names (`:file`, or `:thumbnail` for a
+  `thumbnail_url/3`), as `{:ok, upload}`, when everything in the moduledoc
+  holds now. `{:error, :too_fast}` past the member's limit;
   `{:error, :not_found}` for anything else.
   """
-  def fetch(id, token) do
+  def fetch(id, token, kind \\ :file) do
+    salt = if kind == :thumbnail, do: @thumbnail_salt, else: @salt
+
     with {:ok, id} <- Techat.Accounts.parse_id(id),
          true <- is_binary(token) and byte_size(token) <= 2_000,
          {:ok, {^id, member_id, credential}} <-
-           Phoenix.Token.decrypt(TechatWeb.Endpoint, @salt, token, max_age: @max_age),
+           Phoenix.Token.decrypt(TechatWeb.Endpoint, salt, token, max_age: @max_age),
          %Member{} = member <- holder(credential, member_id),
          :ok <- limit(member_id) do
       Uploads.get_attachment(Scope.for_member(member), id)

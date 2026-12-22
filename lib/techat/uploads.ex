@@ -26,6 +26,7 @@ defmodule Techat.Uploads do
     Metadata,
     Photos,
     Storage,
+    Thumbnails,
     Upload,
     UploadLimiter
   }
@@ -214,14 +215,18 @@ defmodule Techat.Uploads do
 
   @doc false
   # Deletes a message's attachment rows inside the caller's transaction and
-  # returns their stored names, for `remove_files/1` once it commits.
+  # returns their stored names and their thumbnails', for `remove_files/1`
+  # once it commits.
   def delete_attachment_rows!(message_id) do
     {_, names} =
       Repo.delete_all(
-        from(u in Upload, where: u.message_id == ^message_id, select: u.stored_name)
+        from(u in Upload,
+          where: u.message_id == ^message_id,
+          select: [u.stored_name, u.thumbnail_name]
+        )
       )
 
-    names
+    names |> List.flatten() |> Enum.reject(&is_nil/1)
   end
 
   @doc "Removes stored files from disk; call it after the database change commits."
@@ -375,6 +380,11 @@ defmodule Techat.Uploads do
   @doc "The path of an upload's file on disk."
   def path(%Upload{stored_name: name}), do: Storage.path!(name)
 
+  @doc "The path of an upload's thumbnail on disk, or nil when it has none."
+  def thumbnail_path(%Upload{} = upload) do
+    if Upload.thumbnail?(upload), do: Storage.path!(upload.thumbnail_name)
+  end
+
   @doc "True when the upload is served inline as an image; everything else is a download."
   defdelegate image?(upload), to: Upload
 
@@ -387,7 +397,8 @@ defmodule Techat.Uploads do
 
   @doc """
   Removes what a failure left behind, older than `age_seconds`: temporary
-  files from a copy that never finished, files with no row, attachment rows
+  files from a copy that never finished, files with no row (a thumbnail
+  counts as its upload's), attachment rows
   whose message is gone, photos no member uses, and anything in the
   pending folder (an upload whose request died before it cleaned up).
   """
@@ -404,17 +415,19 @@ defmodule Techat.Uploads do
             (u.kind == "attachment" and is_nil(u.message_id)) or
               (u.kind == "photo" and
                  not exists(from(m in Member, where: m.photo_id == parent_as(:upload).id))),
-          select: u.stored_name
+          select: [u.stored_name, u.thumbnail_name]
         )
       )
 
-    Storage.delete(stale)
+    Storage.delete(stale |> List.flatten() |> Enum.reject(&is_nil/1))
 
     for entry <- Storage.list_older_than(cutoff) do
       case entry do
         {:stored, name} ->
-          unless Repo.exists?(from(u in Upload, where: u.stored_name == ^name)),
-            do: Storage.delete([name])
+          unless Repo.exists?(
+                   from(u in Upload, where: u.stored_name == ^name or u.thumbnail_name == ^name)
+                 ),
+                 do: Storage.delete([name])
 
         {:other, path} ->
           File.rm(path)
@@ -459,5 +472,9 @@ defmodule Techat.Uploads do
     file
     |> Map.take([:stored_name, :original_name, :content_type, :size, :width, :height])
     |> Map.merge(%{uploader_id: uploader_id, kind: kind, inserted_at: now, updated_at: now})
+    |> Map.put(
+      :thumbnail_status,
+      if(kind == "attachment", do: Thumbnails.initial_status(file.content_type))
+    )
   end
 end
