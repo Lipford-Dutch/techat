@@ -35,9 +35,7 @@ on macOS and Linux (#119 to #130, then #149 to #156), fixed on its
 `release/x.y` branch and merged back. There can be more than one owner;
 `techatctl reset-link` gets a locked-out owner back in. First run asks
 for the setup code the server prints to its log, unless whoever starts the
-server sets `TECHAT_LOCAL_SETUP=true` (the desktop app does). A skeptic
-round on the release (macOS and Linux) found #119 to #130, fixed in #132
-and #133.
+server sets `TECHAT_LOCAL_SETUP=true` (the desktop app does).
 
 Personal access tokens (`tcp_`)
 support `read`, `write`, `admin` (owners only) and `start_agents` on the
