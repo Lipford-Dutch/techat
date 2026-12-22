@@ -325,7 +325,7 @@ For each server, the connector:
    names `progress_interval` in each answer), the started report in step 3
    also says how often progress comes (`progress_interval_seconds`: 60),
    so the request reads "no word since" only after three missed reports
-   and fails only after ten.
+   and fails only after ten, never sooner than 30 minutes.
 5. When the session's first process exits, stops anything it left behind,
    frees the agent's place, and reports the exit status: 0 finishes the
    request, anything else fails it.
