@@ -506,9 +506,15 @@ mod tests {
         // A repeat is not counted as dropped.
         assert_eq!(shown.admit(&numbered(0), origin, start), None);
         // Nothing to sum up while the minute lasts.
-        assert_eq!(shown.take_dropped(origin, start + Duration::from_secs(30)), 0);
+        assert_eq!(
+            shown.take_dropped(origin, start + Duration::from_secs(30)),
+            0
+        );
         // Another server's count is its own.
-        assert_eq!(shown.take_dropped(other, start + Duration::from_secs(61)), 0);
+        assert_eq!(
+            shown.take_dropped(other, start + Duration::from_secs(61)),
+            0
+        );
         let later = start + Duration::from_secs(61);
         assert_eq!(shown.take_dropped(origin, later), 5);
         // Once.
@@ -522,7 +528,10 @@ mod tests {
         assert!(shown.admit(&summary, origin, later).is_some());
         assert_eq!(more_summary(1, 2).unwrap().body, "1 more message");
         assert_eq!(more_summary(0, 3), None);
-        assert_ne!(more_summary(2, 4).unwrap().id, more_summary(2, 5).unwrap().id);
+        assert_ne!(
+            more_summary(2, 4).unwrap().id,
+            more_summary(2, 5).unwrap().id
+        );
     }
 
     #[test]

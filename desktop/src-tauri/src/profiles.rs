@@ -262,7 +262,12 @@ pub struct OutsideOpens {
 impl OutsideOpens {
     /// Takes one outside open from `server`'s page at `now`, or says why not.
     /// A refusal uses up nothing.
-    pub fn admit(&mut self, server: &str, focused: bool, now: Instant) -> Result<(), OutsideRefusal> {
+    pub fn admit(
+        &mut self,
+        server: &str,
+        focused: bool,
+        now: Instant,
+    ) -> Result<(), OutsideRefusal> {
         if !focused {
             return Err(OutsideRefusal::NotInFront);
         }
@@ -891,7 +896,10 @@ mod tests {
                 "{refused}"
             );
         }
-        assert_eq!(check("HTTPS://Example.COM/"), NavigationDecision::OpenExternal);
+        assert_eq!(
+            check("HTTPS://Example.COM/"),
+            NavigationDecision::OpenExternal
+        );
     }
 
     fn opens() -> (OutsideOpens, Instant) {

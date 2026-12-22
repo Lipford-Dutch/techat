@@ -715,9 +715,8 @@ mod tests {
         assert_eq!(mac("lsof"), Some(PathBuf::from("/usr/sbin/lsof")));
         assert_eq!(choose_program("macos", "open", None, none), None);
 
-        let linux = |name, exists: &dyn Fn(&Path) -> bool| {
-            choose_program("linux", name, None, exists)
-        };
+        let linux =
+            |name, exists: &dyn Fn(&Path) -> bool| choose_program("linux", name, None, exists);
         assert_eq!(
             linux("xdg-open", &all),
             Some(PathBuf::from("/usr/bin/xdg-open"))
@@ -770,7 +769,10 @@ mod tests {
         }
         // Whatever `PATH` holds, what is run is a full path.
         for name in ["open", "xdg-open", "kill", "lsof", "taskkill", "powershell"] {
-            assert!(system_program(name).is_none_or(|p| p.is_absolute()), "{name}");
+            assert!(
+                system_program(name).is_none_or(|p| p.is_absolute()),
+                "{name}"
+            );
         }
     }
 
