@@ -13,4 +13,23 @@ here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
 # A command never starts the web server, even in the server's container.
 unset PHX_SERVER
 
+# help and version open nothing, so they run with no data folder named;
+# every other command needs one, and says so in one sentence when it is
+# missing (the config would otherwise stop the VM with a crash dump).
+opens_nothing=false
+case "${1:-}" in
+  "" | help | version) opens_nothing=true ;;
+esac
+for arg in "$@"; do
+  case "$arg" in --help | -h) opens_nothing=true ;; esac
+done
+if [ -z "$(printf '%s' "${TECHAT_DATA:-}" | tr -d '[:space:]')" ]; then
+  if [ "$opens_nothing" = true ]; then
+    export TECHAT_CTL_OPENS_NOTHING=true
+  else
+    echo "TECHAT_DATA is not set; set it to the folder that holds techat's database and uploads, for example TECHAT_DATA=/var/lib/techat." >&2
+    exit 1
+  fi
+fi
+
 exec "$here/techat" eval 'Techat.Release.main()' "$@"

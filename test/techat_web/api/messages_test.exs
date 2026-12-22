@@ -273,8 +273,32 @@ defmodule TechatWeb.Api.MessagesTest do
   end
 
   describe "rate limits" do
-    test "the 61st post in a minute is 429 with Retry-After", %{token: token} do
-      for n <- 1..60 do
+    test "an agent may post 60 times a minute by default" do
+      # Counted straight, in well under a second; counted again in the rare
+      # case a clock minute ended in between.
+      count = fn ->
+        Techat.Accounts.AgentLimiter.reset()
+        minute = div(System.system_time(:second), 60)
+        results = for _ <- 1..61, do: Techat.Accounts.AgentLimiter.hit(:post, 999_999)
+        {results, minute == div(System.system_time(:second), 60)}
+      end
+
+      {results, same_minute?} = count.()
+      results = if same_minute?, do: results, else: elem(count.(), 0)
+
+      assert Enum.take(results, 60) == List.duplicate(:ok, 60)
+      assert {:error, seconds} = List.last(results)
+      assert seconds in 1..60
+    end
+
+    test "a post past the limit in a minute is 429 with Retry-After", %{token: token} do
+      # A small limit, so the posts fit well inside one clock minute even on a
+      # loaded machine; 60 posts there could cross into the next (#126).
+      old = Application.get_env(:techat, Techat.Accounts.AgentLimiter, [])
+      Application.put_env(:techat, Techat.Accounts.AgentLimiter, posts_per_minute: 5)
+      on_exit(fn -> Application.put_env(:techat, Techat.Accounts.AgentLimiter, old) end)
+
+      for n <- 1..5 do
         assert json!(post_message(token, "general", %{"body" => "Post #{n}"}), 201)
       end
 

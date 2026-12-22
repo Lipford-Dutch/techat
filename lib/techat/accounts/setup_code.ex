@@ -59,20 +59,46 @@ defmodule Techat.Accounts.SetupCode do
   @doc """
   At start: while the install has no owner, makes a new code and prints it
   to the log, with where to use it. Prints nothing once there is an owner.
-  """
-  def announce do
-    if Techat.Accounts.setup_needed?() do
-      code = new!()
 
-      Logger.warning(
-        "techat has no owner yet. Open techat in a browser on this computer, or from " <>
-          "anywhere with this one-time setup code: #{code} " <>
-          "(techatctl setup-code makes a new one; techatctl owner creates the owner from the terminal)"
-      )
+  A server that asks no code of this computer (`TECHAT_LOCAL_SETUP=true`)
+  and listens on loopback only (`TECHAT_BIND=127.0.0.1`, as the desktop
+  app's local workspace does) can be reached from nowhere else: it makes no
+  code and says only to open techat on this computer.
+  """
+  def announce(local_only? \\ local_only?()) do
+    cond do
+      not Techat.Accounts.setup_needed?() ->
+        :ok
+
+      local_only? ->
+        Logger.warning("techat has no owner yet. Open techat on this computer.")
+
+      true ->
+        code = new!()
+
+        Logger.warning(
+          "techat has no owner yet. Open techat in a browser on this computer, or from " <>
+            "anywhere with this one-time setup code: #{code} " <>
+            "(techatctl setup-code makes a new one; techatctl owner creates the owner from the terminal)"
+        )
     end
 
     :ok
   end
+
+  @doc """
+  True when first run needs no code here and nobody else can reach the
+  server: local setup is on and it listens on a loopback address only.
+  """
+  def local_only? do
+    http = Application.get_env(:techat, TechatWeb.Endpoint, [])[:http] || []
+
+    Application.get_env(:techat, :local_setup, false) == true and loopback?(http[:ip])
+  end
+
+  defp loopback?({127, _, _, _}), do: true
+  defp loopback?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
+  defp loopback?(_ip), do: false
 
   @doc false
   def child_spec(_opts) do

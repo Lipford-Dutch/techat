@@ -36,6 +36,18 @@ defmodule Techat.SchemaCheck do
     with {:error, sentence} <- check(path), do: raise(sentence)
   end
 
+  @doc """
+  What a refused server start prints, on standard error, as its last line
+  before it exits 1: `refusal_marker/0` and then the sentence. The desktop
+  app looks for the marker, not the words, to show the sentence in its
+  window (#150).
+  """
+  def print_refusal(sentence) when is_binary(sentence),
+    do: IO.puts(:stderr, refusal_marker() <> sentence)
+
+  @doc "The stable start of a refused server start's last line."
+  def refusal_marker, do: "techat: refused: "
+
   @doc "What a refused start says."
   def sentence(version, known) do
     "This data folder was last opened by a newer techat (its database is at #{version}, " <>

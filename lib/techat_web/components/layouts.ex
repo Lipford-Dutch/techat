@@ -380,8 +380,12 @@ defmodule TechatWeb.Layouts do
                     <span class="sr-only">(opens in a new tab)</span>
                   </a>
                 </li>
-                <%!-- Not shown when techat already runs as an installed app. --%>
-                <li id="install-item" class="[@media(display-mode:standalone)]:hidden">
+                <%!-- Not shown when techat already runs as an installed app,
+                  nor in the desktop app (data-desktop-app, set by app.js). --%>
+                <li
+                  id="install-item"
+                  class="[@media(display-mode:standalone)]:hidden [[data-desktop-app]_&]:hidden"
+                >
                   <.link
                     id="install-link"
                     navigate={~p"/settings/notifications#install"}

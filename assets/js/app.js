@@ -25,7 +25,7 @@ import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/techat"
 import topbar from "../vendor/topbar"
 import {installMessageKeys} from "./message_keys"
-import {startDesktopNotifications} from "./desktop"
+import {inDesktopApp, startDesktopNotifications} from "./desktop"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 // Sent each time a LiveView joins: the browser's time zone, so times show in
@@ -150,6 +150,23 @@ const AppBadge = {
   },
 }
 
+// techat's desktop app (`inDesktopApp`, desktop.js). What the app cannot do
+// is hidden by CSS under this attribute (the account menu's "Install the
+// app"), and the Notifications page reads it. Set before any LiveView joins.
+if (inDesktopApp) document.documentElement.setAttribute("data-desktop-app", "")
+
+// Tells the page's LiveView, once it has joined (and again after it joins
+// anew), that it runs in the desktop app, as the getting-started strip's
+// hook tells it the browser runs installed: the strip leaves out what the
+// app cannot do, and Members says where its invite links work.
+const DesktopApp = {
+  mounted() { this.report() },
+  reconnected() { this.report() },
+  report() {
+    if (inDesktopApp) this.pushEvent("desktop_app", {}).catch(() => {})
+  },
+}
+
 // Where a WebSocket cannot get through, Phoenix falls back to long polling
 // and remembers that for as long as the tab lives, so one restart of the
 // server could leave a tab polling for days. Here every load tries a
@@ -165,7 +182,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   // unread count and title stay true.
   reconnectWhenHidden: true,
   params: connectParams,
-  hooks: {...colocatedHooks, AppBadge, LiveLog, Popover},
+  hooks: {...colocatedHooks, AppBadge, DesktopApp, LiveLog, Popover},
 })
 
 // Show progress bar on live navigation and form submits
@@ -543,12 +560,14 @@ document.addEventListener("click", async e => {
 // The "techat was updated" bar's Reload.
 window.addEventListener("techat:reload", () => window.location.reload())
 
-// Signing out on purpose leaves no unsent drafts on a shared computer, and
-// no push subscription: this browser stops taking notifications, and the
-// sign-out names its endpoint so the server removes that device too (one
-// saved before devices belonged to a session would otherwise stay). The
-// link's own DELETE is sent here, once the subscription is dealt with, or
-// after two seconds whatever happens.
+// Signing out on purpose leaves no unsent drafts on a shared computer.
+// The link's own DELETE is sent at once, in the click, and never waits on
+// anything: the server removes the push device this session turned on as
+// the session ends. Dropping this browser's push subscription is only a
+// courtesy, started after the form is on its way and never awaited, and
+// only where notifications were allowed (so there can be a subscription):
+// in WebKit `pushManager.getSubscription()` can stop the page answering
+// (#149), so nothing on the way out may depend on it.
 document.addEventListener("click", e => {
   const link = e.target instanceof Element && e.target.closest("#sign-out")
   if (!link || e.defaultPrevented) return
@@ -560,38 +579,29 @@ document.addEventListener("click", e => {
   signOut(link)
 }, true)
 
-async function dropPushSubscription() {
+function dropPushSubscription() {
   try {
-    if (!("serviceWorker" in navigator)) return null
-    const registration = await navigator.serviceWorker.getRegistration("/")
-    const subscription = await registration?.pushManager?.getSubscription()
-    if (!subscription) return null
-    const endpoint = subscription.endpoint
-    await subscription.unsubscribe()
-    return endpoint
-  } catch (_error) {
-    return null
-  }
+    if (!("serviceWorker" in navigator) || !("Notification" in window)) return
+    if (Notification.permission !== "granted") return
+    navigator.serviceWorker.getRegistration("/")
+      .then(registration => registration?.pushManager?.getSubscription())
+      .then(subscription => subscription?.unsubscribe())
+      .catch(() => {})
+  } catch (_error) {}
 }
 
 let signingOut = false
-async function signOut(link) {
+function signOut(link) {
   if (signingOut) return
   signingOut = true
   // The server closes this page's socket as the session ends; the reload
   // that would follow must not cut off the sign-out's own navigation.
   checkingSession = true
-  const endpoint = await Promise.race([
-    dropPushSubscription(),
-    new Promise(resolve => setTimeout(() => resolve(null), 2000)),
-  ])
   const form = document.createElement("form")
   form.method = "post"
   form.action = link.getAttribute("data-to") || link.getAttribute("href")
   form.style.display = "none"
-  const fields = [["_method", "delete"], ["_csrf_token", link.getAttribute("data-csrf") || ""]]
-  if (typeof endpoint === "string") fields.push(["endpoint", endpoint])
-  for (const [name, value] of fields) {
+  for (const [name, value] of [["_method", "delete"], ["_csrf_token", link.getAttribute("data-csrf") || ""]]) {
     const input = document.createElement("input")
     input.type = "hidden"
     input.name = name
@@ -600,6 +610,7 @@ async function signOut(link) {
   }
   document.body.appendChild(form)
   form.submit()
+  dropPushSubscription()
 }
 
 // What covers the page below 1024px keeps Tab inside it: the sidebar drawer,
@@ -612,12 +623,13 @@ const covering = () => {
   const panel = document.getElementById("thread-panel")
   return panel && getComputedStyle(panel).position === "fixed" ? panel : null
 }
+const stopsIn = box => Array.from(box.querySelectorAll(FOCUSABLE))
+  .filter(el => el.tabIndex >= 0 && !el.disabled && el.checkVisibility())
 window.addEventListener("keydown", e => {
   if (e.key !== "Tab" || e.defaultPrevented) return
   const box = covering()
   if (!box) return
-  const stops = Array.from(box.querySelectorAll(FOCUSABLE))
-    .filter(el => el.tabIndex >= 0 && !el.disabled && el.checkVisibility())
+  const stops = stopsIn(box)
   if (stops.length === 0) return
   const at = document.activeElement
   const edge = e.shiftKey ? stops[0] : stops.at(-1)
@@ -628,6 +640,22 @@ window.addEventListener("keydown", e => {
   e.preventDefault()
   const to = e.shiftKey ? stops.at(-1) : stops[0]
   to.focus()
+})
+// Safari and the desktop app skip links on Tab (unless set otherwise), so
+// the reachable edge may not be the last stop above and Tab would leave
+// what covers the page: a Tab that takes focus out of it goes round instead.
+let tabbing = null
+window.addEventListener("keydown", e => { if (e.key === "Tab") tabbing = e.shiftKey ? "back" : "on" }, true)
+window.addEventListener("keyup", e => { if (e.key === "Tab") tabbing = null }, true)
+// When the box comes first in the page, Shift+Tab takes focus out of the
+// page altogether, and nothing gets focusin: focusout notices that.
+document.addEventListener("focusout", e => {
+  if (!tabbing) return
+  const box = covering()
+  if (!box || !box.contains(e.target) || (e.relatedTarget instanceof Node && box.contains(e.relatedTarget))) return
+  const stops = stopsIn(box)
+  const to = tabbing === "back" ? stops.at(-1) : stops[0]
+  setTimeout(() => { if (!box.contains(document.activeElement)) to?.focus() })
 })
 
 // Closing the sidebar drawer puts focus back on the menu button. Escape

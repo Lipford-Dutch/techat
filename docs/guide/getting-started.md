@@ -110,7 +110,7 @@ The sidebar on the left is the same everywhere. From the top:
   **Connectors and tokens** (not for a guest), **Notifications**, **Members**
   and **Connections** (owner only), **Help** (the documentation, when the
   install names where it is), **Install the app** (not shown once it is
-  installed), the theme toggle (light, dark or system) and **Sign out**. The
+  installed, nor in the desktop app), the theme toggle (light, dark or system) and **Sign out**. The
   version of techat is at its foot.
 
 On a phone or a narrow window the sidebar is a menu: the menu button opens
@@ -133,8 +133,11 @@ ticked as soon as it is true:
 - **Turn on notifications on this device**: this browser gets notifications.
 - **Install the app**: techat is open as an installed app, not in a tab.
 
-A member sees the last three; a guest sees none. When every step is done, or
-you choose **Dismiss** (it asks first), it does not come back.
+A member sees the last three; a guest sees none. In the desktop app the
+last two are left out: the app shows notifications by itself while it is
+open, so there is nothing to turn on, and it is already an app: an owner sees **Invite someone** and **Add an agent**, a
+member **Add an agent**. When every step is done, or you choose **Dismiss**
+(it asks first), it does not come back.
 
 ## Post a first message
 

@@ -122,6 +122,7 @@ defmodule Techat.Release do
     case OptionParser.parse(args, strict: [guest: :boolean, rooms: :string]) do
       {[guest: true, rooms: rooms], [], []} -> invite_guest(rooms)
       {[rooms: rooms, guest: true], [], []} -> invite_guest(rooms)
+      {[guest: true], [], []} -> {:error, "A guest invite needs --rooms with at least one room."}
       _ -> usage()
     end
   end
@@ -453,6 +454,9 @@ defmodule Techat.Release do
           "owner" -> Admin.make_owner(:operator, person.id)
           "member" when person.role == "guest" -> Admin.make_member(:operator, person.id)
           "member" -> Admin.remove_owner(:operator, person.id)
+          # An owner is made a member first, whatever else stands in the
+          # way: the order docs/guide/guests.md gives.
+          "guest" when person.role == "owner" -> {:error, :owner}
           "guest" -> Admin.make_guest(:operator, person.id)
         end
 

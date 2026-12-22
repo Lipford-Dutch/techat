@@ -86,7 +86,13 @@ defmodule TechatWeb.MentionsLive do
         <h1 class="text-title font-semibold">Mentions</h1>
       </:header>
       <div :if={@unread != %{}} class="flex justify-end">
-        <button id="mark-all-read" type="button" class="btn btn-sm" phx-click="mark_all_read">
+        <button
+          id="mark-all-read"
+          type="button"
+          class="btn btn-sm"
+          phx-click="mark_all_read"
+          title="Marks each room read up to its newest mention."
+        >
           Mark all read
         </button>
       </div>

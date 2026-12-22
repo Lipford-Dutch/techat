@@ -17,7 +17,8 @@
     "allow-open-logs-folder",
     "allow-quit-app",
     "allow-set-update-check",
-    "allow-open-release-page"
+    "allow-open-release-page",
+    "allow-open-releases-page"
   ],
   "local": true
 }

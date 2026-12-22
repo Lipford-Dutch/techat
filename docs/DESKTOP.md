@@ -193,6 +193,18 @@ nothing elsewhere). Zero clears it, and switching servers clears it until
 the new one reports. The number comes from the page itself (the count its
 sidebar shows, live), not from asking the server again.
 
+## Getting started in the app
+
+The app offers only what there is to do in it. The **Getting started** line in
+`general` leaves out **Turn on notifications on this device**, since the app
+shows notifications by itself while it is open (see Notifications) and there
+is nothing to turn on, and **Install the app**, since it is already one: an owner sees **Invite someone** and **Add an agent**, a member
+**Add an agent**, so it can reach "2 of 2 done" (or "1 of 1"). The account
+menu has no **Install the app**. In the local workspace, invite links point
+at `127.0.0.1`, so they open only on this computer: **Members** says so above
+its invite form. To invite someone, run techat where they can reach it (see
+`docs/DEPLOY.md`).
+
 ## Updating
 
 **The update check.** At launch and then once a day, the app asks GitHub's
@@ -223,7 +235,9 @@ your server list and the local workspace are kept. The new app's server migrates
 workspace's database forward the first time it opens it. A migrated
 workspace cannot be opened by an older app: its server stops at once with
 "This data folder was last opened by a newer techat…", naming both
-versions, and changes nothing. So do not go back to an older version after
+versions, and changes nothing. The window shows that sentence, with
+**Quit** and **Download the newer version** (which opens the releases page
+in your browser) in place of **Retry**. So do not go back to an older version after
 updating (back the data folder up first if you might).
 
 ## Remote servers

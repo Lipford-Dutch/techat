@@ -61,6 +61,14 @@ defmodule Techat.SchemaCheckTest do
     assert File.ls!(odd) == ["techat.db"]
   end
 
+  test "a refused start prints the marker, then the sentence, on standard error" do
+    printed =
+      ExUnit.CaptureIO.capture_io(:stderr, fn -> SchemaCheck.print_refusal("The sentence.") end)
+
+    assert SchemaCheck.refusal_marker() == "techat: refused: "
+    assert printed == "techat: refused: The sentence.\n"
+  end
+
   test "file URIs escape what SQLite would read as a query or fragment" do
     assert SchemaCheck.uri("/var/lib/techat/techat.db") == "file:///var/lib/techat/techat.db"
     assert SchemaCheck.uri("/a b/#?%.db") == "file:///a%20b/%23%3F%25.db"
@@ -144,6 +152,10 @@ defmodule Techat.SchemaCheckTest do
 
     assert {out, 1} = start_app(dir)
     assert out =~ "This data folder was last opened by a newer techat"
+    # Its last line starts with the marker the desktop app looks for (#150).
+    assert out |> String.split("\n", trim: true) |> List.last() =~
+             ~r/\Atechat: refused: This data folder was last opened by a newer techat \(/
+
     refute out =~ "techat started"
     assert File.read!(path) == before
     assert File.ls!(dir) |> Enum.sort() == files

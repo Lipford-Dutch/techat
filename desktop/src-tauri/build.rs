@@ -15,6 +15,7 @@ const COMMANDS: &[&str] = &[
     "quit_app",
     "set_update_check",
     "open_release_page",
+    "open_releases_page",
     "desktop_notify",
 ];
 

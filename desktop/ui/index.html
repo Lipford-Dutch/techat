@@ -318,6 +318,7 @@
       <div class="actions">
         <button id="btn-retry" class="primary" type="button">Retry</button>
         <button id="btn-quit" class="primary hidden" type="button">Quit</button>
+        <button id="btn-download" class="hidden" type="button">Download the newer version</button>
         <button id="btn-switcher-from-error" type="button">Switch server…</button>
         <button id="btn-use-local" class="hidden" type="button">Use local workspace</button>
         <button id="btn-open-logs" class="hidden" type="button">Open logs folder</button>
@@ -394,6 +395,7 @@
       var btnRetry = $("btn-retry");
       var btnOpenLogs = $("btn-open-logs");
       var btnQuit = $("btn-quit");
+      var btnDownload = $("btn-download");
       var btnSwitcherFromError = $("btn-switcher-from-error");
       var confirmRemove = $("confirm-remove");
       var removing = null;
@@ -433,15 +435,20 @@
         var profile = state && state.active_profile;
         var remote = Boolean(profile && profile.mode === "remote");
         var setupFailed = Boolean(state && state.setup_failed);
+        // The local server refused a data folder a newer techat migrated:
+        // retrying cannot help, a newer app can.
+        var refused = Boolean(!remote && state && state.refused);
         var stopped = Boolean(!remote && state && state.server_exited);
         $("error-target").textContent = describe(profile);
         $("error-heading").textContent = setupFailed
           ? "techat cannot open"
+          : refused ? "This workspace needs a newer techat"
           : remote ? "Could not reach the server" : stopped ? "techat stopped" : "Could not start techat";
         $("error").textContent = msg || "Something went wrong. Retry, or switch servers.";
         // Without its folder the app can do nothing: Quit is all it offers.
-        btnQuit.classList.toggle("hidden", !setupFailed);
-        btnRetry.classList.toggle("hidden", setupFailed);
+        btnQuit.classList.toggle("hidden", !setupFailed && !refused);
+        btnDownload.classList.toggle("hidden", !refused);
+        btnRetry.classList.toggle("hidden", setupFailed || refused);
         btnSwitcherFromError.classList.toggle("hidden", setupFailed);
         btnUseLocal.classList.toggle("hidden", setupFailed || !remote);
         btnOpenLogs.classList.toggle("hidden", setupFailed || remote || !profile);
@@ -735,6 +742,9 @@
       btnRetry.addEventListener("click", retry);
       btnQuit.addEventListener("click", function () {
         if (invoke) invoke("quit_app").catch(function () {});
+      });
+      btnDownload.addEventListener("click", function () {
+        if (invoke) invoke("open_releases_page").catch(function () {});
       });
       btnOpenLogs.addEventListener("click", function () {
         invoke("open_logs_folder").catch(function (err) { renderError(String(err)); });
