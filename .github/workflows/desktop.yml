@@ -71,3 +71,146 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
         if: runner.os == 'Linux'
       - run: cargo test --locked
+
+  # --- SPIKE #102 (branch spike/102-images only, not for merge) -------------
+  # Builds the server release with vix and image on each desktop target and
+  # runs spike/102-images/probe.exs through bin/techat eval from another
+  # folder with a minimal environment.
+  spike-release:
+    name: spike release (${{ matrix.label }})
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, label: linux-x64 }
+          - { os: macos-latest, label: macos-arm64 }
+          - { os: windows-latest, label: windows-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29.1.3"
+          elixir-version: "1.20.5"
+
+      - name: Build the release (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          MIX_ENV: prod
+        run: |
+          set -euo pipefail
+          mix local.hex --force && mix local.rebar --force
+          mix deps.get --only prod
+          mix deps.compile 2>&1 | tee deps-compile.log
+          mix compile
+          mix release --overwrite
+          grep -iE "precompiled|download|vix" deps-compile.log || true
+
+      - name: Build the release (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MIX_ENV: prod
+        run: |
+          $ErrorActionPreference = "Stop"
+          mix local.hex --force; if ($LASTEXITCODE -ne 0) { throw "hex" }
+          mix local.rebar --force; if ($LASTEXITCODE -ne 0) { throw "rebar" }
+          mix deps.get --only prod; if ($LASTEXITCODE -ne 0) { throw "deps.get" }
+          mix deps.compile 2>&1 | Tee-Object -FilePath deps-compile.log
+          if ($LASTEXITCODE -ne 0) { throw "deps.compile" }
+          mix compile; if ($LASTEXITCODE -ne 0) { throw "compile" }
+          mix release --overwrite; if ($LASTEXITCODE -ne 0) { throw "release" }
+          Select-String -Path deps-compile.log -Pattern "precompiled|download|vix" | ForEach-Object { $_.Line }
+
+      - name: Sizes and linkage (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          REL=_build/prod/rel/techat
+          du -sk "$REL" "$REL"/lib/vix-* "$REL"/lib/image-* "$REL"/lib/color-*
+          tar czf "$RUNNER_TEMP/rel.tgz" -C "$REL" . && ls -l "$RUNNER_TEMP/rel.tgz"
+          find "$REL"/lib/vix-*/priv -type f | xargs ls -l
+          if [ "$RUNNER_OS" = Linux ]; then ldd "$REL"/lib/vix-*/priv/vix.so; ldd "$REL"/lib/vix-*/priv/precompiled_libvips/lib/libvips-cpp.so.*; else otool -L "$REL"/lib/vix-*/priv/vix.so; fi
+
+      - name: Sizes (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $rel = "_build\prod\rel\techat"
+          "{0:N0} bytes whole release" -f ((Get-ChildItem $rel -Recurse -File | Measure-Object Length -Sum).Sum)
+          foreach ($p in "vix-*", "image-*", "color-*") { Get-ChildItem "$rel\lib" -Directory -Filter $p | ForEach-Object { "{0}: {1:N0} bytes" -f $_.Name, ((Get-ChildItem $_.FullName -Recurse -File | Measure-Object Length -Sum).Sum) } }
+          Get-ChildItem "$rel\lib\vix-*\priv" -Recurse -File | Format-Table Name, Length
+          Compress-Archive -Path "$rel\*" -DestinationPath "$env:RUNNER_TEMP\rel.zip"
+          (Get-Item "$env:RUNNER_TEMP\rel.zip").Length
+
+      - name: Probe from another folder (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          REL="$RUNNER_TEMP/rel"; cp -R _build/prod/rel/techat "$REL"
+          E="$RUNNER_TEMP/elsewhere"; mkdir -p "$E"; cd "$E"
+          if [ "$RUNNER_OS" = Linux ]; then TIME="/usr/bin/time -v"; else TIME="/usr/bin/time -l"; fi
+          env -i HOME="$E" PATH=/usr/bin:/bin TECHAT_DATA="$E/data" RELEASE_TMP="$E" \
+            PROBE_DIR="$GITHUB_WORKSPACE/spike/102-images" PROBE_FILE="$GITHUB_WORKSPACE/spike/102-images/probe.exs" PROBE_TMP="$E/tmp" \
+            $TIME "$REL/bin/techat" eval 'Code.eval_file(System.fetch_env!(Atom.to_string(:PROBE_FILE)))' 2>&1 \
+            | grep -E "PROBE|Maximum resident|maximum resident|Elapsed|real"
+
+      - name: Probe from another folder (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $rel = "$env:RUNNER_TEMP\rel"; Copy-Item "_build\prod\rel\techat" -Destination $rel -Recurse
+          $e = "$env:RUNNER_TEMP\elsewhere"; New-Item -ItemType Directory -Force -Path $e | Out-Null; Set-Location $e
+          $env:TECHAT_DATA = "$e\data"; $env:PROBE_DIR = "$env:GITHUB_WORKSPACE\spike\102-images"
+          $env:PROBE_FILE = "$env:GITHUB_WORKSPACE\spike\102-images\probe.exs"; $env:PROBE_TMP = "$e\tmp"
+          $env:PATH = "C:\Windows\system32;C:\Windows"
+          & "$rel\bin\techat.bat" eval "Code.eval_file(System.fetch_env!(Atom.to_string(:PROBE_FILE)))"
+          if ($LASTEXITCODE -ne 0) { throw "probe exited $LASTEXITCODE" }
+
+  # The Docker image before (origin/main) and after (this branch), built
+  # natively on amd64 and arm64: image size, cold start, and the probe.
+  spike-docker:
+    name: spike docker (${{ matrix.label }})
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, label: amd64 }
+          - { os: ubuntu-24.04-arm, label: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Build before and after
+        run: |
+          set -euo pipefail
+          git worktree add "$RUNNER_TEMP/main" origin/main
+          docker build -q -t techat:before "$RUNNER_TEMP/main"
+          docker build -q -t techat:after .
+          for t in before after; do echo "$t $(docker image inspect -f '{{.Size}}' techat:$t) bytes $(docker image inspect -f '{{.Architecture}}' techat:$t)"; done
+          docker image ls techat
+      - name: Probe inside the image
+        run: |
+          docker run --rm -v "$PWD/spike/102-images:/probe:ro" -e PROBE_DIR=/probe -e PROBE_FILE=/probe/probe.exs -e PROBE_TMP=/tmp/probe \
+            techat:after /app/bin/techat eval 'Code.eval_file(System.fetch_env!(Atom.to_string(:PROBE_FILE)))'
+          docker run --rm --entrypoint /bin/sh techat:after -c 'ldd /app/lib/vix-*/priv/vix.so /app/lib/vix-*/priv/precompiled_libvips/lib/libvips-cpp.so.*'
+      - name: Cold start, before and after
+        run: |
+          set -euo pipefail
+          healthy() { until docker exec "$1" /app/bin/healthcheck 2>/dev/null; do sleep 0.1; done; }
+          for t in before after; do
+            docker create --name "c-$t" "techat:$t" > /dev/null
+            for i in 1 2 3 4 5 6; do
+              s=$(date +%s%N); docker start "c-$t" > /dev/null; healthy "c-$t"; e=$(date +%s%N)
+              echo "$t run $i: $(( (e - s) / 1000000 )) ms (run 1 includes migrations)"
+              docker stop -t 10 "c-$t" > /dev/null
+            done
+            docker rm "c-$t" > /dev/null
+          done
