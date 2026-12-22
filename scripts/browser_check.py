@@ -3265,11 +3265,14 @@ def collapsed_post_tab(run):
     expect(wrap).to_have_attribute("data-collapsed", "true")
     late = wrap.get_by_role("link", name="a late link", include_hidden=True)
 
+    # Safari's Tab skips links unless a setting says otherwise; Option+Tab reaches them.
+    tab = "Alt+Tab" if run.engine == "webkit" else "Tab"
+
     def tab_through():
         item.focus()
         reached = []
         for _ in range(20):
-            page.keyboard.press("Tab")
+            page.keyboard.press(tab)
             if page.evaluate(f"() => !document.activeElement.closest('#message-{item_id}')"):
                 break
             reached.append(page.evaluate("() => document.activeElement.textContent.trim()"))
@@ -3281,6 +3284,7 @@ def collapsed_post_tab(run):
     ensure(late.evaluate("el => !!el.closest('[inert]')"), "the hidden link is not inert")
     wrap.get_by_role("button", name="Show more").click()
     expect(wrap).to_have_attribute("data-collapsed", "false")
+    page.wait_for_function("el => !el.closest('[inert]')", arg=late.element_handle())
     reached = tab_through()
     ensure("a late link" in reached, f"after Show more, Tab did not reach the link: {reached}")
 
