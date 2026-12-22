@@ -40,7 +40,6 @@ defmodule Techat.ReleaseTest do
     ["reset-link", "a@example.com"],
     ["reset-link", "--email", "a@example.com", "--name", "X"],
     ["invite", "extra"],
-    ["invite", "--guest"],
     ["invite", "--rooms", "general"],
     ["invite", "--guest", "--rooms"],
     ["members", "guest"],
@@ -227,6 +226,10 @@ defmodule Techat.ReleaseTest do
 
       assert text =~ "nowhere"
       refute text =~ "\n"
+
+      # With no --rooms it says what is missing, not the whole usage.
+      assert {1, :stderr, "A guest invite needs --rooms with at least one room."} =
+               Release.outcome(~w(invite --guest))
     end
 
     test "members guest and member", %{owner: owner} do
@@ -253,6 +256,12 @@ defmodule Techat.ReleaseTest do
       assert {1, :stderr, text} = Release.outcome(~w(members guest --email kai@example.com))
       assert text =~ "revoke their agents first"
       assert {1, :stderr, _} = Release.outcome(~w(members guest --email #{owner.email}))
+
+      # An owner who has agents hears the first thing to do: stop being an owner.
+      agent_fixture(owner)
+      assert {1, :stderr, text} = Release.outcome(~w(members guest --email #{owner.email}))
+      assert text =~ "is an owner, so nothing was changed; make them a member first."
+      refute text =~ "agents"
     end
 
     test "the last active owner is never deactivated or made a member", %{owner: owner} do
