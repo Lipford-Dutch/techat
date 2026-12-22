@@ -2843,8 +2843,13 @@ STUB_PUSH = """
 """
 
 
+NO_NOTIFICATIONS_IN_WEBKIT = ("Playwright's WebKit ignores grant_permissions for notifications: "
+                              "permission stays default and requestPermission answers denied")
+
+
 @check("notifications: a device is saved, gets a test, is renamed and removed (push stubbed, stand-in service)")
 def notifications(run):
+    skip_in(run, "webkit", NO_NOTIFICATIONS_IN_WEBKIT)
     context = run.lee.context
     context.add_init_script(STUB_PUSH % json.dumps(run.push.endpoint))
     context.grant_permissions(["notifications"])
@@ -2881,6 +2886,7 @@ def notifications(run):
 
 @check("notifications: on Every message, a plain message from another person is pushed (stand-in service)")
 def every_message(run):
+    skip_in(run, "webkit", NO_NOTIFICATIONS_IN_WEBKIT)
     context = run.lee.context
     context.add_init_script(STUB_PUSH % json.dumps(run.push.endpoint))
     context.grant_permissions(["notifications"])
