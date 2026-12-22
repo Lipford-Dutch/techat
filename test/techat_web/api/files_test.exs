@@ -564,4 +564,38 @@ defmodule TechatWeb.Api.FilesTest do
       assert post_files(pat, "general", [{:file, "a.txt", "a"}]).status == 401
     end
   end
+
+  describe "webhooks" do
+    test "a message made with files sends message.created, over the API and MCP", ctx do
+      service = Techat.FakePush.start()
+
+      {:ok, _webhook, _secret} =
+        Techat.Webhooks.add_webhook(Scope.for_member(ctx.owner), %{
+          "name" => "files",
+          "url" => service.url <> "/in",
+          "allow_private" => true,
+          "events" => ["message.created"]
+        })
+
+      sent = json!(post_files(ctx.token, "general", [{:file, "a.txt", "a"}]), 201)
+      assert_receive {:push_request, req}
+      body = Jason.decode!(req.body)
+      assert body["type"] == "message.created"
+      assert body["data"]["message"]["id"] == sent["id"]
+
+      {_, attached} =
+        ctx.token
+        |> TechatWeb.McpCase.call_tool("attach_file", %{
+          "room" => "general",
+          "name" => "b.txt",
+          "content_base64" => Base.encode64("b")
+        })
+        |> TechatWeb.McpCase.tool_ok!()
+
+      assert_receive {:push_request, req}
+      body = Jason.decode!(req.body)
+      assert body["type"] == "message.created"
+      assert body["data"]["message"]["id"] == attached["id"]
+    end
+  end
 end
