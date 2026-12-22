@@ -322,7 +322,15 @@ defmodule TechatWeb.UploadComponents do
         <.icon name="hero-play-solid" class="size-5" />
       </span>
     </button>
-    <dialog id={@dialog} class="modal" aria-label={@upload.original_name} phx-update="ignore">
+    <%!-- A thumbnail arriving while the dialog is open patches the message:
+         `open` is the browser's, so the patch must not take it away. --%>
+    <dialog
+      id={@dialog}
+      class="modal"
+      aria-label={@upload.original_name}
+      phx-update="ignore"
+      phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}
+    >
       <div class="modal-box w-auto max-w-[95vw] rounded-lg p-3">
         <div class="mb-2 flex items-center gap-2">
           <p class="min-w-0 flex-1 truncate text-meta font-medium">{@upload.original_name}</p>

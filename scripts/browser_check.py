@@ -2694,7 +2694,10 @@ def message_keys(run):
     one_stop(page, "#messages > li")
     composer = page.locator("#composer-body")
     composer.focus()
-    # The attach button sits before the box; the next stop back is the list.
+    # The attach buttons (files, then photos) sit before the box; the next
+    # stop back is the list.
+    page.keyboard.press("Shift+Tab")
+    expect(page.locator("#attach-button-photos")).to_be_focused()
     page.keyboard.press("Shift+Tab")
     expect(page.locator("#attach-button")).to_be_focused()
     page.keyboard.press("Shift+Tab")
@@ -2727,9 +2730,9 @@ def message_keys(run):
     message_focused(page, ids[1])
     page.keyboard.press("Escape")
     expect(composer).to_be_focused()
-    # The list remembers its stop.
-    page.keyboard.press("Shift+Tab")
-    page.keyboard.press("Shift+Tab")
+    # The list remembers its stop (back past the photo and attach buttons).
+    for _ in range(3):
+        page.keyboard.press("Shift+Tab")
     message_focused(page, ids[1])
     page.keyboard.press("End")
     message_focused(page, ids[-1])
@@ -2845,8 +2848,9 @@ def message_keys_history(run):
     items = page.locator("#messages > li")
     newest = items.last.get_attribute("data-message-id")
     page.locator("#composer-body").focus()
-    page.keyboard.press("Shift+Tab")
-    page.keyboard.press("Shift+Tab")
+    # Back past the photo and attach buttons.
+    for _ in range(3):
+        page.keyboard.press("Shift+Tab")
     message_focused(page, newest)
     history_settled(page)
     loaded = items.count()
@@ -2877,6 +2881,8 @@ def thread_keys(run):
     newest = replies.last.get_attribute("data-message-id")
     box_.focus()
     page.keyboard.press("Shift+Tab")
+    expect(page.locator("#thread-attach-button-photos")).to_be_focused()
+    page.keyboard.press("Shift+Tab")
     expect(page.locator("#thread-attach-button")).to_be_focused()
     page.keyboard.press("Shift+Tab")
     message_focused(page, newest)
@@ -2889,8 +2895,8 @@ def thread_keys(run):
     page.keyboard.press("Escape")
     expect(box_).to_be_focused()
     expect(page.locator("#thread-panel")).to_be_visible()
-    page.keyboard.press("Shift+Tab")
-    page.keyboard.press("Shift+Tab")
+    for _ in range(3):
+        page.keyboard.press("Shift+Tab")
     message_focused(page, replies.first.get_attribute("data-message-id"))
     page.keyboard.press("r")
     expect(box_).to_be_focused()
