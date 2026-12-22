@@ -130,6 +130,35 @@ defmodule TechatWeb.SidebarComponents do
       </span>
       <.unread_badge id="mentions-count" count={@count} label="unread mentions" />
     </.link>
+    <span id="push-adopt" phx-hook=".PushAdopt" hidden></span>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".PushAdopt">
+      // Every signed-in page has the Mentions link, so this runs wherever the
+      // app is opened. A browser that took notifications before devices
+      // belonged to a session sends its subscription once per tab, and the
+      // server ties that device, matched by endpoint and keys, to this
+      // session (`POST /push/adopt`), so signing out removes it.
+      export default {
+        async mounted() {
+          try {
+            if (!("serviceWorker" in navigator) || !("PushManager" in window)) return
+            if (!("Notification" in window) || Notification.permission !== "granted") return
+            const registration = await navigator.serviceWorker.getRegistration("/")
+            const subscription = await registration?.pushManager?.getSubscription()
+            if (!subscription) return
+            const json = subscription.toJSON()
+            const done = "techat:push-adopted"
+            if (sessionStorage.getItem(done) === json.endpoint) return
+            const response = await fetch("/push/adopt", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: {"content-type": "application/json"},
+              body: JSON.stringify({endpoint: json.endpoint, keys: json.keys}),
+            })
+            if (response.ok) sessionStorage.setItem(done, json.endpoint)
+          } catch (_error) {}
+        },
+      }
+    </script>
     """
   end
 

@@ -175,6 +175,55 @@ defmodule Techat.Push.Subscriptions do
 
   def renew(_scope, _session_token, _attrs), do: {:error, :not_found}
 
+  @doc """
+  Ties a device saved before devices belonged to a session (one with no
+  `session_token_id`) to the session of the page that still holds it, so
+  signing that session out, or every other one, removes it. The page sends
+  what its push manager has, `"endpoint"` and `"keys"`, and only a row of
+  the acting person's own with that endpoint and those same keys is
+  adopted: the rule `subscribe/3` sets for moving a device (knowing an
+  endpoint is not enough). A device that already has a session is left as
+  it is. `{:ok, adopted}` with how many rows changed (0 or 1), or
+  `{:error, :not_found}` with no live session and `{:error, :invalid}` for a
+  malformed subscription.
+  """
+  def adopt(%Scope{member: %Member{kind: "person", id: me}} = scope, session_token, attrs)
+      when is_map(attrs) do
+    with true <- Techat.Chat.Access.active?(scope) || {:error, :not_found},
+         true <- is_binary(session_token) || {:error, :not_found},
+         {:ok, session_id} <- session_id(me, session_token),
+         {:ok, endpoint, p256dh, auth} <- parse(attrs) do
+      {count, _} =
+        Repo.update_all(
+          from(s in Subscription,
+            where:
+              s.member_id == ^me and s.endpoint == ^endpoint and s.p256dh == ^p256dh and
+                s.auth == ^auth and is_nil(s.session_token_id)
+          ),
+          set: [session_token_id: session_id]
+        )
+
+      {:ok, count}
+    end
+  end
+
+  def adopt(_scope, _session_token, _attrs), do: {:error, :not_found}
+
+  @doc """
+  The acting person's devices that belong to no session, oldest first:
+  saved before devices were tied to the session that turned them on, and
+  not yet adopted by their browser (`adopt/3`).
+  """
+  def without_session(%Scope{member: %Member{kind: "person", id: me}}) do
+    from(s in Subscription,
+      where: s.member_id == ^me and is_nil(s.session_token_id),
+      order_by: [asc: s.id]
+    )
+    |> Repo.all()
+  end
+
+  def without_session(_scope), do: []
+
   defp swap(device, endpoint, p256dh, auth) do
     device
     |> Ecto.Changeset.change(
@@ -301,6 +350,21 @@ defmodule Techat.Push.Subscriptions do
   # Every device of one member, as ending all their sessions needs.
   def remove_for_member(member_id) do
     Repo.delete_all(from(s in Subscription, where: s.member_id == ^member_id))
+    :ok
+  end
+
+  @doc false
+  # Every device of one member but those of the session `keep_id`, as
+  # ending every other session needs: devices with no session go too.
+  def remove_for_member_except(member_id, keep_id) do
+    Repo.delete_all(
+      from(s in Subscription,
+        where:
+          s.member_id == ^member_id and
+            (is_nil(s.session_token_id) or s.session_token_id != ^keep_id)
+      )
+    )
+
     :ok
   end
 
