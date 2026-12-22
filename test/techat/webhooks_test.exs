@@ -491,6 +491,15 @@ defmodule Techat.WebhooksTest do
       # Test delivery cannot be retried.
       assert {:error, :not_found} = Webhooks.retry_delivery(ctx.scope, failed_test.id)
 
+      # A redirect is not followed, and the row says what to do about it.
+      FakePush.respond(ctx.service, {:redirect, "http://127.0.0.1:1/elsewhere"})
+      assert {:ok, redirected} = Webhooks.send_test_event(ctx.scope, webhook.id)
+      assert_receive {:push_request, _}
+      assert redirected.status == "failed"
+
+      assert redirected.result_text ==
+               "answered 301: techat does not follow redirects; give the final address"
+
       # Rate-limited per owner via ActionLimiter.
       prev = Application.get_env(:techat, Techat.Chat.ActionLimiter, [])
 

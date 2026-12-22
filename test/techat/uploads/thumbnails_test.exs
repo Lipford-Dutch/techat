@@ -725,11 +725,26 @@ defmodule Techat.Uploads.ThumbnailsTest do
       assert {:ok, %{made: 4, skipped: 0, failed: 0}} = Thumbnails.backfill()
     end
 
+    test "an image whose size libvips reads otherwise is counted apart from a failure", ctx do
+      # A GIF whose frame is far larger than its screen, as the review's
+      # crafted one: refused before any decode, and not "could not be read".
+      [upload] = Repo.all(from(u in Upload, where: u.message_id == ^ctx.message.id, limit: 1))
+      gif = Base.decode16!("4749463839610A000A000000002C00000000FFFFFFFF0008024C01003B")
+      File.write!(Uploads.path(upload), gif)
+
+      Repo.update_all(from(u in Upload, where: u.id == ^upload.id),
+        set: [content_type: "image/gif", width: 10, height: 10]
+      )
+
+      assert {:ok, %{made: 3, failed: 0, not_image: 1, too_large: 1}} = Thumbnails.backfill()
+    end
+
     test "the release command says what it did" do
       assert {:ok, text} = Techat.Release.thumbnail_uploads()
-      assert text =~ "Made 4 thumbnails."
-      assert text =~ "Skipped 1"
-      assert text =~ "0 could not be read."
+
+      assert text ==
+               "Made 4 thumbnails. Too large: 1. Not an image techat makes a thumbnail of: 0. " <>
+                 "File missing: 0. Failed (could not be read, too slow or crashed): 0."
     end
   end
 end

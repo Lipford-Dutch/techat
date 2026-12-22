@@ -939,6 +939,10 @@ defmodule Techat.Webhooks do
 
   @doc false
   def delivery_result_text({:ok, status}) when status in 200..299, do: Integer.to_string(status)
+
+  def delivery_result_text({:ok, status}) when status in 300..399,
+    do: "answered #{status}: techat does not follow redirects; give the final address"
+
   def delivery_result_text({:ok, status}), do: "answered #{status}"
   def delivery_result_text({:error, :timeout}), do: "timed out"
   def delivery_result_text({:error, :econnrefused}), do: "refused the connection"

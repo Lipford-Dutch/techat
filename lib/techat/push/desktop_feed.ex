@@ -2,8 +2,7 @@ defmodule Techat.Push.DesktopFeed do
   @moduledoc """
   What the desktop app shows as notifications: for a person, the messages
   since a cursor that Web Push would have notified them of, each with the
-  title, body and address a push would carry, and their unread total for
-  the app's badge (`GET /desktop/notifications`,
+  title, body and address a push would carry (`GET /desktop/notifications`,
   `TechatWeb.DesktopNotificationsController`).
 
   One decision, two transports. Each message's targets come from
