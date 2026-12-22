@@ -29,6 +29,10 @@ in [Configuration](../CONFIG.md). A file that breaks a limit shows in red with
 the reason ("Upload is over 25 MB. Try a smaller file."). Your text and your
 other files stay, and techat will not send until you remove the refused file.
 
+A file counts toward the hour as soon as you choose it, but only a file that
+was sent stays counted: removing it, a message techat refuses, or leaving the
+page before sending gives that part of the hour back.
+
 iPhone photos in HEIC (or HEIF) are not taken yet: techat refuses one as you
 choose, drop or paste it, saying "iPhone photos in HEIC are not taken yet.
 Send it as a JPEG." On an iPhone, sharing a photo straight from Photos sends

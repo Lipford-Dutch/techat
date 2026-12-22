@@ -272,8 +272,10 @@ has its own allowance. Refusals carry the page's sentence: 413
 Bytes count against the hourly allowance as they arrive, and a request
 that makes no message (refused, cut short, or a replay of an earlier
 `Idempotency-Key`) gives them back and leaves nothing on disk. A body must
-keep an average of at least 64 KB/s after its first minute, or the server
-ends the request without an answer.
+keep an average of at least 64 KB/s after its first minute (checked every
+second, however often bytes arrive), or the server ends the request without
+an answer. A `filename*` (RFC 5987, UTF-8) names the file when it is valid;
+one with a bad percent sequence is ignored for the plain `filename`.
 
 ```bash
 curl -sS -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: report-42" \
