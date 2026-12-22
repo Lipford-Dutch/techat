@@ -50,6 +50,15 @@ defmodule Techat.Uploads.ThumbnailsTest do
     end
   end
 
+  # The VM's resident memory, in kB, as the system counts it.
+  defp rss_kb do
+    ~c"ps -o rss= -p #{System.pid()}"
+    |> :os.cmd()
+    |> to_string()
+    |> String.trim()
+    |> String.to_integer()
+  end
+
   defp thumbnail_bytes(%Upload{} = upload), do: File.read!(Uploads.thumbnail_path(upload))
 
   defp eventually(fun, ms \\ 10_000) do
@@ -219,6 +228,26 @@ defmodule Techat.Uploads.ThumbnailsTest do
       [upload] = settled(post(ctx, [{image(:jpeg, 4000, 3000, progressive: true), "web.jpg"}]))
       assert %{sequential: false} = FileType.decoding(Uploads.path(upload))
       assert upload.thumbnail_status == "made"
+    end
+
+    # macOS's malloc may keep freed blocks for reuse (the release turns that
+    # off; a test VM does not), so only Linux's figure says what was let go.
+    @tag skip: match?({:unix, :darwin}, :os.type()) && "RSS keeps freed memory on macOS"
+    test "the worker lets go of each image, so a progressive JPEG's memory comes back (#168)",
+         ctx do
+      # 16 megapixels, the largest the default decode budget lets through:
+      # its decoder holds about 48 MB until the image is freed.
+      jpeg = image(:jpeg, 4000, 4000, progressive: true)
+      [%{thumbnail_status: "made"}] = settled(post(ctx, [{jpeg, "first.jpg"}]), 30_000)
+      before = rss_kb()
+
+      for i <- 1..6 do
+        [%{thumbnail_status: "made"}] = settled(post(ctx, [{jpeg, "p#{i}.jpg"}]), 30_000)
+      end
+
+      # Freed on libvips's own thread, a moment after the worker lets go.
+      assert eventually(fn -> rss_kb() - before < 30_000 end, 5_000),
+             "the server grew by #{rss_kb() - before} kB over six thumbnails"
     end
 
     test "the decode budget holds back only what is decoded whole", ctx do
@@ -469,19 +498,117 @@ defmodule Techat.Uploads.ThumbnailsTest do
       assert next.thumbnail_status == "made"
     end
 
-    test "the worker killed with work queued restarts and marks it interrupted", ctx do
-      :sys.suspend(Thumbnailer)
-      message = post(ctx, [{image(:png, 64, 32), "a.png"}, {image(:png, 64, 32), "b.png"}])
-      old = Process.whereis(Thumbnailer)
-      ref = Process.monitor(old)
-      Process.exit(old, :kill)
-      assert_receive {:DOWN, ^ref, :process, _, :killed}
+    test "an exit from the database under the worker does not stop it", ctx do
+      # A connection whose owner dies while the worker waits for it exits
+      # the worker's call (#169), as a preload's tasks did in reannounce.
+      Ecto.Adapters.SQL.Sandbox.mode(Repo, :manual)
+      test = self()
 
-      uploads = settled(message)
-      assert Enum.all?(uploads, &(&1.thumbnail_reason == "interrupted"))
-      assert Process.whereis(Thumbnailer) != old
+      owner =
+        spawn(fn ->
+          :ok = Ecto.Adapters.SQL.Sandbox.checkout(Repo)
+          :ok = Ecto.Adapters.SQL.Sandbox.mode(Repo, {:shared, self()})
+
+          Repo.transaction(fn ->
+            send(test, :holding)
+            Process.sleep(:infinity)
+          end)
+        end)
+
+      assert_receive :holding
+      worker = Process.whereis(Thumbnailer)
+      ref = Process.monitor(worker)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          Thumbnailer.enqueue(999_999_999, ctx.member.id)
+          Process.sleep(100)
+          Process.exit(owner, :kill)
+          # The worker answers once it is past the exit.
+          :sys.get_state(Thumbnailer)
+        end)
+
+      refute_received {:DOWN, ^ref, _, _, _}
+      assert Process.whereis(Thumbnailer) == worker
+      assert log =~ "Thumbnails:"
+    end
+
+    test "a server's start marks what was queued interrupted; a restart of the worker alone queues it again",
+         ctx do
+      start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
+
+      # The first worker this server has: what it finds pending, the last
+      # server left.
+      :sys.suspend(Thumbnailer)
+      first = post(ctx, [{image(:png, 64, 32), "a.png"}, {image(:png, 64, 32), "b.png"}])
+      restart_worker()
+      assert Enum.all?(settled(first), &(&1.thumbnail_reason == "interrupted"))
+
+      # The same server, its worker restarted: nothing is lost.
+      :sys.suspend(Thumbnailer)
+      second = post(ctx, [{image(:png, 64, 32), "c.png"}, {image(:png, 64, 32), "d.png"}])
+      restart_worker()
+      assert Enum.all?(settled(second), &(&1.thumbnail_status == "made"))
+
       assert {:ok, %{made: 2}} = Thumbnails.backfill()
     end
+
+    test "the image being made when the worker died is marked interrupted, the rest made", ctx do
+      start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
+      # The server's start, once.
+      restart_worker()
+      test = self()
+      id = "worker-dies-mid-thumbnail"
+
+      :telemetry.attach(
+        id,
+        [:techat, :thumbnail, :render],
+        fn _, _, %{upload_id: upload_id}, _ -> send(test, {:rendering, upload_id}) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(id) end)
+      message = post(ctx, [{image(:png, 7000, 7000), "slow.png"}, {image(:png, 64, 32), "b.png"}])
+
+      [slow, quick] =
+        Repo.all(from(u in Upload, where: u.message_id == ^message.id, order_by: u.id))
+
+      assert_receive {:rendering, upload_id}, 5_000
+      assert upload_id == slow.id
+      restart_worker()
+
+      [slow, made] = settled(message, 30_000)
+      assert {slow.thumbnail_status, slow.thumbnail_reason} == {"none", "interrupted"}
+      assert {made.id, made.thumbnail_status} == {quick.id, "made"}
+    end
+
+    test "a worker beside a server (mix run, iex -S mix) leaves the server's rows alone", ctx do
+      # Another VM holds the data folder; this one is not the server.
+      {:ok, lock} = Techat.FileLock.take(Techat.ServingLock.path(Techat.Data.dir!()))
+
+      on_exit(fn ->
+        Techat.FileLock.release(lock)
+        File.rm(Techat.ServingLock.path(Techat.Data.dir!()))
+      end)
+
+      :sys.suspend(Thumbnailer)
+      message = post(ctx, [{image(:png, 64, 32), "a.png"}])
+      restart_worker()
+      # The new worker has recovered (or not) by the time it answers.
+      :sys.get_state(Thumbnailer)
+      [upload] = Repo.all(from(u in Upload, where: u.message_id == ^message.id))
+      assert {upload.thumbnail_status, upload.thumbnail_reason} == {"pending", nil}
+    end
+  end
+
+  # Stops the worker and starts a new one, as the supervisor does after a
+  # crash, without counting against its restart limit (a test that killed
+  # it a few times would take the whole app down).
+  defp restart_worker do
+    old = Process.whereis(Thumbnailer)
+    :ok = Supervisor.terminate_child(Techat.Supervisor, Thumbnailer)
+    {:ok, new} = Supervisor.restart_child(Techat.Supervisor, Thumbnailer)
+    assert new != old
   end
 
   describe "removing" do

@@ -34,7 +34,8 @@ defmodule Techat.Uploads.Thumbnails do
   - `timeout`, `crashed`: the work took too long and was stopped, or its
     process died;
   - `queue_full`, `interrupted`: the queue was full (the worker tries again
-    when it has nothing to do), or the server stopped with it queued;
+    when it has nothing to do), or the server stopped with it queued (or
+    the worker died while making it);
   - `missing`: the row is there but its file is not on disk.
 
   Each of these is announced like a thumbnail made, so an open page shows
@@ -194,6 +195,20 @@ defmodule Techat.Uploads.Thumbnails do
   end
 
   @doc false
+  # Every row still waiting for a thumbnail whose message is saved, oldest
+  # first, with the member who posted it: `[{upload_id, member_id}]`. What
+  # a worker that restarted while the server ran takes back into its queue.
+  def pending do
+    Repo.all(
+      from(u in attachments(),
+        where: u.thumbnail_status == "pending",
+        order_by: [asc: u.id],
+        select: {u.id, u.uploader_id}
+      )
+    )
+  end
+
+  @doc false
   # Marks rows as having no thumbnail, `reason` saying why, unless one was
   # made meanwhile.
   def mark_none(ids, reason) do
@@ -209,8 +224,8 @@ defmodule Techat.Uploads.Thumbnails do
   end
 
   @doc false
-  # Rows a server's worker queued but never finished: the server stopped
-  # with them queued. They are retried by the backfill. Their messages go
+  # Rows a server's worker queued but never finished, at the server's next
+  # start: the server stopped with them queued. They are retried by the backfill. Their messages go
   # out again, for a page that stayed open while the worker restarted.
   def mark_interrupted do
     {_count, message_ids} =
