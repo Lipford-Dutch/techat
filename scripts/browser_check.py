@@ -2481,10 +2481,14 @@ def connection(run):
         page.reload()
         connected(page)
         ensure(page.evaluate(ON_WEBSOCKET), "the next load is still on long polling")
-        skip_in(run, "webkit", "a hidden page whose socket drops reloads after 5 to 10 s instead of rejoining (#160)")
-        # Dropped while hidden, it comes back without being looked at.
+        # Dropped while hidden, it comes back without being looked at, and
+        # rejoins rather than reloading: WebKit reports this close as code
+        # 1000, which LiveView alone takes for the server leaving on purpose
+        # and answers with a reload 5 to 10 s later (#160). A reload loses
+        # the page's marker; one only planned leaves LiveView's timer set.
         page.evaluate(
             """() => {
+              window.notReloaded = true
               Object.defineProperty(document, 'hidden', {get: () => true, configurable: true})
               Object.defineProperty(document, 'visibilityState', {get: () => 'hidden', configurable: true})
               document.dispatchEvent(new Event('visibilitychange'))
@@ -2492,9 +2496,13 @@ def connection(run):
               window.dropped.close(4000) }"""
         )
         page.wait_for_function(
-            "() => { const s = liveSocket.getSocket(); return s.conn !== window.dropped && s.isConnected() }"
+            "() => { const s = liveSocket.getSocket(); return s.conn !== window.dropped && s.isConnected() }",
+            timeout=3000,
         )
         connected(page)
+        ensure(page.evaluate("() => window.notReloaded === true"), "the hidden page reloaded instead of rejoining")
+        ensure(page.evaluate("() => liveSocket.reloadWithJitterTimer == null"),
+               "the hidden page rejoined, but LiveView still plans to reload it")
     finally:
         context.close()
 
