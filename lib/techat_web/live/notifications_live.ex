@@ -298,10 +298,12 @@ defmodule TechatWeb.NotificationsLive do
           if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window))
             return {state: "unsupported"}
           if (Notification.permission === "denied") return {state: "denied"}
+          // Without permission there is no subscription to look up, and in
+          // WebKit getSubscription() then can stop the page answering (#149).
+          if (Notification.permission !== "granted") return {state: "off"}
           const registration = await this.registration()
           const subscription = await registration.pushManager.getSubscription()
-          if (subscription && Notification.permission === "granted")
-            return {state: "subscribed", endpoint: subscription.endpoint}
+          if (subscription) return {state: "subscribed", endpoint: subscription.endpoint}
           return {state: "off"}
         },
 
@@ -348,6 +350,7 @@ defmodule TechatWeb.NotificationsLive do
         },
 
         async dropSubscription() {
+          if (Notification.permission !== "granted") return this.report()
           const subscription = await (await this.registration()).pushManager.getSubscription()
           if (subscription) await subscription.unsubscribe()
           this.report()
