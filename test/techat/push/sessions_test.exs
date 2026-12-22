@@ -67,8 +67,9 @@ defmodule Techat.Push.SessionsTest do
 
     assert exists?(kept)
     refute exists?(gone)
-    # A device saved before devices had a session stays until it signs out.
-    assert exists?(old)
+    # A device saved before devices had a session goes too: only this
+    # session's browser may still be notified (#155).
+    refute exists?(old)
   end
 
   test "a reset by link and a deactivation remove every device", %{owner: owner, sam: sam} do
