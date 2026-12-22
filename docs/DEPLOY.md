@@ -454,8 +454,9 @@ docker compose run --rm -T techat techatctl restore - --force < backups/before-u
 docker compose up -d
 ```
 
-`restore` keeps what it replaced in `/data/before-restore-<time>/` inside
-the volume. Once you are happy, remove those folders:
+`restore` keeps what it replaced in `/data/before-restore-<time>-<id>/`
+inside the volume (see [Restore for real](#restore-for-real)). Once you are
+happy, remove those folders:
 
 ```bash
 docker compose exec techat sh -c 'ls -d /data/before-restore-*'
@@ -537,8 +538,18 @@ checksums do not match, that holds a link or a path outside the data
 folder, whose database is damaged or not techat's, or that was made by a
 newer techat. It refuses while techat is running (stop it first) and
 refuses to replace existing data without `--force`. What it replaces is
-moved to `/data/before-restore-<time>/`, never deleted. Restored files are
+moved to `/data/before-restore-<time>-<id>/`, never deleted. Restored files are
 readable by the techat user only.
+
+Each restore leaves its own `before-restore-<time>-<id>` folder in the data
+folder, and nothing removes them: the first line `restore` prints names the
+one it made. Once you have checked that the restore is right (sign in, look
+at recent messages and files), remove them:
+
+```bash
+docker compose exec techat sh -c 'ls -d /data/before-restore-*'
+docker compose exec techat sh -c 'rm -rf /data/before-restore-*'
+```
 
 A restore pauses outbound webhooks and push notifications, so a restored
 copy never sends into the apps the original talks to, nor notifies the

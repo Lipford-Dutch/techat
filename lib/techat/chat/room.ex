@@ -66,10 +66,13 @@ defmodule Techat.Chat.Room do
     end)
   end
 
+  # Direction marks go, the ends are trimmed as a name's are, and a topic with
+  # nothing visible left (only spaces, zero-width or other format
+  # characters, by the rule messages and names use) is no topic.
   defp normalize_topic(value) when is_binary(value) do
     if String.valid?(value) do
-      trimmed = value |> Techat.Names.strip_direction_marks() |> String.trim()
-      if trimmed == "", do: nil, else: trimmed
+      trimmed = value |> Techat.Names.strip_direction_marks() |> Techat.Names.trim()
+      if Techat.Text.visible?(trimmed), do: trimmed, else: nil
     else
       value
     end

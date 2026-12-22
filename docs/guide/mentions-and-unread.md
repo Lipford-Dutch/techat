@@ -41,8 +41,11 @@ above the list while something is new, reads them all and takes the number
 on the Mentions link to zero.
 
 Reading a mention reads its room up to that message, as scrolling to it in
-the room would; a mention in a reply only in a direct message's thread reads
-that thread.
+the room would: the room remembers one place you have read up to, so any
+earlier messages in that room you had not read are read too, and the room's
+unread count goes down with it. **Mark all read** does this in every room
+with a new mention, up to its newest one. A mention in a reply only in a
+direct message's thread reads that thread.
 
 ## Unread counts
 

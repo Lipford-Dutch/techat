@@ -167,6 +167,40 @@ defmodule TechatWeb.GuestLiveTest do
     end
   end
 
+  describe "Leave room asks" do
+    defp leave_confirm(view) do
+      view
+      |> element("button[phx-click=leave]")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("data-confirm")
+      |> hd()
+    end
+
+    test "a member in an open room, who can join it again from Browse rooms", ctx do
+      {:ok, view, _} = live(sign_in_member(ctx.conn, ctx.sam), ~p"/rooms/#{ctx.ops.slug}")
+      assert leave_confirm(view) == "Leave this room?"
+    end
+
+    test "a guest in an open room, who cannot come back alone", ctx do
+      %{guest: guest, guest_conn: conn, ops: ops, sam: sam} = ctx
+      {:ok, _} = Chat.add_member(Scope.for_member(sam), ops.id, guest.id)
+      {:ok, view, _} = live(conn, ~p"/rooms/#{ops.slug}")
+
+      assert leave_confirm(view) ==
+               "Leave this room? Someone in it or an owner will have to add you back."
+    end
+
+    test "a guest in their last room, who will then see no rooms", ctx do
+      %{guest_conn: conn, client: client} = ctx
+      {:ok, view, _} = live(conn, ~p"/rooms/#{client.slug}")
+
+      assert leave_confirm(view) ==
+               "Leave this room? Someone in it or an owner will have to add you back. " <>
+                 "It is your last room: you will see no rooms until someone adds you to one."
+    end
+  end
+
   describe "the owner on Members" do
     setup %{conn: conn, owner: owner} do
       %{owner_conn: sign_in_member(conn, owner)}

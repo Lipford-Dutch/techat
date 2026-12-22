@@ -200,14 +200,35 @@ defmodule TechatWeb.ProfileLive do
               Sign out<span class="sr-only">{MemberToken.device_name(session.user_agent)}</span>
             </button>
           </li>
+          <li
+            :for={device <- @old_devices}
+            id={"old-device-#{device.id}"}
+            class="flex flex-wrap items-center gap-3 py-2"
+          >
+            <div class="min-w-0 flex-1">
+              <p class="text-body font-semibold">A device from before this version</p>
+              <p class="text-meta font-medium text-ink-muted">
+                {device.name} · Gets notifications · Shows here until it opens techat again
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm"
+              phx-click="remove_old_device"
+              phx-value-id={device.id}
+              data-confirm="Remove this device? It stops getting notifications."
+            >
+              Remove<span class="sr-only">{device.name}</span>
+            </button>
+          </li>
         </ul>
         <button
-          :if={Enum.any?(@sessions, &(!&1.current?))}
+          :if={Enum.any?(@sessions, &(!&1.current?)) or @old_devices != []}
           id="sign-out-others"
           type="button"
           class="btn btn-sm"
           phx-click="sign_out_other_sessions"
-          data-confirm="Sign out everywhere else? Every other device's pages close and they stop getting notifications."
+          data-confirm="Sign out everywhere else? Only this device stays signed in and gets notifications. Every other device's pages close and they stop getting notifications."
         >
           Sign out everywhere else
         </button>
@@ -339,12 +360,27 @@ defmodule TechatWeb.ProfileLive do
     end
   end
 
+  # A push device saved before devices belonged to a session: removed by
+  # its own id, only ever one of this member's (`Techat.Push`).
+  def handle_event("remove_old_device", %{"id" => id}, socket) do
+    case Techat.Push.remove_device(socket.assigns.current_scope, id) do
+      :ok ->
+        {:noreply, socket |> assign_sessions() |> put_flash(:info, "That device is removed.")}
+
+      {:error, _} ->
+        {:noreply, assign_sessions(socket)}
+    end
+  end
+
   # A hand-made event with an unknown name or a wrong shape changes nothing.
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   defp assign_sessions(socket) do
     %{current_scope: scope} = socket.assigns
-    assign(socket, :sessions, Accounts.list_sessions(scope, socket.assigns[:session_token]))
+
+    socket
+    |> assign(:sessions, Accounts.list_sessions(scope, socket.assigns[:session_token]))
+    |> assign(:old_devices, Techat.Push.devices_without_session(scope))
   end
 
   defp photo_refusal(:photo_too_large),

@@ -130,6 +130,35 @@ defmodule TechatWeb.SidebarComponents do
       </span>
       <.unread_badge id="mentions-count" count={@count} label="unread mentions" />
     </.link>
+    <span id="push-adopt" phx-hook=".PushAdopt" hidden></span>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".PushAdopt">
+      // Every signed-in page has the Mentions link, so this runs wherever the
+      // app is opened. A browser that took notifications before devices
+      // belonged to a session sends its subscription once per tab, and the
+      // server ties that device, matched by endpoint and keys, to this
+      // session (`POST /push/adopt`), so signing out removes it.
+      export default {
+        async mounted() {
+          try {
+            if (!("serviceWorker" in navigator) || !("PushManager" in window)) return
+            if (!("Notification" in window) || Notification.permission !== "granted") return
+            const registration = await navigator.serviceWorker.getRegistration("/")
+            const subscription = await registration?.pushManager?.getSubscription()
+            if (!subscription) return
+            const json = subscription.toJSON()
+            const done = "techat:push-adopted"
+            if (sessionStorage.getItem(done) === json.endpoint) return
+            const response = await fetch("/push/adopt", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: {"content-type": "application/json"},
+              body: JSON.stringify({endpoint: json.endpoint, keys: json.keys}),
+            })
+            if (response.ok) sessionStorage.setItem(done, json.endpoint)
+          } catch (_error) {}
+        },
+      }
+    </script>
     """
   end
 
@@ -241,7 +270,8 @@ defmodule TechatWeb.SidebarComponents do
   The member's own active agents in the sidebar, by name, each with its small
   avatar, name, and right-aligned state dot + word (`working`, `queued`,
   `asking`, `not connected`, or nothing when idle). With no agents, shows a
-  single "Add an agent" row linking to `/agents`.
+  single "Add an agent" row linking to `/agents?add=1`, where the heading's
+  `+` goes too: both open Agents with the add form focused.
   """
   attr :agents, :list, required: true
   attr :current_agent_id, :integer, default: nil
@@ -251,7 +281,7 @@ defmodule TechatWeb.SidebarComponents do
     <ul id="sidebar-agents-list" class="mt-1 space-y-0.5">
       <li :if={@agents == []} id="sidebar-add-agent">
         <.link
-          navigate={~p"/agents"}
+          navigate={~p"/agents?add=1"}
           class="flex items-center gap-2 rounded-md px-2 py-1.5 text-body text-ink-muted hover:bg-base-300 hover:text-base-content"
         >
           <.icon name="hero-plus-micro" class="size-4 shrink-0" />

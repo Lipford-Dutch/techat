@@ -125,6 +125,19 @@ defmodule Techat.Chat.RoomsPinsTopicsDmsTest do
 
     assert is_nil(cleared.topic)
 
+    # A topic of format characters alone shows nothing, so it is no topic;
+    # one with something visible keeps its joiners (emoji need them).
+    for invisible <- ["\u200b\u200b", "\u2060", "\u00ad\u200b", "\ufeff \u200c", "\u2061"] do
+      assert {:ok, %{topic: nil}} =
+               Chat.rename_room(me, room.id, %{"name" => room.name, "topic" => invisible}),
+             inspect(invisible)
+    end
+
+    family = "\u{1F468}\u200d\u{1F469}\u200d\u{1F467} picnic"
+
+    assert {:ok, %{topic: ^family}} =
+             Chat.rename_room(me, room.id, %{"name" => room.name, "topic" => "\u200b" <> family})
+
     # Direct message cannot be managed / given a topic.
     {:ok, dm} = Chat.start_direct(me, [other.member.id])
     assert {:error, :not_allowed} = Chat.rename_room(me, dm.id, %{"name" => "x", "topic" => "y"})

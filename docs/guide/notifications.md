@@ -158,5 +158,13 @@ techat kept this shows what it is after its next visit.
 
 **Sign out** beside a device asks first, then signs it out: its open pages go
 to the sign-in page and it stops getting notifications. **Sign out everywhere
-else** does that for every device but this one. Changing your password does
-it too.
+else** does that for every device but this one: afterwards only the device you
+are using stays signed in and gets notifications, and nothing else does.
+Changing your password does it too.
+
+If notifications were turned on in a browser before techat tied each device
+to the session that turned it on (before version 1.3), that device has no
+session yet. The next time that browser opens techat it is tied to the
+session it is signed in with, and lists like any other. Until then Profile
+shows it as **A device from before this version**, with **Remove**, and
+**Sign out everywhere else** removes it too.

@@ -7,8 +7,10 @@ defmodule Techat.Push.Subscription do
 
   A device belongs to the session that turned it on (`session_token_id`):
   the database deletes it with that session, however the session ends.
-  A device saved before sessions were kept here has none, and stays until
-  its browser signs out or every session of its member ends.
+  A device saved before sessions were kept here has none until its browser
+  opens techat again and ties it to its session (`Techat.Push.adopt_device/3`).
+  Until then it goes when its browser signs out, when it is removed on
+  Profile, or when its member signs out everywhere else or every session ends.
   """
   use Ecto.Schema
   import Ecto.Changeset

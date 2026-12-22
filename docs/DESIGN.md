@@ -307,7 +307,9 @@ full row.
   "New" in `meta` `brand`, the New line's words. "Mark all read" (`btn-sm`,
   right-aligned above the list, only while something is new) reads each room
   up to its newest unread mention and each such thread, so the sidebar's
-  count goes to zero; opening one reads it the same way. A long body
+  count goes to zero, and its `title` says so: "Marks each room read up to
+  its newest mention." (the rooms' own unread counts go down with it);
+  opening one reads it the same way. A long body
   collapses with "Show more" as in a room. "Load older mentions" pages back.
   Empty, it says how a mention happens.
 - **Direct messages (M3):** a sidebar section, "Direct messages", under the
@@ -337,7 +339,7 @@ full row.
   `not connected` (`ink-muted`), in that priority order — linking to
   `/agents/<id>` with accessible name `"Claude, working"` (or `"Claude"`
   when idle). With no agents, one row reads "Add an agent" linking to
-  `/agents`. Updates live from work, question and agent events without
+  `/agents?add=1`, where the heading's `+` goes too. Updates live from work, question and agent events without
   polling. The phone drawer shows the same section, and the account menu
   keeps its Agents link. Built in `sidebar_components.ex` and `rooms_sidebar.ex`.
 - **Presence (M3):** on the avatar (`.avatar-wrap`, `.presence`,
@@ -656,8 +658,14 @@ full row.
   `badge-primary` "This device" on the one in use, then in `meta`
   `ink-muted` "Signed in <time> · Last active <time>" and "· Gets
   notifications" when a push device belongs to it. Every other row has
-  **Sign out** (`btn-sm`, asking first); under the list, **Sign out
-  everywhere else** (`btn-sm`, asking first) while there is another.
+  **Sign out** (`btn-sm`, asking first). A push device that belongs to no
+  session (turned on before v1.3, until its browser opens techat again)
+  follows as its own row: "A device from before this version" in `body`
+  semibold, its device name, "Gets notifications" and "Shows here until it
+  opens techat again" in `meta` `ink-muted`, and **Remove** (`btn-sm`,
+  asking first). Under the list, **Sign out everywhere else** (`btn-sm`,
+  asking first, saying that only this device stays signed in and gets
+  notifications) while there is another session or such a device.
 - **Upload preview (M5):** under a message or reply, after its text
   (`.upload` and `.upload--image` in `docs/design/components-reference.css`).
   An image (PNG, JPEG, GIF, WebP) is a 240 by 150px box (`space-1` above,

@@ -249,8 +249,9 @@ defmodule Techat.Accounts do
 
   @doc """
   Signs out every session of the acting member but `current_token`, with
-  the push devices they turned on, and closes their pages. Returns how
-  many ended.
+  every push device but the one this session turned on (a device that
+  belongs to no session goes too), and closes their pages. Returns how
+  many sessions ended.
   """
   def sign_out_other_sessions(%Scope{member: %Member{kind: "person", id: me}}, current_token)
       when is_binary(current_token) do
@@ -308,13 +309,21 @@ defmodule Techat.Accounts do
   @doc false
   # Deletes a member's sessions, except `keep`, with the push devices they
   # turned on. Ending every session (a reset, a deactivation) removes every
-  # device, those saved before devices had a session too. Runs inside the
-  # caller's transaction; the caller disconnects the returned tokens after it.
+  # device. Keeping one (sign out everywhere else, a password change)
+  # removes every device but that session's: a device saved before devices
+  # had a session goes too, so only the browser kept can still be notified.
+  # Runs inside the caller's transaction; the caller disconnects the
+  # returned tokens after it.
   def end_sessions(member_id, keep \\ nil) do
     query = from(t in MemberToken, where: t.member_id == ^member_id and t.context == "session")
     query = if keep, do: where(query, [t], t.token != ^keep), else: query
+    keep_id = keep && session_token_id(member_id, keep)
     {_, tokens} = Repo.delete_all(select(query, [t], t.token))
-    if is_nil(keep), do: Techat.Push.Subscriptions.remove_for_member(member_id)
+
+    if keep_id,
+      do: Techat.Push.Subscriptions.remove_for_member_except(member_id, keep_id),
+      else: Techat.Push.Subscriptions.remove_for_member(member_id)
+
     tokens
   end
 

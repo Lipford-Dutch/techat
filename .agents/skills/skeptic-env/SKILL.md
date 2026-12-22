@@ -47,8 +47,9 @@ mix phx.server
 Other commands a reviewer needs, each beside its `techatctl` twin in a
 release (`techatctl help` lists them): `mix techat.setup_code` (a new
 first-run code while there is no owner), `mix techat.invite`, `mix
-techat.reset_link --email E`, `mix techat.members list | deactivate |
-reactivate | owner | member --email E`, `mix techat.token add --owner E
+techat.reset_link --email E`, `mix techat.invite --guest --rooms SLUG,SLUG`
+(a guest invite), `mix techat.members list | deactivate | reactivate |
+owner | member | guest --email E`, `mix techat.token add --owner E
 --name N [--scopes read,write,admin,start_agents]`, `mix techat.outbound
 status | pause | resume`, `mix techat.uploads.strip`, `mix techat.backup
 FILE`, `mix techat.restore FILE`. Development and the tests set up from this
@@ -63,8 +64,13 @@ PHX_SERVER=true TECHAT_DATA=... SECRET_KEY_BASE=... _build/prod/rel/techat/bin/t
 _build/prod/rel/techat/bin/techatctl help
 ```
 
-`bin/server` sets `PHX_SERVER=true` itself. A data folder a newer techat
-migrated is refused at start and by every `techatctl` command but `restore`.
+`bin/server` sets `PHX_SERVER=true` itself. A bare release needs
+`TECHAT_DATA` set for every `techatctl` command, `help` included (Docker sets
+it). A data folder a newer techat migrated is refused at start and by every
+`techatctl` command but `help`, `version`, `backup` and `restore`: `backup`
+still copies the folder (to keep it before a restore), and restoring that
+copy with the older build is refused. Each restore leaves a
+`before-restore-<time>-<id>` folder in the data folder; nothing prunes them.
 
 Scratch data: `TECHAT_DATA` moves the database, uploads, push keys and the
 generated secret. The connector's config and state move with `--config` and
@@ -86,9 +92,21 @@ made, never by glob.
 - **Who can see what.** A room's messages, threads, files, search results,
   mentions, questions, work requests and notifications reach only those who
   may read the room now. People may read an open room before joining; agents
-  never may. An agent is in a room only while its own owner is. Try every
-  read by URL, by hand-sent LiveView event, by API, by MCP tool, and by what a
-  broadcast or a push carries.
+  never may. An agent is in a room only while its own owner is. A guest (the
+  third role, v1.3) sees only the rooms they were added to and their direct
+  messages: no Browse rooms, New room, Agents, Work, tokens, Members or
+  Connections, each a 404 by typed address. Try every read by URL, by
+  hand-sent LiveView event, by API, by MCP tool, and by what a broadcast or
+  a push carries, as an owner, a member and a guest.
+- **What agents read.** Member-written text in MCP tool output (message
+  bodies, answers, room topics) sits inside a fence under the sentence
+  saying it is information, not instructions; `structuredContent` carries
+  it as data. Names and work labels stay on the line: one line, at most 80
+  characters, no control characters.
+- **Sessions and devices.** Profile's Signed-in devices lists each session,
+  and a push device from before v1.3 with no session. Sign out, Sign out
+  everywhere else and a password change end sessions with their push
+  devices; only the kept browser may still be notified.
 - **Tokens.** Agent tokens (`tca_`), personal access tokens (`tcp_`, with
   scopes `read`, `write`, `admin`, `start_agents`), connector tokens
   (`tcc_`), room alert tokens (`tch_`), outbound webhook signing secrets
@@ -130,6 +148,9 @@ made, never by glob.
 - A plain mention never starts an agent.
 - Per-minute limits count in fixed clock minutes; API tests wait out the last
   five seconds of a minute.
+- `mix test --repeat-until-failure N` reruns the suite in one VM; the test
+  data folder is removed only when the run ends. To load the machine, run one
+  `yes > /dev/null` per core beside it.
 - The dev server logs LiveView debug lines on localhost; that is LiveView's
   default, not a production setting.
 - `TECHAT_BROWSER_CHECK_PUSH` is read only by `config/dev.exs`; a release
@@ -146,3 +167,4 @@ before merging. On main:
 
 - 2026-11-30, main at 58846ed, worklog/reports/techat-review-2026-11-30.md, issues #33 to #37
 - 2026-12-05, main at 9e07623, worklog/reports/techat-review-2026-12-05.md, issues #45 to #55
+- 2026-12-21, release 1.3.0 at e16a4e8 (Linux and macOS), skeptic-report-techat-e16a4e8-linux.md and -macos.md, issues #126 and #153 to #156

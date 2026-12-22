@@ -446,6 +446,7 @@ defmodule TechatWeb.RoomLive do
         addable={@addable}
         members_error={@members_error}
         rename_form={@rename_form}
+        leave_confirm={leave_confirm(@room, @current_scope, @sidebar_rooms)}
       />
 
       <.getting_started :if={@getting_started} strip={@getting_started} />
@@ -1322,11 +1323,7 @@ defmodule TechatWeb.RoomLive do
                   type="button"
                   class="btn btn-sm"
                   phx-click="leave"
-                  data-confirm={
-                    if @room.kind == "private",
-                      do: "Leave this private room? Someone in it will have to add you back.",
-                      else: "Leave this room?"
-                  }
+                  data-confirm={@leave_confirm}
                 >
                   Leave room
                 </button>
@@ -2001,6 +1998,29 @@ defmodule TechatWeb.RoomLive do
     else
       Chat.unsubscribe_room(room)
       push_navigate(socket, to: ~p"/")
+    end
+  end
+
+  # What Leave room asks. A member can rejoin an open room from Browse
+  # rooms; a guest cannot rejoin any room, so for a guest every room reads
+  # as a private one does, and leaving their last room leaves them none.
+  defp leave_confirm(room, scope, sidebar_rooms) do
+    guest? = Techat.Accounts.Member.guest?(scope.member)
+    last? = Enum.all?(sidebar_rooms, &(&1.id == room.id))
+
+    cond do
+      guest? and last? ->
+        "Leave this room? Someone in it or an owner will have to add you back. " <>
+          "It is your last room: you will see no rooms until someone adds you to one."
+
+      guest? ->
+        "Leave this room? Someone in it or an owner will have to add you back."
+
+      room.kind == "private" ->
+        "Leave this private room? Someone in it will have to add you back."
+
+      true ->
+        "Leave this room?"
     end
   end
 

@@ -7,9 +7,11 @@ ExUnit.start(exclude: [:performance], assert_receive_timeout: 5_000)
 Ecto.Adapters.SQL.Sandbox.mode(Techat.Repo, :manual)
 
 # When TECHAT_DATA is unset, tests use this checkout's own folder under the
-# system temp folder (config/test.exs). Remove it once the suite ends; a
-# folder TECHAT_DATA names belongs to whoever set it.
-ExUnit.after_suite(fn _results ->
+# system temp folder (config/test.exs). Remove it once the run ends; a
+# folder TECHAT_DATA names belongs to whoever set it. Not in `after_suite`:
+# `mix test --repeat-until-failure` runs that after every round, and the
+# next round would find no database.
+System.at_exit(fn _status ->
   default = Application.get_env(:techat, :default_data_dir)
 
   if default && System.get_env("TECHAT_DATA") in [nil, ""] do
