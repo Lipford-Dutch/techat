@@ -590,7 +590,10 @@ defmodule Techat.Uploads.ThumbnailsTest do
       refute Thumbnails.migrated?()
 
       log =
-        ExUnit.CaptureLog.capture_log(fn -> restart_worker() && :sys.get_state(Thumbnailer) end)
+        ExUnit.CaptureLog.capture_log(fn ->
+          restart_worker()
+          :sys.get_state(Thumbnailer)
+        end)
 
       refute log =~ "Thumbnails:"
     end
