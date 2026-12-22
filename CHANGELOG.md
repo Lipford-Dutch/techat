@@ -4,6 +4,65 @@ What changed in each version of techat. The version is in `VERSION`.
 
 ## Unreleased
 
+## 1.3.0
+
+### Added
+
+- Sidebar **Agents** section showing your active agents and their live state (`working`, `queued`, `asking`, `not connected`), with quick links to **All agents** and **Add an agent**. (#112)
+- Live agent state, connector check-in status, and **See its work** links on the **Agents** pages. (#112)
+- **Open**, **Failed**, and **Done** tabs with counts, per-agent filtering, ended run duration, **Retry** on failed requests, and 50-item **Load older** paging on the **Work** page. (#112)
+- Rooms have an **Every message** level: open the bell at the top of a room to get a notification for each message there. The bell now explains each level, and the sidebar marks a room on Every message, Mentions only or Muted. (#118)
+- The installed app's icon shows how many messages you have not read, kept up to date by notifications while the app is closed. (#118)
+- **Signed-in devices** on your profile: each browser or app you are signed in on, when it was last active and whether it gets notifications, with **Sign out** for each and **Sign out everywhere else**. (#118)
+- Guests: a third role for clients and occasional helpers, who see only the rooms they are added to and their direct messages. An owner invites someone as a guest of chosen rooms, or makes a member a guest (choosing which rooms they leave) and back on Members. A "guest" badge shows beside a guest's name. Guests cannot browse, join or make rooms, add people, pin, add agents, make tokens or ask an agent to start. (#125)
+- An invite link works only while the owner who made it is still an active owner, and a guest invite only gives rooms its maker can still read; one with no room left says so. (#125)
+- `techatctl members guest --email E`, and `techatctl invite --guest --rooms a,b` for a guest invite link. (#125)
+- Optional one-line room topics (up to 200 characters), shown in the room header and Browse rooms, edited in Room settings, and included as `topic` on the HTTP API and MCP `list_rooms`. (#131)
+- "Add people", open-room "Copy link", and "Add one of your agents" directly in the room's Members popover. (#131)
+- Close control on direct messages in the sidebar to hide a conversation for yourself until a new message arrives or you reopen it. (#131)
+- The Mentions page is live: a new mention appears at the top, mentions you have not read are marked New, and "Mark all read" (or opening one) brings the sidebar's Mentions count down. (#134)
+- Connectors and tokens, a page of its own in the account menu (`/settings/tokens`), now holds your connectors and personal access tokens. (#134)
+- The account menu has Help (the documentation, when `TECHAT_HELP_URL` is set), Install the app, and the techat version at its foot. (#134)
+- Notifications has an "Install the app" section with the steps for each system. (#134)
+- `general` shows a "Getting started" line for owners and members: invite someone, add an agent, turn on notifications on this device, install the app. Each step links to where it is done and ticks itself; dismiss it or finish it and it is gone. (#135)
+- After adding an agent, and on its page, "Connect <name>" lets you tick its rooms and copy the Claude Code, Codex or `curl` command with this techat's address, holding the token while it is on screen. (#135)
+- Invite links can say who they are for. Pending invites show the name, and the invite page greets the person by it. (#135)
+- `/llms.txt` says where agent tokens and personal access tokens are made. (#135)
+- Move through a room's or a thread's messages with the keyboard: Tab reaches the list once, Up and Down move between messages, Tab goes into a message's links and buttons, and Escape goes back to the composer. (#143)
+- On a focused message, R replies in its thread, E edits your own, P pins or unpins and Enter opens its thread. (#143)
+- Up in an empty message box edits your last message. (#143)
+- Press ? to see every keyboard shortcut, or choose Keyboard shortcuts in the account menu. The guide has the same list. (#143)
+
+### Changed
+
+- On an agent's own page (`/agents/:id`), the badge under its name now shows `"yours"` or its owner's name instead of repeating the agent's name. (#112)
+- Dates and times now read in plain English (`Today`, `Yesterday`, `Mon, Dec 21`, `Dec 21, 2025`) and follow the browser's 12- or 24-hour clock setting, with the full local date, time and zone abbreviation on hover. (#117)
+- The room notification level "All" is now called **Default**, and "Mentions" is now **Mentions only**. (#118)
+- `techatctl members member --email E` also makes a guest a member. (#125)
+- Room settings in an open room can add a guest to it. (#125)
+- Guests are marked "guest" in Add a member, New direct message and the `@` list, and as `"guest": true` / "Name (guest)" to agents. (#125)
+- A guest sees only the photos of people and agents they share a room or direct message with. (#125)
+- Pinned messages now show a "Pinned" label in rooms and threads, the Pinned list shows plain text with author and date, and a thread's parent can be pinned or unpinned from the thread panel. (#131)
+- Direct messages in the sidebar now sort by last message, newest first. (#131)
+- Message text, lists, quotes, code blocks, tables, attachments, question cards and work lines now share one maximum reading width (`44rem`). (#131)
+- On phones (below 1024px), the menu button sits at the left of each page's header bar instead of a second stacked header. (#131)
+- Leaving a room from Browse rooms and removing an agent from a room on its page now ask first, and refusals on Browse rooms and Agents are shown instead of ignored. (#131)
+- Profile now holds only your photo, name, password and signed-in devices. (#134)
+- Connections lists webhooks and room alerts first, with "Add a webhook" and "Add an alert endpoint" opening their forms in place. Each webhook event says what it means, and "Pause sending" moves to the bottom. (#134)
+- Field labels look the same on every settings page, and a sentence saying a list is empty is the same size everywhere. (#134)
+- Long mentions collapse with "Show more", as in a room. (#134)
+- New direct message: each person has a Message button that opens the conversation at once. "Start a group" picks several people. (#135)
+- Empty Questions, Work, Threads, Mentions and New direct message pages link to the next step (Add an agent, Browse rooms, Invite someone). (#135)
+- A wrong password, a wrong setup code or a refused form on the signed-out pages shows just above the button instead of as a notice in the corner. (#135)
+- A long post that is cut short keeps its hidden links out of Tab and away from screen readers until you choose Show more. (#143)
+- The theme toggle tells screen readers which theme is on. (#143)
+
+### Fixed
+
+- Copy buttons say "Copied" only when the text is on the clipboard. When the browser does not allow copying, the field stays selected and the note says "Press Ctrl+C or Cmd+C to copy." (#136) (#146)
+- A restore moves its database into place only once SQLite has closed it, so the restored file is always the whole database. (#140) (#146)
+- A test's first write no longer fails with "Database busy" while the previous test's transaction is still being rolled back. (#126) (#146)
+
 ## 1.2.0
 
 ### Added
