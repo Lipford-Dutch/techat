@@ -245,7 +245,9 @@ fixed `User-Agent: techat-desktop`. When a newer version than the app's own
 exists, the launcher shows a quiet line, "techat 1.4.1 is available", with
 **Download**, and the app menu (the **techat** menu on a Mac, **Workspace**
 elsewhere) gets an item that does the same. **Download** opens the release
-page in your browser. Pre-releases and drafts are ignored. Offline, a
+page in your browser. Pre-releases and drafts are ignored, and an app that
+is itself a pre-release (`1.4.0-rc1`) is told when its release (`1.4.0`)
+is out. Offline, a
 refusal (GitHub allows 60 such requests an hour per address) or a timeout
 (10 seconds) does nothing, silently. The app makes the request with the
 system's own `curl`, by its full path (`/usr/bin/curl` on a Mac,
@@ -253,7 +255,9 @@ system's own `curl`, by its full path (`/usr/bin/curl` on a Mac,
 Windows folder), never one found first on `PATH`; without it there is no
 check. It runs with `-q` and without proxy settings, so no `.curlrc`,
 `CURL_HOME` or proxy can change or redirect the request (behind a proxy
-that is the only way out, the check finds nothing).
+that is the only way out, the check finds nothing), and over `https` only,
+redirects included (`--proto =https --proto-redir =https`), so a redirect
+cannot take it down to plain `http`.
 
 To turn the check off, open **Workspace → Switch Server / Workspace…** and
 clear **Check for updates**. The choice is kept in `desktop-settings.json`

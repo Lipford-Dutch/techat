@@ -69,8 +69,11 @@ impl Version {
         })
     }
 
-    fn key(&self) -> (u64, u64, u64) {
-        (self.major, self.minor, self.patch)
+    /// Orders versions: by number, and a pre-release before its release
+    /// (`1.4.0-rc1` before `1.4.0`). Pre-releases of one number are not
+    /// ordered among themselves; none is ever offered.
+    fn key(&self) -> (u64, u64, u64, bool) {
+        (self.major, self.minor, self.patch, !self.pre)
     }
 }
 
@@ -81,7 +84,9 @@ impl std::fmt::Display for Version {
 }
 
 /// True when `latest` is a release (not a pre-release) newer than
-/// `current`. Anything that does not read as a version is never newer.
+/// `current`: a later number, or the release of the pre-release `current`
+/// is (`1.4.0` for an app at `1.4.0-rc1`). Anything that does not read as
+/// a version is never newer.
 pub fn is_newer(latest: &str, current: &str) -> bool {
     match (Version::parse(latest), Version::parse(current)) {
         (Some(latest), Some(current)) => !latest.pre && latest.key() > current.key(),
@@ -123,9 +128,24 @@ pub fn interpret(status: u16, body: &str, current: &str) -> Option<Update> {
     })
 }
 
+/// The schemes curl may use: for the request itself and for any redirect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Protocols {
+    pub first: &'static str,
+    pub redirect: &'static str,
+}
+
+/// The check's: `https` only, also after a redirect, so a redirect cannot
+/// take it down to plain `http`.
+pub const HTTPS_ONLY: Protocols = Protocols {
+    first: "=https",
+    redirect: "=https",
+};
+
 /// Asks `url` with `curl`: the status and the body, or none when it could
-/// not be asked (no `curl`, offline, a timeout).
-pub fn fetch(url: &str, timeout: Duration) -> Option<(u16, String)> {
+/// not be asked (no `curl`, offline, a timeout, a scheme `protocols` does
+/// not allow).
+pub fn fetch(url: &str, timeout: Duration, protocols: Protocols) -> Option<(u16, String)> {
     let mut cmd = Command::new(curl_path()?);
     // `-q` first: no `.curlrc` or `CURL_HOME` of the user's can add to or
     // change the request, and no proxy setting can send it elsewhere.
@@ -140,7 +160,9 @@ pub fn fetch(url: &str, timeout: Duration) -> Option<(u16, String)> {
         "--show-error",
         "--location",
         "--proto",
-        "=https,http",
+        protocols.first,
+        "--proto-redir",
+        protocols.redirect,
         "--max-redirs",
         "3",
         "--max-filesize",
@@ -222,7 +244,11 @@ pub fn choose_curl(
 
 /// One check against `url` for an app at `current`.
 pub fn check(url: &str, current: &str, timeout: Duration) -> Option<Update> {
-    let (status, body) = fetch(url, timeout)?;
+    check_over(url, current, timeout, HTTPS_ONLY)
+}
+
+fn check_over(url: &str, current: &str, timeout: Duration, protocols: Protocols) -> Option<Update> {
+    let (status, body) = fetch(url, timeout, protocols)?;
     interpret(status, &body, current)
 }
 
@@ -279,6 +305,19 @@ mod tests {
         assert!(!is_newer("1.4.0", "1.4.0"));
         assert!(!is_newer("v1.3.9", "1.4.0"));
         assert!(!is_newer("1.4.0", "1.10.0"));
+    }
+
+    #[test]
+    fn a_pre_release_app_is_told_of_its_final_release() {
+        assert!(is_newer("1.4.0", "1.4.0-rc1"));
+        assert!(is_newer("v1.4.0", "1.4.0-rc.2"));
+        assert!(is_newer("1.4.1", "1.4.0-rc1"));
+        assert!(!is_newer("1.3.9", "1.4.0-rc1"));
+        // Still never offered a pre-release, newer or not.
+        assert!(!is_newer("1.4.0-rc2", "1.4.0-rc1"));
+        assert!(!is_newer("1.5.0-rc1", "1.4.0-rc1"));
+        // Build metadata is no pre-release: 1.4.0+build is 1.4.0.
+        assert!(!is_newer("1.4.0", "1.4.0+build.7"));
     }
 
     #[test]
@@ -357,6 +396,62 @@ mod tests {
         format!("http://127.0.0.1:{port}/repos/Lipford-Dutch/techat/releases/latest")
     }
 
+    /// A stand-in that answers every request with a redirect to `to`.
+    fn redirect_to(to: String) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let answer = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(answer.as_bytes());
+            }
+        });
+        format!("http://127.0.0.1:{port}/repos/Lipford-Dutch/techat/releases/latest")
+    }
+
+    /// The stand-ins speak plain http, which the real check refuses: the
+    /// tests of everything else allow it.
+    const PLAIN: Protocols = Protocols {
+        first: "=http",
+        redirect: "=http",
+    };
+
+    fn plain_check(url: &str, current: &str, timeout: Duration) -> Option<Update> {
+        check_over(url, current, timeout, PLAIN)
+    }
+
+    #[test]
+    fn the_check_is_https_only_even_after_a_redirect() {
+        assert_eq!(HTTPS_ONLY.first, "=https");
+        assert_eq!(HTTPS_ONLY.redirect, "=https");
+        if !curl_present() {
+            return;
+        }
+        let tag = || r#"{"tag_name":"v1.4.1","prerelease":false,"draft":false}"#.to_string();
+        let timeout = Duration::from_secs(3);
+        // The real check never asks over plain http.
+        assert_eq!(check(&stand_in(200, tag(), false), "1.4.0", timeout), None);
+        // A redirect down to plain http is refused, though the first
+        // request was allowed.
+        let downgrade = Protocols {
+            first: "=http",
+            redirect: "=https",
+        };
+        let url = redirect_to(stand_in(200, tag(), false));
+        assert_eq!(check_over(&url, "1.4.0", timeout, downgrade), None);
+        // The same redirect, allowed, finds the release: the refusal above
+        // is the redirect rule and nothing else.
+        let url = redirect_to(stand_in(200, tag(), false));
+        assert_eq!(
+            plain_check(&url, "1.4.0", timeout).map(|u| u.version),
+            Some("1.4.1".to_string())
+        );
+    }
+
     fn curl_present() -> bool {
         curl_path().is_some()
     }
@@ -419,7 +514,7 @@ mod tests {
         std::env::set_var("CURL_HOME", &home);
         std::env::set_var("http_proxy", "http://127.0.0.1:9");
         std::env::set_var("ALL_PROXY", "http://127.0.0.1:9");
-        let found = check(&url, "1.4.0", Duration::from_secs(3));
+        let found = plain_check(&url, "1.4.0", Duration::from_secs(3));
         for (k, v) in saved {
             match v {
                 Some(v) => std::env::set_var(k, v),
@@ -439,25 +534,25 @@ mod tests {
         let tag = |t: &str| format!(r#"{{"tag_name":"{t}","prerelease":false,"draft":false}}"#);
         let timeout = Duration::from_secs(2);
 
-        let newer = check(&stand_in(200, tag("v1.4.1"), false), "1.4.0", timeout);
+        let newer = plain_check(&stand_in(200, tag("v1.4.1"), false), "1.4.0", timeout);
         assert_eq!(newer.map(|u| u.version), Some("1.4.1".to_string()));
         assert_eq!(
-            check(&stand_in(200, tag("v1.4.0"), false), "1.4.0", timeout),
+            plain_check(&stand_in(200, tag("v1.4.0"), false), "1.4.0", timeout),
             None
         );
         assert_eq!(
-            check(&stand_in(200, tag("v1.3.2"), false), "1.4.0", timeout),
+            plain_check(&stand_in(200, tag("v1.3.2"), false), "1.4.0", timeout),
             None
         );
         let limited = r#"{"message":"API rate limit exceeded"}"#.to_string();
         assert_eq!(
-            check(&stand_in(403, limited, false), "1.4.0", timeout),
+            plain_check(&stand_in(403, limited, false), "1.4.0", timeout),
             None
         );
 
         let started = std::time::Instant::now();
         assert_eq!(
-            check(
+            plain_check(
                 &stand_in(200, tag("v9.0.0"), true),
                 "1.4.0",
                 Duration::from_secs(1)
@@ -476,7 +571,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         drop(listener);
         let url = format!("http://127.0.0.1:{port}/");
-        assert_eq!(check(&url, "1.4.0", Duration::from_secs(2)), None);
+        assert_eq!(plain_check(&url, "1.4.0", Duration::from_secs(2)), None);
     }
 
     #[test]
