@@ -3,7 +3,7 @@
 mod local;
 mod profiles;
 
-use local::RotatingLog;
+use local::{OutputTail, RotatingLog};
 use profiles::{
     download_allowed, evaluate_navigation, evaluate_new_window, is_bundled_ui_url, plan_switch,
     NavigationDecision, ProfileStore, RuntimeSnapshot, ServerMode, ServerProfile, SwitchPlan,
@@ -39,6 +39,13 @@ const LOCAL_WATCH_INTERVAL: Duration = Duration::from_secs(2);
 /// closes, before it is killed.
 const LOCAL_STOP_GRACE: Duration = Duration::from_secs(5);
 const CRASH_DUMP_FILE: &str = "erl_crash.dump";
+/// How a server that refuses to start begins its last line on standard
+/// error (`Techat.SchemaCheck.refusal_marker/0`); the rest is the sentence.
+const REFUSAL_MARKER: &str = "techat: refused: ";
+/// Where a newer techat is downloaded.
+const RELEASES_URL: &str = "https://github.com/Lipford-Dutch/techat/releases/latest";
+/// How long a failed start waits for the server's last words to arrive.
+const REFUSAL_WAIT: Duration = Duration::from_secs(2);
 
 type ChildSlot = Arc<Mutex<Option<Child>>>;
 
@@ -61,6 +68,9 @@ struct RuntimeState {
     server_exited: bool,
     /// The app could not make its own folders: the error offers Quit only.
     setup_failed: bool,
+    /// The local server refused a data folder a newer techat migrated: the
+    /// error offers Quit and the download page, not Retry.
+    refused: bool,
 }
 
 #[derive(Clone)]
@@ -88,6 +98,7 @@ struct DesktopStateSnapshot {
     first_run: bool,
     server_exited: bool,
     setup_failed: bool,
+    refused: bool,
     status_message: String,
     last_error: Option<String>,
 }
@@ -110,6 +121,7 @@ impl AppState {
             first_run: rt.first_run,
             server_exited: rt.server_exited,
             setup_failed: rt.setup_failed,
+            refused: rt.refused,
             status_message: rt.status_message.clone(),
             last_error: rt.last_error.clone(),
         }
@@ -262,13 +274,16 @@ fn crash_dump_path(app_data_dir: &Path) -> PathBuf {
 /// (`Techat.StdinWatch`), so it never outlives the app. Its working
 /// directory is the app data folder and `ERL_CRASH_DUMP` points into
 /// `logs/`, so nothing is ever written into the app's own folder. The last
-/// crash dump, if any, moves to `erl_crash.dump.1` first.
+/// crash dump, if any, moves to `erl_crash.dump.1` first. What it writes
+/// on standard error also goes to `stderr_tail`, when given, so a refused
+/// start can be shown in its own words.
 fn spawn_backend(
     release_dir: &Path,
     app_data_dir: &Path,
     port: u16,
     secret_key_base: &str,
     log: Option<Arc<Mutex<RotatingLog>>>,
+    stderr_tail: Option<Arc<OutputTail>>,
 ) -> Result<Child, String> {
     let bin_path = release_dir.join("bin").join(release_binary_name());
     let data_dir = app_data_dir.join("data");
@@ -319,10 +334,10 @@ fn spawn_backend(
         .map_err(|e| format!("failed to launch {}: {e}", bin_path.display()))?;
     if let Some(log) = log {
         if let Some(out) = child.stdout.take() {
-            local::pump_into_log(out, Arc::clone(&log));
+            local::pump_into_log(out, Arc::clone(&log), None);
         }
         if let Some(err) = child.stderr.take() {
-            local::pump_into_log(err, log);
+            local::pump_into_log(err, log, stderr_tail);
         }
     }
     Ok(child)
@@ -379,6 +394,14 @@ fn server_stopped_message(
         describe_exit(status),
         log_path.display()
     )
+}
+
+/// The sentence a server that refused to start wrote as its last line on
+/// standard error, after `REFUSAL_MARKER`; None for any other failure.
+fn start_refusal(stderr_tail: &OutputTail) -> Option<String> {
+    let line = stderr_tail.last_line()?;
+    let sentence = line.strip_prefix(REFUSAL_MARKER)?.trim();
+    (!sentence.is_empty()).then(|| sentence.to_string())
 }
 
 /// True when techat answers `/healthz` on the port: status 200 and the body
@@ -692,6 +715,7 @@ fn activate_profile(handle: AppHandle, state: AppState, target: ServerProfile) {
         rt.generation = rt.generation.wrapping_add(1);
         rt.last_error = None;
         rt.server_exited = false;
+        rt.refused = false;
         rt.first_run = false;
         if !local_healthy {
             rt.local_port = None;
@@ -842,12 +866,14 @@ fn start_local(handle: AppHandle, state: AppState, generation: u64) {
     }
 
     let log = start_server_log(&state, port);
+    let stderr_tail = Arc::new(OutputTail::new());
     let child = match spawn_backend(
         &release_dir,
         &state.app_data_dir,
         port,
         &secret_key_base,
         log,
+        Some(Arc::clone(&stderr_tail)),
     ) {
         Ok(c) => c,
         Err(e) => return show_error_if_current(&handle, &state, generation, &e),
@@ -891,17 +917,26 @@ fn start_local(handle: AppHandle, state: AppState, generation: u64) {
             Some(Some(status)) => {
                 if let Some(child) = take_child_if_current(&state, generation, pid, |_| {}) {
                     stop_child(&state, child);
-                    show_error_if_current(
-                        &handle,
-                        &state,
-                        generation,
-                        &server_stopped_message(
+                    // A refusal (a data folder from a newer techat) is shown
+                    // in the server's own words; anything else as before.
+                    stderr_tail.wait_closed(REFUSAL_WAIT);
+                    let msg = match start_refusal(&stderr_tail) {
+                        Some(sentence) => {
+                            if let Ok(mut rt) = state.runtime.lock() {
+                                if rt.generation == generation {
+                                    rt.refused = true;
+                                }
+                            }
+                            sentence
+                        }
+                        None => server_stopped_message(
                             true,
                             &status,
                             &state.log_path(),
                             &state.crash_dump_path(),
                         ),
-                    );
+                    };
+                    show_error_if_current(&handle, &state, generation, &msg);
                 }
                 return;
             }
@@ -1199,6 +1234,14 @@ fn return_to_active(handle: AppHandle, state: State<'_, AppState>) -> Result<(),
     Ok(())
 }
 
+/// Opens the page a newer techat is downloaded from, in the browser.
+#[tauri::command]
+fn open_releases_page() {
+    if let Ok(url) = Url::parse(RELEASES_URL) {
+        open_external_url(&url);
+    }
+}
+
 #[tauri::command]
 fn quit_app(handle: AppHandle) {
     handle.exit(0);
@@ -1233,6 +1276,7 @@ fn main() {
             remove_remote_profile,
             return_to_active,
             open_logs_folder,
+            open_releases_page,
             quit_app,
         ])
         .setup(move |app| {
@@ -1270,6 +1314,7 @@ fn main() {
                 first_run,
                 server_exited: false,
                 setup_failed,
+                refused: false,
             }));
 
             let state = AppState {
@@ -1537,7 +1582,7 @@ mod tests {
         std::env::set_var("TECHAT_TEST_RECORD", &record);
         let before = files_under(&release);
 
-        let mut child = spawn_backend(&release, &app_data, 4999, "s", None).unwrap();
+        let mut child = spawn_backend(&release, &app_data, 4999, "s", None, None).unwrap();
         assert!(
             child.stdin.is_some(),
             "the app holds the server's standard input"
@@ -1564,6 +1609,94 @@ mod tests {
 
         let msg = server_stopped_message(true, &status, &dir.join("logs/server.log"), &dump);
         assert!(msg.contains(&dump.display().to_string()));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A stand-in release whose `bin/techat` talks the way the real server
+    /// does on a data folder from a newer techat: a few log lines, then the
+    /// marker and the sentence as its last line on standard error, exit 1.
+    #[cfg(unix)]
+    fn release_that_says(root: &Path, last_line: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let release = root.join("release");
+        fs::create_dir_all(release.join("bin")).unwrap();
+        let script = release.join("bin/techat");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\n\
+                 echo '12:00:00.000 [info] Starting techat'\n\
+                 echo 'warning: a line on standard error' >&2\n\
+                 printf '%s\\n' '{last_line}' >&2\n\
+                 exit 1\n"
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        release
+    }
+
+    /// What a start of `release` that fails leaves in the tail, as the
+    /// launcher reads it.
+    #[cfg(unix)]
+    fn failed_start(dir: &Path, release: &Path) -> Option<String> {
+        let app_data = dir.join("app data");
+        for sub in ["data", "logs", "release_tmp"] {
+            fs::create_dir_all(app_data.join(sub)).unwrap();
+        }
+        let log = Arc::new(Mutex::new(
+            RotatingLog::open(
+                &app_data.join("logs/server.log"),
+                local::LOG_MAX_BYTES,
+                local::LOG_KEEP,
+            )
+            .unwrap(),
+        ));
+        let tail = Arc::new(OutputTail::new());
+        let mut child = spawn_backend(
+            release,
+            &app_data,
+            4999,
+            "s",
+            Some(log),
+            Some(Arc::clone(&tail)),
+        )
+        .unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+        assert!(tail.wait_closed(REFUSAL_WAIT));
+        // Everything still reaches the log.
+        let logged = fs::read_to_string(app_data.join("logs/server.log")).unwrap();
+        assert!(logged.contains("a line on standard error"));
+        start_refusal(&tail)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_start_shows_the_servers_own_sentence() {
+        let sentence = "This data folder was last opened by a newer techat (its database is at \
+                        29991231000000, this techat knows up to 20261222120000). Install that \
+                        version or newer, or restore a backup taken before the update.";
+        let dir = temp_dir("refused");
+        let release = release_that_says(&dir, &format!("{REFUSAL_MARKER}{sentence}"));
+        assert_eq!(failed_start(&dir, &release).as_deref(), Some(sentence));
+        let _ = fs::remove_dir_all(dir);
+
+        // The same words without the marker, or any other last line, are
+        // not a refusal: the start keeps today's message.
+        let dir = temp_dir("not-refused");
+        let release = release_that_says(&dir, sentence);
+        assert_eq!(failed_start(&dir, &release), None);
+        let _ = fs::remove_dir_all(dir);
+
+        let dir = temp_dir("crashed");
+        let release = release_that_says(&dir, "Kernel pid terminated (application_controller)");
+        assert_eq!(failed_start(&dir, &release), None);
+        let _ = fs::remove_dir_all(dir);
+
+        // A marker with nothing after it says nothing.
+        let dir = temp_dir("empty-refusal");
+        let release = release_that_says(&dir, REFUSAL_MARKER);
+        assert_eq!(failed_start(&dir, &release), None);
         let _ = fs::remove_dir_all(dir);
     }
 

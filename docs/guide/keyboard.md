@@ -11,9 +11,12 @@ last on, or the newest. From there **Up** and **Down** move one message at a
 time; moving up past the oldest one shown loads older messages and keeps
 your place. **Tab** from a message goes through its links, files, reactions
 and buttons, then on to the composer; **Shift+Tab** comes back to the
-message. **Escape** from anywhere in the list goes back to the composer. A
-thread's replies work the same way; there, **Escape** goes to the thread's
-reply box first and closes the thread on a second press.
+message. On a Mac, Safari and the desktop app skip links on **Tab** and
+reach them with **Option+Tab**, unless "Press Tab to highlight each item on
+a webpage" is on in Safari's Advanced settings (it changes Safari only).
+**Escape** from anywhere in the list goes back to the composer. A thread's
+replies work the same way; there, **Escape** goes to the thread's reply box
+first and closes the thread on a second press.
 
 On a message, the single keys below do what its buttons do, only where you
 could use the button: **E** does nothing on someone else's message, **P**
@@ -35,8 +38,8 @@ buttons instead.
 | --- | --- |
 | <kbd>Tab</kbd> | Reach the messages: one stop for the whole list |
 | <kbd>Up</kbd> or <kbd>Down</kbd> | Move to the message before or after |
-| <kbd>Home</kbd> or <kbd>End</kbd> | Move to the first message loaded or the newest |
-| <kbd>Tab</kbd> | On a message: its links and buttons, then on to the composer |
+| <kbd>Home</kbd> or <kbd>End</kbd> | Move to the first message loaded or the newest (Fn+Left or Fn+Right on a Mac without them) |
+| <kbd>Tab</kbd> | On a message: its links and buttons, then on to the composer (links need Option+Tab in Safari and the desktop app) |
 | <kbd>Escape</kbd> | Back to the composer; in a thread's composer, close the thread |
 | <kbd>R</kbd> | Reply in the message's thread |
 | <kbd>E</kbd> | Edit the message, when it is yours |

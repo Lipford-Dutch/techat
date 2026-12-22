@@ -483,9 +483,80 @@ impl RotatingLog {
     }
 }
 
+/// The last bytes the server wrote on one output, kept so that a start
+/// that fails can show the server's own last line (#150). Closed once the
+/// output is.
+pub struct OutputTail {
+    bytes: Mutex<Vec<u8>>,
+    closed: Mutex<bool>,
+}
+
+/// How much of the output a tail keeps: a few lines are enough.
+const TAIL_MAX_BYTES: usize = 8 * 1024;
+
+impl OutputTail {
+    pub fn new() -> Self {
+        OutputTail {
+            bytes: Mutex::new(Vec::new()),
+            closed: Mutex::new(false),
+        }
+    }
+
+    fn push(&self, chunk: &[u8]) {
+        if let Ok(mut bytes) = self.bytes.lock() {
+            bytes.extend_from_slice(chunk);
+            let len = bytes.len();
+            if len > TAIL_MAX_BYTES {
+                bytes.drain(..len - TAIL_MAX_BYTES);
+            }
+        }
+    }
+
+    fn close(&self) {
+        if let Ok(mut closed) = self.closed.lock() {
+            *closed = true;
+        }
+    }
+
+    /// Waits up to `timeout` for the output to close, so its last line is
+    /// in; true when it did.
+    pub fn wait_closed(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if self.closed.lock().map(|c| *c).unwrap_or(true) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The last line that is not blank, without its line ending.
+    pub fn last_line(&self) -> Option<String> {
+        let bytes = self.bytes.lock().ok()?;
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(str::trim_end)
+            .rfind(|line| !line.trim().is_empty())
+            .map(str::to_string)
+    }
+}
+
+impl Default for OutputTail {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Copies what the server writes on one of its outputs into the log until
-/// the output closes.
-pub fn pump_into_log(mut from: impl Read + Send + 'static, log: Arc<Mutex<RotatingLog>>) {
+/// the output closes, and into `tail` when one is given.
+pub fn pump_into_log(
+    mut from: impl Read + Send + 'static,
+    log: Arc<Mutex<RotatingLog>>,
+    tail: Option<Arc<OutputTail>>,
+) {
     thread::spawn(move || {
         let mut buf = [0u8; 8192];
         loop {
@@ -495,8 +566,14 @@ pub fn pump_into_log(mut from: impl Read + Send + 'static, log: Arc<Mutex<Rotati
                     if let Ok(mut log) = log.lock() {
                         let _ = log.write_all(&buf[..n]);
                     }
+                    if let Some(tail) = &tail {
+                        tail.push(&buf[..n]);
+                    }
                 }
             }
+        }
+        if let Some(tail) = &tail {
+            tail.close();
         }
     });
 }
@@ -1092,7 +1169,11 @@ mod tests {
         let log = Arc::new(Mutex::new(
             RotatingLog::open(&path, LOG_MAX_BYTES, 1).unwrap(),
         ));
-        pump_into_log(io::Cursor::new(b"hello from the BEAM\n".to_vec()), log);
+        pump_into_log(
+            io::Cursor::new(b"hello from the BEAM\n".to_vec()),
+            log,
+            None,
+        );
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline
             && fs::read_to_string(&path).unwrap_or_default() != "hello from the BEAM\n"
@@ -1100,6 +1181,24 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(fs::read_to_string(&path).unwrap(), "hello from the BEAM\n");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_tail_keeps_the_last_line_and_says_when_the_output_closed() {
+        let dir = temp_dir("tail");
+        let log = Arc::new(Mutex::new(
+            RotatingLog::open(&dir.join(LOG_FILE), LOG_MAX_BYTES, 1).unwrap(),
+        ));
+        let tail = Arc::new(OutputTail::new());
+        let mut output = vec![b'x'; TAIL_MAX_BYTES * 2];
+        output.extend_from_slice(b"\nfirst line\r\nlast line\n\n  \n");
+        pump_into_log(io::Cursor::new(output), log, Some(Arc::clone(&tail)));
+        assert!(tail.wait_closed(Duration::from_secs(5)));
+        assert_eq!(tail.last_line().as_deref(), Some("last line"));
+        assert!(tail.bytes.lock().unwrap().len() <= TAIL_MAX_BYTES);
+        assert_eq!(OutputTail::new().last_line(), None);
+        assert!(!OutputTail::new().wait_closed(Duration::from_millis(50)));
         let _ = fs::remove_dir_all(dir);
     }
 }

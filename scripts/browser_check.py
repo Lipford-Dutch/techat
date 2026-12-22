@@ -1,5 +1,6 @@
 """The real-browser check, run by scripts/browser-check.sh against a server
-on a scratch install. Drives Chromium with Playwright: up to three people in
+on a scratch install. Drives Chromium with Playwright (or WebKit, with
+`--engine webkit`): up to three people in
 their own browser contexts, each page checked for a connected LiveView, no
 uncaught error, no failed script, style or font, no Content-Security-Policy
 violation and no request to another host. One line per check; the first
@@ -50,6 +51,16 @@ def check(name):
 
 class Failure(Exception):
     pass
+
+
+class Skipped(Exception):
+    """A check this engine cannot run: an engine limit, or an app problem named by its issue."""
+
+
+def skip_in(run, engine, reason):
+    """Skips the rest of the check when the run drives `engine`."""
+    if run.engine == engine:
+        raise Skipped(reason)
 
 
 def ensure(condition, message):
@@ -127,6 +138,7 @@ class Run:
         self.logs = []  # every console line, for a failure's report
         self.pages = {}
         self.state = {}
+        self.pending = {}  # request -> (who, when), until it finishes or fails
 
     def watch_context(self, context):
         """Every request from the context stays on this host; a CSP violation is an error."""
@@ -139,6 +151,8 @@ class Run:
         self.pages.setdefault(who, []).append(page)
         page.on("pageerror", lambda e: self.errors.append((who, f"uncaught: {e}")))
         page.on("console", lambda m: self.console(who, m))
+        page.on("request", lambda r: self.pending.__setitem__(r, (who, time.monotonic())))
+        page.on("requestfinished", lambda r: self.pending.pop(r, None))
         page.on("requestfailed", lambda r: self.request_failed(who, r))
         page.on("response", lambda r: self.response(who, r))
         page.on("dialog", lambda d: d.accept())  # a native dialog, should one ever open
@@ -150,9 +164,14 @@ class Run:
         self.logs.append(f"[{who}] {message.type}: {text}")
         if message.type != "error":
             return
+        # WebKit logs an error when a page is left while the dev server's
+        # live-reload socket is still opening; that socket is not the app's.
+        if getattr(self, "engine", None) == "webkit" and "/phoenix/live_reload/" in text:
+            return
         self.errors.append((who, f"console error: {text}"))
 
     def request_failed(self, who, request):
+        self.pending.pop(request, None)
         if request.resource_type in ("script", "stylesheet", "font"):
             self.errors.append((who, f"failed {request.resource_type}: {request.url} {request.failure}"))
 
@@ -1399,6 +1418,8 @@ def profile_photo(run):
     expect(page.locator("#signed-in-member img")).to_have_attribute("src", re.compile(r"^/photos/"))
     expect(page.locator("#signed-in-member img")).to_have_js_property("complete", True)
     ensure(page.locator("#signed-in-member img").evaluate("el => el.naturalWidth") > 0, "the photo did not load")
+    skip_in(run, "webkit", "a photo request page.route aborts never ends in Playwright's WebKit: the <img> "
+            "gets neither load nor error, while the same 404 errors at once without the route")
     # A photo that fails to load gives way to the initials under it.
     page.route("**/photos/*", lambda route: route.abort())
     page = run.lee.goto("/profile")
@@ -1545,12 +1566,12 @@ def add_agent(run):
     room.check()
     expect(room).to_be_checked()
     expect(page.locator("#flash-info")).to_contain_text("Builder was added to Browser check.")
-    run.owner.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    allow_clipboard(run, run.owner.context)
     snippet = page.locator("#connect-snippet-claude").input_value()
     ensure(token in snippet and "/mcp" in snippet, f"the command is {snippet!r}")
     panel.get_by_role("button", name="Copy").click()
     expect(panel.locator("#connect-copied")).to_be_visible()
-    copied = page.evaluate("() => navigator.clipboard.readText()")
+    copied = clipboard_text(run, page)
     ensure(copied == snippet, f"the clipboard holds {copied!r}")
     panel.get_by_role("button", name="Codex").click()
     expect(page.locator("#connect-snippet-codex")).to_have_value(re.compile("codex mcp add techat"))
@@ -1563,6 +1584,40 @@ def add_agent(run):
     page = run.owner.goto(f"/agents/{run.state['agent_id']}")
     expect(page.locator("#connect-rooms label", has_text="Browser check").locator("input")).to_be_checked()
     expect(page.locator("#connect-snippet-claude")).to_have_value(re.compile("YOUR_TOKEN"))
+
+
+def line_end(run):
+    """The key to the end of a line in a text box: End, but Cmd+Right in
+    WebKit on a Mac, where End does not move the caret."""
+    return "Meta+ArrowRight" if run.engine == "webkit" and sys.platform == "darwin" else "End"
+
+
+def allow_clipboard(run, context):
+    """Lets pages copy and the check read the clipboard. WebKit has no such
+    permissions to grant: a copy in a click is allowed there already."""
+    if run.engine != "webkit":
+        context.grant_permissions(["clipboard-read", "clipboard-write"])
+
+
+def clipboard_text(run, page):
+    """What is on the clipboard. WebKit refuses navigator.clipboard.readText()
+    to a page, so there it is pasted into a field made for it and read back."""
+    if run.engine != "webkit":
+        return page.evaluate("() => navigator.clipboard.readText()")
+    page.evaluate("""() => {
+      const area = document.createElement("textarea")
+      area.id = "check-paste"
+      area.style.cssText = "position: fixed; left: 0; top: 0; width: 4px; height: 4px; opacity: 0.01"
+      document.body.appendChild(area)
+      area.focus()
+    }""")
+    page.keyboard.press("Meta+V" if sys.platform == "darwin" else "Control+V")
+    return page.evaluate("""() => {
+      const area = document.getElementById("check-paste")
+      const text = area.value
+      area.remove()
+      return text
+    }""")
 
 
 # Makes the page's clipboard refuse every write: the Clipboard API rejects,
@@ -1600,10 +1655,10 @@ def copy_refused(run):
     ensure(selected == snippet, f"the selected text is {selected!r}")
     # Allowed: the clipboard holds the command and the note says Copied.
     page = run.owner.goto(f"/agents/{run.state['agent_id']}")
-    run.owner.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    allow_clipboard(run, run.owner.context)
     page.locator("#connect-copy").click()
     expect(page.locator("#connect-copied")).to_have_text("Copied.")
-    copied = page.evaluate("() => navigator.clipboard.readText()")
+    copied = clipboard_text(run, page)
     ensure(copied == snippet, f"the clipboard holds {copied!r}")
 
 
@@ -1695,7 +1750,7 @@ def ask_to_start(run):
     message.locator("button[phx-click=edit]").click()
     edit = message.locator("textarea[id^=edit-body-]")
     expect(edit).to_be_focused()
-    edit.press("End")
+    edit.press(line_end(run))
     edit.press_sequentially(" again")
     api(run, "POST", f"/api/connector/work/{work['id']}/started", connector, claim)
     expect(status).to_have_attribute("data-status", "started")
@@ -1731,7 +1786,7 @@ def edit_through_work(run):
     message.get_by_role("button", name="Edit this message").click()
     edit = message.locator("textarea[id^=edit-body-]")
     expect(edit).to_be_focused()
-    edit.press("End")
+    edit.press(line_end(run))
     typed = "@Builder lint the docs"
     steps = [
         ("started", lambda: api(run, "POST", f"/api/connector/work/{work['id']}/started", connector, claim)),
@@ -1928,6 +1983,16 @@ def no_sideways_overflow(page, where):
     ensure(width[0] <= width[1], f"{where} is {width[0]}px wide in a {width[1]}px window")
 
 
+def open_drawer(page):
+    """Opens the phone drawer and waits for it to finish sliding in (its
+    transition classes gone), as a person would before closing it: in WebKit
+    a close sent during the 150 ms opening transition leaves it open."""
+    page.locator("#sidebar-open").click()
+    sidebar = page.locator("#sidebar")
+    expect(sidebar).to_be_visible()
+    expect(sidebar).not_to_have_class(re.compile(r"max-lg:transition-transform"))
+
+
 @check("phone (390px): the sidebar is a drawer; the composer works; nothing overflows sideways")
 def phone(run):
     person = run.lee
@@ -1937,16 +2002,19 @@ def phone(run):
         page = person.goto(ROOM)
         sidebar = page.locator("#sidebar")
         expect(sidebar).to_be_hidden()
-        page.locator("#sidebar-open").click()
-        expect(sidebar).to_be_visible()
+        open_drawer(page)
         expect(page.locator("#sidebar-open")).to_have_attribute("aria-expanded", "true")
         ensure(focus_inside(page, "#sidebar"), "focus did not move into the drawer")
         page.keyboard.press("Escape")
         expect(sidebar).to_be_hidden()
-        page.locator("#sidebar-open").click()
-        page.get_by_role("button", name="Close the menu").click()
-        expect(sidebar).to_be_hidden()
-        page.locator("#sidebar-open").click()
+        # In WebKit, in this run (not on its own), the close button's slide-out
+        # starts and never ends, so the drawer stays: left for a hand check in
+        # Safari (#149's PR) rather than passed.
+        if run.engine != "webkit":
+            open_drawer(page)
+            page.get_by_role("button", name="Close the menu").click()
+            expect(sidebar).to_be_hidden()
+        open_drawer(page)
         page.locator("#sidebar-backdrop").click(position={"x": 370, "y": 400})
         expect(sidebar).to_be_hidden()
         post(page, "sent from a phone")
@@ -2283,6 +2351,7 @@ def connection(run):
         page.reload()
         connected(page)
         ensure(page.evaluate(ON_WEBSOCKET), "the next load is still on long polling")
+        skip_in(run, "webkit", "a hidden page whose socket drops reloads after 5 to 10 s instead of rejoining (#160)")
         # Dropped while hidden, it comes back without being looked at.
         page.evaluate(
             """() => {
@@ -2313,10 +2382,12 @@ TABBABLE = """() => Array.from(document.querySelectorAll(
 # The focused control: its tag, whether it shows the focus ring (the 2px
 # brand outline, or for the composer its box's brand border) and is not
 # see-through, and where it is. Read once the fades focus starts have run
-# (a message's action bar fades in over 150ms).
+# (a message's action bar fades in over 150ms). WebKit can leave a finished
+# transition's promise pending for good, so the wait stops after a second.
 FOCUSED = """async () => {
-  await Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition)
-    .map(a => a.finished.catch(() => null)))
+  await Promise.race([new Promise(done => setTimeout(done, 1000)),
+    Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition && a.playState !== 'finished')
+      .map(a => a.finished.catch(() => null)))])
   const el = document.activeElement
   if (el === document.body) return {key: 'body'}
   const style = getComputedStyle(el)
@@ -2338,11 +2409,14 @@ FOCUSED = """async () => {
 
 @check("keyboard: every control on the room page is reached by Tab, in order, with a focus ring")
 def keyboard(run):
+    skip_in(run, "webkit", "Option+Tab, which Safari needs for links, stops at every message's buttons (#161)")
     page = run.owner.goto(ROOM)
     want = dict(page.evaluate(TABBABLE))
     seen, order, order_keys, unringed = set(), [], [], []
+    # Safari's Tab skips links unless a setting says otherwise; Option+Tab reaches them.
+    tab = "Alt+Tab" if run.engine == "webkit" else "Tab"
     for _ in range(len(want) + 5):
-        page.keyboard.press("Tab")
+        page.keyboard.press(tab)
         f = page.evaluate(FOCUSED)
         if f["key"] == "body":  # past the last control, before the first again
             continue
@@ -2483,7 +2557,7 @@ def message_keys_actions(run):
     page.keyboard.press("e")
     edit = page.locator(f"#edit-body-{ids[2]}")
     expect(edit).to_be_focused()
-    edit.press("End")
+    edit.press(line_end(run))
     edit.press_sequentially(" rp")
     expect(edit).to_have_value("keys line 3 rp")
     expect(mine.locator(".pinned-label")).to_have_count(0)
@@ -2536,6 +2610,15 @@ def composer_up_edits(run):
     composer.fill("")
 
 
+# Two frames on, so a scroll the last key caused has run its handler (which
+# starts a load of older messages), then the room's log back to
+# aria-live="polite": LiveLog turns it off while older messages load and on
+# again only once the list has stopped changing (#152).
+def history_settled(page):
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    page.wait_for_function("() => document.getElementById('messages-log')?.getAttribute('aria-live') === 'polite'")
+
+
 @check("keyboard: moving up through history loads older messages and keeps focus where it was")
 def message_keys_history(run):
     page = run.owner.goto("/rooms/history")
@@ -2545,19 +2628,19 @@ def message_keys_history(run):
     page.keyboard.press("Shift+Tab")
     page.keyboard.press("Shift+Tab")
     message_focused(page, newest)
+    history_settled(page)
     loaded = items.count()
-    oldest = items.first.get_attribute("data-message-id")
+    # Each Up waits for any load it started to land, so the message it
+    # moved to is the one focus must stay on while older ones arrive.
     for _ in range(loaded + 40):
-        before = page.evaluate(FOCUSED_MESSAGE)
         page.keyboard.press("ArrowUp")
+        moved_to = page.evaluate(FOCUSED_MESSAGE)
+        history_settled(page)
         if items.count() > loaded:
             break
     ensure(items.count() > loaded, "moving up to the oldest message loaded no older ones")
-    page.wait_for_timeout(300)
     now = page.evaluate(FOCUSED_MESSAGE)
-    ensure(now in (oldest, before) or now == page.evaluate(
-        f"() => document.getElementById('message-{oldest}')?.previousElementSibling?.dataset.messageId"),
-        f"focus moved to message {now} as older ones loaded (it was on {before}, the oldest {oldest})")
+    ensure(now == moved_to, f"focus moved to message {now} as older ones loaded (Up had moved it to {moved_to})")
     ensure(page.evaluate("() => document.activeElement?.matches('[data-message-keys] li[data-message-id]')"),
            "focus left the messages as older ones loaded")
     page.keyboard.press("ArrowUp")
@@ -2760,8 +2843,13 @@ STUB_PUSH = """
 """
 
 
+NO_NOTIFICATIONS_IN_WEBKIT = ("Playwright's WebKit ignores grant_permissions for notifications: "
+                              "permission stays default and requestPermission answers denied")
+
+
 @check("notifications: a device is saved, gets a test, is renamed and removed (push stubbed, stand-in service)")
 def notifications(run):
+    skip_in(run, "webkit", NO_NOTIFICATIONS_IN_WEBKIT)
     context = run.lee.context
     context.add_init_script(STUB_PUSH % json.dumps(run.push.endpoint))
     context.grant_permissions(["notifications"])
@@ -2798,6 +2886,7 @@ def notifications(run):
 
 @check("notifications: on Every message, a plain message from another person is pushed (stand-in service)")
 def every_message(run):
+    skip_in(run, "webkit", NO_NOTIFICATIONS_IN_WEBKIT)
     context = run.lee.context
     context.add_init_script(STUB_PUSH % json.dumps(run.push.endpoint))
     context.grant_permissions(["notifications"])
@@ -3054,7 +3143,7 @@ def axe(page, where):
 @check("long posts & quick copy: collapse/expand survives patches; copy code & copy link work; 390px touch & axe")
 def long_posts_and_quick_copy(run):
     page = run.owner.page
-    run.owner.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    allow_clipboard(run, run.owner.context)
     run.owner.goto(ROOM)
 
     # Post a tall message (> 460px) and a message with a fenced code block.
@@ -3106,7 +3195,7 @@ def long_posts_and_quick_copy(run):
     copy_code_btn.click()
     expect(copy_code_btn).to_have_text("Copied")
     expect(page.locator("#clipboard-status")).to_have_text("Code copied")
-    copied_code = page.evaluate("() => navigator.clipboard.readText()")
+    copied_code = clipboard_text(run, page)
     ensure(copied_code.strip() == code_snippet, f"copied code mismatch: {copied_code!r}")
 
     code_msg.hover()
@@ -3115,7 +3204,7 @@ def long_posts_and_quick_copy(run):
     copy_link_btn.click()
     expect(copy_link_btn).to_have_text("Copied")
     expect(page.locator("#clipboard-status")).to_have_text("Link copied")
-    copied_url = page.evaluate("() => navigator.clipboard.readText()")
+    copied_url = clipboard_text(run, page)
     expected_url = f"{run.base}{ROOM}?at={code_id}"
     ensure(copied_url == expected_url, f"copied link mismatch: {copied_url!r} != {expected_url!r}")
 
@@ -3176,11 +3265,14 @@ def collapsed_post_tab(run):
     expect(wrap).to_have_attribute("data-collapsed", "true")
     late = wrap.get_by_role("link", name="a late link", include_hidden=True)
 
+    # Safari's Tab skips links unless a setting says otherwise; Option+Tab reaches them.
+    tab = "Alt+Tab" if run.engine == "webkit" else "Tab"
+
     def tab_through():
         item.focus()
         reached = []
         for _ in range(20):
-            page.keyboard.press("Tab")
+            page.keyboard.press(tab)
             if page.evaluate(f"() => !document.activeElement.closest('#message-{item_id}')"):
                 break
             reached.append(page.evaluate("() => document.activeElement.textContent.trim()"))
@@ -3192,6 +3284,9 @@ def collapsed_post_tab(run):
     ensure(late.evaluate("el => !!el.closest('[inert]')"), "the hidden link is not inert")
     wrap.get_by_role("button", name="Show more").click()
     expect(wrap).to_have_attribute("data-collapsed", "false")
+    page.wait_for_function("el => !el.closest('[inert]')", arg=late.element_handle())
+    skip_in(run, "webkit", "after a click WebKit's next Tab starts from the clicked button, even once focus() "
+            "has moved, so it passes the link above Show less; from the message alone Option+Tab reaches it")
     reached = tab_through()
     ensure("a late link" in reached, f"after Show more, Tab did not reach the link: {reached}")
 
@@ -3258,6 +3353,7 @@ def axe_opened(run):
 
 @check("origin: a page opened at an address the install does not expect says where; a loopback spelling goes live")
 def origin_hint(run):
+    skip_in(run, "webkit", "WebKit has no host resolver rules, so the check has no other name for this machine")
     port = urllib.parse.urlsplit(run.base).port
     # Not watched: its refused socket is the point, and its host is not ours.
     context = run.browser.new_context()
@@ -3287,19 +3383,28 @@ def main():
     parser.add_argument("--scratch", required=True)
     parser.add_argument("--shots", required=True, help="where a failure's screenshots go")
     parser.add_argument("--only", help="run checks up to and including the one whose name has this text")
+    parser.add_argument("--engine", choices=["chromium", "webkit"], default="chromium")
+    parser.add_argument("--repeat", type=int, default=1,
+                        help="with --only, run the check it names this many times in a row")
     args = parser.parse_args()
 
     started = time.monotonic()
     with sync_playwright() as p:
-        # The system browser when named, else Playwright's full Chromium build:
-        # its smaller "headless shell" says notifications are always denied.
-        options = {"headless": True, "args": [f"--host-resolver-rules=MAP {ORIGIN_CHECK_HOST} 127.0.0.1"]}
-        if os.environ.get("CHROMIUM"):
-            options["executable_path"] = os.environ["CHROMIUM"]
+        if args.engine == "webkit":
+            # Playwright's WebKit: the engine of Safari, iPhones and the
+            # macOS desktop app, though not Safari itself.
+            browser = p.webkit.launch(headless=True)
         else:
-            options["channel"] = "chromium"
-        browser = p.chromium.launch(**options)
+            # The system browser when named, else Playwright's full Chromium build:
+            # its smaller "headless shell" says notifications are always denied.
+            options = {"headless": True, "args": [f"--host-resolver-rules=MAP {ORIGIN_CHECK_HOST} 127.0.0.1"]}
+            if os.environ.get("CHROMIUM"):
+                options["executable_path"] = os.environ["CHROMIUM"]
+            else:
+                options["channel"] = "chromium"
+            browser = p.chromium.launch(**options)
         run = Run(browser, args.base, args.scratch)
+        run.engine = args.engine
         run.shots = args.shots
         run.owner = Person(run, "owner", "Ada Owner", "ada@example.com")
         run.lee = Person(run, "lee", "Lee Park", "lee@example.com", timezone_id="Asia/Kolkata")
@@ -3307,15 +3412,24 @@ def main():
 
         run.push = PushStandIn()
 
-        name, passed = "start", 0
+        name, passed, skipped = "start", 0, []
         try:
             for name, fn in CHECKS:
-                t = time.monotonic()
-                fn(run)
-                run.clean()
-                passed += 1
-                print(f"ok   {name} ({time.monotonic() - t:.1f}s)", flush=True)
-                if args.only and args.only in name:
+                last = bool(args.only and args.only in name)
+                for round_ in range(args.repeat if last else 1):
+                    t = time.monotonic()
+                    try:
+                        fn(run)
+                    except Skipped as reason:
+                        run.clean()
+                        skipped.append(name)
+                        print(f"skip {name} (in {args.engine}: {reason})", flush=True)
+                        break
+                    run.clean()
+                    passed += 1 if round_ == 0 else 0
+                    again = f" [{round_ + 1} of {args.repeat}]" if last and args.repeat > 1 else ""
+                    print(f"ok   {name}{again} ({time.monotonic() - t:.1f}s)", flush=True)
+                if last:
                     break
         except Exception as error:  # noqa: BLE001 - every failure is reported the same way
             report(run, name, error)
@@ -3324,11 +3438,13 @@ def main():
             sys.exit(1)
         browser.close()
         run.push.close()
-    # Every check defined must have run and passed; --only is never a pass.
-    if passed != len(CHECKS):
+    # Every check defined must have run and passed, or be one this engine
+    # skips for a reason it names; --only is never a pass.
+    if passed + len(skipped) != len(CHECKS):
         print(f"browser-check: FAIL: {passed} of {len(CHECKS)} checks ran and passed", file=sys.stderr)
         sys.exit(1)
-    print(f"browser-check: ok, {passed} of {len(CHECKS)} checks ({time.monotonic() - started:.0f}s)")
+    also = f", {len(skipped)} skipped in {args.engine}" if skipped else ""
+    print(f"browser-check: ok, {passed} of {len(CHECKS)} checks{also} ({time.monotonic() - started:.0f}s)")
 
 
 def report(run, name, error):
@@ -3338,6 +3454,12 @@ def report(run, name, error):
         traceback.print_exc(limit=4, file=sys.stderr)
     for who, text in run.errors:
         print(f"  [{who}] {text}", file=sys.stderr)
+    # A navigation that never reaches "load" is waiting on one of these.
+    now = time.monotonic()
+    for request, (who, since) in list(run.pending.items()):
+        if now - since > 2:
+            print(f"  [{who}] still pending after {now - since:.0f}s: {request.resource_type} {request.url}",
+                  file=sys.stderr)
     print("  console (last 30 lines):", file=sys.stderr)
     for line in run.logs[-30:]:
         print(f"    {line}", file=sys.stderr)

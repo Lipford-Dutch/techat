@@ -106,6 +106,17 @@ The desktop app does not show notifications yet: its webview has no Web Push.
 The Notifications page says so. Turn notifications on in a browser or on your
 phone (see `docs/NOTIFICATIONS.md`).
 
+## Getting started in the app
+
+The app offers only what it can do. The **Getting started** line in
+`general` leaves out **Turn on notifications on this device** and **Install
+the app**: an owner sees **Invite someone** and **Add an agent**, a member
+**Add an agent**, so it can reach "2 of 2 done" (or "1 of 1"). The account
+menu has no **Install the app**. In the local workspace, invite links point
+at `127.0.0.1`, so they open only on this computer: **Members** says so above
+its invite form. To invite someone, run techat where they can reach it (see
+`docs/DEPLOY.md`).
+
 ## Updating
 
 There is no updater inside the app. To update, download the new installer
@@ -114,7 +125,9 @@ and the local workspace are kept. The new app's server migrates the local
 workspace's database forward the first time it opens it. A migrated
 workspace cannot be opened by an older app: its server stops at once with
 "This data folder was last opened by a newer techat…", naming both
-versions, and changes nothing. So do not go back to an older version after
+versions, and changes nothing. The window shows that sentence, with
+**Quit** and **Download the newer version** (which opens the releases page
+in your browser) in place of **Retry**. So do not go back to an older version after
 updating (back the data folder up first if you might).
 
 ## Remote servers
