@@ -652,7 +652,9 @@ full row.
   `meta` `ink-muted` under it. The app menu says "techat 1.4.1 is
   available: Download…". After a sleep, what came meanwhile is one
   notification titled "techat": "12 new messages while you were away"
-  ("1 new message…", "More than 200 new messages…"). A server the app
+  ("1 new message…", "More than 200 new messages…"). Past 10 in a minute,
+  the rest are one notification titled "techat" when the minute is over:
+  "5 more messages" ("1 more message"). A server the app
   could not let notify says "Notifications are off for this server" under
   its address in the server list, in `meta` size and `danger`.
 - **Installed app (M10):** the manifest names "techat", `standalone`, the

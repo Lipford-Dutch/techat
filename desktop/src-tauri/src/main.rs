@@ -1578,13 +1578,20 @@ fn desktop_notify(
     }
     let focused = win.is_focused().unwrap_or(false);
     let now = Instant::now();
-    // What came while the computer slept, as one notification.
+    // What the limit per minute held back, once the minute is over, and
+    // what came while the computer slept: one notification each.
+    let dropped = state
+        .shown
+        .lock()
+        .map(|mut shown| shown.take_dropped(&origin, now))
+        .unwrap_or(0);
+    let more = notify::more_summary(dropped, state.away_seq.fetch_add(1, Ordering::SeqCst));
     let away = notify::away_summary(
         skipped.unwrap_or(0),
         skipped_more.unwrap_or(false),
         state.away_seq.fetch_add(1, Ordering::SeqCst),
     );
-    for item in away.into_iter().chain(
+    for item in more.into_iter().chain(away).chain(
         items
             .into_iter()
             .take(notify::MAX_ITEMS_PER_CALL)

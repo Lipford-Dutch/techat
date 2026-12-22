@@ -129,6 +129,9 @@ instead:
   server, what came meanwhile is one notification, "12 new messages while
   you were away" (counted over at most 200), which opens the server's start
   page.
+- **At most 10 a minute.** More in one minute are held back and counted;
+  when the minute is over they are one notification, "5 more messages",
+  which opens the server's start page.
 - **A click** brings the window forward and, on Windows and Linux, opens
   the room or thread, if that server is still the one in use. On a Mac a
   click brings techat forward and does not open the room: to learn of a
@@ -210,8 +213,9 @@ and nothing opened outside.
   overrides, isolates and marks, the zero-width space and non-joiner, the
   byte order mark; the zero-width joiner emoji need stays), a click
   opens only a path on that same server, at most 20 items are taken from one
-  call and at most 10 notifications are shown in a minute, and the same item
-  is never shown twice.
+  call and at most 10 notifications are shown in a minute (the rest become
+  one "5 more messages" when the minute is over), and the same item is
+  never shown twice.
 
 ## The unread count
 
