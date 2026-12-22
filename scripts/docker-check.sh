@@ -337,9 +337,10 @@ compose exec -T techat rm /data/memory-check.jpg
 server_kb() {
   compose exec -T techat sh -c '
     pid="$(for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = beam.smp ] && echo "${p#/proc/}"; done | sort -n | head -n 1)"
-    sed -n "s/^$1: *\([0-9]*\) kB/\1/p" "/proc/$pid/status"' sh "$1"
+    sed -n "s/^$1:[[:space:]]*\([0-9]*\) kB/\1/p" "/proc/$pid/status"' sh "$1"
 }
 rss_before="$(server_kb VmRSS)"
+case "$rss_before" in '' | *[!0-9]*) fail "could not read the server's memory: $rss_before" ;; esac
 i=0
 while [ "$i" -lt 12 ]; do
   i=$((i + 1))
