@@ -339,7 +339,7 @@ full row.
   `not connected` (`ink-muted`), in that priority order — linking to
   `/agents/<id>` with accessible name `"Claude, working"` (or `"Claude"`
   when idle). With no agents, one row reads "Add an agent" linking to
-  `/agents`. Updates live from work, question and agent events without
+  `/agents?add=1`, where the heading's `+` goes too. Updates live from work, question and agent events without
   polling. The phone drawer shows the same section, and the account menu
   keeps its Agents link. Built in `sidebar_components.ex` and `rooms_sidebar.ex`.
 - **Presence (M3):** on the avatar (`.avatar-wrap`, `.presence`,

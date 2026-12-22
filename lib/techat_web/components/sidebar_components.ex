@@ -270,7 +270,8 @@ defmodule TechatWeb.SidebarComponents do
   The member's own active agents in the sidebar, by name, each with its small
   avatar, name, and right-aligned state dot + word (`working`, `queued`,
   `asking`, `not connected`, or nothing when idle). With no agents, shows a
-  single "Add an agent" row linking to `/agents`.
+  single "Add an agent" row linking to `/agents?add=1`, where the heading's
+  `+` goes too: both open Agents with the add form focused.
   """
   attr :agents, :list, required: true
   attr :current_agent_id, :integer, default: nil
@@ -280,7 +281,7 @@ defmodule TechatWeb.SidebarComponents do
     <ul id="sidebar-agents-list" class="mt-1 space-y-0.5">
       <li :if={@agents == []} id="sidebar-add-agent">
         <.link
-          navigate={~p"/agents"}
+          navigate={~p"/agents?add=1"}
           class="flex items-center gap-2 rounded-md px-2 py-1.5 text-body text-ink-muted hover:bg-base-300 hover:text-base-content"
         >
           <.icon name="hero-plus-micro" class="size-4 shrink-0" />

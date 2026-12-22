@@ -461,7 +461,8 @@ defmodule TechatWeb.AgentsUITest do
 
       assert has_element?(view, "#all-agents-link[href='/agents']")
       assert has_element?(view, "#add-agent-link[href='/agents?add=1']")
-      assert has_element?(view, "#sidebar-add-agent a[href='/agents']", "Add an agent")
+      # Both ways to add one go to the same place.
+      assert has_element?(view, "#sidebar-add-agent a[href='/agents?add=1']", "Add an agent")
       refute has_element?(view, "#sidebar-agent-#{agent.id}")
     end
 
