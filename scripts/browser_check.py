@@ -3357,7 +3357,7 @@ def main():
                         print(f"skip {name} (in {args.engine}: {reason})", flush=True)
                         break
                     run.clean()
-                    passed += 1
+                    passed += 1 if round_ == 0 else 0
                     again = f" [{round_ + 1} of {args.repeat}]" if last and args.repeat > 1 else ""
                     print(f"ok   {name}{again} ({time.monotonic() - t:.1f}s)", flush=True)
                 if last:
