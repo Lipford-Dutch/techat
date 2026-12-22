@@ -966,6 +966,10 @@ full row.
   action bar; a pointer's click does not. Tab from a message goes through its
   own links and buttons and then out of the list toward the composer;
   Shift+Tab reverses and comes back to the message, not its last button.
+  Option+Tab (Alt+Tab), which Safari and the macOS desktop app need to
+  reach links, moves exactly as Tab does in Chromium: from a focused
+  message through that message's links and controls, then out of the
+  list; it never walks the controls of other messages (#161).
   Escape from anywhere in a list goes to its composer; in a thread, a second
   Escape in its composer closes the panel. On a focused message, single keys
   with no modifier: **R** opens its thread with focus in the reply box, **E**

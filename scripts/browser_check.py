@@ -2547,7 +2547,6 @@ FOCUSED = """async () => {
 
 @check("keyboard: every control on the room page is reached by Tab, in order, with a focus ring")
 def keyboard(run):
-    skip_in(run, "webkit", "Option+Tab, which Safari needs for links, stops at every message's buttons (#161)")
     page = run.owner.goto(ROOM)
     want = dict(page.evaluate(TABBABLE))
     seen, order, order_keys, unringed = set(), [], [], []
@@ -2567,6 +2566,9 @@ def keyboard(run):
             unringed.append(want.get(f["key"], f["key"]))
     missing = [want[k] for k in want if k not in seen]
     ensure(not missing, f"Tab never reached: {missing[:5]}")
+    # Nothing else: not the controls of messages other than the list's stop (#161).
+    extra = [k for k in order_keys if k not in want]
+    ensure(not extra, f"Tab stopped where it should not: {extra[:5]}")
     ensure(not unringed, f"no focus ring on: {unringed[:5]}")
     regions = [w for i, w in enumerate(order) if i == 0 or order[i - 1] != w]
     ensure(regions[0] == "other" and 'href="#main"' in want[order_keys[0]],
