@@ -56,12 +56,30 @@ What changed in each version of techat. The version is in `VERSION`.
 - A wrong password, a wrong setup code or a refused form on the signed-out pages shows just above the button instead of as a notice in the corner. (#135)
 - A long post that is cut short keeps its hidden links out of Tab and away from screen readers until you choose Show more. (#143)
 - The theme toggle tells screen readers which theme is on. (#143)
+- Mark all read says it marks each room read up to its newest mention, and the guide explains that the rooms' unread counts go down with it. (#157)
+- The deploy guide says that each restore leaves a `before-restore-<time>-<id>` folder, which you may remove once the restore is checked. (#157)
+- The keyboard guide and the `?` list say how Tab reaches links in Safari and the desktop app (Option+Tab) and what Home and End are on a Mac without them. (#159)
+- The connector's build-from-source steps work as typed in a fresh shell. (#159)
 
 ### Fixed
 
 - Copy buttons say "Copied" only when the text is on the clipboard. When the browser does not allow copying, the field stays selected and the note says "Press Ctrl+C or Cmd+C to copy." (#136) (#146)
 - A restore moves its database into place only once SQLite has closed it, so the restored file is always the whole database. (#140) (#146)
 - A test's first write no longer fails with "Database busy" while the previous test's transaction is still being rolled back. (#126) (#146)
+- Sign out works in Safari, on iPhones and in the macOS desktop app: it no longer waits on the browser's push subscription, which could stop the page answering in WebKit. (#149)
+- Sign out everywhere else, and changing your password, now stop notifications on every other device, including devices that turned notifications on before version 1.3. A browser that still has such a device ties it to its session the next time it opens techat, and Profile lists any that are left with Remove. (#155)
+- Agents reading the room list through MCP now see each room's topic inside a fenced block, marked as what members wrote, not instructions. (#154)
+- A guest leaving a room is told that someone in it or an owner will have to add them back, and when it is their last room, that they will see no rooms until then. (#156)
+- A room topic made only of invisible characters is now no topic. (#157)
+- The page shown when you have no rooms, and the sign-in page, no longer crash on an unexpected event. (#153)
+- The desktop app says why it cannot open a workspace a newer techat has updated, with Quit and Download the newer version, instead of offering Retry. (#150)
+- In the desktop app, Getting started and the account menu no longer offer Install the app or Turn on notifications, so the strip can finish; in the local workspace, Members says invite links work only on this computer. (#151)
+- The desktop app's local workspace no longer logs a setup code it never asks for. (#159)
+- `techatctl help` and `techatctl version` work without `TECHAT_DATA`; other commands say it is not set instead of stopping with a crash dump. (#159)
+- `techatctl invite --guest` without `--rooms` says a guest invite needs `--rooms`; `techatctl members guest` on an owner says to make them a member first, even when they have agents. (#157)
+- Both "Add an agent" links in the sidebar open the Agents page with the add form ready. (#157)
+- Tab stays inside the phone drawer and the thread panel in Safari and the desktop app, where Tab skips links. (#159)
+- The test suite and the keyboard browser check pass on a loaded machine. (#126, #152)
 
 ## 1.2.0
 
