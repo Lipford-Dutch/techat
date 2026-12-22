@@ -139,8 +139,13 @@ The release's start script sets the system allocator to return freed
 memory at once: on Linux (`MALLOC_MMAP_THRESHOLD_=131072` and
 `MALLOC_ARENA_MAX=2`) that keeps the idle server about 35 MB smaller and
 what thumbnails leave behind about 10 MB smaller; on macOS
-(`MallocLargeCache=0`) a 92 MB decode left 186 MB behind without it. Set
-any of them yourself to override it.
+(`MallocLargeCache=0`) a 92 MB decode left 186 MB behind without it, and
+the server sat about 90 MB higher. In the macOS release (macOS 26.6,
+arm64) thirty such JPEGs through the worker took the server from 104 MB
+to 117 MB after the first and no higher than 127 MB after that, back to
+105 MB a few seconds later; the desktop workflow's release check fails if
+ten of them grow it more than 32 MB after the first. Set any of them
+yourself to override it.
 Images stored before thumbnails existed show their
 original until `techatctl uploads thumbnails` (or `mix
 techat.uploads.thumbnails`) makes theirs; it can run while the chat runs,

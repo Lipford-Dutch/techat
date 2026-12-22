@@ -1614,7 +1614,10 @@ Decided in M12 (2026-11-30):
     server about 35 MB smaller and the residue about 10 MB smaller; on
     macOS `MallocLargeCache=0` is what returns it (without it the
     desktop workflow's release check kept 186 MB after a 92 MB decode,
-    against its 32 MB limit). The queue gives each member a lane of at most 20, taken in
+    against its 32 MB limit). On macOS 26.6 the release grew 117 to at
+    most 127 MB over thirty such JPEGs through the worker (v1.4.0's worker:
+    375 MB by the fifth, 422 MB by the thirtieth), and that check now
+    fails if ten grow it more than 32 MB after the first. The queue gives each member a lane of at most 20, taken in
     turn, and an image that found it full is queued again when the worker
     is idle; every "none" goes out to open pages like a thumbnail made, so
     they show "No preview". A thumbnail is sent `private, no-cache` with
