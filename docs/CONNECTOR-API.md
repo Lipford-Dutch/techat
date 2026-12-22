@@ -17,6 +17,7 @@ apps.
 | `POST .../declined` | served (below) | not served: `404`, which a connector reads as "not supported" |
 | `GET /work?agent_ids=` | served: only those agents' work (below) | not served: the parameter is ignored |
 | `X-Connector-Features` | on every authenticated answer | not sent |
+| `progress_interval_seconds` on `started` | served: silence is timed from it (below) | not served; a connector sends it only to a server that names `progress_interval` |
 | `POST .../progress` answer | `201` with the line as kept | `201` with the log entry |
 | Access reasons | about rooms and messages (below) | about projects and items |
 | Waiting | listens for new work; no limit on waiting connectors | polls once a second; a few waiting places per process |
@@ -89,11 +90,13 @@ is `Bearer` in any case; no other scheme is accepted.
   takes (`machine`, below; the status line reads "started on omarchy").
   Without the header nothing changes, so a v1.0 connector is served as
   before.
-- **`X-Connector-Features: agent_ids, progress, machine`** (v1.1) is on
-  every answer to a valid token, naming what this server adds to the
-  v1.0 contract. A connector filters its takes by agent only while the
-  server names `agent_ids`; a server that sends no such header (Cairn,
-  techat 1.0) is treated as v1.0. While none of a person's connectors has checked in within the
+- **`X-Connector-Features: agent_ids, progress, machine, progress_interval`**
+  (v1.1; `progress_interval` since techat 1.4) is on every answer to a
+  valid token, naming what this server adds to the v1.0 contract. A
+  connector filters its takes by agent only while the server names
+  `agent_ids`, and states its progress interval with `started` only
+  while it names `progress_interval`; a server that sends no such header
+  (Cairn, techat 1.0) is treated as v1.0. While none of a person's connectors has checked in within the
   last 2 minutes, a queued request for their agent reads "queued, waiting
   for Sam's connector".
 - At most 120 requests a minute per connector token, across all five
@@ -113,7 +116,7 @@ is `Bearer` in any case; no other scheme is accepted.
                └────────────────────────┘
              not taken within queue timeout (default 24 hours) ──────────────────────────────────> failed
              not started in 2 min, second time ──────────────────────────────────────────────────> failed
-             started with progress, silent for 30 min ───────────────────────────────────────────> failed
+             started with progress, silent for 10 intervals (at least 30 min) ────────────────────> failed
              started and not finished in 12 hours ───────────────────────────────────────────────> failed
  queued or started ─ cancelled by whoever asked or the agent's owner ─────────────────────────────> cancelled
  queued or started ─ access lost (see below) ─────────────────────────────────────────────────────> cancelled
@@ -128,9 +131,11 @@ when another connector of that owner seen in the last five minutes has
 not declined it; otherwise it fails. A queued request that no connector
 takes within `TECHAT_WORK_QUEUE_TIMEOUT_HOURS` (default 24 hours) fails.
 A started request from a connector that reports progress shows "no word
-since HH:MM" after three progress intervals (3 minutes) and fails after
-30 minutes of silence; connectors that do not report progress have only
-the 12-hour limit. `finished`, `failed` and `cancelled` are final.
+since HH:MM" after three progress intervals of silence and fails after ten,
+never sooner than 30 minutes. The interval is the one the connector stated
+when it reported the request started (`progress_interval_seconds`), or 60
+seconds when it stated none: three minutes, then 30 minutes, as before.
+Connectors that do not report progress have only the 12-hour limit. `finished`, `failed` and `cancelled` are final.
 
 **Access lost.** Work stops (`cancelled`, with `reason`) when any of these
 happens. techat checks them when the change is made (revoking an agent,
@@ -175,6 +180,7 @@ Every route answers with this one shape (or `204`, or an error):
   "reason": null,
   "machine": "omarchy",
   "progress": null,
+  "progress_interval_seconds": null,
   "claim": "4fT9qWm2Zr8KbXc1Hs7Lp3AdQe5RtY6u"
 }
 ```
@@ -195,6 +201,7 @@ Every route answers with this one shape (or `204`, or an error):
 | `reason` | Why it failed or was cancelled, in words (see "Reasons"); otherwise `null` |
 | `machine` | The machine whose connector took it, as that connector named itself in `X-Connector-Machine`; `null` when it named none, or before it is taken. A hand-out that expires back to the queue clears it |
 | `progress` | The latest progress line reported while it runs, `{"kind", "message", "at"}`, or `null` (v1.1) |
+| `progress_interval_seconds` | How often the connector said, with `started`, that it reports progress; `null` when it said nothing, and 60 seconds is assumed (techat 1.4) |
 | `claim` | **Only in the answer to the take that handed it out.** A fresh random value for this hand-out, sent back with `started`, `finished` and `declined`. Stored only as its SHA-256 digest |
 
 `title` and `text` are what the message said when the agent was asked;
@@ -213,7 +220,7 @@ editing the message afterwards does not change them.
 | `The agent was already running as many sessions as your connector config allows, so nothing was started.` | `declined` with `busy` |
 | `no connector took it within N hours` | Queued and not taken within `TECHAT_WORK_QUEUE_TIMEOUT_HOURS` (default 24) |
 | `no connector reported it started` | Taken twice and not started within 2 minutes either time |
-| `no word from the connector [on <machine>] for 30 minutes` | Started, reported progress, then silent for 30 minutes |
+| `no word from the connector [on <machine>] for N minutes` | Started, reported progress, then silent for ten progress intervals, at least 30 minutes (`for 30 minutes` with the 60-second default; whole hours from two hours on read `for N hours`) |
 | `did not finish within 12 hours` | Started and not finished within 12 hours |
 | one of the access reasons above | Access lost |
 
@@ -255,15 +262,29 @@ connectors asking at once never get the same one.
 
 ### `POST /api/connector/work/:id/started`
 
-The session began. Body: `{"claim": "<the claim from the take>"}`.
+The session began. Body: `{"claim": "<the claim from the take>"}`, and
+optionally `"progress_interval_seconds": 120`.
 
+- `progress_interval_seconds` (techat 1.4, named `progress_interval` in
+  `X-Connector-Features`) is how often this connector will send progress
+  for the request, a whole number of seconds from 10 to 3600. The server
+  times silence from it: "no word since" after three intervals, failed
+  after ten, never sooner than 30 minutes. Without it, or with `null`, the
+  interval is 60 seconds, as before. It belongs on `started` because that
+  is the first report about one session, made once by the connector that
+  runs it, before any progress; a take is a `GET` that may answer nothing,
+  and progress may never come. A connector that reports less often than
+  once a minute must send it, or its healthy work reads silent.
 - `200` with the request, now `started`.
 - `409` when the request is not queued and handed out (it was cancelled,
   or already started, or never taken), or when the claim is not the
   current one: the hand-out expired and the request went back to the
   queue, perhaps to another connector. The body is `{"error": "...",
   "work": <the request as it stands>}`. Do not start a session.
-- `422` when `claim` is missing or not text.
+- `422` when `claim` is missing or not text, or when
+  `progress_interval_seconds` is not a whole number from 10 to 3600
+  (`"progress_interval_seconds must be a whole number from 10 to 3600."`);
+  nothing starts.
 
 Report started within 2 minutes of taking a request. Later, the request
 goes back to the queue (once; the second time it fails) and that claim
@@ -315,10 +336,11 @@ heartbeat. Body: `{"claim": "<the claim>", "message": "Running tests",
   the request's previous line (`progress`, above), records when
   (`progress.at`), and shows in the request's status line ("started on
   omarchy: Running tests"). Once a connector has sent one progress line
-  for a request, it must keep sending at least every few minutes: after
-  three progress intervals (3 minutes) of silence the status line reads
-  "started on omarchy; no word since HH:MM", and after 30 minutes of
-  silence the request fails. Connectors that never send progress keep the
+  for a request, it must keep sending at least once per the interval it
+  stated with `started` (60 seconds when it stated none): after three
+  intervals of silence the status line reads "started on omarchy; no word
+  since HH:MM", and after ten, never sooner than 30 minutes, the request
+  fails. Connectors that never send progress keep the
   12-hour limit only.
 - `409` with `work`, as for `finished`, when the request is not `started`
   (for one cancelled while it ran, `work.status` is `cancelled`) or the
@@ -365,10 +387,12 @@ answer is `404` whatever the body holds.
 2. On `200`, keep the `claim`, and look up `scope` and `agent` in the
    local config. With no mapping, report `declined` with `no_mapping` (or
    `agent_not_configured`) and start nothing.
-3. `POST .../started` with the claim. On `409`, drop it.
+3. `POST .../started` with the claim, and `progress_interval_seconds`
+   when the server names `progress_interval`. On `409`, drop it.
 4. Run the session with `text` as its prompt, in the mapped folder, with
    the configured command. While it runs, `GET .../:id` now and then; on
-   `cancelled`, stop the session. Now and then, `POST .../progress`.
+   `cancelled`, stop the session. Once per the stated interval,
+   `POST .../progress`.
 5. `POST .../finished` with the claim and the exit status.
 
 ## A worked session

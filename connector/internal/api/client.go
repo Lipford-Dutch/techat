@@ -36,6 +36,15 @@ const (
 const (
 	FeatureAgentIDs = "agent_ids"
 	FeatureProgress = "progress"
+	// FeatureProgressInterval: started takes progress_interval_seconds,
+	// and the server times a quiet session from it (techat v1.4 on).
+	FeatureProgressInterval = "progress_interval"
+)
+
+// The progress intervals a server that names FeatureProgressInterval takes.
+const (
+	ProgressIntervalMin = 10 * time.Second
+	ProgressIntervalMax = time.Hour
 )
 
 const (
@@ -141,9 +150,25 @@ func (c *Client) Ping(ctx context.Context) (Result, error) {
 	return c.do(ctx, http.MethodGet, "/api/connector/work/0", nil, 30*time.Second)
 }
 
-// Started reports that the session began.
-func (c *Client) Started(ctx context.Context, id, claim string) (Result, error) {
-	return c.do(ctx, http.MethodPost, "/api/connector/work/"+id+"/started", map[string]any{"claim": claim}, 30*time.Second)
+// Started reports that the session began. A progressEvery above zero says
+// how often progress will be reported, as progress_interval_seconds: whole
+// seconds rounded up and held within ProgressIntervalMin and
+// ProgressIntervalMax. Send it only to a server that names
+// FeatureProgressInterval.
+func (c *Client) Started(ctx context.Context, id, claim string, progressEvery time.Duration) (Result, error) {
+	body := map[string]any{"claim": claim}
+	if progressEvery > 0 {
+		body["progress_interval_seconds"] = ProgressIntervalSeconds(progressEvery)
+	}
+	return c.do(ctx, http.MethodPost, "/api/connector/work/"+id+"/started", body, 30*time.Second)
+}
+
+// ProgressIntervalSeconds is d in whole seconds, rounded up, within the
+// range a server takes. Reporting more often than stated is harmless; d
+// is never above the maximum in this connector.
+func ProgressIntervalSeconds(d time.Duration) int {
+	d = max(min(d, ProgressIntervalMax), ProgressIntervalMin)
+	return int((d + time.Second - 1) / time.Second)
 }
 
 // Finished reports how the session ended.

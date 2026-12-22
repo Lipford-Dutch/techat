@@ -192,27 +192,44 @@ topbar.config({barColors: {0: brand}, shadowColor: "transparent"})
 window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
 window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
 
-// When the server closes the socket on purpose (code 1000), LiveView waits
-// a random 5 to 10 seconds and reloads, showing "Connection lost" meanwhile.
-// The server does that when this session ends (sign-out elsewhere, a new
-// password, deactivation): then this page now answers with a redirect, so
-// reload at once and the server sends us to sign-in. Anything else (a
-// restart, a deploy, no answer) is left to LiveView's own delay.
-// A close this page asked for, as on leaving it, is clean and not checked;
-// this is registered before connecting so it runs before LiveView's own
-// handler, which disconnects (and so marks the close clean) as it starts.
+// On a close with code 1000 LiveView takes it that the server left on
+// purpose: it disconnects, waits a random 5 to 10 seconds and reloads,
+// showing "Connection lost" meanwhile. The code is not to be trusted:
+// WebKit (Safari, iPhones, the macOS desktop app) reports a dropped
+// connection as 1000 too (#160). So the server is asked instead, and
+// Phoenix's reconnect waits for its answer. It closes on purpose when this
+// session ends (sign-out elsewhere, a new password, deactivation), and
+// then this page answers with a redirect: reload at once and the server
+// sends us to sign-in. Any other answer means the connection dropped:
+// reconnect now and rejoin, as for any other drop. No answer (the server
+// is down, or this page is going) leaves it to LiveView's delayed reload,
+// as before. A close this page asked for, as on leaving it, is clean and
+// not checked. This is registered before connecting so it runs before
+// LiveView's own handler, the one call to reloadWithJitter that
+// `closeReload` holds back.
 let checkingSession = false
+let closeReload = false
 const phxSocket = liveSocket.getSocket()
+const reloadWithJitter = liveSocket.reloadWithJitter.bind(liveSocket)
+liveSocket.reloadWithJitter = (...args) => closeReload ? undefined : reloadWithJitter(...args)
 phxSocket.onClose(async event => {
-  if (event?.code !== 1000 || phxSocket.closeWasClean || checkingSession) return
+  if (event?.code !== 1000 || phxSocket.closeWasClean) return
+  // LiveView's handler runs next, in this same turn; a failed join's
+  // reload, later, still goes ahead.
+  closeReload = true
+  setTimeout(() => { closeReload = false })
+  phxSocket.reconnectTimer.reset()
+  if (checkingSession) return
   checkingSession = true
   try {
     const response = await fetch(window.location.href, {redirect: "manual", cache: "no-store"})
     if (response.type === "opaqueredirect") return window.location.reload()
+    if (!phxSocket.closeWasClean && !phxSocket.isConnected()) phxSocket.reconnectTimer.scheduleTimeout()
   } catch (_error) {
-    // The server is not answering; LiveView's reload will try later.
+    if (liveSocket.main && !phxSocket.closeWasClean) reloadWithJitter(liveSocket.main)
+  } finally {
+    checkingSession = false
   }
-  checkingSession = false
 })
 
 // A socket refused again and again while the server answers: most often

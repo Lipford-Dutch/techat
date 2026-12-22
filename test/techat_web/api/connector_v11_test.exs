@@ -109,7 +109,11 @@ defmodule TechatWeb.Api.ConnectorV11Test do
 
     test "every authenticated answer names the v1.1 features", %{ctoken: ct} do
       conn = take(ct, "wait=0")
-      assert get_resp_header(conn, "x-connector-features") == ["agent_ids, progress, machine"]
+
+      assert get_resp_header(conn, "x-connector-features") == [
+               "agent_ids, progress, machine, progress_interval"
+             ]
+
       assert get_resp_header(take("tcc_nope", "wait=0"), "x-connector-features") == []
     end
 
@@ -318,6 +322,58 @@ defmodule TechatWeb.Api.ConnectorV11Test do
 
     test "the wait is still validated first", %{ctoken: ct} do
       assert cerror!(take(ct, "wait=x&agent_ids=1"), 422) == "wait must be a whole number."
+    end
+  end
+
+  describe "POST /api/connector/work/:id/started with progress_interval_seconds" do
+    test "is stored on the request and shown with it",
+         %{sam: sam, general: g, agent: agent, ctoken: ct} do
+      request = request_fixture(sam, g, agent)
+      work = json!(take(ct, "wait=0"), 200)
+      assert work["progress_interval_seconds"] == nil
+
+      body = %{claim: work["claim"], progress_interval_seconds: 120}
+      started = json!(report(ct, request.id, "started", body), 200)
+      assert started["progress_interval_seconds"] == 120
+      assert Repo.get!(Request, request.id).progress_interval_seconds == 120
+
+      assert json!(get_api(ct, "/api/connector/work/#{request.id}"), 200)[
+               "progress_interval_seconds"
+             ] == 120
+    end
+
+    test "takes 10 to 3600 seconds and null; anything else is a 422 and starts nothing",
+         %{sam: sam, general: g, agent: agent, ctoken: ct} do
+      request = request_fixture(sam, g, agent)
+      work = json!(take(ct, "wait=0"), 200)
+      message = "progress_interval_seconds must be a whole number from 10 to 3600."
+
+      for bad <- [9, 0, -60, 3601, 1_000_000_000_000, 60.0, 60.5, "60", true, [60], %{}] do
+        body = %{claim: work["claim"], progress_interval_seconds: bad}
+        assert cerror!(report(ct, request.id, "started", body), 422) == message
+        assert Repo.get!(Request, request.id).status == "queued"
+      end
+
+      body = %{claim: work["claim"], progress_interval_seconds: 3600}
+
+      assert json!(report(ct, request.id, "started", body), 200)["progress_interval_seconds"] ==
+               3600
+
+      for ok <- [10, nil] do
+        other = request_fixture(sam, g, agent)
+        work = json!(take(ct, "wait=0"), 200)
+        assert work["id"] == other.id
+        body = %{claim: work["claim"], progress_interval_seconds: ok}
+
+        assert json!(report(ct, other.id, "started", body), 200)["progress_interval_seconds"] ==
+                 ok
+      end
+    end
+
+    test "on a request this connector may not see is a 404, not a 422",
+         %{ctoken: ct} do
+      body = %{claim: "x", progress_interval_seconds: 1}
+      assert %{"error" => _} = json!(report(ct, 999_999, "started", body), 404)
     end
   end
 

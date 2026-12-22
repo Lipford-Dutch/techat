@@ -14,6 +14,9 @@ and buttons, then on to the composer; **Shift+Tab** comes back to the
 message. On a Mac, Safari and the desktop app skip links on **Tab** and
 reach them with **Option+Tab**, unless "Press Tab to highlight each item on
 a webpage" is on in Safari's Advanced settings (it changes Safari only).
+**Option+Tab** moves through the list just as **Tab** does: the messages
+stay one stop, and only the focused message's links and buttons are
+reached.
 **Escape** from anywhere in the list goes back to the composer. A thread's
 replies work the same way; there, **Escape** goes to the thread's reply box
 first and closes the thread on a second press.

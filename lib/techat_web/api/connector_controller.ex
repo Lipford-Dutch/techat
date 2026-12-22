@@ -41,12 +41,17 @@ defmodule TechatWeb.Api.ConnectorController do
     end
   end
 
-  @doc "`POST /api/connector/work/:id/started` with `claim`."
+  @doc """
+  `POST /api/connector/work/:id/started` with `claim` and, optionally,
+  `progress_interval_seconds`: how often this connector will report
+  progress on it, which the server times silence from.
+  """
   def started(conn, %{"id" => id} = params) do
     connector = conn.assigns.current_connector
 
-    with {:ok, claim} <- claim(params) do
-      answer(conn, Work.report_started(connector, id, claim))
+    with {:ok, claim} <- claim(params),
+         {:ok, interval} <- progress_interval(params) do
+      answer(conn, Work.report_started(connector, id, claim, interval))
     else
       {:error, message} -> refuse_or_404(conn, connector, id, message)
     end
@@ -202,6 +207,25 @@ defmodule TechatWeb.Api.ConnectorController do
     do: {:error, "kind must be one of #{Enum.join(Work.progress_kinds(), ", ")}."}
 
   defp progress_kind(_params), do: {:ok, hd(Work.progress_kinds())}
+
+  # `progress_interval_seconds`: optional, a whole number of seconds in range.
+  defp progress_interval(%{"progress_interval_seconds" => nil}), do: {:ok, nil}
+
+  defp progress_interval(%{"progress_interval_seconds" => n}) when is_integer(n) do
+    range = Work.progress_interval_range()
+
+    if n in range,
+      do: {:ok, n},
+      else: {:error, progress_interval_error(range)}
+  end
+
+  defp progress_interval(%{"progress_interval_seconds" => _}),
+    do: {:error, progress_interval_error(Work.progress_interval_range())}
+
+  defp progress_interval(_params), do: {:ok, nil}
+
+  defp progress_interval_error(first..last//_),
+    do: "progress_interval_seconds must be a whole number from #{first} to #{last}."
 
   defp claim(%{"claim" => claim}) when is_binary(claim) do
     if byte_size(claim) in 1..200 and String.valid?(claim),

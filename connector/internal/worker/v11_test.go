@@ -224,6 +224,39 @@ func TestProgressIsReportedWhileASessionRuns(t *testing.T) {
 	}
 }
 
+func TestStartedStatesTheProgressInterval(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		v11        bool
+		noInterval bool
+		every      time.Duration
+		want       any
+	}{
+		{"a server that takes it", true, false, 90 * time.Second, float64(90)},
+		{"rounded up and held at the minimum", true, false, 50 * time.Millisecond, float64(10)},
+		{"a v1.1 server without the feature", true, true, 90 * time.Second, nil},
+		{"a v1.0 server", false, false, 90 * time.Second, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t, testToken)
+			f.V11.Store(tc.v11)
+			f.NoInterval.Store(tc.noInterval)
+			h := newHarness(t)
+			opts := fastOptions()
+			opts.ProgressEvery = tc.every
+			h.start(h.config(h.serverTOML("techat", f, testToken, h.agentTOML("Claude", []string{h.script("s.sh", "sleep 0.1\n")}, ""))), opts)
+
+			// The take that hands the request out names the features.
+			id := h.add(f, room("Claude", "states its interval", f))
+			h.waitStatus(f, id, "finished")
+			h.stop()
+			if got := f.Item(id).Interval; got != tc.want {
+				t.Errorf("progress_interval_seconds = %v; want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestAServerWithoutProgressIsAskedOnce(t *testing.T) {
 	f := newFake(t, testToken)
 	f.V11.Store(false)

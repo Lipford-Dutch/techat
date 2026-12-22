@@ -37,6 +37,10 @@ type serverLoop struct {
 	// (X-Connector-Features: agent_ids); only then does a take name some
 	// agents and not others.
 	filters atomic.Bool
+	// statesInterval is set while the server says it times a quiet
+	// session from the interval a started report states
+	// (X-Connector-Features: progress_interval).
+	statesInterval atomic.Bool
 	// noProgress is set once the server answers a progress report 404
 	// without naming the feature: it does not take them (Cairn before
 	// v1.1, techat before v1.1).
@@ -87,6 +91,7 @@ func (l *serverLoop) run(parent context.Context) bool {
 		}
 		if err == nil && (res.Status == 200 || res.Status == 204) {
 			l.noteFilters(res.Has(api.FeatureAgentIDs))
+			l.statesInterval.Store(res.Has(api.FeatureProgressInterval))
 		}
 		if err != nil {
 			d := bo.next()

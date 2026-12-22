@@ -102,7 +102,7 @@ defmodule TechatWeb.WorkComponents do
     cond do
       not is_nil(r.progress_at) and
           (not is_nil(r.silent_warned_at) or
-             DateTime.diff(now, r.progress_at) >= Timeouts.silent_warning_seconds()) ->
+             DateTime.diff(now, r.progress_at) >= Timeouts.silent_warning_seconds(r)) ->
         "started#{on}; no word since #{Times.short(r.progress_at, zone, clock, now)}"
 
       r.progress ->

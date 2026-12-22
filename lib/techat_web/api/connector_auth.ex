@@ -18,7 +18,7 @@ defmodule TechatWeb.Api.ConnectorAuth do
 
   # A token is 47 characters; anything much longer is not looked at.
   @header_max 100
-  @features "agent_ids, progress, machine"
+  @features "agent_ids, progress, machine, progress_interval"
 
   @doc "Plug: the connector from the bearer token, or a 401."
   def authenticate_connector(conn, _opts) do

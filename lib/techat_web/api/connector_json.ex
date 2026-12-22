@@ -34,7 +34,8 @@ defmodule TechatWeb.Api.ConnectorJSON do
       exit_status: r.exit_status,
       reason: r.reason,
       machine: r.machine,
-      progress: progress_line(r)
+      progress: progress_line(r),
+      progress_interval_seconds: r.progress_interval_seconds
     }
 
     if claim, do: Map.put(json, :claim, claim), else: json

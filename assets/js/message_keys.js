@@ -3,9 +3,9 @@
 // element marked data-message-keys holds the messages (li[data-message-id],
 // list items), and exactly one of them has tabindex="0", the one
 // that last had focus, else the newest. Up and Down move between them, Home
-// and End go to the first loaded and the newest. Tab from a message goes
-// into its own links and buttons and then out of the list; Shift+Tab
-// reverses. Escape anywhere in the list goes to its composer
+// and End go to the first loaded and the newest. Tab (or Option+Tab, which
+// Safari needs for links) from a message goes into its own links and
+// buttons and then out of the list; Shift+Tab reverses. Escape anywhere in the list goes to its composer
 // (data-composer). On a message, with no modifier held: R replies in its
 // thread, E edits it when it is yours, P pins or unpins it, Enter opens its
 // thread. A key works by clicking the button that does the same (marked
@@ -72,9 +72,11 @@ const stops = () => Array.from(document.querySelectorAll(FOCUSABLE)).filter(el =
 
 // Tab and Shift+Tab: a list's messages other than its stop, and all that is
 // in them, are passed over. Coming back into a list from below lands on the
-// stop itself, not its last button.
+// stop itself, not its last button. Option+Tab (Alt) moves the same way:
+// Safari and the desktop app reach links only with it, and an Alt+Tab
+// that switches apps never reaches the page (#161).
 const onTab = e => {
-  if (e.key !== "Tab" || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
+  if (e.key !== "Tab" || e.defaultPrevented || e.ctrlKey || e.metaKey) return
   if (document.querySelector("dialog[open]")) return
   const from = document.activeElement
   if (!from || from === document.body) return

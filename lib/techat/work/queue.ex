@@ -224,9 +224,12 @@ defmodule Techat.Work.Queue do
   @doc """
   The session began. `{:ok, request}` now started, or `{:conflict, message,
   request}` when it is not queued and handed out, or the claim is not the
-  current one.
+  current one. `progress_interval` is how often the connector said it
+  will report progress, in seconds (already within
+  `Techat.Work.Timeouts.progress_interval_range/0`), or nil.
   """
-  def started(%Connector{} = connector, id, claim) when is_binary(claim) do
+  def started(%Connector{} = connector, id, claim, progress_interval \\ nil)
+      when is_binary(claim) and (is_nil(progress_interval) or is_integer(progress_interval)) do
     with {:ok, request} <- get(connector, id) do
       now = DateTime.utc_now(:second)
 
@@ -236,7 +239,14 @@ defmodule Techat.Work.Queue do
           where: r.claim_hash == ^ConnectorToken.digest(claim)
         )
 
-      case Repo.update_all(update, set: [status: "started", started_at: now, updated_at: now]) do
+      set = [
+        status: "started",
+        started_at: now,
+        progress_interval_seconds: progress_interval,
+        updated_at: now
+      ]
+
+      case Repo.update_all(update, set: set) do
         {1, _} ->
           request = load(request.id)
           Events.announce(request)

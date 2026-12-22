@@ -1231,6 +1231,13 @@ defmodule TechatWeb.Api.OpenAPI do
           "title" => %{"type" => ["string", "null"]},
           "reason" => %{"type" => ["string", "null"]},
           "progress" => %{"type" => ["string", "null"]},
+          "progress_interval_seconds" => %{
+            "type" => ["integer", "null"],
+            "minimum" => 10,
+            "maximum" => 3600,
+            "description" =>
+              "How often the connector running it said it reports progress, in seconds, given with `POST /api/connector/work/{id}/started`; null when it said nothing, and 60 is assumed. The request reads \"no word since\" after three intervals without progress and fails after ten, never sooner than 30 minutes."
+          },
           "machine" => %{"type" => ["string", "null"]},
           "created_at" => %{"type" => "string", "format" => "date-time"}
         }
