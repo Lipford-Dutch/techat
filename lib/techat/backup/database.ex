@@ -126,9 +126,17 @@ defmodule Techat.Backup.Database do
     end)
   end
 
+  @close_timeout_ms 15_000
+
   @doc """
   Runs `fun` with `Techat.Repo` pointed at the database file `path` in this
   process only (a second, unnamed repo), so context functions work on it.
+
+  Returns only once the repo's connection has closed the file, and with it
+  folded the write-ahead log into the database and removed the `-wal` and
+  `-shm` files: the file alone is then the whole database, to move or copy.
+  Meant for a file nothing else has open (a restore's staging copy), since
+  only the last connection to close does that.
   """
   def with_repo(path, fun) do
     {:ok, _} = Application.ensure_all_started(:ecto_sqlite3)
@@ -138,7 +146,10 @@ defmodule Techat.Backup.Database do
         name: nil,
         database: path,
         pool: DBConnection.ConnectionPool,
-        pool_size: 2,
+        # One connection, so its close is the database's last: two closing
+        # at once each see the other still open, and neither folds in the
+        # write-ahead log or removes its files.
+        pool_size: 1,
         log: false
       )
 
@@ -149,6 +160,34 @@ defmodule Techat.Backup.Database do
     after
       Techat.Repo.put_dynamic_repo(previous)
       Supervisor.stop(pid)
+      :erlang.garbage_collect()
+      wait_closed(path, System.monotonic_time(:millisecond) + @close_timeout_ms)
+    end
+  end
+
+  # Stopping the repo does not wait for SQLite to close the file. DBConnection
+  # runs the connection under its own supervisor, which kills it after the
+  # repo has gone, without its `disconnect`: SQLite's handle closes when the
+  # runtime frees it, a moment after. And a handle closes only once every
+  # statement on it is finalized (`sqlite3_close_v2`); DBConnection runs each
+  # query in the calling process, so its statements are terms on this
+  # process's heap until it is collected, which for a long-lived caller may
+  # be never. So this process is collected, then the wait is for what SQLite
+  # does as the database's last connection closes: it folds the write-ahead
+  # log into the main file and removes `-wal` and `-shm`. (A
+  # `wal_checkpoint(TRUNCATE)` alone, which `migrate/1` and a restore's pause
+  # run too, makes the file whole but leaves those files and the handle open.)
+  defp wait_closed(path, deadline) do
+    cond do
+      not File.exists?(path <> "-wal") and not File.exists?(path <> "-shm") ->
+        :ok
+
+      System.monotonic_time(:millisecond) > deadline ->
+        raise "the database #{path} was still open #{@close_timeout_ms} ms after its repo stopped"
+
+      true ->
+        Process.sleep(5)
+        wait_closed(path, deadline)
     end
   end
 

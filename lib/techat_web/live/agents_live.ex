@@ -674,8 +674,10 @@ defmodule TechatWeb.AgentsLive do
               type="button"
               class="btn btn-sm"
               phx-click={
-                JS.dispatch("techat:copy", to: "#connect-snippet-#{key}")
-                |> JS.show(to: "#connect-copied")
+                JS.dispatch("techat:copy",
+                  to: "#connect-snippet-#{key}",
+                  detail: %{note: "connect-copied"}
+                )
               }
             >
               Copy
@@ -729,7 +731,7 @@ defmodule TechatWeb.AgentsLive do
           type="button"
           class="btn"
           phx-click={
-            JS.dispatch("techat:copy", to: "#new-token-value") |> JS.show(to: "#token-copied")
+            JS.dispatch("techat:copy", to: "#new-token-value", detail: %{note: "token-copied"})
           }
         >
           Copy

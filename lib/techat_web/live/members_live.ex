@@ -332,7 +332,7 @@ defmodule TechatWeb.MembersLive do
         <button
           type="button"
           class="btn"
-          phx-click={JS.dispatch("techat:copy", to: "##{@id}-url") |> JS.show(to: "##{@id}-copied")}
+          phx-click={JS.dispatch("techat:copy", to: "##{@id}-url", detail: %{note: "#{@id}-copied"})}
         >
           Copy
         </button>

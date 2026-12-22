@@ -406,49 +406,70 @@ document.addEventListener("error", e => {
   if (e.target instanceof HTMLImageElement && e.target.hasAttribute("data-avatar-photo")) e.target.remove()
 }, true)
 
-// Copies a one-time link from a read-only field (the members page).
-window.addEventListener("techat:copy", e => {
-  const field = e.target
-  field.select()
-  if (navigator.clipboard) {
-    navigator.clipboard.writeText(field.value)
-  } else {
-    document.execCommand("copy")
-  }
-})
+// Every Copy button copies through `copyText` (#136): the Clipboard API
+// first, and when the browser refuses it (no permission, a page not in
+// focus, an address that is not secure) `document.execCommand("copy")` on
+// the selected text. It resolves true only when one of them worked, and
+// never rejects, so a refusal leaves no uncaught error. `field`, when
+// given, is the read-only field holding the text: it is the one selected
+// for the fallback, and it stays selected when neither worked, so the
+// person can copy it by hand.
+const COPY_BY_HAND = "Press Ctrl+C or Cmd+C to copy."
 
-// Copies text to the clipboard with a fallback for non-secure contexts, and
-// announces the confirmation in the polite status region for screen readers.
-const copyToClipboard = async (text, announcement) => {
-  let ok = false
+const copyText = async (text, field) => {
   if (navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text)
-      ok = true
+      return true
     } catch (_error) {
-      // Fall through to execCommand fallback.
+      // Refused: try the fallback.
     }
   }
-  if (!ok) {
-    const ta = document.createElement("textarea")
-    ta.value = text
-    ta.setAttribute("readonly", "")
-    ta.style.position = "fixed"
-    ta.style.opacity = "0"
-    document.body.appendChild(ta)
-    ta.select()
-    try { ok = document.execCommand("copy") } catch (_error) {}
-    ta.remove()
+  let ok = false
+  const target = field || document.createElement("textarea")
+  if (!field) {
+    target.value = text
+    target.setAttribute("readonly", "")
+    target.style.position = "fixed"
+    target.style.opacity = "0"
+    document.body.appendChild(target)
   }
-  if (ok && announcement) {
-    const status = document.getElementById("clipboard-status")
-    if (status) {
-      status.textContent = ""
-      requestAnimationFrame(() => { status.textContent = announcement })
-    }
-  }
+  target.focus({preventScroll: true})
+  target.select()
+  try { ok = document.execCommand("copy") === true } catch (_error) { ok = false }
+  if (!field) target.remove()
   return ok
 }
+
+// Announces a sentence in the polite status region, for screen readers.
+const announce = text => {
+  const status = document.getElementById("clipboard-status")
+  if (!status) return
+  status.textContent = ""
+  requestAnimationFrame(() => { status.textContent = text })
+}
+
+// Copies a read-only field (a token, an invite link, the Connect panel's
+// command): `JS.dispatch("techat:copy", to: field, detail: %{note: id})`.
+// The note, the element with that id, says "Copied." when the text is on
+// the clipboard, and otherwise asks for Ctrl+C or Cmd+C with the field
+// still selected.
+window.addEventListener("techat:copy", async e => {
+  const field = e.target
+  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return
+  const note = e.detail?.note ? document.getElementById(e.detail.note) : null
+  const ok = await copyText(field.value, field)
+  if (!ok) {
+    field.focus({preventScroll: true})
+    field.select()
+  }
+  if (!note) return
+  note.textContent = ok ? "Copied." : COPY_BY_HAND
+  note.dataset.copied = ok ? "true" : "false"
+  note.classList.toggle("text-success", ok)
+  note.classList.toggle("text-base-content", !ok)
+  note.classList.remove("hidden")
+})
 
 const copyTimers = new WeakMap()
 
@@ -460,17 +481,26 @@ document.addEventListener("click", async e => {
   if (codeBtn) {
     const code = codeBtn.closest(".code-block")?.querySelector("pre code")
     if (!code) return
-    await copyToClipboard(code.textContent ?? "", "Code copied")
+    const ok = await copyText(code.textContent ?? "")
     clearTimeout(copyTimers.get(codeBtn))
-    codeBtn.dataset.copied = "true"
-    codeBtn.textContent = "Copied"
-    codeBtn.setAttribute("aria-label", "Copied")
+    codeBtn.dataset.copied = ok ? "true" : "false"
+    if (ok) {
+      codeBtn.textContent = "Copied"
+      codeBtn.setAttribute("aria-label", "Copied")
+      announce("Code copied")
+    } else {
+      // The code itself is selected, for copying by hand.
+      window.getSelection()?.selectAllChildren(code)
+      codeBtn.textContent = COPY_BY_HAND
+      codeBtn.setAttribute("aria-label", COPY_BY_HAND)
+      announce(COPY_BY_HAND)
+    }
     copyTimers.set(codeBtn, setTimeout(() => {
       if (!codeBtn.isConnected) return
       delete codeBtn.dataset.copied
       codeBtn.textContent = "Copy"
       codeBtn.setAttribute("aria-label", "Copy code")
-    }, 1500))
+    }, ok ? 1500 : 4000))
     return
   }
 
@@ -479,24 +509,28 @@ document.addEventListener("click", async e => {
     const path = linkBtn.getAttribute("data-copy-link")
     if (!path) return
     const url = new URL(path, window.location.origin).href
-    await copyToClipboard(url, "Link copied")
+    const ok = await copyText(url)
     clearTimeout(copyTimers.get(linkBtn))
     if (!linkBtn.dataset.origHtml) {
       linkBtn.dataset.origHtml = linkBtn.innerHTML
       linkBtn.dataset.wasSquare = String(linkBtn.classList.contains("btn-square"))
     }
-    linkBtn.dataset.copied = "true"
+    // A link has no field to leave selected: when the browser refuses, the
+    // button says so rather than claim it worked.
+    const said = ok ? "Copied" : "Not copied"
+    linkBtn.dataset.copied = ok ? "true" : "false"
     linkBtn.classList.remove("btn-square")
-    linkBtn.classList.add("px-2", "text-primary")
-    linkBtn.textContent = "Copied"
-    linkBtn.setAttribute("aria-label", "Copied")
-    linkBtn.setAttribute("title", "Copied")
+    linkBtn.classList.add("px-2", ok ? "text-primary" : "text-base-content")
+    linkBtn.textContent = said
+    linkBtn.setAttribute("aria-label", said)
+    linkBtn.setAttribute("title", ok ? said : "The browser did not allow copying")
+    announce(ok ? "Link copied" : "The link was not copied: the browser did not allow it.")
     copyTimers.set(linkBtn, setTimeout(() => {
       if (!linkBtn.isConnected) return
       delete linkBtn.dataset.copied
       if (linkBtn.dataset.origHtml) linkBtn.innerHTML = linkBtn.dataset.origHtml
       if (linkBtn.dataset.wasSquare === "true") linkBtn.classList.add("btn-square")
-      linkBtn.classList.remove("px-2", "text-primary")
+      linkBtn.classList.remove("px-2", "text-primary", "text-base-content")
       linkBtn.setAttribute("aria-label", "Copy link")
       linkBtn.setAttribute("title", "Copy link")
     }, 1500))

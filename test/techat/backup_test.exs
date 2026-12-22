@@ -217,22 +217,10 @@ defmodule Techat.BackupTest do
   describe "a restore killed while it moves files" do
     # What the data folder holds, apart from what a restore adds to it.
     defp data(dir) do
-      settle(dir)
-
       dir
       |> listing()
       |> Enum.reject(fn {path, _, _, _} -> path =~ ~r/\A(\.restore|before-restore)-/ end)
       |> Enum.sort()
-    end
-
-    # A database's last connection checkpoints it and removes its
-    # write-ahead files as it closes, a moment after the repo has stopped.
-    defp settle(dir, tries \\ 100) do
-      if Path.wildcard(Path.join(dir, "techat.db-*")) != [] and tries > 0 do
-        :erlang.garbage_collect()
-        Process.sleep(20)
-        settle(dir, tries - 1)
-      end
     end
 
     # Runs a restore in its own process and kills it after its nth rename;
@@ -367,7 +355,6 @@ defmodule Techat.BackupTest do
 
     test "with a journal that cannot be read, or names a path, touches nothing", ctx do
       seed(ctx)
-      settle(ctx.dir)
       kept = Path.join(ctx.dir, "before-restore-20261210T000000Z-00000000")
       File.mkdir_p!(kept)
 
@@ -509,7 +496,6 @@ defmodule Techat.BackupTest do
     end
 
     defp refused(ctx, archive, pattern) do
-      settle(ctx.dir)
       before = listing(ctx.dir)
       assert {:error, reason} = Backup.restore(archive, ctx.dir, force: true)
       assert reason =~ pattern
@@ -594,7 +580,6 @@ defmodule Techat.BackupTest do
       archive = craft(ctx, base(ctx) ++ [{"uploads/ab/cd/" <> String.duplicate("ef", 16), big}])
       assert File.stat!(archive).size < 1_000_000
 
-      settle(ctx.dir)
       before = listing(ctx.dir)
 
       assert {:error, reason} =
@@ -841,6 +826,74 @@ defmodule Techat.BackupTest do
     Database.with_repo(Path.join(kept, "techat.db"), fn _ ->
       assert [["active"]] = Repo.query!("SELECT status FROM link_connections").rows
     end)
+  end
+
+  # #140: the database moves into place right after `pause_restored`, its
+  # last repo step. The move must find that repo's connections closed: no
+  # write-ahead file left beside it in the staging folder, and the pause
+  # already in the file that moved.
+  test "a restore moves its database only once its last connection has closed", ctx do
+    seed(ctx, 1)
+    archive = Path.join(ctx.root, "backup.tar.gz")
+    {:ok, _} = Backup.create(ctx.dir, archive)
+    db = Path.join(ctx.dir, "techat.db")
+
+    for round <- 1..20 do
+      hook = fn to ->
+        if to == db do
+          left = Path.wildcard(Path.join(ctx.dir, ".restore-*/new/techat.db-*"))
+          send(self(), {:moved, left, outbound_paused_in_file(db)})
+        end
+
+        :ok
+      end
+
+      assert {:ok, %{outbound_paused: true}} =
+               Backup.restore(archive, ctx.dir, force: true, after_rename: hook)
+
+      assert_received {:moved, left, paused}
+      assert left == [], "round #{round}: #{inspect(left)} beside the database as it moved"
+      assert paused, "round #{round}: the pause was not in the database that moved"
+      assert Path.wildcard(Path.join(ctx.dir, "techat.db-*")) == []
+    end
+  end
+
+  test "with_repo returns once its connections have closed and the file is whole", ctx do
+    {:ok, _, _} = Database.migrate(ctx.db)
+
+    for round <- 1..20 do
+      Database.with_repo(ctx.db, fn _ ->
+        Repo.query!(
+          "INSERT INTO instance_settings (key, value, updated_at) " <>
+            "VALUES ('outbound_paused', ?1, ?2) " <>
+            "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+          [to_string(rem(round, 2) == 1), now()]
+        )
+      end)
+
+      assert Path.wildcard(ctx.db <> "-*") == [], "round #{round}"
+      assert outbound_paused_in_file(ctx.db) == (rem(round, 2) == 1), "round #{round}"
+    end
+  end
+
+  # Read straight from the file, read-only and ignoring any write-ahead file
+  # (`immutable=1`), so what it holds is what moved.
+  defp outbound_paused_in_file(path) do
+    {:ok, db} = Exqlite.Sqlite3.open("file:#{path}?immutable=1", mode: :readonly)
+
+    try do
+      {:ok, stmt} =
+        Exqlite.Sqlite3.prepare(
+          db,
+          "SELECT value FROM instance_settings WHERE key = 'outbound_paused'"
+        )
+
+      {:ok, rows} = Exqlite.Sqlite3.fetch_all(db, stmt)
+      Exqlite.Sqlite3.release(db, stmt)
+      rows == [["true"]]
+    after
+      Exqlite.Sqlite3.close(db)
+    end
   end
 
   test "an empty search index is rebuilt after a restore", ctx do

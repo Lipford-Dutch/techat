@@ -870,6 +870,15 @@ full row.
   read-only `code` field with a Copy button, on `surface-200`, with the
   line "This is the only time the link is shown." An agent's token (M6)
   uses the same pattern: "This is the only time the token is shown."
+- **Copy (#136):** every Copy button (a one-time link or token, the
+  Connect panel's command, a pairing code or signing secret, a code
+  block, Copy link) says "Copied" only when the text is on the clipboard:
+  the Clipboard API first, then `execCommand("copy")` when the browser
+  refuses it. When neither works, a field's note under its Copy button
+  reads "Press Ctrl+C or Cmd+C to copy." in `base-content` (not
+  `success`) with the field still selected; a code block's button says the
+  same with the code selected; Copy link, which has nothing to select,
+  says "Not copied". The same sentence goes to the polite status region.
 - **Owners:** Members lists each person's actions on their row. **Make
   owner** (`btn-sm`) and **Remove owner** (`btn-error btn-outline`) both
   ask first and say what changes: "Sam will be able to invite and
