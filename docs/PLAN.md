@@ -1276,7 +1276,9 @@ Decided in M12 (2026-11-30):
     take it; the upload temp folder is emptied only once it is taken.
     Asking whether it is held only reads the file and taking it reserves
     the file, which readers cannot prevent, so asking never keeps a server,
-    a backup or a restore from starting (`Techat.FileLock`).
+    a backup or a restore from starting. The one exception is a program
+    stopped just as it begins to read: a server that could not be seen to
+    hold the folder does not start (`Techat.FileLock`).
 128. **What a backup is** (`Techat.Backup`): one `.tar.gz`, mode 0600,
     never replacing a file (it is put in place with a hard link, or across
     file systems through a private partial file beside it), holding
