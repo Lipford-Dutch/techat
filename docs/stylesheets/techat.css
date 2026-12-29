@@ -49,21 +49,12 @@
   --md-footer-fg-color: #edf0f5;
   --md-footer-fg-color--light: #98a1b3;
   --md-footer-fg-color--lighter: #677084;
-  --md-admonition-bg-color: #ffffff;
   --md-shadow-z1: none;
   --md-shadow-z2: none;
   --md-shadow-z3: none;
   --techat-surface: #f6f7f9;               /* surface-200 */
   --techat-surface-strong: #eaedf2;        /* surface-300 */
   --techat-border: #e2e5ec;                /* line */
-  --techat-agent: #3b569c;
-  --techat-agent-tint: #eaf0fb;
-  --techat-waiting: #8f5700;
-  --techat-waiting-tint: #fcf1d8;
-  --techat-success: #1f6f3d;
-  --techat-success-tint: #ebf7ef;
-  --techat-danger: #be2222;
-  --techat-danger-tint: #fdf0f0;
   --techat-mention-tint: #e6f5f2;
 }
 
@@ -92,21 +83,12 @@
   --md-typeset-table-color: #282d38;
   --md-footer-bg-color: #171a20;
   --md-footer-bg-color--dark: #111317;
-  --md-admonition-bg-color: #171a20;
   --md-shadow-z1: none;
   --md-shadow-z2: none;
   --md-shadow-z3: none;
   --techat-surface: #171a20;               /* surface-200 */
   --techat-surface-strong: #22262f;        /* surface-300 */
   --techat-border: #282d38;                /* line */
-  --techat-agent: #8baeff;
-  --techat-agent-tint: #182338;
-  --techat-waiting: #eab347;
-  --techat-waiting-tint: #33260e;
-  --techat-success: #5cd67a;
-  --techat-success-tint: #12291a;
-  --techat-danger: #f87171;
-  --techat-danger-tint: #2e1515;
   --techat-mention-tint: #102a27;
 }
 
@@ -227,20 +209,6 @@
   border-radius: 12px;
 }
 
-.md-typeset .admonition,
-.md-typeset details {
-  box-shadow: none;
-  border-width: 1px;
-  border-style: solid;
-  border-radius: 0.5rem;
-  overflow: hidden;
-}
-.md-typeset .admonition-title,
-.md-typeset summary {
-  border-bottom: 1px solid var(--techat-border);
-  font-weight: 600;
-}
-
 /* Links are underlined, as in the app, so color is never the only cue. */
 .md-typeset a:not(.headerlink) {
   text-decoration: underline;
@@ -252,110 +220,6 @@
 :focus-visible {
   outline: 2px solid var(--md-typeset-a-color);
   outline-offset: 2px;
-}
-
-/* Admonitions: Material gives each kind its own colors; these are techat's.
-   Notes use the agent's steel-indigo, warnings the amber of what waits on you. */
-.md-typeset .admonition.note,
-.md-typeset .admonition.info,
-.md-typeset .admonition.abstract,
-.md-typeset details.note,
-.md-typeset details.info,
-.md-typeset details.abstract {
-  border-color: color-mix(in oklab, var(--techat-agent) 35%, var(--techat-border));
-  background-color: var(--techat-agent-tint);
-}
-.md-typeset .note > .admonition-title,
-.md-typeset .info > .admonition-title,
-.md-typeset .abstract > .admonition-title,
-.md-typeset .note > summary,
-.md-typeset .info > summary,
-.md-typeset .abstract > summary {
-  background-color: var(--techat-agent-tint);
-  border-bottom-color: color-mix(in oklab, var(--techat-agent) 22%, transparent);
-}
-.md-typeset .note > .admonition-title::before,
-.md-typeset .info > .admonition-title::before,
-.md-typeset .abstract > .admonition-title::before,
-.md-typeset .note > summary::before,
-.md-typeset .info > summary::before,
-.md-typeset .abstract > summary::before {
-  background-color: var(--techat-agent);
-}
-
-.md-typeset .admonition.warning,
-.md-typeset .admonition.question,
-.md-typeset .admonition.example,
-.md-typeset details.warning,
-.md-typeset details.question,
-.md-typeset details.example {
-  border-color: color-mix(in oklab, var(--techat-waiting) 35%, var(--techat-border));
-  background-color: var(--techat-waiting-tint);
-}
-.md-typeset .warning > .admonition-title,
-.md-typeset .question > .admonition-title,
-.md-typeset .example > .admonition-title,
-.md-typeset .warning > summary,
-.md-typeset .question > summary,
-.md-typeset .example > summary {
-  background-color: var(--techat-waiting-tint);
-  border-bottom-color: color-mix(in oklab, var(--techat-waiting) 22%, transparent);
-}
-.md-typeset .warning > .admonition-title::before,
-.md-typeset .question > .admonition-title::before,
-.md-typeset .example > .admonition-title::before,
-.md-typeset .warning > summary::before,
-.md-typeset .question > summary::before,
-.md-typeset .example > summary::before {
-  background-color: var(--techat-waiting);
-}
-
-.md-typeset .admonition.tip,
-.md-typeset .admonition.success,
-.md-typeset details.tip,
-.md-typeset details.success {
-  border-color: color-mix(in oklab, var(--techat-success) 35%, var(--techat-border));
-  background-color: var(--techat-success-tint);
-}
-.md-typeset .tip > .admonition-title,
-.md-typeset .success > .admonition-title,
-.md-typeset .tip > summary,
-.md-typeset .success > summary {
-  background-color: var(--techat-success-tint);
-  border-bottom-color: color-mix(in oklab, var(--techat-success) 22%, transparent);
-}
-.md-typeset .tip > .admonition-title::before,
-.md-typeset .success > .admonition-title::before,
-.md-typeset .tip > summary::before,
-.md-typeset .success > summary::before {
-  background-color: var(--techat-success);
-}
-
-.md-typeset .admonition.danger,
-.md-typeset .admonition.failure,
-.md-typeset .admonition.bug,
-.md-typeset details.danger,
-.md-typeset details.failure,
-.md-typeset details.bug {
-  border-color: color-mix(in oklab, var(--techat-danger) 35%, var(--techat-border));
-  background-color: var(--techat-danger-tint);
-}
-.md-typeset .danger > .admonition-title,
-.md-typeset .failure > .admonition-title,
-.md-typeset .bug > .admonition-title,
-.md-typeset .danger > summary,
-.md-typeset .failure > summary,
-.md-typeset .bug > summary {
-  background-color: var(--techat-danger-tint);
-  border-bottom-color: color-mix(in oklab, var(--techat-danger) 22%, transparent);
-}
-.md-typeset .danger > .admonition-title::before,
-.md-typeset .failure > .admonition-title::before,
-.md-typeset .bug > .admonition-title::before,
-.md-typeset .danger > summary::before,
-.md-typeset .failure > summary::before,
-.md-typeset .bug > summary::before {
-  background-color: var(--techat-danger);
 }
 
 @media (prefers-reduced-motion: reduce) {
