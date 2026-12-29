@@ -452,10 +452,10 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
 
   # Every connection of the pool is taken until these processes are told to
   # release them.
-  defp take_pool do
+  defp take_pool(connections \\ 3) do
     test = self()
 
-    for _ <- 1..3 do
+    for _ <- 1..connections do
       pid =
         spawn_link(fn ->
           Repo.checkout(fn ->
@@ -709,6 +709,33 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       assert eventually(fn -> not Techat.ServingLock.held?(dir) end, 10_000, 20)
     end
 
+    test "2. an image posted while the worker waits for a connection is made", ctx do
+      left = left_by_last_server(ctx)
+      holders = take_pool(2)
+
+      # The last connection is this test's, which posts through it.
+      posted =
+        Repo.checkout(fn ->
+          capture_log(fn ->
+            start_server()
+            assert %{retry: timer} = :sys.get_state(Thumbnailer, 30_000)
+            assert timer
+          end)
+
+          post_while_asking(ctx, Process.whereis(Thumbnailer), 20)
+        end)
+
+      for pid <- holders, do: send(pid, :release)
+      for _ <- holders, do: assert_receive(:released)
+      idle()
+      assert outcomes(rows(left)) == [{"none", "interrupted"}]
+
+      for message <- posted do
+        assert outcomes(rows(message)) == [{"made", nil}]
+        assert announced(message) == [[{"made", nil}]]
+      end
+    end
+
     # However many queries the worker makes before it is idle, it is paused
     # after each in turn, and an image is posted there. Its message to the
     # worker then waits in the mailbox.
@@ -776,6 +803,23 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       idle()
       assert outcomes(rows(left)) == [{"pending", nil}]
       assert outcomes(rows(full)) == [{"none", "queue_full"}]
+    end
+  end
+
+  # Posts an image while the worker is waiting for a connection, so that its
+  # message stays in the mailbox. On a slow machine the worker may have
+  # given up meanwhile: then once more. Returns every message posted.
+  defp post_while_asking(ctx, worker, tries) do
+    waiting = {:current_function, {DBConnection.Holder, :checkout_call, 5}}
+    assert eventually(fn -> Process.info(worker, :current_function) == waiting end, 5_000, 1)
+    message = post(ctx, [image(:png, 64, 32)])
+    [%{id: id, thumbnail_status: "pending"}] = rows(message)
+    {:messages, mailbox} = Process.info(worker, :messages)
+
+    cond do
+      Enum.any?(mailbox, &match?({:"$gen_cast", {:enqueue, ^id, _}}, &1)) -> [message]
+      tries > 1 -> [message | post_while_asking(ctx, worker, tries - 1)]
+      true -> flunk("the worker never waited long enough")
     end
   end
 
