@@ -565,6 +565,16 @@ impl ProfileStore {
         })
     }
 
+    /// Removes a remote profile and saves the rest to `path`. When the save
+    /// fails the profile stays, so the caller can report it and try again.
+    pub fn remove_remote_and_save(&mut self, id: &str, path: &Path) -> Result<bool, String> {
+        let mut next = self.clone();
+        let was_active = next.remove_remote(id)?;
+        next.save(path)?;
+        *self = next;
+        Ok(was_active)
+    }
+
     /// Removes a remote profile. Returns `Ok(true)` if the removed profile was active
     /// (in which case `active_profile_id` falls back to `local`).
     pub fn remove_remote(&mut self, id: &str) -> Result<bool, String> {
@@ -871,6 +881,45 @@ mod tests {
             assert!(seen.insert(id), "two elements have the id {id}");
         }
         assert!(seen.contains("btn-download"));
+    }
+
+    // The form's own error line is hidden with the form, which is usually
+    // closed when someone presses Remove.
+    #[test]
+    fn a_failed_remove_is_shown_beside_the_server_list() {
+        let page = include_str!("../../ui/index.html");
+        let (_, list) = page.split_once("<ul id=\"profiles\"").unwrap();
+        let (beside_list, _) = list.split_once("<form id=\"remote-form\"").unwrap();
+        assert!(
+            beside_list.contains("id=\"list-error\" class=\"form-error hidden\" role=\"alert\"")
+        );
+
+        let (_, remove) = page.split_once("async function remove(id) {").unwrap();
+        let (_, failed) = remove.split_once("} catch (err) {").unwrap();
+        let (failed, _) = failed.split_once('}').unwrap();
+        assert!(failed.contains("showMessage(listError, err);"), "{failed}");
+    }
+
+    #[test]
+    fn a_failed_remove_keeps_the_server_for_another_try() {
+        let path = temp_config_path("failed-remove");
+        let dir = path.parent().unwrap();
+        // A folder where the file goes makes the save fail.
+        fs::create_dir_all(path.join("keep")).unwrap();
+        let mut store = ProfileStore::default();
+        let id = store
+            .add_remote("Team chat", "https://techat.example.org")
+            .unwrap()
+            .id;
+        store.select_profile(&id).unwrap();
+
+        assert!(store.remove_remote_and_save(&id, &path).is_err());
+        assert_eq!(store.active_profile().id, id);
+
+        fs::remove_dir_all(&path).unwrap();
+        assert_eq!(store.remove_remote_and_save(&id, &path), Ok(true));
+        assert!(ProfileStore::load(&path).find_profile(&id).is_none());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[cfg(unix)]

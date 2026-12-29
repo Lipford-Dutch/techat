@@ -331,6 +331,7 @@
       <p class="lede">Use the local workspace on this computer, or sign in to a techat server your team runs.</p>
 
       <ul id="profiles" class="profiles"></ul>
+      <p id="list-error" class="form-error hidden" role="alert"></p>
 
       <div id="add-row" class="actions">
         <button id="btn-add" type="button">Add a server</button>
@@ -406,6 +407,7 @@
       var inputName = $("input-name");
       var inputUrl = $("input-url");
       var formError = $("form-error");
+      var listError = $("list-error");
       var btnSubmit = $("btn-form-submit");
       var btnSave = $("btn-form-save");
 
@@ -553,9 +555,13 @@
         }
       }
 
+      function showMessage(el, msg) {
+        el.textContent = msg ? String(msg) : "";
+        el.classList.toggle("hidden", !msg);
+      }
+
       function showFormError(msg) {
-        formError.textContent = msg ? String(msg) : "";
-        formError.classList.toggle("hidden", !msg);
+        showMessage(formError, msg);
       }
 
       function openForm(profile) {
@@ -566,6 +572,7 @@
         inputUrl.value = profile ? profile.url || "" : "";
         inputName.value = profile ? profile.name || "" : "";
         showFormError("");
+        showMessage(listError, "");
         addRow.classList.add("hidden");
         form.classList.remove("hidden");
         inputUrl.focus();
@@ -579,6 +586,7 @@
       }
 
       function openSwitcher() {
+        showMessage(listError, "");
         renderProfiles();
         setView("switcher");
       }
@@ -670,13 +678,15 @@
 
       async function remove(id) {
         if (!invoke) return;
+        showMessage(listError, "");
         try {
           state = await invoke("remove_remote_profile", { id: id });
           if (editingId === id) closeForm();
           renderProfiles();
           setView("switcher");
         } catch (err) {
-          showFormError(err);
+          // The form is usually closed here, so say it by the list.
+          showMessage(listError, err);
         }
       }
 
