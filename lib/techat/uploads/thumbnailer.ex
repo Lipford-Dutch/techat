@@ -39,8 +39,10 @@ defmodule Techat.Uploads.Thumbnailer do
   `queue_full` (in any other VM they wait for the server or the backfill).
 
   Any other database error (a full disk, a damaged file) may never clear, so
-  it is logged and that outcome is dropped: the row keeps what it said, and
-  is tried again by the next batch that reads it, a restart or the backfill.
+  it is logged and that outcome is dropped, so the queue goes on; the row
+  keeps what it said. A server's worker looks for such rows, `pending` or
+  `queue_full`, every `Techat.Uploads.Thumbnails.rescan_ms/0` and makes them
+  then, each at most once a round, so nothing waits for a restart.
 
   The database may also refuse or exit from under the worker (a test's
   sandbox, a database being restored): it logs that and goes on. If the
@@ -105,7 +107,9 @@ defmodule Techat.Uploads.Thumbnailer do
       # The timer of the next try, while the database is busy, and how long
       # the one after that waits.
       retry: nil,
-      delay: nil
+      delay: nil,
+      # Whether a server's worker has its timer for looking again.
+      looking: false
     }
 
     {:ok, state, {:continue, :recover}}
@@ -153,6 +157,13 @@ defmodule Techat.Uploads.Thumbnailer do
   # timer again, and the rest wait with it.
   def handle_info(:retry, state),
     do: {:noreply, %{state | retry: nil} |> recover() |> settle() |> next()}
+
+  # Rows an error left without an outcome, once what the last server left is
+  # told apart from them.
+  def handle_info(:look_again, state) do
+    state = if state.recover == false, do: %{state | rescan: 0}, else: recover(state)
+    {:noreply, state |> look_later() |> next()}
+  end
 
   # A job that already finished (its exit, or an image it sent late), or
   # its timer.
@@ -392,6 +403,7 @@ defmodule Techat.Uploads.Thumbnailer do
 
       lock when is_pid(lock) ->
         state = %{state | serving: true}
+        state = if state.looking, do: state, else: look_later(state)
 
         state =
           if :persistent_term.get({__MODULE__, :recovered_for}, nil) == lock,
@@ -406,16 +418,22 @@ defmodule Techat.Uploads.Thumbnailer do
     end
   end
 
+  defp look_later(state) do
+    Process.send_after(self(), :look_again, Thumbnails.rescan_ms())
+    %{state | looking: true}
+  end
+
   # At a server's start: every row left `pending`, up to the last one there
   # was when the worker started, since posts may come in while it waits for
-  # the database.
+  # the database. When an error stops this it is done at the next look, and
+  # until then those rows are left alone: batches start after them.
   defp interrupt(%{recover: true} = state) do
     :counters.put(in_flight(), 1, 0)
 
     case safely(&Thumbnails.last_id/0) do
       :busy -> retry_later(state)
       id when is_integer(id) -> interrupt(%{state | recover: {:until, id}})
-      _ -> %{state | recover: false}
+      _ -> state
     end
   end
 
@@ -429,7 +447,7 @@ defmodule Techat.Uploads.Thumbnailer do
         %{state | recover: false, rescan: 0, unsettled: steps ++ state.unsettled}
 
       _ ->
-        %{state | recover: false}
+        state
     end
   end
 

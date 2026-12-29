@@ -58,6 +58,7 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
 
   setup %{db: db} do
     Techat.DataCase.reset_limits_and_uploads()
+    Repo.query!("DROP TRIGGER IF EXISTS refuse")
     Repo.delete_all(Upload)
     thumbnail_config(retry_ms: 20)
     member = member_fixture()
@@ -407,9 +408,18 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     peer
   end
 
-  test "images posted before the worker could look at what the last server left are not part of it",
-       ctx do
-    thumbnail_config(max_queue: 1, retry_ms: 500)
+  for {name, limits, count} <- [
+        {"a queue of one", [max_queue: 1], 4},
+        {"the default queue", [], 30}
+      ] do
+    test "images posted before the worker could look at what the last server left are not part of it (#{name})",
+         ctx do
+      posted_before_recovery(ctx, unquote(limits), unquote(count))
+    end
+  end
+
+  defp posted_before_recovery(ctx, limits, count) do
+    thumbnail_config([retry_ms: 1_000] ++ limits)
     :sys.suspend(Thumbnailer)
     left = post(ctx, [image(:png, 64, 32)])
     test = self()
@@ -442,10 +452,67 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     for pid <- holders, do: send(pid, :release)
     for _ <- holders, do: assert_receive(:released)
 
-    messages = for _ <- 1..4, do: post(ctx, [image(:png, 64, 32)])
+    messages = for _ <- 1..count, do: post(ctx, [image(:png, 64, 32)])
     idle()
     assert outcomes(rows(left)) == [{"none", "interrupted"}]
     for message <- messages, do: assert(outcomes(rows(message)) == [{"made", nil}])
+  end
+
+  test "a row an error left without an outcome is made at the next look, with no restart", ctx do
+    thumbnail_config(rescan_ms: 400)
+    serve()
+    :sys.suspend(Thumbnailer)
+    message = post(ctx, [image(:png, 64, 32)])
+    [upload] = rows(message)
+    refuse_updates(upload)
+
+    capture_log(fn ->
+      :sys.resume(Thumbnailer)
+      assert_receive {:query, :error, "UPDATE" <> _}
+      idle()
+    end)
+
+    assert outcomes(rows(message)) == [{"pending", nil}]
+    Repo.query!("DROP TRIGGER refuse")
+    assert_announced(message, [{"made", nil}])
+    # Later looks find nothing to do.
+    renders = watch_renders()
+    Process.sleep(1_000)
+    assert renders.() == []
+    assert announced(message) == []
+  end
+
+  test "what the last server left is not made when an error stops it being marked", ctx do
+    thumbnail_config(rescan_ms: 400)
+    :sys.suspend(Thumbnailer)
+    left = post(ctx, [image(:png, 64, 32)])
+    [upload] = rows(left)
+    refuse_updates(upload)
+    renders = watch_renders()
+
+    capture_log(fn ->
+      start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
+      restart_worker()
+      assert_receive {:query, :error, "UPDATE" <> _}
+      # Again at the next look, and a new image is made meanwhile.
+      fresh = post(ctx, [image(:png, 64, 32)])
+      assert_announced(fresh, [{"made", nil}])
+      [%{id: fresh_id}] = rows(fresh)
+      assert_receive {:query, :error, "UPDATE" <> _}
+      assert renders.() == [fresh_id]
+    end)
+
+    Repo.query!("DROP TRIGGER refuse")
+    assert_announced(left, [{"none", "interrupted"}])
+    assert renders.() == []
+  end
+
+  # An error that is not a busy database, for one row.
+  defp refuse_updates(upload) do
+    Repo.query!("""
+    CREATE TRIGGER refuse BEFORE UPDATE ON uploads WHEN old.id = #{upload.id}
+    BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END
+    """)
   end
 
   test "images past the queue's length wait on disk, not in memory, and are all made", ctx do
@@ -520,10 +587,7 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     message = post(ctx, [image(:png, 64, 32), image(:png, 64, 32)])
     [first, _] = rows(message)
 
-    Repo.query!("""
-    CREATE TRIGGER refuse BEFORE UPDATE ON uploads WHEN old.id = #{first.id}
-    BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END
-    """)
+    refuse_updates(first)
 
     log =
       capture_log(fn ->

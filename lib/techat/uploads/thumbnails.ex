@@ -78,6 +78,9 @@ defmodule Techat.Uploads.Thumbnails do
   @doc "The longest it waits between two tries, in milliseconds."
   def max_retry_ms, do: config(:max_retry_ms, 60_000)
 
+  @doc "How often a server's worker looks for images left without an outcome, in milliseconds."
+  def rescan_ms, do: config(:rescan_ms, 300_000)
+
   @doc "How many thumbnails may wait for the worker."
   def max_queue, do: config(:max_queue, 50)
 

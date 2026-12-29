@@ -1624,8 +1624,9 @@ Decided in M12 (2026-11-30):
     what it could not save, starts nothing else and tries again, 5 seconds
     later at first and at most a minute apart; images that find the queue
     full meanwhile wait on disk as `pending`. A running server owns every
-    `pending` and `queue_full` row, so the backfill leaves both to it
-    (#200, #208). A thumbnail is sent `private, no-cache` with
+    `pending` and `queue_full` row, so the backfill leaves both to it,
+    and its worker looks for any left behind by another error every 5
+    minutes (#200, #208). A thumbnail is sent `private, no-cache` with
     its stored name as ETag, so access is asked again on each use and a
     kept copy costs a 304. **Known risk, accepted for
     v1.4.0:** libvips is a NIF in the server's own VM, so a decoder crash
