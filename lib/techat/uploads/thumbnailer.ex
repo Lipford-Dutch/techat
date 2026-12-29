@@ -100,6 +100,14 @@ defmodule Techat.Uploads.Thumbnailer do
      `rescan_ms/0` ago or more. A row marked `queue_full` was handed over
      already. Only a worker's first pass reads every `pending` row, and
      rule 7 covers a post under way then.
+  9. **What is saved is announced, at least once.** They are two steps, and
+     the worker may die between them. So an image is written down outside
+     the worker before its outcome is saved, as the one being made or as one
+     to be marked `interrupted`, and crossed off only after its message went
+     out. The next worker announces every one still written down, with what
+     its row says, whether that is a thumbnail, a reason or `interrupted`; an
+     announcement that failed is written down too. A row saved as
+     `queue_full` needs none of this: it is made, and announced then.
 
   Whatever the outcome, the message is sent out again, so an open page
   swaps the placeholder for the thumbnail or for "No preview".
@@ -147,7 +155,7 @@ defmodule Techat.Uploads.Thumbnailer do
     if Thumbnails.auto?() and Thumbnails.migrated?() do
       facts = :atomics.new(2, [])
       :atomics.put(facts, @line, Thumbnails.last_id())
-      :persistent_term.put({__MODULE__, :died}, [])
+      :persistent_term.put({__MODULE__, :closing}, [])
       :persistent_term.put({__MODULE__, :server}, facts)
     end
 
@@ -192,8 +200,9 @@ defmodule Techat.Uploads.Thumbnailer do
       rescan: nil,
       # Outcomes not yet saved and announced, oldest first: `{step, from}`.
       unsettled: [],
-      # Images a worker died making, not yet marked: not made again.
-      died: died(server),
+      # Images to be marked interrupted, unless they have an outcome, and
+      # announced: not made again.
+      closing: closing(server),
       # Images that found the queue full while the database was busy, still
       # to be marked so.
       owed: [],
@@ -211,22 +220,30 @@ defmodule Techat.Uploads.Thumbnailer do
     {:ok, state, {:continue, :recover}}
   end
 
-  # Kept outside the worker until each is marked, as this one may die too.
-  defp died(nil), do: []
+  # Kept outside the worker until each is announced, as this one may die too.
+  # The image the last one was making when it died is another.
+  defp closing(nil), do: []
 
-  defp died(server) do
-    died = :persistent_term.get({__MODULE__, :died}, [])
+  defp closing(server) do
+    ids = :persistent_term.get({__MODULE__, :closing}, [])
 
     case :atomics.get(server, @in_flight) do
       0 ->
-        died
+        ids
 
       id ->
-        died = Enum.uniq([id | died])
-        :persistent_term.put({__MODULE__, :died}, died)
+        ids = Enum.uniq([id | ids])
+        :persistent_term.put({__MODULE__, :closing}, ids)
         :atomics.put(server, @in_flight, 0)
-        died
+        ids
     end
+  end
+
+  # Written down before the row changes, or before what else kept it is
+  # cleared: whenever the worker dies, the next one finds it.
+  defp keep(state, closing) do
+    :persistent_term.put({__MODULE__, :closing}, closing)
+    %{state | closing: closing}
   end
 
   @impl true
@@ -282,9 +299,9 @@ defmodule Techat.Uploads.Thumbnailer do
   # its timer.
   def handle_info(_message, state), do: {:noreply, state, {:continue, :collect}}
 
-  # What the last server left first, then what a worker died making, then
-  # what could not be saved, then the queue.
-  defp go_on(state), do: state |> mark_left() |> mark_died() |> settle() |> next()
+  # What the last server left first, then what is to be closed, then what
+  # could not be saved, then the queue.
+  defp go_on(state), do: state |> mark_left() |> close() |> settle() |> next()
 
   # An image the worker has, from a batch whose message came later, is not
   # queued twice: its outcome is still to be announced. One it is done with
@@ -313,7 +330,7 @@ defmodule Techat.Uploads.Thumbnailer do
   end
 
   defp has?(state, id) do
-    id in state.died or
+    id in state.closing or
       (state.running != nil and state.running.id == id) or
       Enum.any?(state.unsettled, fn {{_, unsettled, _}, _} -> unsettled == id end) or
       Enum.any?(state.lanes, fn {_, queue} -> :queue.any(fn {i, _} -> i == id end, queue) end)
@@ -431,7 +448,7 @@ defmodule Techat.Uploads.Thumbnailer do
     # What the last server left is not queued, marked yet or not.
     after_id = max(state.rescan, line(state))
 
-    case safely(fn -> Thumbnails.unqueued(after_id, limit, state.known, state.died) end) do
+    case safely(fn -> Thumbnails.unqueued(after_id, limit, state.known, state.closing) end) do
       :busy ->
         retry_later(state)
 
@@ -481,7 +498,17 @@ defmodule Techat.Uploads.Thumbnailer do
       {:then, step} ->
         settle(%{state | unsettled: [{step, from} | rest], delay: nil})
 
-      outcome ->
+      told_or_failed ->
+        {state, outcome} =
+          case {told_or_failed, step} do
+            {{:told, outcome}, _} -> {state, outcome}
+            # Made after all, and announced then.
+            {_, {:announce, _, {:none, :queue_full}}} -> {state, {:none, :queue_full}}
+            # Saved, and nobody has heard: at the next look.
+            {_, {:announce, _, outcome}} -> {to_close(state, id), outcome}
+            {failed, _} -> {state, failed}
+          end
+
         # This image is done with: a worker that replaces this one must not
         # announce it again, whatever else still waits.
         if state.server && :atomics.get(state.server, @in_flight) == id, do: in_flight(state, 0)
@@ -509,7 +536,7 @@ defmodule Techat.Uploads.Thumbnailer do
     end
   end
 
-  defp take({:save, _id, {:error, :gone}}), do: {:none, :gone}
+  defp take({:save, _id, {:error, :gone}}), do: {:told, {:none, :gone}}
 
   defp take({:save, id, {:error, reason}}) do
     if reason not in [:already_made, :settled], do: Thumbnails.mark_none(id, reason)
@@ -518,8 +545,11 @@ defmodule Techat.Uploads.Thumbnailer do
 
   defp take({:announce, id, outcome}) do
     Thumbnails.announce(id)
-    outcome
+    {:told, outcome}
   end
+
+  defp to_close(%{server: nil} = state, _id), do: state
+  defp to_close(state, id), do: keep(state, Enum.uniq([id | state.closing]))
 
   defp retry_later(%{retry: nil} = state) do
     delay = state.delay || Thumbnails.retry_ms()
@@ -530,48 +560,55 @@ defmodule Techat.Uploads.Thumbnailer do
   # Marks what the last server left. When an error other than a busy
   # database stops this it is done at the next look.
   defp mark_left(%{retry: nil} = state) do
-    with last when last > 0 <- line(state),
-         ids when is_list(ids) <- safely(fn -> Thumbnails.mark_interrupted(last) end) do
-      :atomics.put(state.server, @line, 0)
-      steps = for id <- ids, do: {{:announce, id, {:none, :interrupted}}, nil}
-      # Older rows that had found the queue full are made after all.
-      %{state | look: true, unsettled: state.unsettled ++ steps}
-    else
-      :busy -> retry_later(state)
-      _ -> state
+    case line(state) do
+      0 -> state
+      last -> mark_left(state, last, safely(fn -> Thumbnails.left_pending(last) end))
     end
   end
 
   defp mark_left(state), do: state
 
-  # Marked and announced, or announced only when its outcome was saved
-  # before the worker died. When an error other than a busy database stops
-  # this it is done at the next look, and until then nothing makes the image.
-  defp mark_died(%{retry: nil, died: [_ | _]} = state) do
-    Enum.reduce_while(state.died, state, fn id, state ->
-      marked =
+  defp mark_left(state, last, ids) when is_list(ids) do
+    state = keep(state, Enum.uniq(ids ++ state.closing))
+
+    case safely(fn -> Thumbnails.mark_interrupted(last) end) do
+      :marked ->
+        :atomics.put(state.server, @line, 0)
+        # Older rows that had found the queue full are made after all.
+        %{state | look: true}
+
+      :busy ->
+        retry_later(state)
+
+      _ ->
+        state
+    end
+  end
+
+  defp mark_left(state, _last, :busy), do: retry_later(state)
+  defp mark_left(state, _last, _error), do: state
+
+  # Marks each and announces it; one that has an outcome is only announced.
+  # When an error other than a busy database stops this it is done at the
+  # next look, and until then nothing makes the image.
+  defp close(%{retry: nil, closing: [_ | _]} = state) do
+    Enum.reduce_while(state.closing, state, fn id, state ->
+      closed =
         safely(fn ->
           Thumbnails.mark_none(id, :interrupted)
           Thumbnails.announce(id)
-          :marked
+          :closed
         end)
 
-      case marked do
-        :marked ->
-          died = List.delete(state.died, id)
-          :persistent_term.put({__MODULE__, :died}, died)
-          {:cont, %{state | died: died}}
-
-        :busy ->
-          {:halt, retry_later(state)}
-
-        _ ->
-          {:cont, state}
+      case closed do
+        :closed -> {:cont, keep(state, List.delete(state.closing, id))}
+        :busy -> {:halt, retry_later(state)}
+        _ -> {:cont, state}
       end
     end)
   end
 
-  defp mark_died(state), do: state
+  defp close(state), do: state
 
   defp line(%{server: nil}), do: 0
   defp line(%{server: server}), do: :atomics.get(server, @line)

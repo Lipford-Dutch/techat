@@ -52,7 +52,7 @@ defmodule Techat.ThumbnailCase do
       do: start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
 
     on_exit(fn ->
-      for key <- [:server, :died], do: :persistent_term.erase({Thumbnailer, key})
+      for key <- [:server, :closing], do: :persistent_term.erase({Thumbnailer, key})
     end)
 
     :ignore = Thumbnailer.server_starting()

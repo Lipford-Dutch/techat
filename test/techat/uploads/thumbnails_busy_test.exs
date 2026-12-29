@@ -205,8 +205,8 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     :telemetry.attach(
       id,
       [:techat, :repo, :query],
-      fn _, _, %{query: query}, _ ->
-        if self() == worker and query =~ ~r/^UPDATE "uploads"/ do
+      fn _, _, %{query: query, result: {status, _}}, _ ->
+        if self() == worker and status == :ok and query =~ ~r/^UPDATE "uploads"/ do
           send(test, {:saved, worker})
           Process.sleep(:infinity)
         end
@@ -893,6 +893,42 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       assert outcomes(rows(message)) == [{"made", nil}]
     end
 
+    test "9. what was left is announced though the worker dies as it has marked it", ctx do
+      left = left_by_last_server(ctx)
+
+      # An open room was told `pending`, and the first try finds the database busy.
+      while_locked(ctx, fn -> start_server() end, fn ->
+        stall_after_saving(Process.whereis(Thumbnailer))
+      end)
+
+      worker = Process.whereis(Thumbnailer)
+      assert_receive {:saved, ^worker}, 5_000
+      assert outcomes(rows(left)) == [{"none", "interrupted"}]
+      assert announced(left) == []
+      kill_worker()
+      assert announced(left) == [[{"none", "interrupted"}]]
+    end
+
+    test "9. an outcome whose announcement failed is announced at the next look", ctx do
+      serve()
+      :sys.suspend(Thumbnailer)
+      message = post(ctx, [image(:png, 64, 32)])
+      Repo.query!("ALTER TABLE messages RENAME TO messages_away")
+
+      log =
+        capture_log(fn ->
+          :sys.resume(Thumbnailer)
+          idle()
+        end)
+
+      Repo.query!("ALTER TABLE messages_away RENAME TO messages")
+      assert log =~ "no such table"
+      assert outcomes(rows(message)) == [{"made", nil}]
+      assert announced(message) == []
+      look()
+      assert announced(message) == [[{"made", nil}]]
+    end
+
     test "5. an image a backfill had taken before the start is saved once and announced once",
          ctx do
       command = start_command()
@@ -1201,6 +1237,9 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
         assert {n, outcomes(rows(fresh))} == {n, [{"made", nil}]}
         assert {n, renders.()} == {n, [fresh_id]}
         assert {n, announced(fresh)} == {n, [[{"made", nil}]]}
+        # At least once: a worker may die just as it had said so.
+        assert {^n, [_ | _] = told} = {n, announced(left)}
+        assert {n, List.last(told)} == {n, [{"none", "interrupted"}]}
         every_step(ctx, ending, renders, n + 1)
     after
       500 ->

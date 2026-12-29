@@ -275,21 +275,29 @@ defmodule Techat.Uploads.Thumbnails do
   def last_id, do: Repo.one(from(u in Upload, select: max(u.id))) || 0
 
   @doc false
+  # One row still `pending`, up to `last`, for each message: those to send
+  # out again once `mark_interrupted/1` has run. A page may have stayed open.
+  def left_pending(last) do
+    Repo.all(
+      from(u in Upload,
+        where: u.thumbnail_status == "pending" and u.id <= ^last and not is_nil(u.message_id),
+        group_by: u.message_id,
+        select: min(u.id)
+      )
+    )
+  end
+
+  @doc false
   # Rows up to `last` a server's worker queued but never finished, at the
   # server's next start: the server stopped with them queued. They are
-  # retried by the backfill. Returns one of them for each message, for the
-  # worker to send the message out again: a page may have stayed open.
+  # retried by the backfill.
   def mark_interrupted(last) do
-    {_count, rows} =
-      Repo.update_all(
-        from(u in Upload,
-          where: u.thumbnail_status == "pending" and u.id <= ^last,
-          select: {u.message_id, u.id}
-        ),
-        set: [thumbnail_status: "none", thumbnail_reason: "interrupted"]
-      )
+    Repo.update_all(
+      from(u in Upload, where: u.thumbnail_status == "pending" and u.id <= ^last),
+      set: [thumbnail_status: "none", thumbnail_reason: "interrupted"]
+    )
 
-    for {message_id, id} <- Enum.uniq_by(rows, &elem(&1, 0)), message_id != nil, do: id
+    :marked
   end
 
   @doc false
