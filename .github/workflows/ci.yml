@@ -6,9 +6,15 @@ on:
     # pull request must get one.
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        required: true
+        type: string
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # A desktop dry run and a release can test the same commit independently.
+  group: ci-${{ github.workflow }}-${{ inputs.checkout_ref && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -34,6 +40,8 @@ jobs:
       MISE_ERLANG_COMPILE: "false"
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
 
       # Installs and caches the Erlang, Elixir and Go versions pinned in
       # mise.toml (Go builds and tests the connector in scripts/accept.sh).
@@ -70,6 +78,8 @@ jobs:
         working-directory: connector
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
       - uses: actions/setup-go@v6
         with:
           go-version-file: connector/go.mod
