@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use url::Url;
+use url::{Host, Url};
 
 pub const LOCAL_PROFILE_ID: &str = "local";
 pub const LOCAL_PROFILE_NAME: &str = "Local workspace";
@@ -78,7 +78,8 @@ impl Default for ProfileStore {
 /// - Must be an `https://` origin, OR `http://localhost` / `http://127.0.0.1` for local dev.
 /// - Origin-only: no credentials (`user:pass@`), no non-root path, no query, no fragment.
 /// - Written plainly: nothing the URL parser would tidy away (`/admin/..`, backslashes,
-///   control characters, `http://127.1`).
+///   control characters, `%74echat.example.org`, `127.1`). Upper case, international
+///   names and bracketed IPv6 addresses are plain enough.
 /// - Never `tauri.localhost`, which is the app's own page.
 /// - Normalized to canonical `scheme://host[:port]` without a trailing slash.
 pub fn validate_and_normalize_origin(raw: &str) -> Result<String, String> {
@@ -142,17 +143,15 @@ pub fn validate_and_normalize_origin(raw: &str) -> Result<String, String> {
 
     // The checks above read what the parser made of the address; this one
     // reads it as typed, since the parser folds away dot segments, control
-    // characters and empty credentials, takes a backslash for a slash and
-    // turns other spellings of an IPv4 address into the usual one.
+    // characters and empty credentials, and takes a backslash for a slash.
     let typed = trimmed
         .split_once("://")
         .map(|(_, rest)| rest.strip_suffix('/').unwrap_or(rest))
         .unwrap_or_default();
-    let typed_host = typed.split(':').next().unwrap_or_default();
     if typed.is_empty()
         || typed.contains(['/', '\\', '@'])
         || trimmed.contains(char::is_control)
-        || (scheme == "http" && !typed_host.eq_ignore_ascii_case(host))
+        || parsed.host().is_some_and(|h| disguised_host(typed, &h))
     {
         return Err(
             "Enter the server origin only, written out in full (for example, https://techat.example.org)."
@@ -167,6 +166,24 @@ pub fn validate_and_normalize_origin(raw: &str) -> Result<String, String> {
     };
 
     Ok(canonical)
+}
+
+/// Whether the parser read `host` out of another spelling of it. `typed` is
+/// `host[:port]` as the person wrote it.
+fn disguised_host(typed: &str, host: &Host<&str>) -> bool {
+    let typed_host = typed.split(':').next().unwrap_or_default();
+    match host {
+        // The parser also takes 127.1, 0x7f000001 and 2130706433.
+        Host::Ipv4(ip) => typed_host != ip.to_string(),
+        // Only upper case may differ, except in an international name, which
+        // the parser turns into its xn-- form. One with no such label was a
+        // plain name in look-alike characters.
+        Host::Domain(name) if typed_host.is_ascii() => !typed_host.eq_ignore_ascii_case(name),
+        Host::Domain(name) => {
+            typed_host.contains('%') || !name.split('.').any(|label| label.starts_with("xn--"))
+        }
+        Host::Ipv6(_) => false,
+    }
 }
 
 /// Extracts the canonical `scheme://host[:port]` origin from an http(s) URL.
@@ -741,6 +758,84 @@ mod tests {
             assert!(
                 validate_and_normalize_origin(input).is_err(),
                 "expected {input:?} to be rejected"
+            );
+        }
+    }
+
+    /// Other spellings of 127.0.0.1 and of techat.example.org.
+    const DISGUISED_HOSTS: [&str; 13] = [
+        "https://127.1",
+        "https://127.0.1:8443",
+        "https://0x7f000001",
+        "https://0x7f.0.0.1",
+        "https://0177.0.0.1",
+        "https://2130706433",
+        "https://127.0.0.1.",
+        "https://%31%32%37.0.0.1",
+        "https://１２７.0.0.1",
+        "https://%74echat.example.org",
+        "https://techat%2Eexample.org",
+        "https://ｔechat.example.org",
+        "https://te\u{ad}chat.example.org",
+    ];
+
+    #[test]
+    fn a_disguised_host_is_never_added_saved_over_another_or_loaded() {
+        let mut store = ProfileStore::default();
+        let good = store
+            .add_remote("Good", "https://chat.example.org")
+            .unwrap();
+        for input in DISGUISED_HOSTS {
+            assert!(store.add_remote("Bad", input).is_err(), "added {input}");
+            assert!(
+                store.update_remote(&good.id, "Good", input).is_err(),
+                "edited to {input}"
+            );
+        }
+        assert_eq!(store.remote_profiles.len(), 1);
+        assert_eq!(store.remote_profiles[0].url, "https://chat.example.org");
+
+        // The same addresses in a hand-edited file.
+        for (i, input) in DISGUISED_HOSTS.iter().enumerate() {
+            store.remote_profiles.push(RemoteProfileRecord {
+                id: format!("remote-bad-{i}"),
+                name: "Bad".to_string(),
+                url: input.to_string(),
+            });
+        }
+        store.active_profile_id = "remote-bad-0".to_string();
+        let path = temp_config_path("disguised");
+        store.save(&path).unwrap();
+        let loaded = ProfileStore::load(&path);
+        assert_eq!(loaded.remote_profiles.len(), 1);
+        assert_eq!(loaded.remote_profiles[0].id, good.id);
+        assert_eq!(loaded.active_profile_id, LOCAL_PROFILE_ID);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn ordinary_hosts_are_accepted_over_https() {
+        for (input, origin) in [
+            ("https://TeChat.Example.ORG", "https://techat.example.org"),
+            ("https://techat.example.org.", "https://techat.example.org."),
+            ("https://127.0.0.1:8443", "https://127.0.0.1:8443"),
+            ("https://192.168.1.50", "https://192.168.1.50"),
+            ("https://bücher.example", "https://xn--bcher-kva.example"),
+            (
+                "https://BÜCHER.example:8443",
+                "https://xn--bcher-kva.example:8443",
+            ),
+            (
+                "https://xn--bcher-kva.example",
+                "https://xn--bcher-kva.example",
+            ),
+            ("https://[::1]", "https://[::1]"),
+            ("https://[2001:DB8::1]:8443/", "https://[2001:db8::1]:8443"),
+        ] {
+            assert_eq!(
+                validate_and_normalize_origin(input).as_deref(),
+                Ok(origin),
+                "{input}"
             );
         }
     }

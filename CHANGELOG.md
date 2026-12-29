@@ -13,7 +13,7 @@ What changed in each version of techat. The version is in `VERSION`.
 - A malformed signed thumbnail address answers 400 with `Referrer-Policy: no-referrer`, as a malformed download address does, instead of 401.
 - A webhook with **Allow private addresses**, or a linked app, can no longer reach a cloud provider's metadata service at an address outside the link-local ranges, or through an IPv6 address that carries an IPv4 one.
 - In the desktop app, **Download the newer version** on the error page opens the releases page again; it did nothing. **Download** beside "techat … is available" opens one page instead of two, and no longer disappears after an error.
-- The desktop app takes a server address only as a plain origin: `https://tauri.localhost`, which is its own page, and spellings such as `https://chat.example.com/admin/..` or `http://127.1` are refused. It saves its server list through a new file readable only by you.
+- The desktop app takes a server address only as a plain origin: `https://tauri.localhost`, which is its own page, and spellings such as `https://chat.example.com/admin/..`, `https://127.1` or `https://%74echat.example.com` are refused. It saves its server list through a new file readable only by you.
 
 ## 1.4.0
 
