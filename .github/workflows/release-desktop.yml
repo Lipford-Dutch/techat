@@ -291,7 +291,9 @@ jobs:
       - name: Build Techat Windows NSIS installer (Tauri v2)
         working-directory: desktop
         shell: pwsh
-        run: tauri build --bundles nsis -- --locked
+        # tauri.cmd, not tauri: PowerShell drops the first `--` on its way to
+        # npm's .ps1 shim, and Tauri then refuses --locked.
+        run: tauri.cmd build --bundles nsis -- --locked
 
       - name: Check Azure Artifact Signing secrets & authenticate
         id: check-azure
