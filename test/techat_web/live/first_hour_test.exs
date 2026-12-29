@@ -306,20 +306,26 @@ defmodule TechatWeb.FirstHourTest do
       refute has_element?(view, "#connect-panel")
     end
 
-    test "hand-sent panel events change nothing they should not", %{conn: conn, owner: owner} do
+    test "hand-sent panel events cannot grant a private room or select an unknown tab",
+         %{conn: conn, owner: owner, builds: builds} do
       theirs = room_fixture(owner, %{name: "Owners only", kind: "private"})
       {:ok, view, _} = live(conn, ~p"/agents")
+      view |> form("#add-agent-form", agent: %{name: "Claude"}) |> render_submit()
+      agent = Repo.get_by!(Member, name: "Claude", kind: "agent")
+      view |> element("#connect-room-#{builds.id} input") |> render_click()
+      view |> element("#connect-tab-codex") |> render_click()
 
-      for {event, params} <- [
-            {"add_room", %{"room_id" => to_string(theirs.id)}},
-            {"remove_room", %{"room-id" => to_string(theirs.id)}},
-            {"panel_tab", %{"tab" => "rm -rf"}},
-            {"panel_tab", %{}}
-          ] do
-        render_hook(view, event, params)
+      render_hook(view, "add_room", %{"room_id" => to_string(theirs.id)})
+      assert {:error, :not_found} = Chat.get_room(scope(agent), theirs.slug)
+      render_hook(view, "remove_room", %{"room-id" => to_string(theirs.id)})
+      assert {:ok, _} = Chat.get_room(scope(agent), builds.slug)
+      assert has_element?(view, "#connect-room-#{builds.id} input[checked]")
+      refute has_element?(view, "#connect-room-#{theirs.id}")
+
+      for params <- [%{"tab" => "invalid"}, %{}] do
+        render_hook(view, "panel_tab", params)
+        assert has_element?(view, ~s(#connect-tab-codex[aria-pressed="true"]))
       end
-
-      assert render(view) =~ "Add an agent"
     end
 
     test "/llms.txt says where each kind of token is made", %{conn: conn} do

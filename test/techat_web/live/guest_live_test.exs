@@ -143,10 +143,6 @@ defmodule TechatWeb.GuestLiveTest do
       [members] = Regex.run(~r/data-members="([^"]*)"/, html, capture: :all_but_first)
       decoded = members |> String.replace("&quot;", "\"") |> Jason.decode!()
       assert Enum.any?(decoded, &match?(%{"name" => "Gail Guest", "guest" => true}, &1))
-
-      # The list draws the badge for it.
-      source = File.read!("lib/techat_web/components/composer_components.ex")
-      assert source =~ ~s(badge.dataset.role = "guest")
     end
   end
 

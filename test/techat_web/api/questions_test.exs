@@ -68,7 +68,7 @@ defmodule TechatWeb.Api.QuestionsTest do
     q = json!(ask(token, %{"body" => "Now?"}), 201)
     started = System.monotonic_time(:millisecond)
     waiter = Task.async(fn -> get_api(token, "/api/questions/#{q["id"]}?wait=20") end)
-    Process.sleep(200)
+    assert_waiting(waiter, {Techat.Questions, :wait_closed, 2})
     {:ok, _} = answer(sam, g, q, "Now.")
 
     conn = Task.await(waiter, 25_000)

@@ -340,12 +340,7 @@ defmodule TechatWeb.Api.ConnectorTest do
       message = message_fixture(sam, g, "Soon")
       started = System.monotonic_time(:millisecond)
       waiter = Task.async(fn -> take(ct, 20) end)
-      Process.sleep(150)
-
-      # Parked in `receive`, not in a query: the insert below needs the
-      # write lock and gets it.
-      assert {:current_function, {Techat.Work.Queue, :take_until, 3}} =
-               Process.info(waiter.pid, :current_function)
+      assert_waiting(waiter, {Techat.Work.Queue, :take_until, 3})
 
       {:ok, request} = Work.ask_to_start(Scope.for_member(sam), message.id, agent.id)
       conn = Task.await(waiter, 5_000)
@@ -356,7 +351,7 @@ defmodule TechatWeb.Api.ConnectorTest do
     test "a connector revoked while its take waits gets 401 at once, and nothing is handed out",
          %{sam: sam, general: g, agent: agent, connector: c, ctoken: ct} do
       waiter = Task.async(fn -> take(ct, 20) end)
-      Process.sleep(150)
+      assert_waiting(waiter, {Techat.Work.Queue, :take_until, 3})
       started = System.monotonic_time(:millisecond)
       :ok = Work.revoke_connector(Scope.for_member(sam), c.id)
       assert cerror!(Task.await(waiter, 5_000), 401)
@@ -371,7 +366,7 @@ defmodule TechatWeb.Api.ConnectorTest do
     test "the hand-out itself re-reads the connector: revoked without a signal, still nothing",
          %{sam: sam, general: g, agent: agent, connector: c, ctoken: ct} do
       waiter = Task.async(fn -> take(ct, 20) end)
-      Process.sleep(150)
+      assert_waiting(waiter, {Techat.Work.Queue, :take_until, 3})
       # The row goes with no broadcast; the queued work wakes the waiter.
       Repo.delete_all(from(x in Techat.Work.Connector, where: x.id == ^c.id))
       request = request_fixture(sam, g, agent)
@@ -386,7 +381,7 @@ defmodule TechatWeb.Api.ConnectorTest do
       request = request_fixture(sam, g, agent)
       {:ok, _} = Work.cancel(Scope.for_member(sam), request.id)
       waiter = Task.async(fn -> take(ct, 20) end)
-      Process.sleep(150)
+      assert_waiting(waiter, {Techat.Work.Queue, :take_until, 3})
       {:ok, _} = Techat.Accounts.Admin.deactivate_member(Scope.for_member(owner), sam.id)
       assert cerror!(Task.await(waiter, 5_000), 401)
       assert Repo.aggregate(from(r in Request, where: r.hand_outs > 0), :count) == 0

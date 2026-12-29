@@ -525,6 +525,12 @@ def guest_one_room(run):
     # The owner sees who is reading.
     owner_page = run.owner.goto("/rooms/guest-check")
     expect(message_by_text(owner_page, "hello from the guest").locator(".role-badge")).to_have_text("guest")
+    composer = owner_page.locator("#composer-body")
+    composer.click()
+    composer.press_sequentially("@Gail")
+    suggestion = owner_page.locator("#mention-box-list [role=option]", has_text="Gail Guest")
+    expect(suggestion.locator('[data-role="guest"]')).to_have_text("guest")
+    composer.fill("")
     gail.context.close()
     # The next checks start from the shared room.
     run.owner.goto(ROOM)

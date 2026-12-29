@@ -273,14 +273,14 @@ defmodule TechatWeb.RoomLiveUploadsTest do
       render_upload(input, "a.bin")
       send_message(view, "sent")
       assert Repo.aggregate(Message, :count) == 1
+      # A pending file makes the keeper's cleanup observable. Only its
+      # 400 KB should become available when the page goes away.
+      render_upload(choose(view, [{"pending.bin", :binary.copy("y", 400_000)}]), "pending.bin")
+      assert Techat.Uploads.ByteLimiter.reserve(sam.id, 1) == {:error, :upload_bytes_exceeded}
       GenServer.stop(view.pid, :normal)
 
-      Process.sleep(100)
-
-      assert Techat.Uploads.ByteLimiter.reserve(sam.id, 600_000) ==
-               {:error, :upload_bytes_exceeded}
-
-      assert Techat.Uploads.ByteLimiter.reserve(sam.id, 400_000) == :ok
+      assert eventually(fn -> Techat.Uploads.ByteLimiter.reserve(sam.id, 400_000) == :ok end)
+      assert Techat.Uploads.ByteLimiter.reserve(sam.id, 1) == {:error, :upload_bytes_exceeded}
     end
   end
 

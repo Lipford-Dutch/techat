@@ -35,6 +35,22 @@ defmodule TechatWeb.ApiCase do
     %{owner: owner, sam: sam, general: general, agent: agent, token: token}
   end
 
+  # Wait for the long poll to finish its initial read and park in receive.
+  # An empty mailbox also rules out a previous wakeup still in the queue.
+  def assert_waiting(task, function, attempts \\ 200) do
+    case Process.info(task.pid, [:status, :current_function, :message_queue_len]) do
+      [status: :waiting, current_function: ^function, message_queue_len: 0] ->
+        :ok
+
+      info when is_nil(info) or attempts == 0 ->
+        ExUnit.Assertions.flunk("expected a waiter in #{inspect(function)}, got #{inspect(info)}")
+
+      _ ->
+        Process.sleep(10)
+        assert_waiting(task, function, attempts - 1)
+    end
+  end
+
   @doc "A connection carrying the agent's token, and any extra headers."
   def api_conn(token, headers \\ []) do
     conn =

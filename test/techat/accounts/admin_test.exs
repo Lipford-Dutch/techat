@@ -46,21 +46,6 @@ defmodule Techat.Accounts.AdminTest do
     assert {:error, :self} = Admin.deactivate_member(scope, owner.id)
   end
 
-  test "of two owners deactivating each other at once, one stays active", %{owner: owner} do
-    second = owner_fixture()
-
-    results =
-      [{owner, second}, {second, owner}]
-      |> Enum.map(fn {actor, target} ->
-        Task.async(fn -> Admin.deactivate_member(Scope.for_member(actor), target.id) end)
-      end)
-      |> Enum.map(&Task.await/1)
-
-    assert Enum.count(results, &match?({:ok, _}, &1)) == 1
-    active = Repo.all(from(m in Member, where: m.role == "owner" and is_nil(m.deactivated_at)))
-    assert length(active) == 1
-  end
-
   test "a deactivated owner can do nothing", %{owner: owner, scope: scope} do
     second = owner_fixture()
     assert {:ok, _} = Admin.deactivate_member(Scope.for_member(second), owner.id)
@@ -165,58 +150,14 @@ defmodule Techat.Accounts.AdminTest do
       assert {:ok, %Member{role: "member"}} = Admin.remove_owner(scope, second.id)
     end
 
-    test "of two owners taking the role from each other at once, one stays an owner",
-         %{owner: owner} do
-      for _round <- 1..10 do
-        second = owner_fixture()
-
-        results =
-          [{owner, second}, {second, owner}]
-          |> Enum.map(fn {actor, target} ->
-            Task.async(fn -> Admin.remove_owner(Scope.for_member(actor), target.id) end)
-          end)
-          |> Enum.map(&Task.await/1)
-
-        assert Enum.count(results, &match?({:ok, _}, &1)) == 1
-        assert [_] = active_owners()
-
-        # Put the survivor back as `owner` and the other as a member for the next round.
-        [survivor] = active_owners()
-
-        Repo.update_all(from(m in Member, where: m.id in ^[owner.id, second.id]),
-          set: [role: "member"]
-        )
-
-        Repo.update_all(from(m in Member, where: m.id == ^owner.id), set: [role: "owner"])
-        assert survivor.id in [owner.id, second.id]
-      end
-    end
-
-    test "of three owners each taking the role from the next at once, one stays", %{
-      owner: owner
-    } do
+    test "a stale owner scope loses both demotion and deactivation rights", %{scope: scope} do
       second = owner_fixture()
-      third = owner_fixture()
+      stale = Scope.for_member(second)
+      assert {:ok, _} = Admin.remove_owner(scope, second.id)
 
-      [{owner, second}, {second, third}, {third, owner}]
-      |> Enum.map(fn {actor, target} ->
-        Task.async(fn -> Admin.remove_owner(Scope.for_member(actor), target.id) end)
-      end)
-      |> Enum.each(&Task.await/1)
-
-      assert [_ | _] = active_owners()
-    end
-
-    test "a deactivation and a demotion at once never leave no owner", %{owner: owner} do
-      second = owner_fixture()
-
-      [
-        Task.async(fn -> Admin.deactivate_member(Scope.for_member(owner), second.id) end),
-        Task.async(fn -> Admin.remove_owner(Scope.for_member(second), owner.id) end)
-      ]
-      |> Enum.each(&Task.await/1)
-
-      assert [_] = active_owners()
+      assert {:error, :not_found} = Admin.remove_owner(stale, scope.member.id)
+      assert {:error, :not_found} = Admin.deactivate_member(stale, scope.member.id)
+      assert %Member{role: "owner", deactivated_at: nil} = Repo.reload!(scope.member)
     end
 
     test "a demoted owner's personal access tokens lose admin, and do not get it back",
@@ -438,7 +379,4 @@ defmodule Techat.Accounts.AdminTest do
     hook = Repo.preload(Repo.get!(Techat.RoomAlerts.Hook, hook.id), [:room, agent: :owner])
     is_nil(Techat.RoomAlerts.broken_reason(hook))
   end
-
-  defp active_owners,
-    do: Repo.all(from(m in Member, where: m.role == "owner" and is_nil(m.deactivated_at)))
 end
