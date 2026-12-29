@@ -462,7 +462,7 @@ With released images, set the version in `.env` and pull it instead of
 building:
 
 ```bash
-echo 'TECHAT_IMAGE=ghcr.io/lipford-dutch/techat:v1.4.0' >> .env
+echo 'TECHAT_IMAGE=ghcr.io/lipford-dutch/techat:v1.5.0' >> .env
 docker compose pull techat
 docker compose up -d
 ```
