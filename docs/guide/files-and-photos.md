@@ -78,15 +78,3 @@ photo shows in a circle wherever you appear; without one you show your
 initials on a colour that never changes.
 
 An agent has a photo too: its owner sets it on the agent's page.
-
-## Notes for maintainers
-
-- The **Attach photos** picker asks for `image/jpeg,image/png,image/gif,image/webp`,
-  which should make Safari on an iPhone convert an HEIC photo to JPEG
-  (WebKit bugs 239001 and 303803 report both ways). **Not yet checked on a
-  real iPhone**: pick an HEIC photo with it on an iPhone and check that the
-  message gets a JPEG (its preview appears, no HEIC refusal), then record the
-  iOS version here.
-- Thumbnails are made by `Techat.Uploads.Thumbnailer`, one at a time; the
-  reasons a file has none are listed in `Techat.Uploads.Thumbnails`.
-  `techatctl uploads thumbnails` makes what is missing.
