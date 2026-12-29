@@ -546,23 +546,33 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     """)
   end
 
-  test "images past the queue's length wait on disk, not in memory, and are all made", ctx do
-    thumbnail_config(max_queue: 5, max_queue_per_member: 3)
+  test "with the database busy the queue stays capped, and an image past it costs one id in memory",
+       ctx do
+    thumbnail_config(max_queue: 5, max_queue_per_member: 3, retry_ms: 1_000)
     serve()
     :sys.suspend(Thumbnailer)
     messages = for _ <- 1..12, do: post(ctx, for(_ <- 1..5, do: image(:png, 16, 8)))
+    ids = for message <- messages, %{id: id} <- rows(message), do: id
 
     while_locked(ctx, fn ->
       :sys.resume(Thumbnailer)
+      # Answered once it has read all 60 messages.
       state = :sys.get_state(Thumbnailer)
-      assert state.waiting <= 3
-      assert length(state.unsettled) <= 2
+      assert state.waiting == 3
+      # One being made or just made, and the first to find the queue full.
+      held = length(state.unsettled) + if(state.running, do: 1, else: 0)
+      assert held == 2
+      # All others, one id each: this grows with what is posted, with no cap.
+      assert length(state.owed) == 60 - 3 - 2
+      assert state.owed -- ids == []
     end)
 
     idle()
 
     for message <- messages,
         do: assert(outcomes(rows(message)) == List.duplicate({"made", nil}, 5))
+
+    assert %{owed: []} = :sys.get_state(Thumbnailer)
   end
 
   test "more images than one batch reads are all made (#208)", ctx do

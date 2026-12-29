@@ -34,8 +34,10 @@ defmodule Techat.Uploads.Thumbnailer do
   or announce, starts no other image, and tries again after
   `Techat.Uploads.Thumbnails.retry_ms/0`, waiting twice as long each time
   up to `max_retry_ms/0`. It holds no lock and no connection in between.
-  Of images that find the queue full meanwhile it keeps only the ids, and
-  marks them `queue_full` once it can.
+  The queue stays as short as ever. An image that finds it full meanwhile is
+  kept in memory as its id alone, about 16 bytes, and marked `queue_full`
+  once the database is free. That list has no cap: it grows by one id for
+  each such image until then.
 
   Any other database error (a full disk, a damaged file) may never clear, so
   it is logged and that outcome is dropped, so the queue goes on; the row
