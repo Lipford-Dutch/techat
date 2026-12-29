@@ -21,17 +21,7 @@ defmodule Techat.Search.SearchLimiter do
     key = {:member, member_id}
     window = window_seconds()
 
-    with :ok <- Limiter.hit(@table, key, window, @max_rows),
-         true <- Limiter.count(@table, key, window, 2) <= per_member() do
-      :ok
-    else
-      :full ->
-        {:error, :too_fast}
-
-      false ->
-        Limiter.unhit(@table, key, window)
-        {:error, :too_fast}
-    end
+    Limiter.reserve(@table, key, window, @max_rows, per_member())
   end
 
   @doc "Forgets every count. For tests."

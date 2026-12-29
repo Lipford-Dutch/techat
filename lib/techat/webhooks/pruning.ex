@@ -42,7 +42,7 @@ defmodule Techat.Webhooks.Pruning do
 
         boundary ->
           acc +
-            delete_in_batches(batch_size, fn cursor, limit ->
+            Techat.Retention.delete_in_batches(Delivery, batch_size, fn cursor, limit ->
               from(d in Delivery,
                 where:
                   d.webhook_id == ^webhook_id and d.id > ^cursor and d.id < ^boundary and
@@ -72,7 +72,7 @@ defmodule Techat.Webhooks.Pruning do
   defp prune_failed(now, batch_size) do
     cutoff = DateTime.add(now, -@failed_days * 86_400, :second)
 
-    delete_in_batches(batch_size, fn cursor, limit ->
+    Techat.Retention.delete_in_batches(Delivery, batch_size, fn cursor, limit ->
       from(d in Delivery,
         where: d.id > ^cursor and d.status in ["failed", "pending"] and d.inserted_at < ^cutoff,
         order_by: [asc: d.id],
@@ -81,21 +81,5 @@ defmodule Techat.Webhooks.Pruning do
       )
       |> Repo.all()
     end)
-  end
-
-  defp delete_in_batches(batch_size, fetch_ids), do: do_delete(batch_size, fetch_ids, 0, 0)
-
-  defp do_delete(batch_size, fetch_ids, cursor, total) do
-    case fetch_ids.(cursor, batch_size) do
-      [] ->
-        total
-
-      ids ->
-        {count, _} = Repo.delete_all(from(d in Delivery, where: d.id in ^ids))
-
-        if length(ids) < batch_size,
-          do: total + count,
-          else: do_delete(batch_size, fetch_ids, List.last(ids), total + count)
-    end
   end
 end

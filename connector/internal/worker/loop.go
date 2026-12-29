@@ -72,7 +72,17 @@ func (l *serverLoop) run(parent context.Context) bool {
 		<-reporterDone
 	}()
 
-	bo := newBackoff(l.opts.BackoffBase, l.opts.BackoffMax)
+	failures := 0
+	nextDelay := func() time.Duration {
+		limit := l.opts.BackoffMax
+		if failures == 0 {
+			// The first take retry always uses the base, even above the cap.
+			limit = l.opts.BackoffBase
+		}
+		d := delay(l.opts.BackoffBase, limit, failures)
+		failures++
+		return d
+	}
 	for ctx.Err() == nil {
 		ids, ok := l.slots.waitTake(ctx, l.filters.Load())
 		if !ok {
@@ -94,7 +104,7 @@ func (l *serverLoop) run(parent context.Context) bool {
 			l.statesInterval.Store(res.Has(api.FeatureProgressInterval))
 		}
 		if err != nil {
-			d := bo.next()
+			d := nextDelay()
 			if res.Status == 200 {
 				l.event("", "skipped a work request this connector cannot read (%v)", err)
 			} else {
@@ -106,20 +116,20 @@ func (l *serverLoop) run(parent context.Context) bool {
 		switch res.Status {
 		case 200:
 			if l.handle(ctx, *res.Work) {
-				bo.reset()
+				failures = 0
 			} else {
 				// Not taken up: a server that keeps handing it out must not
 				// spin this loop.
-				sleep(ctx, bo.next())
+				sleep(ctx, nextDelay())
 			}
 		case 204:
 			switch {
 			case res.RetryAfter > 0:
 				sleep(ctx, res.RetryAfter)
 			case time.Since(began) < l.opts.MinTakeInterval:
-				sleep(ctx, bo.next())
+				sleep(ctx, nextDelay())
 			default:
-				bo.reset()
+				failures = 0
 			}
 		case 401:
 			l.unauthorized()
@@ -131,7 +141,7 @@ func (l *serverLoop) run(parent context.Context) bool {
 			l.event("", "the server asks the connector to slow down; waiting %s", d)
 			sleep(ctx, d)
 		default:
-			d := bo.next()
+			d := nextDelay()
 			l.event("", "the server answered %d %s; trying again in %s", res.Status, logx.Quote(res.Error), d.Round(time.Millisecond))
 			sleep(ctx, d)
 		}
@@ -180,25 +190,8 @@ func reachErr(err error) string {
 	return err.Error()
 }
 
-// backoff is capped exponential backoff with jitter: each delay is between
-// half and all of base doubled per failure, never above max.
-type backoff struct{ base, max, cur time.Duration }
-
-func newBackoff(base, max time.Duration) *backoff { return &backoff{base: base, max: max} }
-
-func (b *backoff) next() time.Duration {
-	if b.cur == 0 {
-		b.cur = b.base
-	} else {
-		b.cur = min(b.cur*2, b.max)
-	}
-	half := b.cur / 2
-	return half + time.Duration(randN(int64(half)+1))
-}
-
-func (b *backoff) reset() { b.cur = 0 }
-
-// delay is the n-th (from 0) capped, jittered delay of a backoff.
+// delay doubles the base per failure up to max, then picks a jittered
+// delay between half and all of that duration.
 func delay(base, max time.Duration, n int) time.Duration {
 	d := base
 	for i := 0; i < n && d < max; i++ {

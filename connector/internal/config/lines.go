@@ -55,43 +55,21 @@ func scanLines(data []byte) map[string]int {
 // numbering each array of tables under the parent it belongs to.
 func indexedPath(header, current string, counts map[string]int) string {
 	parts := strings.Split(strings.ReplaceAll(header, " ", ""), ".")
+	parents := strings.Split(current, ".")
 	prefix := ""
-	for i, part := range parts {
-		if i < len(parts)-1 {
-			// Reuse the index the current table has for this parent.
-			idx := parentIndex(current, append([]string{}, parts[:i+1]...))
-			prefix = join(prefix, fmt.Sprintf("%s.%d", part, idx))
-			continue
+	for _, part := range parts[:len(parts)-1] {
+		// Reuse indices only while the current path matches this parent.
+		idx := 0
+		if len(parents) >= 2 && parents[0] == part {
+			fmt.Sscan(parents[1], &idx)
+			parents = parents[2:]
+		} else {
+			parents = nil
 		}
-		key := join(prefix, part)
-		idx := counts[key]
-		counts[key] = idx + 1
-		prefix = join(prefix, fmt.Sprintf("%s.%d", part, idx))
+		prefix += fmt.Sprintf("%s.%d.", part, idx)
 	}
-	return prefix
-}
-
-// parentIndex finds the index current holds for the parent path parts, or 0.
-func parentIndex(current string, parts []string) int {
-	segs := strings.Split(current, ".")
-	j := 0
-	for i := 0; i+1 < len(segs) && j < len(parts); i += 2 {
-		if segs[i] != parts[j] {
-			return 0
-		}
-		if j == len(parts)-1 {
-			var idx int
-			fmt.Sscan(segs[i+1], &idx)
-			return idx
-		}
-		j++
-	}
-	return 0
-}
-
-func join(a, b string) string {
-	if a == "" {
-		return b
-	}
-	return a + "." + b
+	key := prefix + parts[len(parts)-1]
+	idx := counts[key]
+	counts[key]++
+	return fmt.Sprintf("%s.%d", key, idx)
 }

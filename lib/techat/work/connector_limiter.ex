@@ -28,23 +28,11 @@ defmodule Techat.Work.ConnectorLimiter do
   end
 
   defp count(key, max) do
-    with :ok <- Limiter.hit(@table, key, @window, @max_rows),
-         true <- Limiter.count(@table, key, @window) <= max do
-      :ok
-    else
-      :full ->
-        {:error, retry_after()}
-
-      false ->
-        Limiter.unhit(@table, key, @window)
-        {:error, retry_after()}
-    end
+    Limiter.reserve(@table, key, @window, @max_rows, max, span: 1, error: :retry_after)
   end
 
   @doc "Forgets every count. For tests."
   def reset, do: Limiter.reset(@table)
-
-  defp retry_after, do: @window - rem(System.system_time(:second), @window)
 
   defp config(key, default) do
     :techat |> Application.get_env(__MODULE__, []) |> Keyword.get(key, default)

@@ -68,6 +68,34 @@ defmodule Techat.Limiter do
   end
 
   @doc """
+  Counts first so concurrent callers see each other's reservations. Undo
+  this caller's amount if the count across the requested windows is too high.
+  """
+  def reserve(table, key, window, max_rows, limit, opts \\ []) do
+    amount = Keyword.get(opts, :amount, 1)
+    span = Keyword.get(opts, :span, 2)
+
+    with :ok <- hit(table, key, window, max_rows, amount),
+         true <- count(table, key, window, span) <= limit do
+      :ok
+    else
+      :full ->
+        refusal(opts, window)
+
+      false ->
+        unhit(table, key, window, amount)
+        refusal(opts, window)
+    end
+  end
+
+  defp refusal(opts, window) do
+    case Keyword.get(opts, :error, :too_fast) do
+      :retry_after -> {:error, window - rem(System.system_time(:second), window)}
+      reason -> {:error, reason}
+    end
+  end
+
+  @doc """
   Adds one to the key's current window only if its count is under `limit`,
   in one step, so of any number of callers at once no more than `limit` get
   `:ok`. `:limited` counts nothing; `:full` is as in `hit/5`.

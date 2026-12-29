@@ -56,17 +56,7 @@ defmodule Techat.Chat.ActionLimiter do
     {max, window} = limit(action)
     key = {action, member_id}
 
-    with :ok <- Limiter.hit(@table, key, window, @max_rows),
-         true <- Limiter.count(@table, key, window, 2) <= max do
-      :ok
-    else
-      :full ->
-        {:error, :too_fast}
-
-      false ->
-        Limiter.unhit(@table, key, window)
-        {:error, :too_fast}
-    end
+    Limiter.reserve(@table, key, window, @max_rows, max)
   end
 
   @doc "Forgets every count. For tests."
