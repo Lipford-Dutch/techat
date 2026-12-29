@@ -22,8 +22,18 @@ defmodule Techat.Backup.Staging do
 
     case System.cmd("mkdir", ["-m", "700", path], stderr_to_stdout: true) do
       {_, 0} ->
-        {:ok, lock} = Techat.FileLock.take(Path.join(path, ".lock"))
-        {:ok, %__MODULE__{path: path, lock: lock}}
+        # Nobody else makes a folder of this name, so it is not `:busy`.
+        case Techat.FileLock.take(Path.join(path, ".lock")) do
+          {:ok, lock} ->
+            {:ok, %__MODULE__{path: path, lock: lock}}
+
+          :unseen ->
+            File.rm_rf(path)
+
+            {:error,
+             "a program that is paused or hung is holding the working folder #{path}. " <>
+               "Nothing was changed; end that program, then try again"}
+        end
 
       {output, _} ->
         {:error, "a private working folder could not be made in #{dir}: #{String.trim(output)}"}

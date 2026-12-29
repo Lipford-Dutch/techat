@@ -1274,6 +1274,11 @@ Decided in M12 (2026-11-30):
     same folder refuses to start. Taken only when the endpoint serves
     (`Phoenix.Endpoint.server?/2`), so tests, `mix run` and commands never
     take it; the upload temp folder is emptied only once it is taken.
+    Asking whether it is held only reads the file and taking it reserves
+    the file, which readers cannot prevent, so asking never keeps a server,
+    a backup or a restore from starting. The one exception is a program
+    stopped just as it begins to read: a server that could not be seen to
+    hold the folder does not start (`Techat.FileLock`).
 128. **What a backup is** (`Techat.Backup`): one `.tar.gz`, mode 0600,
     never replacing a file (it is put in place with a hard link, or across
     file systems through a private partial file beside it), holding
@@ -1620,7 +1625,16 @@ Decided in M12 (2026-11-30):
     fails if ten grow it more than 32 MB after the first. The queue gives each member a lane of at most 20, taken in
     turn, and an image that found it full is queued again when the worker
     is idle; every "none" goes out to open pages like a thumbnail made, so
-    they show "No preview". A thumbnail is sent `private, no-cache` with
+    they show "No preview". While the database is busy the worker keeps
+    what it could not save, starts nothing else and tries again, 5 seconds
+    later at first and at most a minute apart. A running server owns every
+    `pending` and `queue_full` row, so the backfill leaves both to it,
+    and its worker looks every 5 minutes for any left behind by another
+    error, leaving alone those not yet there at the look before
+    (#200, #208). Which rows the last server left is settled once
+    for each start, by the newest upload's id, before the worker and the
+    endpoint run; the rules are in `Techat.Uploads.Thumbnailer`. A
+    thumbnail is sent `private, no-cache` with
     its stored name as ETag, so access is asked again on each use and a
     kept copy costs a 304. **Known risk, accepted for
     v1.4.0:** libvips is a NIF in the server's own VM, so a decoder crash

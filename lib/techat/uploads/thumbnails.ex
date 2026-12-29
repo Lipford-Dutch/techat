@@ -49,6 +49,8 @@ defmodule Techat.Uploads.Thumbnails do
 
   import Ecto.Query, warn: false
 
+  require Logger
+
   alias Techat.Repo
   alias Techat.Uploads.{FileType, Storage, Thumbnailer, Upload}
 
@@ -71,6 +73,18 @@ defmodule Techat.Uploads.Thumbnails do
 
   @doc "How long one thumbnail may take, in milliseconds."
   def timeout_ms, do: config(:timeout_ms, 30_000)
+
+  @doc "How long the worker waits before it first asks a busy database again, in milliseconds."
+  def retry_ms, do: config(:retry_ms, 5_000)
+
+  @doc "The longest it waits between two tries, in milliseconds."
+  def max_retry_ms, do: config(:max_retry_ms, 60_000)
+
+  @doc "How long a server's start waits before it asks a busy database again, in milliseconds."
+  def start_retry_ms, do: config(:start_retry_ms, 1_000)
+
+  @doc "How often a server's worker looks for images left without an outcome, in milliseconds."
+  def rescan_ms, do: config(:rescan_ms, 300_000)
 
   @doc "How many thumbnails may wait for the worker."
   def max_queue, do: config(:max_queue, 50)
@@ -106,16 +120,45 @@ defmodule Techat.Uploads.Thumbnails do
 
   @doc """
   Queues a thumbnail for each pending image among `uploads` (rows of a
-  message just saved). Returns at once.
+  message just saved and sent out). Returns at once.
+
+  The worker may have found a row by itself before the message went out, and
+  announced it to pages that did not know the message yet. So the rows are
+  read once more: when one has an outcome by now, the message is sent out
+  again here. An outcome saved after this read is announced after it.
   """
   def queue(uploads) do
     if auto?() do
-      for %Upload{thumbnail_status: "pending", id: id, uploader_id: member_id} <-
-            List.wrap(uploads),
-          do: Thumbnailer.enqueue(id, member_id)
+      waiting = for %Upload{thumbnail_status: "pending"} = u <- List.wrap(uploads), do: u
+      settled = tell_settled(waiting)
+      for u <- waiting, u.id not in settled, do: Thumbnailer.enqueue(u.id, u.uploader_id)
     end
 
     :ok
+  end
+
+  defp tell_settled([]), do: []
+
+  # The message is posted whatever happens here: when the database refuses,
+  # every image goes to the worker, which announces it.
+  defp tell_settled([%Upload{message_id: message_id} | _] = waiting) do
+    ids = Enum.map(waiting, & &1.id)
+
+    settled =
+      Repo.all(
+        from(u in Upload, where: u.id in ^ids and u.thumbnail_status != "pending", select: u.id)
+      )
+
+    if settled != [], do: Techat.Chat.Messages.reannounce(message_id)
+    settled
+  rescue
+    error ->
+      Logger.warning("Thumbnails: #{Exception.message(error)}")
+      []
+  catch
+    :exit, reason ->
+      Logger.warning("Thumbnails: #{Exception.format_exit(reason)}")
+      []
   end
 
   @doc """
@@ -123,21 +166,27 @@ defmodule Techat.Uploads.Thumbnails do
   stored before thumbnails existed, and those left `queue_full` or
   `interrupted`; and, when no server holds the data folder
   (`Techat.ServingLock`), those left `pending` by one that stopped. While
-  a server runs, `pending` rows are its own worker's. One at a time,
-  through the same worker, so it is safe beside a running server; each
-  file is recorded as it is done, so a stopped run picks up where it left
-  off. Returns
+  a server runs, `pending` and `queue_full` rows are its own worker's, which
+  makes them by itself: no image is made twice, and its open pages hear of
+  each. A server may start meanwhile, so this is asked again before each
+  image, and an image posted since the backfill began is never taken. One
+  at a time, through the same worker, so it is safe beside a running
+  server; each file is recorded as it is done, so a stopped run picks up
+  where it left off. Returns
   `{:ok, %{made: n, skipped: n, failed: n, too_large: n, not_image: n,
   missing: n}}`: `skipped` is the three after it together (and rows gone
   or made meanwhile); `on_each` is called with each outcome.
   """
   def backfill(on_each \\ fn _ -> :ok end) do
-    pending? = not Techat.ServingLock.held?(Techat.Data.dir!())
+    last = last_id()
 
-    Stream.unfold(0, fn after_id ->
-      case next_unmade(after_id, pending?) do
+    Stream.unfold({0, false}, fn {after_id, server?} ->
+      # One seen running keeps its rows, even if it stops again.
+      server? = server? or Techat.ServingLock.held?(Techat.Data.dir!())
+
+      case next_unmade(after_id, last, server?) do
         nil -> nil
-        id -> {id, id}
+        id -> {id, {id, server?}}
       end
     end)
     |> Enum.reduce(
@@ -161,7 +210,7 @@ defmodule Techat.Uploads.Thumbnails do
     do: [:skipped, :not_image]
 
   defp buckets({:none, :missing}), do: [:skipped, :missing]
-  defp buckets({:none, reason}) when reason in [:gone, :already_made], do: [:skipped]
+  defp buckets({:none, reason}) when reason in [:gone, :already_made, :settled], do: [:skipped]
   defp buckets(_), do: [:failed]
 
   @doc """
@@ -175,17 +224,19 @@ defmodule Techat.Uploads.Thumbnails do
       "File missing: #{counts.missing}. Failed (could not be read, too slow or crashed): #{counts.failed}."
   end
 
-  # The next image attachment after `after_id` with no thumbnail tried yet
-  # (and, with `pending?`, one queued by a server that stopped).
-  defp next_unmade(after_id, pending?) do
-    statuses = if pending?, do: ["pending"], else: []
+  # The next image attachment after `after_id`, up to `last`, with no
+  # thumbnail tried yet (and, with no `server?` running, one a server left
+  # queued).
+  defp next_unmade(after_id, last, server?) do
+    statuses = if server?, do: [], else: ["pending"]
+    reasons = if server?, do: @retry_reasons -- ["queue_full"], else: @retry_reasons
 
     Repo.one(
       from(u in attachments(),
-        where: u.id > ^after_id,
+        where: u.id > ^after_id and u.id <= ^last,
         where:
           is_nil(u.thumbnail_status) or u.thumbnail_status in ^statuses or
-            (u.thumbnail_status == "none" and u.thumbnail_reason in ^@retry_reasons),
+            (u.thumbnail_status == "none" and u.thumbnail_reason in ^reasons),
         order_by: [asc: u.id],
         limit: 1,
         select: u.id
@@ -201,12 +252,17 @@ defmodule Techat.Uploads.Thumbnails do
   end
 
   @doc false
-  # At most `limit` rows that found the queue full, oldest first, with the
-  # member who posted each: `[{upload_id, member_id}]`.
-  def queue_full(limit) do
+  # At most `limit` rows after `after_id` that found the queue full, oldest
+  # first, with the member who posted each: `[{upload_id, member_id}]`; and
+  # those still `pending` up to the id `known`, for a server's worker. None
+  # of `except`.
+  def unqueued(after_id, limit, known, except) do
     Repo.all(
       from(u in attachments(),
-        where: u.thumbnail_status == "none" and u.thumbnail_reason == "queue_full",
+        where: u.id > ^after_id and u.id not in ^except,
+        where:
+          (u.thumbnail_status == "pending" and u.id <= ^known) or
+            (u.thumbnail_status == "none" and u.thumbnail_reason == "queue_full"),
         order_by: [asc: u.id],
         limit: ^limit,
         select: {u.id, u.uploader_id}
@@ -217,38 +273,36 @@ defmodule Techat.Uploads.Thumbnails do
   @doc false
   # True once the database has the thumbnail columns. A contributor's
   # database not yet migrated (dev does not migrate at start) has none, and
-  # the worker's start-up recovery must leave it alone so the server starts
+  # a server's start must leave it alone so the server starts
   # and Phoenix's page can say to run the migrations.
   def migrated? do
-    case Repo.query("SELECT 1 FROM pragma_table_info('uploads') WHERE name = 'thumbnail_status'") do
-      {:ok, %{rows: [_ | _]}} -> true
-      _ -> false
-    end
+    Repo.query!("SELECT 1 FROM pragma_table_info('uploads') WHERE name = 'thumbnail_status'").rows !=
+      []
   end
 
-  @doc false
-  # Every row still waiting for a thumbnail whose message is saved, oldest
-  # first, with the member who posted it: `[{upload_id, member_id}]`. What
-  # a worker that restarted while the server ran takes back into its queue.
-  def pending do
-    Repo.all(
-      from(u in attachments(),
-        where: u.thumbnail_status == "pending",
-        order_by: [asc: u.id],
-        select: {u.id, u.uploader_id}
-      )
+  # Rows whose outcome may still change: none yet, or one worth another try.
+  defp unsettled(query) do
+    from(u in query,
+      where:
+        is_nil(u.thumbnail_status) or u.thumbnail_status == "pending" or
+          (u.thumbnail_status == "none" and u.thumbnail_reason in ^@retry_reasons)
     )
   end
 
   @doc false
-  # Marks rows as having no thumbnail, `reason` saying why, unless one was
-  # made meanwhile.
-  def mark_none(ids, reason) do
+  # Marks a row as having no thumbnail, `reason` saying why, unless it was
+  # settled meanwhile. A full queue says nothing new about one marked
+  # `interrupted`, which would be made again if it were marked `queue_full`.
+  def mark_none(id, reason) do
+    row = from(u in Upload, where: u.id == ^id)
+
+    row =
+      if reason == :queue_full,
+        do: where(row, [u], is_nil(u.thumbnail_reason) or u.thumbnail_reason != "interrupted"),
+        else: row
+
     Repo.update_all(
-      from(u in Upload,
-        where: u.id in ^List.wrap(ids),
-        where: is_nil(u.thumbnail_status) or u.thumbnail_status != "made"
-      ),
+      unsettled(row),
       set: [thumbnail_status: "none", thumbnail_reason: Atom.to_string(reason)]
     )
 
@@ -256,28 +310,45 @@ defmodule Techat.Uploads.Thumbnails do
   end
 
   @doc false
-  # Rows a server's worker queued but never finished, at the server's next
-  # start: the server stopped with them queued. They are retried by the backfill. Their messages go
-  # out again, for a page that stayed open while the worker restarted.
-  def mark_interrupted do
-    {_count, message_ids} =
-      Repo.update_all(
-        from(u in Upload, where: u.thumbnail_status == "pending", select: u.message_id),
-        set: [thumbnail_status: "none", thumbnail_reason: "interrupted"]
-      )
+  # The newest upload's id, 0 when there is none.
+  def last_id, do: Repo.one(from(u in Upload, select: max(u.id))) || 0
 
-    for id <- Enum.uniq(message_ids), id != nil, do: Techat.Chat.Messages.reannounce(id)
-    :ok
+  @doc false
+  # One row still `pending`, up to `last`, for each message: those to send
+  # out again once `mark_interrupted/1` has run. A page may have stayed open.
+  def left_pending(last) do
+    Repo.all(
+      from(u in Upload,
+        where: u.thumbnail_status == "pending" and u.id <= ^last and not is_nil(u.message_id),
+        group_by: u.message_id,
+        select: min(u.id)
+      )
+    )
+  end
+
+  @doc false
+  # Rows up to `last` a server's worker queued but never finished, at the
+  # server's next start: the server stopped with them queued. They are
+  # retried by the backfill.
+  def mark_interrupted(last) do
+    Repo.update_all(
+      from(u in Upload, where: u.thumbnail_status == "pending" and u.id <= ^last),
+      set: [thumbnail_status: "none", thumbnail_reason: "interrupted"]
+    )
+
+    :marked
   end
 
   @doc false
   # What the worker needs to make one thumbnail, decided before libvips
   # sees anything: `{:render, path, size_shown, target, budget}` or
   # `{:none, reason}`. The size and the decoding facts are read again from
-  # the file's own header.
-  def plan(upload_id) do
+  # the file's own header. One marked `interrupted` is made only when the
+  # backfill asks (`again?`): it may have brought a worker or a server down.
+  def plan(upload_id, again?) do
     with %Upload{} = upload <- Repo.get(Upload, upload_id) || {:none, :gone},
          true <- upload.thumbnail_status != "made" || {:none, :already_made},
+         true <- unsettled?(upload, again?) || {:none, :settled},
          true <- Storage.valid_name?(upload.stored_name) || {:none, :missing},
          path = Storage.path!(upload.stored_name),
          true <- File.regular?(path) || {:none, :missing},
@@ -289,6 +360,11 @@ defmodule Techat.Uploads.Thumbnails do
       {:render, path, {w, h}, target_size(w, h), budget_pixels()}
     end
   end
+
+  defp unsettled?(%Upload{thumbnail_status: "none", thumbnail_reason: reason}, again?),
+    do: reason == "queue_full" or (again? and reason in @retry_reasons)
+
+  defp unsettled?(_upload, _again?), do: true
 
   defp fits_decode?(facts, w, h) do
     case decode_cost(facts, w, h) do
@@ -349,35 +425,67 @@ defmodule Techat.Uploads.Thumbnails do
   @doc false
   # Stores a rendered thumbnail and records it on the row, unless the row
   # is gone or already has one (a backfill beside the server's worker);
-  # then the file is removed again.
-  def record(upload_id, %{data: data, width: w, height: h, animated: animated}) do
-    with {:ok, name} <- Storage.put_binary(data) do
-      {count, _} =
-        Repo.update_all(
-          from(u in Upload,
-            where: u.id == ^upload_id,
-            where: is_nil(u.thumbnail_status) or u.thumbnail_status != "made"
-          ),
-          set: [
-            thumbnail_name: name,
-            thumbnail_width: w,
-            thumbnail_height: h,
-            thumbnail_status: "made",
-            thumbnail_reason: nil,
-            animated: animated
-          ]
-        )
+  # then the file is removed again. So it is when the database is busy: the
+  # caller still has the bytes, and a file no row names would be swept
+  # (`Techat.Uploads.sweep/1`) if the wait were long.
+  def record(upload_id, %{data: data} = thumbnail) do
+    case Storage.put_binary(data) do
+      {:ok, name} ->
+        count =
+          try do
+            record_file(upload_id, name, thumbnail)
+          rescue
+            error ->
+              if busy?(error), do: Storage.delete([name])
+              reraise error, __STACKTRACE__
+          end
 
-      if count == 1 do
-        :made
-      else
-        Storage.delete([name])
-        {:none, :gone}
-      end
-    else
-      {:error, _} -> {:none, :decode_error}
+        if count == 1 do
+          :made
+        else
+          Storage.delete([name])
+          {:none, :gone}
+        end
+
+      {:error, _} ->
+        {:error, :decode_error}
     end
   end
+
+  defp record_file(upload_id, name, %{width: w, height: h, animated: animated}) do
+    {count, _} =
+      Repo.update_all(
+        unsettled(from(u in Upload, where: u.id == ^upload_id)),
+        set: [
+          thumbnail_name: name,
+          thumbnail_width: w,
+          thumbnail_height: h,
+          thumbnail_status: "made",
+          thumbnail_reason: nil,
+          animated: animated
+        ]
+      )
+
+    count
+  end
+
+  @doc false
+  # True for an error that only asks to be tried again, and changed nothing:
+  # SQLite's write lock was not free in time, or no connection of the pool
+  # was in time (each may be waiting for that lock). A preload's task that
+  # met either exits with the error inside its reason.
+  def busy?(%Exqlite.Error{message: message}),
+    do: message in ["Database busy", "Database is busy", "database is locked"]
+
+  def busy?(%DBConnection.ConnectionError{reason: :queue_timeout}), do: true
+
+  # The pool gives this one, met when the wait outlasts the query's own
+  # timeout, no reason of its own.
+  def busy?(%DBConnection.ConnectionError{message: message}),
+    do: message == "connection not available because deadline reached while in queue"
+
+  def busy?({reason, _where}), do: busy?(reason)
+  def busy?(_reason), do: false
 
   @doc false
   # Sends the message out again so open pages show the thumbnail.

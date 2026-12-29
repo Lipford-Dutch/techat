@@ -47,6 +47,14 @@ defmodule Techat.Application do
             start: {Techat.Webhooks, :fail_interrupted_deliveries_on_boot, []},
             restart: :temporary
           },
+          # Before anything can be posted: which images waiting for a
+          # thumbnail the last server left. Must stay ahead of the worker
+          # and the endpoint.
+          %{
+            id: :thumbnails_server_starting,
+            start: {Techat.Uploads.Thumbnailer, :server_starting, []},
+            restart: :temporary
+          },
           # While there is no owner, a server prints a new setup code
           # for /setup from another machine.
           Techat.Accounts.SetupCode,
@@ -87,7 +95,7 @@ defmodule Techat.Application do
         do: Enum.reject(children, &(child_module(&1) in @server_only)),
         else: children
 
-    # The setup code and startup interrupted-delivery sweep run in a server
+    # The setup code and the one-shot start-up steps run in a server
     # only: not in commands, tests or `mix run`, where no endpoint serves.
     children =
       if not tool? and Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint) do
@@ -95,7 +103,11 @@ defmodule Techat.Application do
       else
         Enum.reject(
           children,
-          &(child_module(&1) in [Techat.Accounts.SetupCode, :fail_interrupted_webhooks])
+          &(child_module(&1) in [
+              Techat.Accounts.SetupCode,
+              :fail_interrupted_webhooks,
+              :thumbnails_server_starting
+            ])
         )
       end
 

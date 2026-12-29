@@ -39,6 +39,12 @@ defmodule Techat.ServingLock do
 
       :busy ->
         {:stop, "another techat server is already using the data folder #{dir}"}
+
+      # Not served half held: a restore could not see this server.
+      :unseen ->
+        {:stop,
+         "a program that is paused or hung (a techatctl command, perhaps) is holding " <>
+           "#{path(dir)}, so techat did not start. End that program, then start techat again."}
     end
   end
 

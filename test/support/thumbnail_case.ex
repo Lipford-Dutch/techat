@@ -6,7 +6,14 @@ defmodule Techat.ThumbnailCase do
 
   using do
     quote do
-      import Techat.ThumbnailCase, only: [hold_jobs: 0, thumbnail_config: 1, restart_worker: 0]
+      import Techat.ThumbnailCase,
+        only: [
+          hold_jobs: 0,
+          thumbnail_config: 1,
+          restart_worker: 0,
+          start_server: 0,
+          start_server: 1
+        ]
     end
   end
 
@@ -30,6 +37,27 @@ defmodule Techat.ThumbnailCase do
     stop_supervised!(Thumbnailer)
     new = start_supervised!(Thumbnailer)
     assert new != old
+  end
+
+  @doc """
+  Makes this VM a server that starts now, in the order the application
+  does: the lock on the data folder, the line between what the last server
+  left and what is posted since, then a worker. `before_worker` runs between
+  the last two.
+  """
+  def start_server(before_worker \\ fn -> :ok end) do
+    stop_supervised!(Thumbnailer)
+
+    if !Process.whereis(Techat.ServingLock),
+      do: start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
+
+    on_exit(fn ->
+      for key <- [:server, :closing], do: :persistent_term.erase({Thumbnailer, key})
+    end)
+
+    :ignore = Thumbnailer.server_starting()
+    before_worker.()
+    start_supervised!(Thumbnailer)
   end
 
   @doc """
