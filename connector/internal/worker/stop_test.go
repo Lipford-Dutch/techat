@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +30,49 @@ func TestChildrenLeftAfterANormalExitAreStopped(t *testing.T) {
 	child := readPid(t, filepath.Join(h.dir, "child.pid"))
 	if !f.WaitFor(5*time.Second, func() bool { return !alive(child) }) {
 		t.Errorf("the child %d outlived the session", child)
+	}
+}
+
+// While a slow child of an ended session is being stopped, another session's
+// end wakes the reporter, which reports both. The first is not reported a
+// second time once its child is gone.
+func TestASessionReportedDuringItsCleanupIsReportedOnce(t *testing.T) {
+	h := newHarness(t)
+	f := newFake(t, testToken)
+	pidFile := strconvQuote(filepath.Join(h.dir, "child.pid"))
+	// The child ignores SIGTERM, so the cleanup lasts until the test kills it.
+	slow := h.script("slow.sh", "sh -c 'trap \"\" TERM; echo $$ > \"$1\"; exec sleep 300' sh "+pidFile+" &\n"+
+		"while [ ! -s "+pidFile+" ]; do sleep 0.05; done\nexit 0\n")
+	quick := h.script("quick.sh", "exit 0\n")
+	patient := strings.Replace(h.agentByID(7, []string{slow}, ""), "stop_grace_seconds = 2", "stop_grace_seconds = 60", 1)
+	h.start(h.config(h.serverTOML("techat", f, testToken, patient+h.agentByID(8, []string{quick}, ""))), fastOptions())
+
+	first := h.add(f, forAgent(7, "leaves a slow child", f))
+	child := readPid(t, filepath.Join(h.dir, "child.pid"))
+	if !f.WaitFor(10*time.Second, func() bool {
+		b, _ := os.ReadFile(filepath.Join(h.dir, "state", "state.json"))
+		return strings.Contains(string(b), `"phase": "`+state.ToReport+`"`)
+	}) {
+		t.Fatal("the first session's end was not saved while its child still ran")
+	}
+	second := h.add(f, forAgent(8, "ends at once", f))
+	h.waitStatus(f, second, "finished")
+	h.waitStatus(f, first, "finished")
+	if err := syscall.Kill(child, syscall.SIGKILL); err != nil {
+		t.Fatalf("the child was gone before the report, so nothing overlapped: %v", err)
+	}
+	if err := os.Remove(filepath.Join(h.dir, "child.pid")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Agent 7 is free only once its cleanup is over, so its next session
+	// ending means any second report of the first has been sent.
+	third := h.add(f, forAgent(7, "", f))
+	syscall.Kill(readPid(t, filepath.Join(h.dir, "child.pid")), syscall.SIGKILL)
+	h.waitStatus(f, third, "finished")
+	path := fmt.Sprintf("POST /api/connector/work/%d/finished", first)
+	if n := f.Count(path); n != 1 {
+		t.Errorf("reported %d times, want 1:\n%s", n, strings.Join(f.Calls(), "\n"))
 	}
 }
 

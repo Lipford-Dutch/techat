@@ -20,6 +20,33 @@ defmodule Techat.DocsTablesTest do
     assert broken == []
   end
 
+  # Settings Docker leaves out on purpose: the image and compose.yml fix the
+  # address, port and data folder, and the other two are for a server
+  # started without Docker (.env.example, CONFIG.md).
+  @not_in_compose ~w(TECHAT_BIND TECHAT_DATA TECHAT_LOCAL_SETUP TECHAT_STOP_ON_STDIN_CLOSE)
+
+  test "compose.yml passes every documented setting on to techat" do
+    root = Path.expand("../..", __DIR__)
+    config = File.read!(Path.join(root, "docs/CONFIG.md"))
+    [app_settings, _docker_only] = String.split(config, "\n## Docker only\n")
+
+    documented =
+      Regex.scan(~r/^\| `([A-Z][A-Z0-9_]+)` \|/m, app_settings, capture: :all_but_first)
+      |> List.flatten()
+
+    assert "TECHAT_AGENT_DISCOVERY" in documented
+
+    passed =
+      Regex.scan(
+        ~r/^      ([A-Z][A-Z0-9_]+): \$\{/m,
+        File.read!(Path.join(root, "compose.yml")),
+        capture: :all_but_first
+      )
+      |> List.flatten()
+
+    assert documented -- (passed ++ @not_in_compose) == []
+  end
+
   # Lines that begin a table (a row after a line that is not a row) but are
   # not followed by a separator; fenced code is skipped.
   defp orphan_rows(text) do
