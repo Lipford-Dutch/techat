@@ -318,7 +318,7 @@
       <div class="actions">
         <button id="btn-retry" class="primary" type="button">Retry</button>
         <button id="btn-quit" class="primary hidden" type="button">Quit</button>
-        <button id="btn-download" class="hidden" type="button">Download the newer version</button>
+        <button id="btn-download-newer" class="hidden" type="button">Download the newer version</button>
         <button id="btn-switcher-from-error" type="button">Switch server…</button>
         <button id="btn-use-local" class="hidden" type="button">Use local workspace</button>
         <button id="btn-open-logs" class="hidden" type="button">Open logs folder</button>
@@ -331,6 +331,7 @@
       <p class="lede">Use the local workspace on this computer, or sign in to a techat server your team runs.</p>
 
       <ul id="profiles" class="profiles"></ul>
+      <p id="list-error" class="form-error hidden" role="alert"></p>
 
       <div id="add-row" class="actions">
         <button id="btn-add" type="button">Add a server</button>
@@ -395,7 +396,7 @@
       var btnRetry = $("btn-retry");
       var btnOpenLogs = $("btn-open-logs");
       var btnQuit = $("btn-quit");
-      var btnDownload = $("btn-download");
+      var btnDownloadNewer = $("btn-download-newer");
       var btnSwitcherFromError = $("btn-switcher-from-error");
       var confirmRemove = $("confirm-remove");
       var removing = null;
@@ -406,6 +407,7 @@
       var inputName = $("input-name");
       var inputUrl = $("input-url");
       var formError = $("form-error");
+      var listError = $("list-error");
       var btnSubmit = $("btn-form-submit");
       var btnSave = $("btn-form-save");
 
@@ -447,7 +449,7 @@
         $("error").textContent = msg || "Something went wrong. Retry, or switch servers.";
         // Without its folder the app can do nothing: Quit is all it offers.
         btnQuit.classList.toggle("hidden", !setupFailed && !refused);
-        btnDownload.classList.toggle("hidden", !refused);
+        btnDownloadNewer.classList.toggle("hidden", !refused);
         btnRetry.classList.toggle("hidden", setupFailed || refused);
         btnSwitcherFromError.classList.toggle("hidden", setupFailed);
         btnUseLocal.classList.toggle("hidden", setupFailed || !remote);
@@ -468,8 +470,12 @@
       function renderProfiles() {
         profilesEl.textContent = "";
         if (!state || !Array.isArray(state.profiles)) return;
-        state.profiles.forEach(function (profile) {
-          var active = profile.id === state.active_profile_id;
+        // Saved servers with an address the app no longer accepts: kept to
+        // edit or remove, with no way to connect.
+        var refused = state.rejected_profiles || [];
+        state.profiles.concat(refused).forEach(function (profile) {
+          var isRefused = refused.indexOf(profile) !== -1;
+          var active = !state.choice_pending && profile.id === state.active_profile_id;
           var li = document.createElement("li");
           li.className = "profile";
 
@@ -504,6 +510,12 @@
             off.textContent = "Notifications are off for this server";
             meta.appendChild(off);
           }
+          if (isRefused) {
+            var note = document.createElement("div");
+            note.className = "profile-note";
+            note.textContent = "techat no longer accepts this address. Edit or remove it.";
+            meta.appendChild(note);
+          }
 
           var actions = document.createElement("div");
           actions.className = "profile-actions";
@@ -512,10 +524,12 @@
               copyText(address, e.currentTarget);
             }));
           }
-          actions.appendChild(button(active ? "Open" : "Connect", active ? "small" : "primary small", function () {
-            connect(profile.id);
-          }));
-          if (profile.mode === "remote") {
+          if (!isRefused) {
+            actions.appendChild(button(active ? "Open" : "Connect", active ? "small" : "primary small", function () {
+              connect(profile.id);
+            }));
+          }
+          if (profile.mode === "remote" || isRefused) {
             actions.appendChild(button("Edit", "small", function () { openForm(profile); }));
             actions.appendChild(button("Remove", "danger small", function (e) { askRemove(profile, e.currentTarget); }));
           }
@@ -553,9 +567,13 @@
         }
       }
 
+      function showMessage(el, msg) {
+        el.textContent = msg ? String(msg) : "";
+        el.classList.toggle("hidden", !msg);
+      }
+
       function showFormError(msg) {
-        formError.textContent = msg ? String(msg) : "";
-        formError.classList.toggle("hidden", !msg);
+        showMessage(formError, msg);
       }
 
       function openForm(profile) {
@@ -566,6 +584,7 @@
         inputUrl.value = profile ? profile.url || "" : "";
         inputName.value = profile ? profile.name || "" : "";
         showFormError("");
+        showMessage(listError, "");
         addRow.classList.add("hidden");
         form.classList.remove("hidden");
         inputUrl.focus();
@@ -579,6 +598,7 @@
       }
 
       function openSwitcher() {
+        showMessage(listError, "");
         renderProfiles();
         setView("switcher");
       }
@@ -670,13 +690,15 @@
 
       async function remove(id) {
         if (!invoke) return;
+        showMessage(listError, "");
         try {
           state = await invoke("remove_remote_profile", { id: id });
           if (editingId === id) closeForm();
           renderProfiles();
           setView("switcher");
         } catch (err) {
-          showFormError(err);
+          // The form is usually closed here, so say it by the list.
+          showMessage(listError, err);
         }
       }
 
@@ -743,7 +765,7 @@
       btnQuit.addEventListener("click", function () {
         if (invoke) invoke("quit_app").catch(function () {});
       });
-      btnDownload.addEventListener("click", function () {
+      btnDownloadNewer.addEventListener("click", function () {
         if (invoke) invoke("open_releases_page").catch(function () {});
       });
       btnOpenLogs.addEventListener("click", function () {
@@ -789,6 +811,8 @@
           openSwitcher();
         } else if (state && state.setup_failed) {
           renderError(state.last_error);
+        } else if (state && state.choice_pending) {
+          openSwitcher();
         } else if (state && state.first_run) {
           setView("welcome");
         } else if (state && state.last_error) {

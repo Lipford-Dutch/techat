@@ -2,9 +2,10 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use url::Url;
+use url::{Host, Url};
 
 pub const LOCAL_PROFILE_ID: &str = "local";
 pub const LOCAL_PROFILE_NAME: &str = "Local workspace";
@@ -51,6 +52,15 @@ pub struct ProfileStore {
     pub active_profile_id: String,
     #[serde(default)]
     pub remote_profiles: Vec<RemoteProfileRecord>,
+    /// Saved servers whose address is no longer accepted. They are kept and
+    /// listed, never connected to, so their owner can edit or remove them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejected_profiles: Vec<RemoteProfileRecord>,
+    /// The server in use became one of them and its owner has not chosen
+    /// another yet. Saved, so other edits and a restart do not end the wait;
+    /// only `select_profile` does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub choice_pending: bool,
 }
 
 fn default_version() -> u32 {
@@ -67,6 +77,8 @@ impl Default for ProfileStore {
             version: STORE_VERSION,
             active_profile_id: LOCAL_PROFILE_ID.to_string(),
             remote_profiles: Vec::new(),
+            rejected_profiles: Vec::new(),
+            choice_pending: false,
         }
     }
 }
@@ -76,6 +88,10 @@ impl Default for ProfileStore {
 /// Rules:
 /// - Must be an `https://` origin, OR `http://localhost` / `http://127.0.0.1` for local dev.
 /// - Origin-only: no credentials (`user:pass@`), no non-root path, no query, no fragment.
+/// - Written plainly: nothing the URL parser would tidy away (`/admin/..`, backslashes,
+///   control characters, `%74echat.example.org`, `127.1`). Upper case, international
+///   names and bracketed IPv6 addresses are plain enough.
+/// - Never `tauri.localhost`, which is the app's own page.
 /// - Normalized to canonical `scheme://host[:port]` without a trailing slash.
 pub fn validate_and_normalize_origin(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
@@ -132,6 +148,28 @@ pub fn validate_and_normalize_origin(raw: &str) -> Result<String, String> {
         return Err("Server URL must not include a URL fragment (#...).".to_string());
     }
 
+    if host.trim_end_matches('.') == "tauri.localhost" {
+        return Err("This hostname is reserved for the desktop app.".to_string());
+    }
+
+    // The checks above read what the parser made of the address; this one
+    // reads it as typed, since the parser folds away dot segments, control
+    // characters and empty credentials, and takes a backslash for a slash.
+    let typed = trimmed
+        .split_once("://")
+        .map(|(_, rest)| rest.strip_suffix('/').unwrap_or(rest))
+        .unwrap_or_default();
+    if typed.is_empty()
+        || typed.contains(['/', '\\', '@'])
+        || trimmed.contains(char::is_control)
+        || parsed.host().is_some_and(|h| disguised_host(typed, &h))
+    {
+        return Err(
+            "Enter the server origin only, written out in full (for example, https://techat.example.org)."
+                .to_string(),
+        );
+    }
+
     // url::Url normalizes scheme and ASCII host to lowercase and omits default ports via port().
     let canonical = match parsed.port() {
         Some(port) => format!("{scheme}://{host}:{port}"),
@@ -139,6 +177,24 @@ pub fn validate_and_normalize_origin(raw: &str) -> Result<String, String> {
     };
 
     Ok(canonical)
+}
+
+/// Whether the parser read `host` out of another spelling of it. `typed` is
+/// `host[:port]` as the person wrote it.
+fn disguised_host(typed: &str, host: &Host<&str>) -> bool {
+    let typed_host = typed.split(':').next().unwrap_or_default();
+    match host {
+        // The parser also takes 127.1, 0x7f000001 and 2130706433.
+        Host::Ipv4(ip) => typed_host != ip.to_string(),
+        // Only upper case may differ, except in an international name, which
+        // the parser turns into its xn-- form. One with no such label was a
+        // plain name in look-alike characters.
+        Host::Domain(name) if typed_host.is_ascii() => !typed_host.eq_ignore_ascii_case(name),
+        Host::Domain(name) => {
+            typed_host.contains('%') || !name.split('.').any(|label| label.starts_with("xn--"))
+        }
+        Host::Ipv6(_) => false,
+    }
 }
 
 /// Extracts the canonical `scheme://host[:port]` origin from an http(s) URL.
@@ -157,8 +213,12 @@ pub fn canonical_http_origin(url: &Url) -> Option<String> {
     })
 }
 
-/// Returns true if `url` is one of Tauri's built-in bundled UI origins.
+/// Returns true if `url` is one of Tauri's built-in bundled UI origins,
+/// which never have a port or credentials.
 pub fn is_bundled_ui_url(url: &Url) -> bool {
+    if !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
+        return false;
+    }
     match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
         "http" | "https" => url.host_str() == Some("tauri.localhost"),
@@ -349,17 +409,22 @@ impl ProfileStore {
             return Self::default();
         };
 
-        // Sanitize loaded remote profiles: drop invalid URLs or reserved/empty IDs.
+        // Sanitize loaded remote profiles: drop reserved, empty or repeated
+        // IDs, and set aside the servers whose address is not accepted.
         let mut seen_ids = std::collections::HashSet::new();
         let mut seen_urls = std::collections::HashSet::new();
         let mut valid_remotes = Vec::new();
+        let mut rejected = Vec::new();
+        let rejected_before = std::mem::take(&mut store.rejected_profiles);
 
-        for rec in store.remote_profiles.drain(..) {
+        for rec in store.remote_profiles.drain(..).chain(rejected_before) {
             let id = rec.id.trim().to_string();
             if id.is_empty() || id == LOCAL_PROFILE_ID || !seen_ids.insert(id.clone()) {
                 continue;
             }
             let Ok(canonical_url) = validate_and_normalize_origin(&rec.url) else {
+                let name = normalize_profile_name(&rec.name, &rec.url);
+                rejected.push(RemoteProfileRecord { id, name, ..rec });
                 continue;
             };
             if !seen_urls.insert(canonical_url.clone()) {
@@ -373,6 +438,8 @@ impl ProfileStore {
             });
         }
         store.remote_profiles = valid_remotes;
+        store.choice_pending |= rejected.iter().any(|p| p.id == store.active_profile_id);
+        store.rejected_profiles = rejected;
         store.version = STORE_VERSION;
 
         // Guarantee active_profile_id refers to an existing profile, else fall back to Local.
@@ -395,16 +462,30 @@ impl ProfileStore {
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("failed serializing server profiles: {e}"))?;
-        let tmp_path = path.with_extension("json.tmp");
-        fs::write(&tmp_path, json.as_bytes())
-            .map_err(|e| format!("failed writing server profiles: {e}"))?;
+        // A new file under a name of its own, readable by its owner only from
+        // the start, so nothing already in the folder is written through.
+        let tmp_path = path.with_extension(generate_profile_id());
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-        fs::rename(&tmp_path, path).map_err(|e| format!("failed saving server profiles: {e}"))?;
-        Ok(())
+        let mut file = options
+            .open(&tmp_path)
+            .map_err(|e| format!("failed creating the server profiles file: {e}"))?;
+        let written = file
+            .write_all(json.as_bytes())
+            .map_err(|e| format!("failed writing server profiles: {e}"));
+        drop(file);
+        let saved = written.and_then(|()| {
+            fs::rename(&tmp_path, path).map_err(|e| format!("failed saving server profiles: {e}"))
+        });
+        if saved.is_err() {
+            let _ = fs::remove_file(&tmp_path);
+        }
+        saved
     }
 
     pub fn all_profiles(&self) -> Vec<ServerProfile> {
@@ -441,11 +522,18 @@ impl ProfileStore {
             .unwrap_or_else(ServerProfile::local)
     }
 
+    /// The server to open without being asked, as when the app starts, or
+    /// `None` while its owner has still to choose one.
+    pub fn startup_profile(&self) -> Option<ServerProfile> {
+        (!self.choice_pending).then(|| self.active_profile())
+    }
+
     pub fn select_profile(&mut self, id: &str) -> Result<ServerProfile, String> {
         let profile = self
             .find_profile(id)
             .ok_or_else(|| format!("Server profile '{id}' was not found."))?;
         self.active_profile_id = profile.id.clone();
+        self.choice_pending = false;
         Ok(profile)
     }
 
@@ -487,6 +575,10 @@ impl ProfileStore {
         {
             return Err(format!("Another profile already uses {canonical_url}."));
         }
+        // With an accepted address it is an ordinary server again.
+        if let Some(i) = self.rejected_profiles.iter().position(|p| p.id == id) {
+            self.remote_profiles.push(self.rejected_profiles.remove(i));
+        }
         let rec = self
             .remote_profiles
             .iter_mut()
@@ -502,15 +594,27 @@ impl ProfileStore {
         })
     }
 
+    /// Removes a remote profile and saves the rest to `path`. When the save
+    /// fails the profile stays, so the caller can report it and try again.
+    pub fn remove_remote_and_save(&mut self, id: &str, path: &Path) -> Result<bool, String> {
+        let mut next = self.clone();
+        let was_active = next.remove_remote(id)?;
+        next.save(path)?;
+        *self = next;
+        Ok(was_active)
+    }
+
     /// Removes a remote profile. Returns `Ok(true)` if the removed profile was active
     /// (in which case `active_profile_id` falls back to `local`).
     pub fn remove_remote(&mut self, id: &str) -> Result<bool, String> {
         if id == LOCAL_PROFILE_ID {
             return Err("The built-in local workspace cannot be removed.".to_string());
         }
-        let before = self.remote_profiles.len();
+        let count = |s: &Self| s.remote_profiles.len() + s.rejected_profiles.len();
+        let before = count(self);
         self.remote_profiles.retain(|p| p.id != id);
-        if self.remote_profiles.len() == before {
+        self.rejected_profiles.retain(|p| p.id != id);
+        if count(self) == before {
             return Err(format!("Server profile '{id}' was not found."));
         }
         let was_active = self.active_profile_id == id;
@@ -665,6 +769,306 @@ mod tests {
                 "expected '{input}' to be rejected"
             );
         }
+    }
+
+    #[test]
+    fn rejects_disguised_and_reserved_origins() {
+        let bad = [
+            // The app's own page.
+            "https://tauri.localhost",
+            "http://tauri.localhost",
+            "https://TAURI.localhost./",
+            "https://tauri.localhost:8443",
+            // Spellings the URL parser tidies into a bare origin.
+            "https://techat.example.org/admin/..",
+            "https://techat.example.org/.",
+            "https:/techat.example.org",
+            "https:techat.example.org",
+            "https:///techat.example.org",
+            "https:\\\\techat.example.org",
+            "https://techat.example.org\\",
+            "https://@techat.example.org",
+            "https://techat\n.example.org",
+            "https://techat.\texample.org",
+            // Other ways to write 127.0.0.1.
+            "http://127.1:3000",
+            "http://0x7f000001:3000",
+            "http://2130706433:3000",
+        ];
+        for input in bad {
+            assert!(
+                validate_and_normalize_origin(input).is_err(),
+                "expected {input:?} to be rejected"
+            );
+        }
+    }
+
+    /// Other spellings of 127.0.0.1 and of techat.example.org.
+    const DISGUISED_HOSTS: [&str; 13] = [
+        "https://127.1",
+        "https://127.0.1:8443",
+        "https://0x7f000001",
+        "https://0x7f.0.0.1",
+        "https://0177.0.0.1",
+        "https://2130706433",
+        "https://127.0.0.1.",
+        "https://%31%32%37.0.0.1",
+        "https://１２７.0.0.1",
+        "https://%74echat.example.org",
+        "https://techat%2Eexample.org",
+        "https://ｔechat.example.org",
+        "https://te\u{ad}chat.example.org",
+    ];
+
+    #[test]
+    fn a_disguised_host_is_never_added_saved_over_another_or_loaded() {
+        let mut store = ProfileStore::default();
+        let good = store
+            .add_remote("Good", "https://chat.example.org")
+            .unwrap();
+        for input in DISGUISED_HOSTS {
+            assert!(store.add_remote("Bad", input).is_err(), "added {input}");
+            assert!(
+                store.update_remote(&good.id, "Good", input).is_err(),
+                "edited to {input}"
+            );
+        }
+        assert_eq!(store.remote_profiles.len(), 1);
+        assert_eq!(store.remote_profiles[0].url, "https://chat.example.org");
+
+        // The same addresses in a hand-edited file.
+        for (i, input) in DISGUISED_HOSTS.iter().enumerate() {
+            store.remote_profiles.push(RemoteProfileRecord {
+                id: format!("remote-bad-{i}"),
+                name: "Bad".to_string(),
+                url: input.to_string(),
+            });
+        }
+        store.active_profile_id = "remote-bad-0".to_string();
+        let path = temp_config_path("disguised");
+        store.save(&path).unwrap();
+        let loaded = ProfileStore::load(&path);
+        assert_eq!(loaded.remote_profiles.len(), 1);
+        assert_eq!(loaded.remote_profiles[0].id, good.id);
+        assert_eq!(loaded.active_profile_id, LOCAL_PROFILE_ID);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A list saved by a version that accepted `https://127.1`, in use.
+    fn store_with_a_refused_server(path: &Path) -> ProfileStore {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            path,
+            r#"{"version": 1, "active_profile_id": "remote-old", "remote_profiles": [
+                {"id": "remote-ok", "name": "Good", "url": "https://chat.example.org"},
+                {"id": "remote-old", "name": "Team chat", "url": "https://127.1"}
+            ]}"#,
+        )
+        .unwrap();
+        ProfileStore::load(path)
+    }
+
+    #[test]
+    fn a_saved_server_with_a_refused_address_stays_listed() {
+        let path = temp_config_path("refused-kept");
+        let mut store = store_with_a_refused_server(&path);
+
+        // Choosing another server, saving and loading again does not lose it.
+        store.select_profile("remote-ok").unwrap();
+        store.save(&path).unwrap();
+        let mut store = ProfileStore::load(&path);
+        assert_eq!(store.rejected_profiles.len(), 1);
+        assert_eq!(store.rejected_profiles[0].name, "Team chat");
+        assert_eq!(store.rejected_profiles[0].url, "https://127.1");
+
+        // Its owner can remove it, or edit it into an ordinary server.
+        let mut removed = store.clone();
+        assert_eq!(removed.remove_remote("remote-old"), Ok(false));
+        assert!(removed.rejected_profiles.is_empty());
+        store
+            .update_remote("remote-old", "Team chat", "https://techat.example.org")
+            .unwrap();
+        assert!(store.rejected_profiles.is_empty());
+        assert!(store.select_profile("remote-old").is_ok());
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_saved_server_with_a_refused_address_cannot_be_opened() {
+        let path = temp_config_path("refused-closed");
+        let mut store = store_with_a_refused_server(&path);
+
+        // It was in use: the app shows the list instead of opening anything.
+        assert_eq!(store.startup_profile(), None);
+        assert!(store.select_profile("remote-old").is_err());
+        assert!(store.all_profiles().iter().all(|p| p.id != "remote-old"));
+
+        // Editing it to another refused address changes nothing.
+        assert!(store
+            .update_remote("remote-old", "Team chat", "https://tauri.localhost")
+            .is_err());
+        assert!(store.select_profile("remote-old").is_err());
+        assert_eq!(store.rejected_profiles[0].url, "https://127.1");
+
+        store.select_profile("remote-ok").unwrap();
+        assert_eq!(store.startup_profile().unwrap().id, "remote-ok");
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn only_choosing_a_server_ends_the_wait_for_a_choice() {
+        type Change = fn(&mut ProfileStore);
+        let changes: [(&str, Change); 5] = [
+            ("nothing", |_| {}),
+            ("add", |s| {
+                s.add_remote("New", "https://new.example.org").unwrap();
+            }),
+            ("edit another", |s| {
+                s.update_remote("remote-ok", "Renamed", "https://chat.example.org")
+                    .unwrap();
+            }),
+            ("correct it", |s| {
+                s.update_remote("remote-old", "Team chat", "https://techat.example.org")
+                    .unwrap();
+            }),
+            ("remove it", |s| {
+                s.remove_remote("remote-old").unwrap();
+            }),
+        ];
+        for (what, change) in changes {
+            let path = temp_config_path("pending");
+            let mut store = store_with_a_refused_server(&path);
+            change(&mut store);
+            store.save(&path).unwrap();
+            for restart in 1..=2 {
+                store = ProfileStore::load(&path);
+                assert_eq!(store.startup_profile(), None, "{what}, restart {restart}");
+                store.save(&path).unwrap();
+            }
+
+            // The local workspace is a choice like any other.
+            store.select_profile(LOCAL_PROFILE_ID).unwrap();
+            store.save(&path).unwrap();
+            let store = ProfileStore::load(&path);
+            assert_eq!(store.startup_profile(), Some(ServerProfile::local()));
+            let _ = fs::remove_dir_all(path.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn ordinary_hosts_are_accepted_over_https() {
+        for (input, origin) in [
+            ("https://TeChat.Example.ORG", "https://techat.example.org"),
+            ("https://techat.example.org.", "https://techat.example.org."),
+            ("https://127.0.0.1:8443", "https://127.0.0.1:8443"),
+            ("https://192.168.1.50", "https://192.168.1.50"),
+            ("https://bücher.example", "https://xn--bcher-kva.example"),
+            (
+                "https://BÜCHER.example:8443",
+                "https://xn--bcher-kva.example:8443",
+            ),
+            (
+                "https://xn--bcher-kva.example",
+                "https://xn--bcher-kva.example",
+            ),
+            ("https://[::1]", "https://[::1]"),
+            ("https://[2001:DB8::1]:8443/", "https://[2001:db8::1]:8443"),
+        ] {
+            assert_eq!(
+                validate_and_normalize_origin(input).as_deref(),
+                Ok(origin),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_bundled_page_has_no_port_or_credentials() {
+        for (url, bundled) in [
+            ("tauri://localhost/index.html", true),
+            ("http://tauri.localhost/index.html", true),
+            ("https://tauri.localhost/index.html", true),
+            ("http://tauri.localhost:8080/index.html", false),
+            ("https://tauri.localhost:8443/", false),
+            ("http://user@tauri.localhost/", false),
+            ("http://user:pw@tauri.localhost/", false),
+            ("tauri://localhost:1/", false),
+        ] {
+            assert_eq!(
+                is_bundled_ui_url(&Url::parse(url).unwrap()),
+                bundled,
+                "{url}"
+            );
+        }
+    }
+
+    // Two elements with one id share the first one's handlers, and the
+    // second does nothing: Download on the error page was such a button.
+    #[test]
+    fn every_id_in_the_launcher_page_is_used_once() {
+        let page = include_str!("../../ui/index.html");
+        let mut seen = std::collections::HashSet::new();
+        for rest in page.split(" id=\"").skip(1) {
+            let id = rest.split('"').next().unwrap();
+            assert!(seen.insert(id), "two elements have the id {id}");
+        }
+        assert!(seen.contains("btn-download"));
+    }
+
+    // The form's own error line is hidden with the form, which is usually
+    // closed when someone presses Remove.
+    #[test]
+    fn a_failed_remove_is_shown_beside_the_server_list() {
+        let page = include_str!("../../ui/index.html");
+        let (_, list) = page.split_once("<ul id=\"profiles\"").unwrap();
+        let (beside_list, _) = list.split_once("<form id=\"remote-form\"").unwrap();
+        assert!(
+            beside_list.contains("id=\"list-error\" class=\"form-error hidden\" role=\"alert\"")
+        );
+
+        let (_, remove) = page.split_once("async function remove(id) {").unwrap();
+        let (_, failed) = remove.split_once("} catch (err) {").unwrap();
+        let (failed, _) = failed.split_once('}').unwrap();
+        assert!(failed.contains("showMessage(listError, err);"), "{failed}");
+    }
+
+    #[test]
+    fn a_failed_remove_keeps_the_server_for_another_try() {
+        let path = temp_config_path("failed-remove");
+        let dir = path.parent().unwrap();
+        // A folder where the file goes makes the save fail.
+        fs::create_dir_all(path.join("keep")).unwrap();
+        let mut store = ProfileStore::default();
+        let id = store
+            .add_remote("Team chat", "https://techat.example.org")
+            .unwrap()
+            .id;
+        store.select_profile(&id).unwrap();
+
+        assert!(store.remove_remote_and_save(&id, &path).is_err());
+        assert_eq!(store.active_profile().id, id);
+
+        fs::remove_dir_all(&path).unwrap();
+        assert_eq!(store.remove_remote_and_save(&id, &path), Ok(true));
+        assert!(ProfileStore::load(&path).find_profile(&id).is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_never_writes_through_a_link_left_in_its_folder() {
+        let path = temp_config_path("link");
+        let dir = path.parent().unwrap();
+        fs::create_dir_all(dir).unwrap();
+        let other = dir.join("other");
+        fs::write(&other, "untouched").unwrap();
+        std::os::unix::fs::symlink(&other, path.with_extension("json.tmp")).unwrap();
+
+        ProfileStore::default().save(&path).unwrap();
+
+        assert_eq!(fs::read_to_string(&other).unwrap(), "untouched");
+        assert!(fs::symlink_metadata(&path).unwrap().is_file());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

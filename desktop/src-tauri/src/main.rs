@@ -8,8 +8,8 @@ mod updates;
 use local::{OutputTail, RotatingLog};
 use profiles::{
     download_allowed, evaluate_navigation, evaluate_new_window, is_bundled_ui_url, plan_switch,
-    NavigationDecision, OutsideOpens, ProfileStore, RuntimeSnapshot, ServerMode, ServerProfile,
-    SwitchPlan,
+    NavigationDecision, OutsideOpens, ProfileStore, RemoteProfileRecord, RuntimeSnapshot,
+    ServerMode, ServerProfile, SwitchPlan,
 };
 use rand::RngCore;
 use serde::Serialize;
@@ -121,6 +121,10 @@ struct AppState {
 #[derive(Debug, Clone, Serialize)]
 struct DesktopStateSnapshot {
     profiles: Vec<ServerProfile>,
+    /// Saved servers whose address is no longer accepted.
+    rejected_profiles: Vec<RemoteProfileRecord>,
+    /// The person has still to choose a server: show the list, open nothing.
+    choice_pending: bool,
     active_profile_id: String,
     active_profile: ServerProfile,
     active_origin: Option<String>,
@@ -150,6 +154,8 @@ impl AppState {
         let active_profile = rt.store.active_profile();
         DesktopStateSnapshot {
             profiles: rt.store.all_profiles(),
+            rejected_profiles: rt.store.rejected_profiles.clone(),
+            choice_pending: rt.store.choice_pending,
             active_profile_id: active_profile.id.clone(),
             active_profile,
             active_origin: rt.active_origin.clone(),
@@ -1459,9 +1465,11 @@ fn connect_profile(
 fn retry_active(handle: AppHandle, state: State<'_, AppState>) -> DesktopStateSnapshot {
     let target = {
         let rt = state.runtime.lock().expect("runtime mutex poisoned");
-        rt.store.active_profile()
+        rt.store.startup_profile()
     };
-    activate_profile(handle, state.inner().clone(), target);
+    if let Some(target) = target {
+        activate_profile(handle, state.inner().clone(), target);
+    }
     state.snapshot()
 }
 
@@ -1515,12 +1523,11 @@ fn remove_remote_profile(
 ) -> Result<DesktopStateSnapshot, String> {
     let (was_active, fallback_profile) = {
         let mut rt = state.runtime.lock().expect("runtime mutex poisoned");
-        let was_active = rt.store.remove_remote(&id)?;
+        let was_active = rt.store.remove_remote_and_save(&id, &state.config_path)?;
         if was_active {
             rt.allowed_origin = None;
             rt.active_origin = None;
         }
-        rt.store.save(&state.config_path)?;
         (was_active, rt.store.active_profile())
     };
     if was_active {
@@ -1533,7 +1540,10 @@ fn remove_remote_profile(
 fn return_to_active(handle: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let (origin, profile) = {
         let rt = state.runtime.lock().expect("runtime mutex poisoned");
-        (rt.active_origin.clone(), rt.store.active_profile())
+        (rt.active_origin.clone(), rt.store.startup_profile())
+    };
+    let Some(profile) = profile else {
+        return Ok(());
     };
     match origin {
         Some(origin) => {
@@ -1725,6 +1735,7 @@ fn main() {
                 !setup_failed && !config_path.exists() && !app_data_dir.join("data").exists();
             let store = ProfileStore::load(&config_path);
             let initial_profile = store.active_profile();
+            let startup_profile = store.startup_profile();
 
             let runtime = Arc::new(Mutex::new(RuntimeState {
                 store,
@@ -1920,10 +1931,12 @@ fn main() {
                 start_update_checks(handle.clone(), state.clone());
             }
 
-            if first_run || setup_failed {
-                update_window_title(&handle, &initial_profile);
-            } else {
-                activate_profile(handle, state, initial_profile);
+            // With the server in use refused, its owner chooses what to open.
+            match startup_profile {
+                Some(profile) if !first_run && !setup_failed => {
+                    activate_profile(handle, state, profile);
+                }
+                _ => update_window_title(&handle, &initial_profile),
             }
             Ok(())
         })

@@ -308,6 +308,10 @@ While a remote server is in use:
   server…** and **Use local workspace** instead of a browser error page.
 - **Remove** asks first ("Remove Team chat?"). The app forgets the address
   only; nothing on the server changes.
+- A saved server whose address the app no longer accepts stays in the list
+  with a note, to edit or remove. It cannot be opened. If it was the one in
+  use, the app opens on the server list and starts nothing until you choose a
+  server, also after a restart.
 
 Switching back to the local workspace starts the local server again and opens
 it. **Workspace → Reload** (`Cmd+R` or `Ctrl+R`) reloads the current page.
