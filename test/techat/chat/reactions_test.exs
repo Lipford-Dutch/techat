@@ -3,9 +3,6 @@ defmodule Techat.Chat.ReactionsTest do
 
   alias Techat.{Chat, Repo}
   alias Techat.Chat.{Events, Reaction}
-  alias Techat.Accounts.Scope
-
-  defp scope(member), do: Scope.for_member(member)
 
   setup do
     owner = owner_fixture(%{"name" => "Olive Owner"})

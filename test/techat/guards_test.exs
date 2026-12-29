@@ -10,12 +10,10 @@ defmodule Techat.GuardsTest do
   """
   use Techat.DataCase
 
-  alias Techat.Accounts.{Member, Scope}
+  alias Techat.Accounts.Member
   alias Techat.Chat
   alias Techat.Chat.{Access, Membership, Room}
   alias Techat.Work.Connectors
-
-  defp scope(member), do: Scope.for_member(member)
 
   test "an agent with a membership row in a direct message still cannot read it" do
     owner = owner_fixture(%{name: "Olive"})

@@ -9,10 +9,8 @@ defmodule Techat.Accounts.AgentMembershipTest do
   use Techat.DataCase
 
   alias Techat.{Chat, Questions}
-  alias Techat.Accounts.{Admin, Agents, Scope}
+  alias Techat.Accounts.{Admin, Agents}
   alias Techat.Chat.Memberships
-
-  defp scope(member), do: Scope.for_member(member)
 
   # Agent memberships whose agent's owner is not a member of that room.
   defp orphans do
@@ -131,36 +129,35 @@ defmodule Techat.Accounts.AgentMembershipTest do
       %{room: room}
     end
 
-    defp status(agent, q) do
+    defp status(q) do
       # Read as the database has it: the agent may no longer read the room.
       q = Repo.get!(Techat.Questions.Question, q.id)
-      _ = agent
       {q.status, q.withdrawn_reason}
     end
 
     test "the agent is taken out of the room", %{sam: sam, lee: lee, agent: agent, room: room} do
       {:ok, q} = Questions.ask(scope(agent), room, %{"body" => "?", "to" => lee.id})
       {:ok, _} = Agents.remove_from_room(scope(sam), agent.id, room.id)
-      assert status(agent, q) == {"withdrawn", "agent_removed"}
+      assert status(q) == {"withdrawn", "agent_removed"}
     end
 
     test "the agent's owner leaves the room", %{sam: sam, lee: lee, agent: agent, room: room} do
       {:ok, q} = Questions.ask(scope(agent), room, %{"body" => "?", "to" => lee.id})
       {:ok, _} = Chat.leave_room(scope(sam), room.id)
-      assert status(agent, q) == {"withdrawn", "agent_removed"}
+      assert status(q) == {"withdrawn", "agent_removed"}
     end
 
     test "the person asked leaves the room", %{lee: lee, agent: agent, room: room} do
       {:ok, q} = Questions.ask(scope(agent), room, %{"body" => "?", "to" => lee.id})
       {:ok, _} = Chat.leave_room(scope(lee), room.id)
-      assert status(agent, q) == {"withdrawn", "asked_left"}
+      assert status(q) == {"withdrawn", "asked_left"}
       assert {:ok, %{withdrawn_reason: "asked_left"}} = Questions.get_question(scope(agent), q.id)
     end
 
     test "the person asked is deactivated", %{owner: owner, lee: lee, agent: agent, room: room} do
       {:ok, q} = Questions.ask(scope(agent), room, %{"body" => "?", "to" => lee.id})
       {:ok, _} = Admin.deactivate_member(scope(owner), lee.id)
-      assert status(agent, q) == {"withdrawn", "asked_deactivated"}
+      assert status(q) == {"withdrawn", "asked_deactivated"}
     end
 
     test "the agent's owner is deactivated", %{
@@ -172,13 +169,13 @@ defmodule Techat.Accounts.AgentMembershipTest do
     } do
       {:ok, q} = Questions.ask(scope(agent), room, %{"body" => "?", "to" => lee.id})
       {:ok, _} = Admin.deactivate_member(scope(owner), sam.id)
-      assert status(agent, q) == {"withdrawn", "owner_deactivated"}
+      assert status(q) == {"withdrawn", "owner_deactivated"}
     end
 
     test "the agent is revoked", %{sam: sam, lee: lee, agent: agent, room: room} do
       {:ok, q} = Questions.ask(scope(agent), room, %{"body" => "?", "to" => lee.id})
       {:ok, _} = Agents.revoke_agent(scope(sam), agent.id)
-      assert status(agent, q) == {"withdrawn", "agent_revoked"}
+      assert status(q) == {"withdrawn", "agent_revoked"}
     end
 
     test "a question somewhere else is left alone", %{
@@ -191,7 +188,7 @@ defmodule Techat.Accounts.AgentMembershipTest do
       {:ok, _} = Agents.add_to_room(scope(sam), agent.id, general.id)
       {:ok, q} = Questions.ask(scope(agent), general, %{"body" => "?", "to" => lee.id})
       {:ok, _} = Agents.remove_from_room(scope(sam), agent.id, room.id)
-      assert status(agent, q) == {"waiting", nil}
+      assert status(q) == {"waiting", nil}
     end
   end
 end

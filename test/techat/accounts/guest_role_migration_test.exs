@@ -5,19 +5,14 @@ defmodule Techat.Accounts.GuestRoleMigrationTest do
 
   import Ecto.Query
 
+  import Techat.DataCase, only: [migrate: 2]
+
   alias Ecto.Adapters.SQL.Sandbox
   alias Exqlite.Sqlite3
   alias Techat.Repo
   alias Techat.Accounts.Member
 
   @version 20_261_222_100_100
-  @path Application.app_dir(:techat, "priv/repo/migrations")
-
-  defp migrate(direction, opts) do
-    ExUnit.CaptureIO.capture_io(:stderr, fn ->
-      Ecto.Migrator.run(Repo, @path, direction, Keyword.merge([log: false], opts))
-    end)
-  end
 
   # Every member row, every column but `role`, and the roles apart.
   defp rows do

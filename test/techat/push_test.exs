@@ -2,13 +2,10 @@ defmodule Techat.PushTest do
   use Techat.DataCase
 
   import ExUnit.CaptureLog
-  import Techat.WorkFixtures
 
   alias Techat.{Chat, FakePush, Push, Questions, Work}
-  alias Techat.Accounts.{Admin, Scope}
+  alias Techat.Accounts.Admin
   alias Techat.Push.{Encryption, Endpoint, Keys, Payload, Subscription, Throttle}
-
-  defp scope(member), do: Scope.for_member(member)
 
   setup do
     previous = Application.get_env(:techat, Techat.Push)

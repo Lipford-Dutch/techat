@@ -2,9 +2,6 @@ defmodule Techat.Search.RebuildTest do
   use Techat.DataCase
 
   alias Techat.{Chat, Search}
-  alias Techat.Accounts.Scope
-
-  defp scope(member), do: Scope.for_member(member)
 
   defp table_sql,
     do: Repo.query!("SELECT sql FROM sqlite_master WHERE name = 'messages_fts'").rows

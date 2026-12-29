@@ -2,7 +2,7 @@ defmodule Techat.SearchTest do
   use Techat.DataCase
 
   alias Techat.{Chat, Search}
-  alias Techat.Accounts.{Admin, Scope}
+  alias Techat.Accounts.Admin
 
   setup do
     owner = owner_fixture(%{"name" => "Olive Owner"})
@@ -10,8 +10,6 @@ defmodule Techat.SearchTest do
     rae = member_fixture(%{"name" => "Rae Lee"})
     %{owner: owner, sam: sam, rae: rae, room: room_fixture(sam, %{name: "Plans"})}
   end
-
-  defp scope(member), do: Scope.for_member(member)
 
   defp ids(scope, text, opts \\ []) do
     {:ok, %{results: results}} = Search.search(scope, text, opts)

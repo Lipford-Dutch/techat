@@ -67,7 +67,7 @@ func TestUnreportedSessionIsReportedAfterARestart(t *testing.T) {
 	f := newFake(t, testToken)
 	f.FinishedFailures.Store(1 << 30)
 	starts := filepath.Join(h.dir, "starts")
-	command := h.script("three.sh", "echo started >> "+strconvQuote(starts)+"\nexit 3\n")
+	command := h.script("three.sh", "echo started >> "+shellQuote(starts)+"\nexit 3\n")
 	cfg := h.config(h.serverTOML("techat", f, testToken, h.agentTOML("Claude", []string{command}, "")))
 	h.start(cfg, fastOptions())
 
@@ -201,8 +201,13 @@ func TestDamagedStateRecordIsDropped(t *testing.T) {
 
 func writeState(t *testing.T, h *harness, recs []state.Record) {
 	t.Helper()
-	os.MkdirAll(filepath.Join(h.dir, "state"), 0o700)
-	data, _ := json.Marshal(recs)
+	if err := os.MkdirAll(filepath.Join(h.dir, "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(recs)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(h.dir, "state", "state.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -235,8 +240,8 @@ func TestRehandedRequestDoesNotSpinTheLoop(t *testing.T) {
 func TestAgentIdWinsOverName(t *testing.T) {
 	h := newHarness(t)
 	f := newFake(t, testToken)
-	byName := h.agentTOML("Claude", []string{h.script("by-name.sh", "touch "+strconvQuote(filepath.Join(h.dir, "by-name"))+"\n")}, "")
-	byID := strings.Replace(h.agentTOML("unused", []string{h.script("by-id.sh", "touch "+strconvQuote(filepath.Join(h.dir, "by-id"))+"\n")}, ""),
+	byName := h.agentTOML("Claude", []string{h.script("by-name.sh", "touch "+shellQuote(filepath.Join(h.dir, "by-name"))+"\n")}, "")
+	byID := strings.Replace(h.agentTOML("unused", []string{h.script("by-id.sh", "touch "+shellQuote(filepath.Join(h.dir, "by-id"))+"\n")}, ""),
 		`name = "unused"`, "id = 9", 1)
 	h.start(h.config(h.serverTOML("techat", f, testToken, byName+byID)), fastOptions())
 

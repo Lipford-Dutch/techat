@@ -22,12 +22,12 @@ import (
 func TestChildrenLeftAfterANormalExitAreStopped(t *testing.T) {
 	h := newHarness(t)
 	f := newFake(t, testToken)
-	script := h.script("leave.sh", "sleep 300 &\necho $! > "+strconvQuote(filepath.Join(h.dir, "child.pid"))+"\nexit 0\n")
+	script := h.script("leave.sh", "sleep 300 &\necho $! > "+shellQuote(filepath.Join(h.dir, "child.pid"))+"\nexit 0\n")
 	h.start(h.config(h.serverTOML("techat", f, testToken, h.agentTOML("Claude", []string{script}, ""))), fastOptions())
 
 	id := h.add(f, room("Claude", "leaves a child behind", f))
 	h.waitStatus(f, id, "finished")
-	child := readPid(t, filepath.Join(h.dir, "child.pid"))
+	child := readPid(t, f, filepath.Join(h.dir, "child.pid"))
 	if !f.WaitFor(5*time.Second, func() bool { return !alive(child) }) {
 		t.Errorf("the child %d outlived the session", child)
 	}
@@ -39,7 +39,7 @@ func TestChildrenLeftAfterANormalExitAreStopped(t *testing.T) {
 func TestASessionReportedDuringItsCleanupIsReportedOnce(t *testing.T) {
 	h := newHarness(t)
 	f := newFake(t, testToken)
-	pidFile := strconvQuote(filepath.Join(h.dir, "child.pid"))
+	pidFile := shellQuote(filepath.Join(h.dir, "child.pid"))
 	// The child ignores SIGTERM, so the cleanup lasts until the test kills it.
 	slow := h.script("slow.sh", "sh -c 'trap \"\" TERM; echo $$ > \"$1\"; exec sleep 300' sh "+pidFile+" &\n"+
 		"while [ ! -s "+pidFile+" ]; do sleep 0.05; done\nexit 0\n")
@@ -48,7 +48,7 @@ func TestASessionReportedDuringItsCleanupIsReportedOnce(t *testing.T) {
 	h.start(h.config(h.serverTOML("techat", f, testToken, patient+h.agentByID(8, []string{quick}, ""))), fastOptions())
 
 	first := h.add(f, forAgent(7, "leaves a slow child", f))
-	child := readPid(t, filepath.Join(h.dir, "child.pid"))
+	child := readPid(t, f, filepath.Join(h.dir, "child.pid"))
 	if !f.WaitFor(10*time.Second, func() bool {
 		b, _ := os.ReadFile(filepath.Join(h.dir, "state", "state.json"))
 		return strings.Contains(string(b), `"phase": "`+state.ToReport+`"`)
@@ -68,7 +68,7 @@ func TestASessionReportedDuringItsCleanupIsReportedOnce(t *testing.T) {
 	// Agent 7 is free only once its cleanup is over, so its next session
 	// ending means any second report of the first has been sent.
 	third := h.add(f, forAgent(7, "", f))
-	syscall.Kill(readPid(t, filepath.Join(h.dir, "child.pid")), syscall.SIGKILL)
+	syscall.Kill(readPid(t, f, filepath.Join(h.dir, "child.pid")), syscall.SIGKILL)
 	h.waitStatus(f, third, "finished")
 	path := fmt.Sprintf("POST /api/connector/work/%d/finished", first)
 	if n := f.Count(path); n != 1 {
@@ -92,12 +92,12 @@ func TestDaemonisedChildIsStoppedByItsMarker(t *testing.T) {
 			f := newFake(t, testToken)
 			markerFile := filepath.Join(h.dir, "marker")
 			release := filepath.Join(h.dir, "release")
-			body := "setsid bash -c 'trap \"\" TERM HUP; echo \"$CONNECTOR_SESSION\" > \"$1\"; sleep 60' bash " + strconvQuote(markerFile) + " &\n"
+			body := "setsid bash -c 'trap \"\" TERM HUP; echo \"$CONNECTOR_SESSION\" > \"$1\"; sleep 60' bash " + shellQuote(markerFile) + " &\n"
 			if how == "cancel" {
 				body += "sleep 300\n"
 			} else {
 				// Keep the leader alive until the test observes the detached child.
-				body += "while [ ! -f " + strconvQuote(release) + " ]; do sleep 0.05; done\nexit 0\n"
+				body += "while [ ! -f " + shellQuote(release) + " ]; do sleep 0.05; done\nexit 0\n"
 			}
 			h.start(h.config(h.serverTOML("techat", f, testToken, h.agentTOML("Claude", []string{h.script("daemon.sh", body)}, ""))), fastOptions())
 
@@ -157,6 +157,6 @@ func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
 
 // spawner starts a child that would outlive it, records both pids and waits.
 func (h *harness) spawner() []string {
-	return []string{h.script("spawn.sh", "sleep 300 &\necho $! > "+strconvQuote(filepath.Join(h.dir, "child.pid"))+
-		"\necho $$ > "+strconvQuote(filepath.Join(h.dir, "parent.pid"))+"\nwait\n")}
+	return []string{h.script("spawn.sh", "sleep 300 &\necho $! > "+shellQuote(filepath.Join(h.dir, "child.pid"))+
+		"\necho $$ > "+shellQuote(filepath.Join(h.dir, "parent.pid"))+"\nwait\n")}
 }

@@ -6,12 +6,7 @@ defmodule Techat.GuestsTest do
   """
   use Techat.DataCase, async: true
 
-  import Ecto.Query
-  import Techat.AccountsFixtures
-  import Techat.ChatFixtures
-  import Techat.WorkFixtures
-
-  alias Techat.{Chat, Repo, Search, Work}
+  alias Techat.{Chat, Search, Work}
   alias Techat.Accounts.{Admin, Agents, Invites, Member, PersonalTokens, Scope}
   alias Techat.Chat.{Access, Membership, Message, Room}
 
@@ -263,12 +258,11 @@ defmodule Techat.GuestsTest do
       assert_receive :access_changed
     end
 
-    test "a token made before stops working", %{owner: owner, stranger: stranger} do
+    test "a token made before stops working", %{stranger: stranger} do
       {_record, token} = pat_fixture(stranger)
       assert {:ok, _} = PersonalTokens.authenticate(token)
       Repo.update_all(from(m in Member, where: m.id == ^stranger.id), set: [role: "guest"])
       assert :error = PersonalTokens.authenticate(token)
-      _ = owner
     end
   end
 

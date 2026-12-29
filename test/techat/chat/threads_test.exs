@@ -3,9 +3,6 @@ defmodule Techat.Chat.ThreadsTest do
 
   alias Techat.Chat
   alias Techat.Chat.{Message, ThreadFollow}
-  alias Techat.Accounts.Scope
-
-  defp scope(member), do: Scope.for_member(member)
 
   defp reply(member, room, parent, body \\ "A reply", extra \\ %{}) do
     Chat.create_message(
@@ -327,7 +324,7 @@ defmodule Techat.Chat.ThreadsTest do
     end
 
     test "a room archived a moment ago refuses a message or reply from a stale struct",
-         %{sam: sam, general: general} do
+         %{sam: sam} do
       room = room_fixture(sam)
       parent = message_fixture(sam, room)
       stale = room
@@ -337,7 +334,6 @@ defmodule Techat.Chat.ThreadsTest do
       assert {:error, :archived} = reply(sam, stale, parent, "late reply")
       assert Repo.get!(Message, parent.id).reply_count == 0
       refute Repo.get_by(Message, body: "late")
-      _ = general
     end
 
     test "a thread in a room the member can no longer read is not listed",

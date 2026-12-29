@@ -95,7 +95,7 @@ defmodule Techat.ReleaseTest do
   end
 
   test "success prints only what the guide says" do
-    owner = owner_fixture(%{email: "sam@example.com"})
+    owner_fixture(%{email: "sam@example.com"})
 
     assert {0, :stdio, "tca_" <> _ = token} =
              Release.outcome(~w(agent add --owner sam@example.com --name Claude))
@@ -106,7 +106,6 @@ defmodule Techat.ReleaseTest do
     assert {0, :stdio, "Indexed 0 messages."} = Release.outcome(["search", "rebuild"])
     assert {0, :stdio, key} = Release.outcome(["push-keys"])
     assert byte_size(key) == 87
-    _ = owner
   end
 
   test "an exception becomes one sentence, never a stack trace" do
