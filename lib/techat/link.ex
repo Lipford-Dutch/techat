@@ -157,7 +157,10 @@ defmodule Techat.Link do
         else
           e ->
             Repo.update_all(query, inc: [attempts: 1])
-            if e == :address_not_allowed, do: e, else: :invalid_request
+            # The protocol has one code for a refused address.
+            if e in [:address_not_allowed, :address_blocked],
+              do: :address_not_allowed,
+              else: :invalid_request
         end
     end
   end
@@ -198,8 +201,8 @@ defmodule Techat.Link do
       {:ok, 200, d} ->
         if Contract.valid?("discovery", d), do: {:ok, d}, else: {:error, :invalid_address}
 
-      {:error, :address_not_allowed} ->
-        {:error, :address_not_allowed}
+      {:error, reason} when reason in [:address_not_allowed, :address_blocked] ->
+        {:error, reason}
 
       {:error, :unreachable} ->
         {:error, :unreachable}
@@ -227,14 +230,15 @@ defmodule Techat.Link do
       {:ok, 201, r} ->
         {:ok, r}
 
-      {:error, :address_not_allowed} ->
-        {:error, :address_not_allowed}
+      {:error, reason} when reason in [:address_not_allowed, :address_blocked] ->
+        {:error, reason}
 
       {:error, :unreachable} ->
         {:error, :unreachable}
 
+      # The other app refused this one's address; no setting here changes that.
       {:error, 403, %{code: "address_not_allowed"}} ->
-        {:error, :address_not_allowed}
+        {:error, :peer_refused_address}
 
       {:error, _, %{code: "pairing_code_invalid"}} ->
         {:error, :pairing_code_invalid}
@@ -260,8 +264,8 @@ defmodule Techat.Link do
       :already_connected ->
         {:error, :already_connected}
 
-      :address_not_allowed ->
-        {:error, :address_not_allowed}
+      reason when reason in [:address_not_allowed, :address_blocked] ->
+        {:error, reason}
 
       _ ->
         {:error, :invalid_request}
@@ -292,13 +296,17 @@ defmodule Techat.Link do
          "whsec_" <> encoded <- r["credentials"]["signing_secret"],
          {:ok, key} when byte_size(key) in 24..64 <- Base.decode64(encoded),
          true <- valid_origin?(peer["origin"]) do
-      if (private or is_nil(peer["server_origin"])) and
-           Enum.all?(
-             [peer["origin"], peer["server_origin"]] -- [nil],
-             &match?({:ok, _}, Target.check(&1, private))
-           ),
-         do: :ok,
-         else: :address_not_allowed
+      checks =
+        for origin <- [peer["origin"], peer["server_origin"]],
+            origin,
+            do: Target.check(origin, private)
+
+      cond do
+        {:error, :blocked_address} in checks -> :address_blocked
+        not private and peer["server_origin"] != nil -> :address_not_allowed
+        Enum.all?(checks, &match?({:ok, _}, &1)) -> :ok
+        true -> :address_not_allowed
+      end
     else
       {:error, :already_connected} -> :already_connected
       _ -> :invalid_request

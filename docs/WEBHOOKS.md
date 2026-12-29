@@ -149,8 +149,9 @@ addresses. That way a webhook cannot make techat call inside its own
 network. With **Allow private addresses**, `http` works too, and so do
 private, loopback and Tailscale (`100.64.0.0/10`) addresses. Link-local
 addresses (`169.254.0.0/16`, `fe80::/10`, where cloud metadata services
-live) are always refused. So are unspecified, multicast and broadcast
-addresses. techat checks the address when the webhook is saved and again
+live) are always refused, and so are the metadata services kept elsewhere
+(AWS, Google Cloud, Azure, Alibaba Cloud and Oracle Cloud). So are
+unspecified, multicast and broadcast addresses. techat checks the address when the webhook is saved and again
 before every send. It connects to the address it checked, and never follows
 a redirect.
 

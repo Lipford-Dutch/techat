@@ -11,6 +11,7 @@ What changed in each version of techat. The version is in `VERSION`.
 - The connector no longer reports a finished session twice when another session ends while it is still stopping what the first left running.
 - A session unused for 30 days, already signed out, is now deleted within the hour, and the push device it turned on goes with it, so that browser gets no more notifications. To get them again there, sign in and turn notifications on for the device again. Expired password reset links are deleted too.
 - A malformed signed thumbnail address answers 400 with `Referrer-Policy: no-referrer`, as a malformed download address does, instead of 401.
+- A webhook with **Allow private addresses**, or a linked app, can no longer reach a cloud provider's metadata service at an address outside the link-local ranges, or through an IPv6 address that carries an IPv4 one.
 
 ## 1.4.0
 
