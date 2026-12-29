@@ -2,6 +2,12 @@
 
 What changed in each version of techat. The version is in `VERSION`.
 
+## Unreleased
+
+### Removed
+
+- `bin/migrate` is gone from the release. Migrations run at every start, and `techatctl migrate` runs them by hand, as before.
+
 ## 1.5.0
 
 Fixes, some of which change what people see. A browser where nobody has
