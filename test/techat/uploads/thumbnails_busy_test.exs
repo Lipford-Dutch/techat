@@ -823,6 +823,74 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     end
   end
 
+  describe "the periodic look" do
+    test "6. leaves a start that waits for the database to its retry", ctx do
+      thumbnail_config(rescan_ms: 50, retry_ms: 1_000)
+      left = left_by_last_server(ctx)
+      log = while_locked(ctx, fn -> start_server() end, fn -> looks_during_retry() end)
+      assert log =~ "Database busy"
+      assert_announced(left, [{"none", "interrupted"}])
+    end
+
+    test "6. does not start a pass under way again: a row that always fails holds up no other",
+         ctx do
+      # One at a time, so the second is read after the first.
+      thumbnail_config(max_queue: 2, max_queue_per_member: 1)
+      test = self()
+
+      start_server(fn ->
+        message = post(ctx, [image(:png, 64, 32), image(:png, 64, 32)])
+        refuse_updates(hd(rows(message)))
+        look_at_each_render()
+        send(test, {:posted, message})
+      end)
+
+      assert_received {:posted, message}
+      [%{id: failing}, %{id: healthy}] = rows(message)
+
+      capture_log(fn ->
+        # The first pass, then the next, which has only one left to try.
+        assert_receive {:render, ^failing}, 5_000
+        assert_receive {:render, next}, 5_000
+        assert next == healthy
+        assert_receive {:render, ^failing}, 5_000
+        :telemetry.detach("look-at-each-render")
+        idle()
+      end)
+
+      assert outcomes(rows(message)) == [{"pending", nil}, {"made", nil}]
+    end
+  end
+
+  # Several looks come while the retry waits; it is still the same worker
+  # and the same timer.
+  defp looks_during_retry do
+    worker = Process.whereis(Thumbnailer)
+    %{retry: timer} = :sys.get_state(worker)
+    assert timer
+    :erlang.trace(worker, true, [:receive])
+    for _ <- 1..3, do: assert_receive({:trace, ^worker, :receive, :look_again}, 5_000)
+    :erlang.trace(worker, false, [:receive])
+    assert %{retry: ^timer} = :sys.get_state(worker)
+    assert Process.whereis(Thumbnailer) == worker
+  end
+
+  defp look_at_each_render do
+    test = self()
+
+    :telemetry.attach(
+      "look-at-each-render",
+      [:techat, :thumbnail, :render],
+      fn _, _, %{upload_id: id}, _ ->
+        send(Thumbnailer, :look_again)
+        send(test, {:render, id})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach("look-at-each-render") end)
+  end
+
   # An image queued when the server it was posted to stopped.
   defp left_by_last_server(ctx) do
     :sys.suspend(Thumbnailer)

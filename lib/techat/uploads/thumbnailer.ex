@@ -81,6 +81,12 @@ defmodule Techat.Uploads.Thumbnailer do
      makes what it is given and looks for nothing. The backfill leaves
      `pending` and `queue_full` rows alone once it has seen a server, and
      never takes a row posted after it began.
+  6. **One thing at a time has a row.** While a retry waits, only its timer
+     goes on: marking, saving, reading a batch and starting an image all
+     wait for it, and there is never a second one. A batch is read only when
+     the queue is empty and nothing is being made or saved. The periodic
+     look starts a pass over the rows when none is under way, and otherwise
+     changes nothing, so a pass gets to its end however often it comes.
 
   Whatever the outcome, the message is sent out again, so an open page
   swaps the placeholder for the thumbnail or for "No preview".
@@ -210,10 +216,12 @@ defmodule Techat.Uploads.Thumbnailer do
   # again, and the rest wait with it.
   def handle_info(:retry, state), do: {:noreply, go_on(%{state | retry: nil})}
 
-  # Rows an error left without an outcome.
+  # Rows an error left without an outcome. A look under way goes on from
+  # where it is, or rows that fail each time would keep it from the rest;
+  # with a retry waiting, `go_on/1` leaves everything to that.
   def handle_info(:look_again, state) do
     look_later()
-    {:noreply, go_on(%{state | rescan: 0})}
+    {:noreply, go_on(%{state | rescan: state.rescan || 0})}
   end
 
   # A job that already finished (its exit, or an image it sent late), or
