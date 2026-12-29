@@ -2,9 +2,10 @@ defmodule Techat.Push do
   @moduledoc """
   Push notifications to a person's phone or computer, with the open Web
   Push protocol and the install's own keys (`Techat.Push.Keys`). A person
-  turns them on per device on the Notifications page; four kinds are sent
-  (a mention, a direct message, a question waiting on you, work that ended),
-  each switchable. The chat calls one function per event, after the event
+  turns them on per device on the Notifications page. Mentions, direct
+  messages, questions and work have separate switches. A room set to
+  Every message also sends other messages in its list.
+  The chat calls one function per event, after the event
   is saved and broadcast; what follows happens in other processes, so a
   slow or dead push service never delays or fails the action: deciding in
   `Techat.Push.Dispatch`, sending, fairly per person, in

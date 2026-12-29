@@ -180,8 +180,8 @@ defmodule Techat.Chat.Threads do
 
   @doc """
   Makes the acting member follow the thread of a message they may read (a
-  reply's id follows its parent). Following again is harmless. M3's mentions
-  call it for the member mentioned.
+  reply's id follows its parent). Following again is harmless. A reply also makes
+  each member it mentions follow the thread.
   """
   def follow_thread(scope, message_id) do
     with {:ok, parent} <- find_parent(scope, message_id) do

@@ -6,8 +6,7 @@ defmodule Techat.Search do
   room rule is part of the query itself, so nothing is filtered afterwards
   and a message from a room the member cannot read never leaves the database.
 
-  Nothing here is specific to the web: the HTTP API and MCP endpoint (M6, M7)
-  call `search/3` the same way a LiveView does and show the same results.
+  LiveViews, the HTTP API and MCP all call `search/3`.
   The index is kept by `Techat.Search.Index`.
   """
 

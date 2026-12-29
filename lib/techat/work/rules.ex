@@ -85,7 +85,7 @@ defmodule Techat.Work.Rules do
     end
   end
 
-  # An agent is in a room only while its own owner is (M6).
+  # An agent is in a room only while its owner is.
   defp agent_in_room?(agent, room_id),
     do: in_room?(agent.id, room_id) and in_room?(agent.owner_id, room_id)
 

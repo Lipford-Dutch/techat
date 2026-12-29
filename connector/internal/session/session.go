@@ -132,8 +132,7 @@ func Start(s Spec) (*Proc, int, error) {
 	return p, 0, nil
 }
 
-// copyCapped copies r to w up to max bytes, then says so once and discards
-// the rest.
+// copyCapped writes up to max bytes and adds a notice only if it discarded more.
 func copyCapped(w io.Writer, r io.Reader, max int64) {
 	n, _ := io.Copy(w, io.LimitReader(r, max))
 	if n < max {

@@ -1,9 +1,8 @@
 defmodule Techat.Chat do
   @moduledoc """
   Rooms, memberships, messages, reactions, threads, unread state, mentions
-  and direct messages. Every rule of the chat lives behind this
-  module; LiveViews, and later the HTTP API and the MCP endpoint, call it and
-  nothing below it. Each function that acts for someone takes their
+  and direct messages for LiveViews, the HTTP API and MCP.
+  Each function that acts for someone takes their
   `%Techat.Accounts.Scope{}` and checks access through `Techat.Chat.Access`.
 
   The work is split into `Techat.Chat.Rooms`, `Memberships`, `Messages`,
