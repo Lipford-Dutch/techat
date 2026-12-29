@@ -58,6 +58,38 @@ defmodule Techat.Accounts.OwnerRaceTest do
     end)
   end
 
+  test "two owners deactivating each other leave one active" do
+    with_owners(2, fn [a, b] ->
+      results = at_once([{a, b}, {b, a}], &Admin.deactivate_member(Scope.for_member(&1), &2.id))
+      assert Enum.count(results, &match?({:ok, _}, &1)) == 1
+      assert Enum.count(results, &(&1 == {:error, :not_found})) == 1
+      assert [_] = active_owners()
+    end)
+  end
+
+  test "three owners each demoting the next leave at least one active" do
+    with_owners(3, fn [a, b, c] ->
+      results =
+        at_once([{a, b}, {b, c}, {c, a}], &Admin.remove_owner(Scope.for_member(&1), &2.id))
+
+      demoted = Enum.count(results, &match?({:ok, %Member{role: "member"}}, &1))
+      assert demoted in 1..2
+      assert length(active_owners()) == 3 - demoted
+    end)
+  end
+
+  defp with_owners(n, exercise) do
+    Sandbox.unboxed_run(Repo, fn ->
+      refute Repo.exists?(Member), "this test needs an empty database"
+
+      try do
+        exercise.(for _ <- 1..n, do: Techat.AccountsFixtures.owner_fixture())
+      after
+        Repo.delete_all(Member)
+      end
+    end)
+  end
+
   # Runs `fun.(actor, target)` for each pair in its own process with its own
   # connection, released together.
   defp at_once(pairs, fun) do

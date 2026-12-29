@@ -123,7 +123,7 @@ defmodule TechatWeb.Api.QuestionWithdrawnTest do
       end)
 
     # Let the wait subscribe before withdrawing.
-    Process.sleep(200)
+    assert_waiting(waiter, {Techat.Questions, :wait_closed, 2})
     {:ok, _} = Agents.remove_from_room(Scope.for_member(sam), agent.id, room.id)
 
     {ms, conn} = Task.await(waiter, 10_000)
@@ -169,7 +169,7 @@ defmodule TechatWeb.Api.QuestionWithdrawnTest do
         {div(us, 1000), conn}
       end)
 
-    Process.sleep(150)
+    assert_waiting(waiter, {Techat.Questions, :wait_closed, 2})
     {:ok, _} = Chat.archive_room(Scope.for_member(sam), room.id)
 
     {ms, conn} = Task.await(waiter, 10_000)

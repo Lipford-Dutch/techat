@@ -209,7 +209,9 @@ defmodule TechatWeb.Mcp.FilesTest do
         "arguments" => %{"room" => "general", "name" => "a.txt", "content_base64" => b64("x")}
       })
 
-    refute match?(%{"result" => %{"isError" => false}}, Jason.decode!(conn.resp_body))
+    assert %{"id" => 1, "result" => result} = rpc!(conn, 200)
+    assert tool_error!(result) =~ "write scope"
+    refute Repo.exists?(Upload)
   end
 
   describe "large bodies (review round 1)" do

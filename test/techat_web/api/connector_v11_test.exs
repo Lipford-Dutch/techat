@@ -288,9 +288,9 @@ defmodule TechatWeb.Api.ConnectorV11Test do
     test "a waiting take with a filter wakes only for its agents' work",
          %{sam: sam, general: g, agent: agent, other: other, ctoken: ct} do
       waiter = Task.async(fn -> take(ct, "wait=3&agent_ids=#{other.id}") end)
-      Process.sleep(150)
+      assert_waiting(waiter, {Techat.Work.Queue, :take_until, 3})
       claude = request_fixture(sam, g, agent)
-      Process.sleep(150)
+      assert_waiting(waiter, {Techat.Work.Queue, :take_until, 3})
       codex = request_fixture(sam, g, other)
 
       assert json!(Task.await(waiter, 5_000), 200)["id"] == codex.id

@@ -69,6 +69,15 @@ defmodule TechatWeb.TokensLiveTest do
     assert Process.alive?(view.pid)
   end
 
+  test "a non-owner cannot request admin by hand", %{conn: conn, scope: scope} do
+    {:ok, view, _} = live(conn, ~p"/settings/tokens")
+    params = %{"pat" => %{"name" => "Ops", "scopes" => ["read", "admin"]}}
+
+    assert render_submit(view, "add_pat", params) =~ "Only an owner can give a token admin."
+    refute has_element?(view, "#new-pat-token")
+    assert PersonalTokens.list_tokens(scope) == []
+  end
+
   test "a person who is not an owner is never offered admin", %{conn: conn} do
     {:ok, view, _} = live(conn, ~p"/settings/tokens")
     refute has_element?(view, "#pat-scope-admin")

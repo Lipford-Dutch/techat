@@ -209,9 +209,18 @@ defmodule TechatWeb.AgentsUITest do
       assert has_element?(view, "#no-questions")
     end
 
-    test "a hand-sent event changes nothing", %{sam_conn: conn} do
+    test "a hand-sent answer cannot dismiss a pending question",
+         %{sam_conn: conn, agent: agent, general: g} do
+      {:ok, question} = Questions.ask(scope(agent), g, %{"body" => "Ready?"})
       {:ok, view, _} = live(conn, ~p"/questions")
-      assert render_hook(view, "anything", %{"x" => [1]}) =~ "Questions"
+
+      render_hook(view, "choose_answer", %{
+        "message" => to_string(question.message_id),
+        "choice" => "Yes"
+      })
+
+      assert has_element?(view, "#question-#{question.id}", "Ready?")
+      assert {:ok, %{status: "waiting"}} = Questions.get_question(scope(agent), question.id)
     end
   end
 
@@ -296,27 +305,42 @@ defmodule TechatWeb.AgentsUITest do
       assert {:error, :not_found} = Chat.get_room(scope(agent), theirs.slug)
     end
 
-    test "someone else's agent is a 404 page, and hand-sent events do nothing",
-         %{lee_conn: conn, agent: agent, token: token, general: g} do
+    test "a member cannot open or revoke someone else's agent",
+         %{lee_conn: conn, agent: agent, token: token} do
       assert_raise TechatWeb.NotFoundError, fn -> live(conn, ~p"/agents/#{agent.id}") end
-
       {:ok, view, _} = live(conn, ~p"/agents")
       refute render(view) =~ "Claude"
+      render_hook(view, "revoke", %{"id" => to_string(agent.id)})
+      assert {:ok, %{agent: %{id: id}}} = Agents.authenticate(token)
+      assert id == agent.id
+    end
 
-      for {event, params} <- [
-            {"revoke", %{"id" => Integer.to_string(agent.id)}},
-            {"rename", %{"agent" => %{"name" => "Hijacked"}}},
-            {"new_token", %{}},
-            {"add_room", %{"room_id" => Integer.to_string(g.id)}},
-            {"remove_room", %{"room-id" => Integer.to_string(g.id)}},
-            {"remove_photo", %{}},
-            {"save_photo", %{}}
-          ] do
-        render_hook(view, event, params)
-      end
+    test "an install owner viewing another person's agent cannot manage its name, tokens or private rooms",
+         %{owner_conn: conn, sam: sam, agent: agent, token: token} do
+      private = room_fixture(sam, %{name: "Sam only", kind: "private"})
+      other = room_fixture(sam, %{name: "Also Sam", kind: "private"})
+      assert {:ok, _} = Agents.add_to_room(scope(sam), agent.id, private.id)
 
-      assert {:ok, %{agent: %{name: "Claude"}}} = Agents.authenticate(token)
-      assert {:ok, _} = Chat.get_room(scope(agent), "general")
+      assert {:ok, %{photo_id: photo_id}} =
+               Techat.Uploads.set_photo(scope(sam), agent.id, temp_file(png(), "agent.png"))
+
+      assert is_integer(photo_id)
+      assert {:ok, tokens} = Agents.list_tokens(scope(sam), agent.id)
+      {:ok, view, _} = live(conn, ~p"/agents/#{agent.id}")
+
+      render_hook(view, "rename", %{"agent" => %{"name" => "Hijacked"}})
+      render_hook(view, "new_token", %{})
+      render_hook(view, "add_token", %{"name" => "Extra"})
+      render_hook(view, "remove_photo", %{})
+      render_hook(view, "save_photo", %{})
+      render_hook(view, "add_room", %{"room_id" => to_string(other.id)})
+      render_hook(view, "remove_room", %{"room-id" => to_string(private.id)})
+
+      refute has_element?(view, "#new-token-value")
+      assert {:ok, ^tokens} = Agents.list_tokens(scope(sam), agent.id)
+      assert {:ok, %{agent: %{name: "Claude", photo_id: ^photo_id}}} = Agents.authenticate(token)
+      assert {:ok, _} = Chat.get_room(scope(agent), private.slug)
+      assert {:error, :not_found} = Chat.get_room(scope(agent), other.slug)
     end
 
     test "malformed events do not crash the page", %{sam_conn: conn, agent: agent} do

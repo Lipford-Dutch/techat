@@ -66,7 +66,9 @@ func TestUnreportedSessionIsReportedAfterARestart(t *testing.T) {
 	h := newHarness(t)
 	f := newFake(t, testToken)
 	f.FinishedFailures.Store(1 << 30)
-	cfg := h.config(h.serverTOML("techat", f, testToken, h.agentTOML("Claude", []string{h.script("three.sh", "exit 3\n")}, "")))
+	starts := filepath.Join(h.dir, "starts")
+	command := h.script("three.sh", "echo started >> "+strconvQuote(starts)+"\nexit 3\n")
+	cfg := h.config(h.serverTOML("techat", f, testToken, h.agentTOML("Claude", []string{command}, "")))
 	h.start(cfg, fastOptions())
 
 	id := h.add(f, room("Claude", "reported by the next run", f))
@@ -83,8 +85,11 @@ func TestUnreportedSessionIsReportedAfterARestart(t *testing.T) {
 	if it := h.waitStatus(f, id, "failed"); *it.ExitStatus != 3 {
 		t.Errorf("reported exit status %d, want the session's own 3", *it.ExitStatus)
 	}
-	if n := len(h.runs()) + f.Item(id).Started; n != 1 {
-		t.Errorf("started %d times, want 1", f.Item(id).Started)
+	if got := read(t, starts); got != "started\n" {
+		t.Errorf("expected one local start, got %q", got)
+	}
+	if n := f.Item(id).Started; n != 1 {
+		t.Errorf("server accepted %d starts, want 1", n)
 	}
 }
 
