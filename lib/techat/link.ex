@@ -236,8 +236,9 @@ defmodule Techat.Link do
       {:error, :unreachable} ->
         {:error, :unreachable}
 
+      # The other app refused this one's address; no setting here changes that.
       {:error, 403, %{code: "address_not_allowed"}} ->
-        {:error, :address_not_allowed}
+        {:error, :peer_refused_address}
 
       {:error, _, %{code: "pairing_code_invalid"}} ->
         {:error, :pairing_code_invalid}

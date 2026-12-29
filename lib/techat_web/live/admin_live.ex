@@ -1096,6 +1096,9 @@ defmodule TechatWeb.AdminLive do
   defp connect_error(:address_blocked),
     do: "techat never connects to that address. Check the other app's address."
 
+  defp connect_error(:peer_refused_address),
+    do: "The other app refused this techat's address. Ask its owner to check what it allows."
+
   defp connect_error(:pairing_code_invalid),
     do:
       "That pairing code is invalid or expired. Make a fresh code on the other app and try again."

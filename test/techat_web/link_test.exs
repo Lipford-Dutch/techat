@@ -904,6 +904,50 @@ defmodule TechatWeb.LinkTest do
     assert render_async(view, @async_wait) =~ "invalid or expired"
   end
 
+  test "a peer's refusal of this address never points at this install's setting", %{conn: conn} do
+    test = self()
+
+    handler = fn conn, _ ->
+      send(test, {:peer, conn.request_path})
+
+      case conn.request_path do
+        "/.well-known/lipford-dutch.json" ->
+          send_resp(conn, 200, Jason.encode!(fixture("discovery/cairn-full")))
+
+        # What a techat peer answers, from its LinkController
+        "/api/link/v1/pair" ->
+          send_resp(
+            conn,
+            403,
+            ~s({"error":{"code":"address_not_allowed","message":"Address not allowed."}})
+          )
+      end
+    end
+
+    pid =
+      start_supervised!({Bandit, plug: handler, ip: {127, 0, 0, 1}, port: 0, startup_log: false})
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(pid)
+    {:ok, view, _} = live(conn, "/admin")
+    fields = %{"origin" => "http://127.0.0.1:#{port}", "code" => "ldpair_123456789ABCDEFG"}
+
+    # Off: this install refuses the loopback address itself, before the peer
+    # is asked, so here naming the setting is right.
+    view |> form("#link-connect", fields) |> render_submit()
+    html = render_async(view, @async_wait)
+    assert html =~ "Tick &quot;Allow private addresses&quot;"
+    refute html =~ "The other app refused"
+    refute_received {:peer, _}
+
+    # On: the refusal is the peer's.
+    view |> form("#link-connect", Map.put(fields, "private", "yes")) |> render_submit()
+    html = render_async(view, @async_wait)
+    assert_received {:peer, "/api/link/v1/pair"}
+    assert html =~ "The other app refused this techat&#39;s address."
+    refute html =~ "Tick &quot;Allow private addresses&quot;"
+    assert Link.list() == []
+  end
+
   test "per-room PubSub does not wake other rooms", %{owner: owner, scope: scope} do
     room_a = room_fixture(owner)
     room_b = room_fixture(owner)
