@@ -1093,6 +1093,9 @@ defmodule TechatWeb.AdminLive do
     do:
       "That private or local address is not allowed. Tick \"Allow private addresses\" if you trust this network."
 
+  defp connect_error(:address_blocked),
+    do: "techat never connects to that address. Check the other app's address."
+
   defp connect_error(:pairing_code_invalid),
     do:
       "That pairing code is invalid or expired. Make a fresh code on the other app and try again."

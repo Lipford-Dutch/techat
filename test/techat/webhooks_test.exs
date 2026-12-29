@@ -58,7 +58,7 @@ defmodule Techat.WebhooksTest do
       assert {:error, :invalid} = Target.check("https://user:pw@93.184.215.14/", false)
 
       for host <-
-            ~w(127.0.0.1 10.0.0.5 192.168.1.10 172.16.0.1 100.100.1.1 169.254.169.254 [::1] [fd00::1]) do
+            ~w(127.0.0.1 10.0.0.5 192.168.1.10 172.16.0.1 100.100.1.1 [::1] [fd00::1]) do
         assert {:error, :private_address} = Target.check("https://#{host}/hook", false), host
       end
     end
@@ -95,7 +95,7 @@ defmodule Techat.WebhooksTest do
       end
 
       for host <- ~w(169.254.169.254 0.0.0.0 224.0.0.1 255.255.255.255 [fe80::1] [::]) do
-        assert {:error, :private_address} = Target.check("http://#{host}/hook", true), host
+        assert {:error, :blocked_address} = Target.check("http://#{host}/hook", true), host
       end
     end
 
@@ -109,9 +109,12 @@ defmodule Techat.WebhooksTest do
                  [2001:0:a9fe:a9fe::1] [2001:0:808:808::5601:5601])
 
     test "no webhook reaches a cloud metadata service, private addresses allowed or not" do
-      for host <- @metadata do
-        assert {:error, :private_address} = Target.check("http://#{host}/hook", true), host
-        assert {:error, :private_address} = Target.check("https://#{host}/hook", false), host
+      for host <- ["169.254.169.254" | @metadata],
+          scheme <- ["http", "https"],
+          allow_private <- [true, false] do
+        assert {:error, :blocked_address} =
+                 Target.check("#{scheme}://#{host}/hook", allow_private),
+               "#{scheme} #{host} #{allow_private}"
       end
 
       # Their neighbours, and a translated address that is itself allowed, still work.
@@ -122,8 +125,10 @@ defmodule Techat.WebhooksTest do
     end
 
     test "a Link request goes through the same check" do
-      assert {:error, :address_not_allowed} =
-               Techat.Link.HTTP.request("http://100.100.100.200", true, "GET", "/x", [], "")
+      for private <- [true, false] do
+        assert {:error, :address_blocked} =
+                 Techat.Link.HTTP.request("https://100.100.100.200", private, "GET", "/x", [], "")
+      end
     end
   end
 
@@ -281,8 +286,49 @@ defmodule Techat.WebhooksTest do
       {:ok, _} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Refused"})
       refute_receive {:push_request, _}, 100
 
-      assert Repo.get!(Webhooks.Webhook, webhook.id).last_error ==
-               Target.refusal(:private_address)
+      # Neither the webhook nor its delivery suggests a setting that would
+      # not help.
+      delivery =
+        Repo.one!(
+          from(d in Webhooks.Delivery,
+            where: d.webhook_id == ^webhook.id,
+            order_by: [desc: d.id],
+            limit: 1
+          )
+        )
+
+      for text <- [Repo.get!(Webhooks.Webhook, webhook.id).last_error, delivery.result_text] do
+        assert text == Target.refusal(:blocked_address)
+        refute text =~ ~r/private/i
+      end
+
+      assert delivery.attempts == 1
+    end
+
+    test "adding a webhook to an address never allowed does not suggest allowing it", ctx do
+      for url <- ["http://169.254.169.254/x", "https://100.100.100.200/x"],
+          allow_private <- [true, false] do
+        assert {:error, changeset} =
+                 Webhooks.add_webhook(ctx.scope, %{
+                   "name" => "blocked",
+                   "url" => url,
+                   "allow_private" => allow_private,
+                   "events" => ["message.created"]
+                 })
+
+        assert errors_on(changeset).url == [Target.refusal(:blocked_address)]
+      end
+
+      # One that the setting would allow still says so.
+      assert {:error, changeset} =
+               Webhooks.add_webhook(ctx.scope, %{
+                 "name" => "lan",
+                 "url" => "https://10.0.0.5/x",
+                 "events" => ["message.created"]
+               })
+
+      assert [error] = errors_on(changeset).url
+      assert error =~ "Allow private addresses"
     end
 
     test "only an active owner manages webhooks, never through a token", ctx do

@@ -39,6 +39,9 @@ defmodule Techat.Link.HTTP do
                   {:error, :unreachable}
               end
 
+            {:error, :blocked_address} ->
+              {:error, :address_blocked}
+
             {:error, :private_address} ->
               {:error, :address_not_allowed}
 

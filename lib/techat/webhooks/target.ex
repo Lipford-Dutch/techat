@@ -23,11 +23,15 @@ defmodule Techat.Webhooks.Target do
   @doc """
   `{:ok, %Target{}}` with the address to connect to, or `{:error, reason}`:
   `:invalid` (not an http(s) URL, or http without `allow_private`),
-  `:unresolved` or `:private_address`.
+  `:unresolved`, `:private_address` (allowed with `allow_private`) or
+  `:blocked_address` (never allowed, so nothing should suggest it could be).
   """
   def check(url, allow_private) when is_binary(url) do
-    with {:ok, uri} <- parse(url, allow_private),
-         {:ok, ips} <- resolve(uri.host),
+    with {:ok, uri} <- parse(url),
+         resolved = resolve(uri.host),
+         :ok <- none_blocked(resolved),
+         :ok <- scheme_allowed(uri.scheme, allow_private),
+         {:ok, ips} <- resolved,
          :ok <- all_allowed(ips, allow_private) do
       {:ok,
        %__MODULE__{
@@ -49,19 +53,26 @@ defmodule Techat.Webhooks.Target do
   def refusal(:private_address),
     do: "That address is inside a private network. Allow private addresses to send there."
 
+  def refusal(:blocked_address),
+    do: "techat never sends to that address. Check the URL."
+
   def refusal(_), do: "That address cannot be used."
 
-  defp parse(url, allow_private) do
+  defp parse(url) do
     with true <- String.valid?(url) and byte_size(url) <= 2000,
          true <- not String.contains?(url, [" ", "\\", "\n", "\r"]),
          {:ok, %URI{scheme: scheme, host: host, userinfo: nil} = uri}
          when is_binary(host) and host != "" <- URI.new(url),
-         true <- scheme == "https" or (scheme == "http" and allow_private == true) do
+         true <- scheme in ["https", "http"] do
       {:ok, uri}
     else
       _ -> {:error, :invalid}
     end
   end
+
+  defp scheme_allowed("https", _allow_private), do: :ok
+  defp scheme_allowed("http", true), do: :ok
+  defp scheme_allowed(_scheme, _allow_private), do: {:error, :invalid}
 
   defp resolve(host) do
     literal = host |> String.trim_leading("[") |> String.trim_trailing("]")
@@ -89,8 +100,14 @@ defmodule Techat.Webhooks.Target do
         do: ip
   end
 
-  defp all_allowed(ips, true),
-    do: if(Enum.all?(ips, &private_ok?/1), do: :ok, else: {:error, :private_address})
+  # Before the scheme, so an http address that is never allowed is not told
+  # to allow private addresses.
+  defp none_blocked({:ok, ips}),
+    do: if(Enum.all?(ips, &private_ok?/1), do: :ok, else: {:error, :blocked_address})
+
+  defp none_blocked(_unresolved), do: :ok
+
+  defp all_allowed(_ips, true), do: :ok
 
   defp all_allowed(ips, _),
     do: if(Enum.all?(ips, &Endpoint.public?/1), do: :ok, else: {:error, :private_address})

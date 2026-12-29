@@ -894,7 +894,10 @@ defmodule Techat.Webhooks do
   defp retry?({:ok, status}) when status in 200..299, do: false
   defp retry?({:ok, status}) when status == 429 or status >= 500, do: true
   defp retry?({:ok, _status}), do: false
-  defp retry?({:error, reason}) when reason in [:invalid, :private_address], do: false
+
+  defp retry?({:error, reason}) when reason in [:invalid, :private_address, :blocked_address],
+    do: false
+
   defp retry?({:error, _}), do: true
 
   defp record(webhook, result) do
@@ -950,14 +953,15 @@ defmodule Techat.Webhooks do
   def delivery_result_text({:error, :bad_response}), do: "bad response"
 
   def delivery_result_text({:error, reason})
-      when reason in [:invalid, :unresolved, :private_address],
+      when reason in [:invalid, :unresolved, :private_address, :blocked_address],
       do: Target.refusal(reason)
 
   def delivery_result_text({:error, reason}),
     do: "failed (#{inspect(reason) |> String.slice(0, 60)})"
 
-  defp error_text(reason) when reason in [:invalid, :unresolved, :private_address],
-    do: Target.refusal(reason)
+  defp error_text(reason)
+       when reason in [:invalid, :unresolved, :private_address, :blocked_address],
+       do: Target.refusal(reason)
 
   defp error_text(:timeout), do: "The receiver did not answer in time."
   defp error_text(:econnrefused), do: "The receiver refused the connection."

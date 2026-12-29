@@ -85,6 +85,14 @@ defmodule TechatWeb.LinkTest do
   end
 
   test "private opt-in, five failures, expiration, restricted grants and per-IP limit" do
+    # An app at an address never allowed gets the protocol's one code for it.
+    blocked =
+      request()
+      |> Map.put("code", Link.mint(true, []))
+      |> put_in(["peer", "origin"], "https://100.100.100.200")
+
+    assert Link.pair(blocked) == :address_not_allowed
+
     req = Map.put(request(), "code", Link.mint(false, []))
     for _ <- 1..5, do: assert(Link.pair(req) == :address_not_allowed)
     assert Link.pair(req) == :pairing_code_invalid
@@ -854,7 +862,24 @@ defmodule TechatWeb.LinkTest do
     })
     |> render_submit()
 
-    assert render_async(view, @async_wait) =~ "Allow private addresses"
+    assert render_async(view, @async_wait) =~ "Tick &quot;Allow private addresses&quot;"
+
+    # An address never allowed: the setting would not help, so it is not named
+    for private <- [%{"private" => "yes"}, %{}] do
+      view
+      |> form(
+        "#link-connect",
+        Map.merge(private, %{
+          "origin" => "https://100.100.100.200",
+          "code" => "ldpair_123456789ABCDEFG"
+        })
+      )
+      |> render_submit()
+
+      html = render_async(view, @async_wait)
+      assert html =~ "techat never connects to that address"
+      refute html =~ "Tick &quot;Allow private addresses&quot;"
+    end
 
     # Unreachable
     view
