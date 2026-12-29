@@ -13,7 +13,8 @@ on:
         type: string
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ inputs.checkout_ref || github.event.pull_request.number || github.ref }}
+  # A desktop dry run and a release can test the same commit independently.
+  group: ci-${{ github.workflow }}-${{ inputs.checkout_ref && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
