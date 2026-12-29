@@ -555,6 +555,23 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     assert outcomes(rows(message)) == List.duplicate({"made", nil}, 6)
   end
 
+  # The library gives these no field that tells the second from a lost
+  # connection, so it is known by its text. Made by the library itself, so
+  # an update that words them otherwise fails here.
+  test "the pool's own two errors for no free connection count as busy" do
+    # The time is up when the pool hands the connection over.
+    late = catch_error(Repo.query!("SELECT 1", [], timeout: 0))
+    assert %DBConnection.ConnectionError{reason: :error} = late
+    assert Thumbnails.busy?(late)
+
+    holders = take_pool()
+    dropped = catch_error(Repo.query!("SELECT 1"))
+    for pid <- holders, do: send(pid, :release)
+    for _ <- holders, do: assert_receive(:released)
+    assert %DBConnection.ConnectionError{reason: :queue_timeout} = dropped
+    assert Thumbnails.busy?(dropped)
+  end
+
   test "only an error that can clear counts as busy" do
     queued = DBConnection.ConnectionError.exception("dropped from queue", :queue_timeout)
     lost = DBConnection.ConnectionError.exception("connection is closed", :error)

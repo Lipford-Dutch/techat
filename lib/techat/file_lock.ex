@@ -22,6 +22,8 @@ defmodule Techat.FileLock do
 
   # How often, and how long each time (ms), a new owner waits for those
   # reading at that moment to finish. Each takes well under a millisecond.
+  # The time is what SQLite may spend asleep between its tries, not a
+  # deadline: on the clock a wait can last longer.
   @rounds 20
   @round_ms 100
 
