@@ -534,8 +534,13 @@ defmodule Techat.BackupTest do
     end
 
     test "a symlink", ctx do
+      # A file of the test's own, outside the data folder: adding a link to
+      # an archive asks whether its target can be written, and for a system
+      # file that question can hang on macOS (#202).
+      target = Path.join(ctx.root, "target")
+      File.write!(target, "x")
       link = Path.join(ctx.root, "link")
-      File.ln_s!("/etc/passwd", link)
+      File.ln_s!(target, link)
       refused(ctx, craft(ctx, base(ctx) ++ [{"secret_key_base", link}]), "a link")
     end
 
