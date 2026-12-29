@@ -1,7 +1,8 @@
 defmodule Techat.RetentionTest do
   use Techat.DataCase
 
-  alias Techat.Accounts.Scope
+  alias Techat.Accounts.{MemberToken, Scope, SessionPruning}
+  alias Techat.FakePush
   alias Techat.Link.{Activity, Connection, Delivery, Events, Project, Receipt}
   alias Techat.Retention.Sweeper
   alias Techat.Webhooks
@@ -167,6 +168,77 @@ defmodule Techat.RetentionTest do
 
       assert %{delivered: 10, failed: 0} = Webhooks.Pruning.prune(now, 3)
       assert Repo.aggregate(WebhookDelivery, :count) == 15
+    end
+  end
+
+  describe "signed-in devices" do
+    defp session!(member, used_at) do
+      token = Techat.Accounts.generate_session_token(member)
+      session = Repo.get_by!(MemberToken, token: token)
+      Repo.update_all(from(t in MemberToken, where: t.id == ^session.id), set: [used_at: used_at])
+      {token, session.id}
+    end
+
+    defp device!(member, token, endpoint) do
+      {:ok, device} =
+        Techat.Push.subscribe(
+          Scope.for_member(member),
+          FakePush.subscription_params(FakePush.browser(), endpoint),
+          token
+        )
+
+      device.id
+    end
+
+    test "a session unused for 30 days goes, with the device it turned on", %{owner: owner} do
+      now = DateTime.utc_now(:second)
+      config = Application.get_env(:techat, Techat.Push, [])
+      on_exit(fn -> Application.put_env(:techat, Techat.Push, config) end)
+
+      Application.put_env(
+        :techat,
+        Techat.Push,
+        Keyword.put(config, :resolver, fn _ -> [{93, 184, 215, 14}] end)
+      )
+
+      {old_token, old} = session!(owner, DateTime.add(now, -30 * 86_400 - 1))
+      {token, current} = session!(owner, DateTime.add(now, -30 * 86_400 + 60))
+      old_device = device!(owner, old_token, "https://push.example.com/old")
+      device = device!(owner, token, "https://push.example.com/current")
+
+      assert %{sessions: %{sessions: 1, resets: 0}} = Sweeper.sweep(now)
+
+      refute Repo.get(MemberToken, old)
+      refute Repo.get(Techat.Push.Subscription, old_device)
+      assert Repo.get(MemberToken, current)
+      assert Repo.get(Techat.Push.Subscription, device)
+      assert {_member, _session} = Techat.Accounts.get_member_by_session_token(token)
+    end
+
+    test "a reset link past its 24 hours goes; a live one and agent tokens stay",
+         %{owner: owner, general: general, now: now} do
+      {agent, agent_token} = agent_fixture(owner, %{name: "Claude", rooms: [general]})
+
+      # An agent's token never expires, however long it goes unused.
+      Repo.update_all(from(t in MemberToken, where: t.member_id == ^agent.id),
+        set: [inserted_at: DateTime.add(now, -400 * 86_400), used_at: nil]
+      )
+
+      [old, live] =
+        for age <- [24 * 3_600 + 1, 24 * 3_600 - 60] do
+          {_encoded, record} = MemberToken.build_reset_token(owner)
+          Repo.insert!(%{record | inserted_at: DateTime.add(now, -age)}).id
+        end
+
+      assert %{sessions: %{resets: 1}} = Sweeper.sweep(now)
+      refute Repo.get(MemberToken, old)
+      assert Repo.get(MemberToken, live)
+      assert {:ok, _} = Techat.Accounts.Agents.authenticate(agent_token)
+    end
+
+    test "deletes in batches until none is left", %{owner: owner, now: now} do
+      for _ <- 1..7, do: session!(owner, DateTime.add(now, -31 * 86_400))
+      assert %{sessions: 7} = SessionPruning.prune(now, 3)
     end
   end
 

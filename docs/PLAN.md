@@ -399,7 +399,8 @@ Decided in M1 (2026-11-30):
 21. **Sessions last 30 days without use.** The session token is stored in
     the database and marked used at most once a day; the cookie is signed,
     HttpOnly, SameSite=Lax and also lasts 30 days. There is no separate
-    "remember me" cookie.
+    "remember me" cookie. An hourly sweep deletes expired sessions, and with
+    each the push device it turned on (`Techat.Accounts.SessionPruning`).
 22. **Sign-in counts failures only** (M1, revised in review), in ETS by
     `Techat.Accounts.SignInLimiter`: 10 per email from one address and 50 per
     address, in 15-minute windows. A success clears that email's count from

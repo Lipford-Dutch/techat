@@ -146,6 +146,29 @@ defmodule TechatWeb.Api.MalformedTest do
     assert json!(send_raw(token, :post, hd(@posts), body), 201)
   end
 
+  # Read from the router, so a new address that takes no token is covered
+  # the day it is added.
+  test "a malformed signed address is 400 with no referrer; every other GET is 401" do
+    routes =
+      for %{verb: :get, path: "/api/" <> _ = path} <- TechatWeb.Router.__routes__(),
+          path = String.replace(path, ~r/:\w+/, "1"),
+          %{pipe_through: pipes} <-
+            [Phoenix.Router.route_info(TechatWeb.Router, "GET", path, "localhost")],
+          do: {path, :api_file_address in pipes}
+
+    assert {"/api/files/1/download", true} in routes
+    assert {"/api/files/1/thumbnail", true} in routes
+    assert {"/api/files/1", false} in routes
+
+    for {path, signed?} <- routes do
+      conn = get_api(nil, path <> "?token=%FF")
+      assert {path, conn.status} == {path, if(signed?, do: 400, else: 401)}
+
+      if signed?,
+        do: assert({path, get_resp_header(conn, "referrer-policy")} == {path, ["no-referrer"]})
+    end
+  end
+
   test "without a token, malformed requests are 401 before anything is read" do
     assert assert_4xx(send_raw(nil, :post, hd(@posts), "{")) == 400
     assert assert_4xx(send_raw(nil, :post, hd(@posts), "{}")) == 401

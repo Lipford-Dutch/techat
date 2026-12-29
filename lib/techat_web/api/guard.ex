@@ -56,7 +56,11 @@ defmodule TechatWeb.Api.Guard do
     end
   end
 
-  defp signed_address?(conn), do: match?(["api", "files", _, "download"], conn.path_info)
+  # The router's `:api_file_address` routes.
+  defp signed_address?(%{path_info: ["api", "files", _, kind]}),
+    do: kind in ["download", "thumbnail"]
+
+  defp signed_address?(_conn), do: false
 
   defp token_ok?(conn) do
     with [header] <- Plug.Conn.get_req_header(conn, "authorization"),

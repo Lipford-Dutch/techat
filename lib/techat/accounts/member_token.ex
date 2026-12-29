@@ -32,6 +32,9 @@ defmodule Techat.Accounts.MemberToken do
   @doc "Days a session lasts without use."
   def session_validity_in_days, do: @session_validity_in_days
 
+  @doc "Hours a reset link lasts."
+  def reset_validity_in_hours, do: @reset_validity_in_hours
+
   @doc """
   A new session token and the record that stores it, with the user agent of
   the browser that signed in, cut to #{@user_agent_max} characters.
