@@ -287,16 +287,16 @@ pub fn path_is_inside(path: &Path, dir: &Path) -> bool {
             })
             .unwrap_or_else(|| p.to_path_buf())
     };
-    let exe = resolve(path);
+    let path = resolve(path);
     let dir = resolve(dir);
     let climbs = |p: &Path| {
         p.components()
             .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
     };
-    if climbs(&exe) || climbs(&dir) || !exe.is_absolute() {
+    if climbs(&path) || climbs(&dir) || !path.is_absolute() {
         return false;
     }
-    exe != dir && exe.starts_with(&dir)
+    path != dir && path.starts_with(&dir)
 }
 
 /// Windows: the pid the app records is the `cmd.exe` that runs the
@@ -624,8 +624,9 @@ pub fn system_program(name: &str) -> Option<PathBuf> {
 /// drive letter written here, and never a relative one): `System32` for
 /// `taskkill`, `rundll32` and `curl`, `System32\WindowsPowerShell\v1.0`
 /// for `powershell`, the folder itself for `explorer`. On macOS `open` is
-/// `/usr/bin/open`, `kill` `/bin/kill` and `lsof` `/usr/sbin/lsof`. Linux
-/// has no one place for `xdg-open` or `kill`: `/usr/bin` then `/bin`.
+/// `/usr/bin/open`, `kill` `/bin/kill`, `lsof` `/usr/sbin/lsof` and `curl`
+/// `/usr/bin/curl`. Linux has no one place for `xdg-open`, `kill` or
+/// `curl`: `/usr/bin` then `/bin`.
 pub fn choose_program(
     os: &str,
     name: &str,
@@ -649,8 +650,10 @@ pub fn choose_program(
             ("macos", "open") => &["/usr/bin/open"],
             ("macos", "kill") => &["/bin/kill"],
             ("macos", "lsof") => &["/usr/sbin/lsof", "/usr/bin/lsof"],
+            ("macos", "curl") => &["/usr/bin/curl"],
             ("linux", "xdg-open") => &["/usr/bin/xdg-open", "/bin/xdg-open"],
             ("linux", "kill") => &["/usr/bin/kill", "/bin/kill"],
+            ("linux", "curl") => &["/usr/bin/curl", "/bin/curl"],
             _ => return None,
         };
         paths.iter().map(PathBuf::from).collect()
@@ -713,7 +716,9 @@ mod tests {
         assert_eq!(mac("open"), Some(PathBuf::from("/usr/bin/open")));
         assert_eq!(mac("kill"), Some(PathBuf::from("/bin/kill")));
         assert_eq!(mac("lsof"), Some(PathBuf::from("/usr/sbin/lsof")));
+        assert_eq!(mac("curl"), Some(PathBuf::from("/usr/bin/curl")));
         assert_eq!(choose_program("macos", "open", None, none), None);
+        assert_eq!(choose_program("macos", "curl", None, none), None);
 
         let linux =
             |name, exists: &dyn Fn(&Path) -> bool| choose_program("linux", name, None, exists);
@@ -731,6 +736,12 @@ mod tests {
             linux("kill", &|p: &Path| p == Path::new("/bin/kill")),
             Some(PathBuf::from("/bin/kill"))
         );
+        assert_eq!(linux("curl", &all), Some(PathBuf::from("/usr/bin/curl")));
+        assert_eq!(
+            linux("curl", &|p: &Path| p == Path::new("/bin/curl")),
+            Some(PathBuf::from("/bin/curl"))
+        );
+        assert_eq!(linux("curl", &none), None);
 
         let root = if cfg!(windows) {
             r"D:\Windows"
@@ -756,6 +767,7 @@ mod tests {
             win("rundll32"),
             Some(root.join("System32").join("rundll32.exe"))
         );
+        assert_eq!(win("curl"), Some(root.join("System32").join("curl.exe")));
         assert_eq!(win("explorer"), Some(root.join("explorer.exe")));
         // No Windows folder, or a relative one, is no program at all.
         assert_eq!(choose_program("windows", "taskkill", None, all), None);
@@ -768,7 +780,15 @@ mod tests {
             assert_eq!(choose_program(os, "sh", Some(root), all), None, "{os}");
         }
         // Whatever `PATH` holds, what is run is a full path.
-        for name in ["open", "xdg-open", "kill", "lsof", "taskkill", "powershell"] {
+        for name in [
+            "open",
+            "xdg-open",
+            "kill",
+            "lsof",
+            "curl",
+            "taskkill",
+            "powershell",
+        ] {
             assert!(
                 system_program(name).is_none_or(|p| p.is_absolute()),
                 "{name}"
