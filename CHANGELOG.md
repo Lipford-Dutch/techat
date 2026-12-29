@@ -8,6 +8,10 @@ What changed in each version of techat. The version is in `VERSION`.
 
 - `bin/migrate` is gone from the release. Migrations run at every start, and `techatctl migrate` runs them by hand, as before.
 
+### Fixed
+
+- An image's preview no longer stays blank when the database was busy as it was made. techat tries again every 5 seconds until the preview, or the reason there is none, is saved and shown in open rooms; before, the box stayed empty until the server was restarted and `techatctl uploads thumbnails` run. (#200)
+
 ## 1.5.0
 
 Fixes, some of which change what people see. A browser where nobody has

@@ -72,6 +72,9 @@ defmodule Techat.Uploads.Thumbnails do
   @doc "How long one thumbnail may take, in milliseconds."
   def timeout_ms, do: config(:timeout_ms, 30_000)
 
+  @doc "How long the worker waits before it asks a busy database again, in milliseconds."
+  def retry_ms, do: config(:retry_ms, 5_000)
+
   @doc "How many thumbnails may wait for the worker."
   def max_queue, do: config(:max_queue, 50)
 
@@ -220,10 +223,8 @@ defmodule Techat.Uploads.Thumbnails do
   # the worker's start-up recovery must leave it alone so the server starts
   # and Phoenix's page can say to run the migrations.
   def migrated? do
-    case Repo.query("SELECT 1 FROM pragma_table_info('uploads') WHERE name = 'thumbnail_status'") do
-      {:ok, %{rows: [_ | _]}} -> true
-      _ -> false
-    end
+    Repo.query!("SELECT 1 FROM pragma_table_info('uploads') WHERE name = 'thumbnail_status'").rows !=
+      []
   end
 
   @doc false
@@ -257,16 +258,36 @@ defmodule Techat.Uploads.Thumbnails do
 
   @doc false
   # Rows a server's worker queued but never finished, at the server's next
-  # start: the server stopped with them queued. They are retried by the backfill. Their messages go
-  # out again, for a page that stayed open while the worker restarted.
-  def mark_interrupted do
-    {_count, message_ids} =
+  # start: the server stopped with them queued. They are retried by the
+  # backfill. Returns one of them for each message, for the worker to send
+  # the message out again: a page may have stayed open meanwhile.
+  def mark_interrupted(except) do
+    {_count, rows} =
       Repo.update_all(
-        from(u in Upload, where: u.thumbnail_status == "pending", select: u.message_id),
+        from(u in Upload,
+          where: u.thumbnail_status == "pending" and u.id not in ^except,
+          select: {u.message_id, u.id}
+        ),
         set: [thumbnail_status: "none", thumbnail_reason: "interrupted"]
       )
 
-    for id <- Enum.uniq(message_ids), id != nil, do: Techat.Chat.Messages.reannounce(id)
+    for {message_id, id} <- Enum.uniq_by(rows, &elem(&1, 0)), message_id != nil, do: id
+  end
+
+  @doc false
+  # The image being made when its worker died is marked interrupted, unless
+  # its outcome was saved before that.
+  def mark_unfinished(id) do
+    Repo.update_all(
+      from(u in Upload,
+        where: u.id == ^id,
+        where:
+          is_nil(u.thumbnail_status) or u.thumbnail_status == "pending" or
+            (u.thumbnail_status == "none" and u.thumbnail_reason in ^@retry_reasons)
+      ),
+      set: [thumbnail_status: "none", thumbnail_reason: "interrupted"]
+    )
+
     :ok
   end
 
@@ -347,35 +368,42 @@ defmodule Techat.Uploads.Thumbnails do
   defp ceil_div(a, b), do: div(a + b - 1, b)
 
   @doc false
-  # Stores a rendered thumbnail and records it on the row, unless the row
-  # is gone or already has one (a backfill beside the server's worker);
-  # then the file is removed again.
-  def record(upload_id, %{data: data, width: w, height: h, animated: animated}) do
-    with {:ok, name} <- Storage.put_binary(data) do
-      {count, _} =
-        Repo.update_all(
-          from(u in Upload,
-            where: u.id == ^upload_id,
-            where: is_nil(u.thumbnail_status) or u.thumbnail_status != "made"
-          ),
-          set: [
-            thumbnail_name: name,
-            thumbnail_width: w,
-            thumbnail_height: h,
-            thumbnail_status: "made",
-            thumbnail_reason: nil,
-            animated: animated
-          ]
-        )
+  # Writes a rendered thumbnail's file: `{:ok, stored}` for `record/2`.
+  def store(%{data: data} = thumbnail) do
+    case Storage.put_binary(data) do
+      {:ok, name} -> {:ok, thumbnail |> Map.delete(:data) |> Map.put(:name, name)}
+      {:error, _} -> {:error, :decode_error}
+    end
+  end
 
-      if count == 1 do
-        :made
-      else
-        Storage.delete([name])
-        {:none, :gone}
-      end
+  @doc false
+  # Records a stored thumbnail on its row, unless the row is gone or already
+  # has another (a backfill beside the server's worker); then the file is
+  # removed again. Recording the same one twice changes nothing.
+  def record(upload_id, %{name: name, width: w, height: h, animated: animated}) do
+    {count, _} =
+      Repo.update_all(
+        from(u in Upload,
+          where: u.id == ^upload_id,
+          where:
+            is_nil(u.thumbnail_status) or u.thumbnail_status != "made" or
+              u.thumbnail_name == ^name
+        ),
+        set: [
+          thumbnail_name: name,
+          thumbnail_width: w,
+          thumbnail_height: h,
+          thumbnail_status: "made",
+          thumbnail_reason: nil,
+          animated: animated
+        ]
+      )
+
+    if count == 1 do
+      :made
     else
-      {:error, _} -> {:none, :decode_error}
+      Storage.delete([name])
+      {:none, :gone}
     end
   end
 

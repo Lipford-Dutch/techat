@@ -1620,7 +1620,9 @@ Decided in M12 (2026-11-30):
     fails if ten grow it more than 32 MB after the first. The queue gives each member a lane of at most 20, taken in
     turn, and an image that found it full is queued again when the worker
     is idle; every "none" goes out to open pages like a thumbnail made, so
-    they show "No preview". A thumbnail is sent `private, no-cache` with
+    they show "No preview". While the database is busy the worker keeps
+    what it could not save, starts nothing else and tries again every
+    5 seconds (#200). A thumbnail is sent `private, no-cache` with
     its stored name as ETag, so access is asked again on each use and a
     kept copy costs a 304. **Known risk, accepted for
     v1.4.0:** libvips is a NIF in the server's own VM, so a decoder crash
