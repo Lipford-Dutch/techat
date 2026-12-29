@@ -47,14 +47,40 @@ defmodule Techat.Uploads.Thumbnailer do
   The database may also refuse or exit from under the worker (a test's
   sandbox, a database being restored): it logs that and goes on. If the
   worker dies all the same, its job dies with it (they are linked) and the
-  supervisor starts a new one, which takes what was still `pending` back
-  into its queue, except the image it was making when it died, marked
-  `interrupted` (or announced, when its outcome was already saved). Only a
-  server's start marks every image still `pending` `interrupted`, which
-  only the backfill tries again: an image that brought the server down must
-  not do it again at every start. A worker in any other VM (a command,
-  `mix run`, `iex -S mix` beside a running server) makes the thumbnails it
-  is given and leaves the server's rows alone.
+  supervisor starts a new one.
+
+  ## A server's start
+
+  The rows waiting for a thumbnail are of two kinds: those the last server
+  left, which are marked `interrupted` and which only the backfill tries
+  again (an image that brought the server down must not do it again at every
+  start), and those posted since, which are made. What keeps them apart, in
+  the order it comes true:
+
+  1. **The line is drawn before anything can be posted.** `server_starting/0`
+     runs once for each start of a server, after the migrations and before
+     this worker and the endpoint. It keeps the newest upload's id. Ids only
+     grow and are never used again, so a row up to that id is the last
+     server's and a later one is this server's, whenever anyone asks. A
+     server that cannot draw the line does not start.
+  2. **A worker never draws it.** It reads the line, so it does not matter
+     how late it comes to its first query, what is posted meanwhile, or how
+     many workers came before it. Messages about new images may be waiting
+     before it has looked at anything.
+  3. **`pending` rows up to the line are marked, never queued.** Until that
+     has worked, every batch read from the database starts after the line.
+     Then the line is dropped, for this worker and those after it, and older
+     rows that had found the queue full are made too.
+  4. **Rows after the line are this worker's**, `pending` and `queue_full`
+     alike. They are never marked for having been there at a start. A worker
+     that replaces a dead one reads them back, whether or not a message about
+     them was lost with it, except the image that was being made, which is
+     marked `interrupted` (or announced, when its outcome was already saved).
+  5. **No other VM touches these rows while a server runs.** A worker in a VM
+     that is not a server (a command, `mix run`, `iex -S mix`) has no line: it
+     makes what it is given and looks for nothing. The backfill leaves
+     `pending` and `queue_full` rows alone once it has seen a server, and
+     never takes a row posted after it began.
 
   Whatever the outcome, the message is sent out again, so an open page
   swaps the placeholder for the thumbnail or for "No preview".
@@ -65,6 +91,12 @@ defmodule Techat.Uploads.Thumbnailer do
 
   alias Techat.Uploads.Thumbnails
   alias Techat.Uploads.Thumbnails.Vips
+
+  # What outlives a worker, in a server: the last id the server before this
+  # one may have left, 0 once those rows are marked; and the upload being
+  # made or announced, 0 for none.
+  @line 1
+  @in_flight 2
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -81,42 +113,64 @@ defmodule Techat.Uploads.Thumbnailer do
   """
   def run(upload_id), do: GenServer.call(__MODULE__, {:run, upload_id}, :infinity)
 
+  @doc """
+  Draws the line between what the last server left and what this one is
+  sent. A one-shot child of a server's supervisor, before the worker and the
+  endpoint (see "A server's start" above). It raises when the database cannot
+  say, which stops the start.
+  """
+  def server_starting do
+    # A contributor's database not yet migrated has nothing left in it.
+    if Thumbnails.auto?() and Thumbnails.migrated?() do
+      facts = :atomics.new(2, [])
+      :atomics.put(facts, @line, Thumbnails.last_id())
+      :persistent_term.put({__MODULE__, :server}, facts)
+    end
+
+    :ignore
+  end
+
   @impl true
   def init(_opts) do
     Process.flag(:trap_exit, true)
     :ok = Vips.setup()
+
+    server = :persistent_term.get({__MODULE__, :server}, nil)
+    if server, do: look_later()
 
     state = %{
       lanes: %{},
       turns: :queue.new(),
       waiting: 0,
       running: nil,
-      # Rows after this id may have found the queue full: look when there
-      # is nothing to do. `nil` when there are none.
-      rescan: nil,
-      # A server's worker, which also owns the rows still `pending`.
-      serving: false,
-      # What the last worker left is still to be looked at: `true`, or
-      # `{:until, id}` once the last id it may have left is known, then
-      # `false`.
-      recover: true,
+      # What `server_starting/0` kept, `nil` when this is not a server.
+      server: server,
+      # Rows after this id may wait for a thumbnail with no message to say
+      # so: look when there is nothing to do. `nil` when there are none.
+      rescan: server && 0,
       # Outcomes not yet saved and announced, oldest first: `{step, from}`.
-      unsettled: [],
+      # The image the last worker died making comes first.
+      unsettled: died(server),
       # The images done with last, newest first, as many as a batch.
       recent: [],
       # The timer of the next try, while the database is busy, and how long
       # the one after that waits.
       retry: nil,
-      delay: nil,
-      # Whether a server's worker has its timer for looking again.
-      looking: false
+      delay: nil
     }
 
     {:ok, state, {:continue, :recover}}
   end
 
+  defp died(server) do
+    case server && :atomics.get(server, @in_flight) do
+      none when none in [nil, 0] -> []
+      id -> [{{:save, id, {:error, :interrupted}}, nil}]
+    end
+  end
+
   @impl true
-  def handle_continue(:recover, state), do: {:noreply, state |> recover() |> next()}
+  def handle_continue(:recover, state), do: {:noreply, go_on(state)}
 
   # After a job, with nothing of it left in the worker's state: frees the
   # image the worker held, and with it the decoder's memory.
@@ -127,7 +181,7 @@ defmodule Techat.Uploads.Thumbnailer do
 
   @impl true
   def handle_cast({:enqueue, id, lane}, state),
-    do: {:noreply, state |> posted(id) |> add(id, lane, nil)}
+    do: {:noreply, add(state, id, lane, nil)}
 
   @impl true
   def handle_call({:run, id}, from, state), do: {:noreply, add(state, id, :backfill, from)}
@@ -152,31 +206,23 @@ defmodule Techat.Uploads.Thumbnailer do
     {:noreply, finish(state, {:save, job.id, {:error, :timeout}}), {:continue, :collect}}
   end
 
-  # The database was busy: what the last worker left first, then what could
-  # not be saved, then the queue. The first to find it busy again sets the
-  # timer again, and the rest wait with it.
-  def handle_info(:retry, state),
-    do: {:noreply, %{state | retry: nil} |> recover() |> settle() |> next()}
+  # The database was busy. The first to find it busy again sets the timer
+  # again, and the rest wait with it.
+  def handle_info(:retry, state), do: {:noreply, go_on(%{state | retry: nil})}
 
-  # Rows an error left without an outcome, once what the last server left is
-  # told apart from them.
+  # Rows an error left without an outcome.
   def handle_info(:look_again, state) do
-    state = if state.recover == false, do: %{state | rescan: 0}, else: recover(state)
-    {:noreply, state |> look_later() |> next()}
+    look_later()
+    {:noreply, go_on(%{state | rescan: 0})}
   end
 
   # A job that already finished (its exit, or an image it sent late), or
   # its timer.
   def handle_info(_message, state), do: {:noreply, state, {:continue, :collect}}
 
-  # An image posted before the worker could look at what the last one left
-  # is not part of that, nor is any after it.
-  defp posted(%{recover: true} = state, id), do: %{state | recover: {:until, id - 1}}
-
-  defp posted(%{recover: {:until, last}} = state, id),
-    do: %{state | recover: {:until, min(last, id - 1)}}
-
-  defp posted(state, _id), do: state
+  # What the last server left first, then what could not be saved, then the
+  # queue.
+  defp go_on(state), do: state |> mark_left() |> settle() |> next()
 
   # An image the worker already has, or had, is not queued twice: a batch
   # read from the database may hold one whose message to the worker came
@@ -276,11 +322,11 @@ defmodule Techat.Uploads.Thumbnailer do
               end)
 
             timer = Process.send_after(self(), {:timeout, pid}, Thumbnails.timeout_ms())
-            :counters.put(in_flight(), 1, id)
+            in_flight(state, id)
             %{popped | running: %{id: id, pid: pid, from: from, timer: timer, image: nil}}
 
           {:none, reason} ->
-            :counters.put(in_flight(), 1, id)
+            in_flight(state, id)
             popped |> settle({:save, id, {:error, reason}}, from) |> next()
         end
     end
@@ -297,7 +343,10 @@ defmodule Techat.Uploads.Thumbnailer do
   defp rescan(state) do
     limit = Thumbnails.max_queue()
 
-    case safely(fn -> Thumbnails.unqueued(state.rescan, limit, state.serving) end) do
+    # What the last server left is not queued, marked yet or not.
+    after_id = max(state.rescan, line(state))
+
+    case safely(fn -> Thumbnails.unqueued(after_id, limit, state.server != nil) end) do
       :busy ->
         retry_later(state)
 
@@ -350,7 +399,7 @@ defmodule Techat.Uploads.Thumbnailer do
       outcome ->
         # This image is done with: a worker that replaces this one must not
         # announce it again, whatever else still waits.
-        if :counters.get(in_flight(), 1) == id, do: :counters.put(in_flight(), 1, 0)
+        if state.server && :atomics.get(state.server, @in_flight) == id, do: in_flight(state, 0)
         if from, do: GenServer.reply(from, outcome)
         recent = Enum.take([id | state.recent], Thumbnails.max_queue())
         settle(%{state | unsettled: rest, delay: nil, recent: recent})
@@ -390,112 +439,31 @@ defmodule Techat.Uploads.Thumbnailer do
     %{state | retry: timer, delay: min(delay * 2, Thumbnails.max_retry_ms())}
   end
 
-  # Rows the last worker queued and never finished, and those it had no
-  # room for. At a server's start they are marked interrupted; when only
-  # the worker restarted, they are queued again. A command or a script
-  # run beside a server leaves the server's rows alone.
-  defp recover(%{recover: false} = state), do: state
-
-  defp recover(state) do
-    case safely(&serving_lock/0) do
-      :busy ->
-        retry_later(state)
-
-      lock when is_pid(lock) ->
-        state = %{state | serving: true}
-        state = if state.looking, do: state, else: look_later(state)
-
-        state =
-          if :persistent_term.get({__MODULE__, :recovered_for}, nil) == lock,
-            do: requeue(state),
-            else: interrupt(state)
-
-        if state.recover == false, do: :persistent_term.put({__MODULE__, :recovered_for}, lock)
-        settle(state)
-
-      _ ->
-        %{state | recover: false}
-    end
-  end
-
-  defp look_later(state) do
-    Process.send_after(self(), :look_again, Thumbnails.rescan_ms())
-    %{state | looking: true}
-  end
-
-  # At a server's start: every row left `pending`, up to the last one there
-  # was when the worker started, since posts may come in while it waits for
-  # the database. When an error stops this it is done at the next look, and
-  # until then those rows are left alone: batches start after them.
-  defp interrupt(%{recover: true} = state) do
-    :counters.put(in_flight(), 1, 0)
-
-    case safely(&Thumbnails.last_id/0) do
+  # Marks what the last server left. When an error other than a busy
+  # database stops this it is done at the next look.
+  defp mark_left(%{retry: nil} = state) do
+    with last when last > 0 <- line(state),
+         ids when is_list(ids) <- safely(fn -> Thumbnails.mark_interrupted(last) end) do
+      :atomics.put(state.server, @line, 0)
+      steps = for id <- ids, do: {{:announce, id, {:none, :interrupted}}, nil}
+      # Those of them that had found the queue full are made after all.
+      %{state | rescan: 0, unsettled: state.unsettled ++ steps}
+    else
       :busy -> retry_later(state)
-      id when is_integer(id) -> interrupt(%{state | recover: {:until, id}})
       _ -> state
     end
   end
 
-  defp interrupt(%{recover: {:until, last}} = state) do
-    case safely(fn -> Thumbnails.mark_interrupted(last) end) do
-      :busy ->
-        retry_later(state)
+  defp mark_left(state), do: state
 
-      ids when is_list(ids) ->
-        steps = for id <- ids, do: {{:announce, id, {:none, :interrupted}}, nil}
-        %{state | recover: false, rescan: 0, unsettled: steps ++ state.unsettled}
+  defp line(%{server: nil}), do: 0
+  defp line(%{server: server}), do: :atomics.get(server, @line)
 
-      _ ->
-        state
-    end
-  end
+  # Where a worker that replaces a dead one can read it.
+  defp in_flight(%{server: nil}, _id), do: :ok
+  defp in_flight(%{server: server}, id), do: :atomics.put(server, @in_flight, id)
 
-  # After a restart of the worker alone: what was `pending` is read back
-  # into the queue, except the image being made when the worker died, which
-  # is marked interrupted for the backfill. Its message goes out again even
-  # when its outcome was saved: the worker may have died before that.
-  defp requeue(state) do
-    died = :counters.get(in_flight(), 1)
-
-    case safely(fn -> if died != 0, do: Thumbnails.mark_none(died, :interrupted) end) do
-      :busy ->
-        retry_later(state)
-
-      _ ->
-        steps = if died != 0, do: [{{:announce, died, {:none, :interrupted}}, nil}], else: []
-        %{state | recover: false, rescan: 0, unsettled: steps ++ state.unsettled}
-    end
-  end
-
-  # The upload being made or announced, 0 for none, where a worker that
-  # replaces a dead one can read it: one counter for the VM, made by the
-  # first worker.
-  defp in_flight do
-    case :persistent_term.get({__MODULE__, :in_flight}, nil) do
-      nil ->
-        counter = :counters.new(1, [])
-        :persistent_term.put({__MODULE__, :in_flight}, counter)
-        counter
-
-      counter ->
-        counter
-    end
-  end
-
-  # A server's worker: this VM holds the data folder (`Techat.ServingLock`
-  # runs only in a server), it is not a command, thumbnails are on, and
-  # the database has been migrated to have them.
-  defp serving_lock do
-    with false <- Application.get_env(:techat, :tool, false),
-         true <- Thumbnails.auto?(),
-         lock when is_pid(lock) <- Process.whereis(Techat.ServingLock),
-         true <- Thumbnails.migrated?() do
-      lock
-    else
-      _ -> nil
-    end
-  end
+  defp look_later, do: Process.send_after(self(), :look_again, Thumbnails.rescan_ms())
 
   # The database may refuse or exit (a test's sandbox, a database being
   # restored, a connection whose owner died under a preload): the worker

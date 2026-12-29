@@ -516,13 +516,10 @@ defmodule Techat.Uploads.ThumbnailsTest do
 
     test "a server's start marks what was queued interrupted; a restart of the worker alone queues it again",
          ctx do
-      start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
-
-      # The first worker this server has: what it finds pending, the last
-      # server left.
+      # What the last server left.
       :sys.suspend(Thumbnailer)
       first = post(ctx, [{image(:png, 64, 32), "a.png"}, {image(:png, 64, 32), "b.png"}])
-      restart_worker()
+      start_server()
       assert Enum.all?(settled(first), &(&1.thumbnail_reason == "interrupted"))
 
       # The same server, its worker restarted: nothing is lost.
@@ -535,9 +532,7 @@ defmodule Techat.Uploads.ThumbnailsTest do
     end
 
     test "the image being made when the worker died is marked interrupted, the rest made", ctx do
-      start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
-      # The server's start, once.
-      restart_worker()
+      start_server()
       let_go = hold_jobs()
       message = post(ctx, [{image(:png, 64, 32), "slow.png"}, {image(:png, 64, 32), "b.png"}])
 
@@ -555,7 +550,6 @@ defmodule Techat.Uploads.ThumbnailsTest do
     end
 
     test "a server's worker on a database not yet migrated starts and touches nothing (#170)" do
-      start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
       assert Thumbnails.migrated?()
       # As a v1.3.0 database has it; rolled back with the test.
       Repo.query!("ALTER TABLE uploads RENAME COLUMN thumbnail_status TO thumbnail_status_old")
@@ -563,7 +557,7 @@ defmodule Techat.Uploads.ThumbnailsTest do
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
-          restart_worker()
+          start_server()
           :sys.get_state(Thumbnailer)
         end)
 

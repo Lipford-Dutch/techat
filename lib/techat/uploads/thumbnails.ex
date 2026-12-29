@@ -241,7 +241,7 @@ defmodule Techat.Uploads.Thumbnails do
   @doc false
   # True once the database has the thumbnail columns. A contributor's
   # database not yet migrated (dev does not migrate at start) has none, and
-  # the worker's start-up recovery must leave it alone so the server starts
+  # a server's start must leave it alone so the server starts
   # and Phoenix's page can say to run the migrations.
   def migrated? do
     Repo.query!("SELECT 1 FROM pragma_table_info('uploads') WHERE name = 'thumbnail_status'").rows !=

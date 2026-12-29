@@ -161,10 +161,9 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
   end
 
   test "a server's start marks what the last one left once the database is free", ctx do
-    start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
     :sys.suspend(Thumbnailer)
     left = post(ctx, [image(:png, 64, 32)])
-    while_locked(ctx, fn -> restart_worker() end)
+    while_locked(ctx, fn -> start_server() end)
     assert_announced(left, [{"none", "interrupted"}])
 
     # The worker alone restarted: what was queued is made.
@@ -225,10 +224,9 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     end
   end
 
-  # This VM is the server: its worker has recovered and owns what waits.
+  # This VM is the server: its worker owns what waits.
   defp serve do
-    start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
-    restart_worker()
+    start_server()
     :sys.get_state(Thumbnailer)
   end
 
@@ -386,7 +384,10 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
   end
 
   # A second VM on the same data folder, as `techatctl` is.
-  defp start_command do
+  defp start_command, do: start_other(tool: true, serve: false)
+
+  # Another VM: a command, or a whole server on a port of its own.
+  defp start_other(tool: tool?, serve: serve?) do
     paths = Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
     {:ok, peer, _} = :peer.start_link(%{connection: :standard_io, args: paths})
 
@@ -399,7 +400,17 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
         repo =
           Keyword.merge(env[Repo], pool: DBConnection.ConnectionPool, pool_size: 2, database: nil)
 
-        Keyword.merge(env, [{:tool, true}, {Repo, Keyword.delete(repo, :database)}])
+        endpoint =
+          Keyword.merge(env[TechatWeb.Endpoint],
+            server: serve?,
+            http: [ip: {127, 0, 0, 1}, port: 0]
+          )
+
+        Keyword.merge(env, [
+          {:tool, tool?},
+          {TechatWeb.Endpoint, endpoint},
+          {Repo, Keyword.delete(repo, :database)}
+        ])
       end)
 
     for {app, _} <- env, do: :peer.call(peer, :application, :load, [app])
@@ -422,33 +433,14 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     thumbnail_config([retry_ms: 1_000] ++ limits)
     :sys.suspend(Thumbnailer)
     left = post(ctx, [image(:png, 64, 32)])
-    test = self()
-
-    # Every connection of the pool is taken until the new worker has given
-    # up waiting for one.
-    holders =
-      for _ <- 1..3 do
-        pid =
-          spawn_link(fn ->
-            Repo.checkout(fn ->
-              send(test, :holding)
-              receive do: (:release -> :ok)
-            end)
-
-            send(test, :released)
-          end)
-
-        assert_receive :holding
-        pid
-      end
 
     capture_log(fn ->
-      start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
-      restart_worker()
-      assert %{retry: timer, recover: true} = :sys.get_state(Thumbnailer, 30_000)
+      start_server(fn -> send(self(), {:holders, take_pool()}) end)
+      assert %{retry: timer} = :sys.get_state(Thumbnailer, 30_000)
       assert timer
     end)
 
+    assert_received {:holders, holders}
     for pid <- holders, do: send(pid, :release)
     for _ <- holders, do: assert_receive(:released)
 
@@ -456,6 +448,27 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     idle()
     assert outcomes(rows(left)) == [{"none", "interrupted"}]
     for message <- messages, do: assert(outcomes(rows(message)) == [{"made", nil}])
+  end
+
+  # Every connection of the pool is taken until these processes are told to
+  # release them.
+  defp take_pool do
+    test = self()
+
+    for _ <- 1..3 do
+      pid =
+        spawn_link(fn ->
+          Repo.checkout(fn ->
+            send(test, :holding)
+            receive do: (:release -> :ok)
+          end)
+
+          send(test, :released)
+        end)
+
+      assert_receive :holding
+      pid
+    end
   end
 
   test "a row an error left without an outcome is made at the next look, with no restart", ctx do
@@ -491,8 +504,7 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     renders = watch_renders()
 
     capture_log(fn ->
-      start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
-      restart_worker()
+      start_server()
       assert_receive {:query, :error, "UPDATE" <> _}
       # Again at the next look, and a new image is made meanwhile.
       fresh = post(ctx, [image(:png, 64, 32)])
@@ -643,5 +655,197 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     assert announced(a) == []
 
     for message <- [b, c], do: assert([{"made", nil}] = outcomes(rows(message)))
+  end
+
+  # The list under "A server's start" in `Techat.Uploads.Thumbnailer`.
+  describe "a server's start" do
+    test "1. the line is drawn before the worker: what is posted after it is made", ctx do
+      left = left_by_last_server(ctx)
+      test = self()
+      start_server(fn -> send(test, {:fresh, post(ctx, [image(:png, 64, 32)])}) end)
+      assert_received {:fresh, fresh}
+      idle()
+      assert outcomes(rows(left)) == [{"none", "interrupted"}]
+      assert outcomes(rows(fresh)) == [{"made", nil}]
+    end
+
+    test "1. a server that cannot draw it does not start", ctx do
+      left = left_by_last_server(ctx)
+      holders = take_pool()
+
+      capture_log(fn ->
+        assert_raise DBConnection.ConnectionError, fn -> Thumbnailer.server_starting() end
+      end)
+
+      for pid <- holders, do: send(pid, :release)
+      for _ <- holders, do: assert_receive(:released)
+      assert outcomes(rows(left)) == [{"pending", nil}]
+    end
+
+    test "1. the application draws it once, before the worker and the endpoint", ctx do
+      left = left_by_last_server(ctx)
+      server = start_other(tool: false, serve: true)
+      children = :peer.call(server, Supervisor, :which_children, [Techat.Supervisor])
+      # Newest first; a one-shot that has run is gone from the list.
+      ids = children |> Enum.map(&elem(&1, 0)) |> Enum.reverse()
+      at = fn id -> Enum.find_index(ids, &(&1 == id)) end
+      assert at.(Thumbnailer) < at.(TechatWeb.Endpoint)
+
+      assert eventually(
+               fn -> outcomes(rows(left)) == [{"none", "interrupted"}] end,
+               10_000,
+               20
+             )
+
+      path = temp_file(image(:png, 64, 32), "new.png")
+      args = [ctx.scope, ctx.general, %{"body" => ""}, [path]]
+      {:ok, fresh} = :peer.call(server, Chat, :create_message, args)
+      assert eventually(fn -> outcomes(rows(fresh)) == [{"made", nil}] end, 10_000, 20)
+      assert outcomes(rows(left)) == [{"none", "interrupted"}]
+
+      # The folder is free for the next test once that VM has ended.
+      :peer.stop(server)
+      dir = Techat.Data.dir!()
+      assert eventually(fn -> not Techat.ServingLock.held?(dir) end, 10_000, 20)
+    end
+
+    # However many queries the worker makes before it is idle, it is paused
+    # after each in turn, and an image is posted there. Its message to the
+    # worker then waits in the mailbox.
+    for ending <- [:goes_on, :is_killed] do
+      test "2, 3, 4. an image posted at any step of it is made, once (the worker #{ending})",
+           ctx do
+        steps = every_step(ctx, unquote(ending), watch_renders(), 1)
+        # At least: mark, announce, read a batch.
+        assert steps >= 3
+      end
+    end
+
+    test "3. until what was left is marked, no batch reads it, and a new worker marks it", ctx do
+      left = left_by_last_server(ctx)
+      [upload] = rows(left)
+      refuse_updates(upload)
+      renders = watch_renders()
+
+      capture_log(fn ->
+        start_server()
+        fresh = post(ctx, [image(:png, 64, 32)])
+        assert_announced(fresh, [{"made", nil}])
+        send(Thumbnailer, :look_again)
+        idle()
+        [%{id: fresh_id}] = rows(fresh)
+        assert renders.() == [fresh_id]
+        assert outcomes(rows(left)) == [{"pending", nil}]
+      end)
+
+      Repo.query!("DROP TRIGGER refuse")
+      # Posted before the second worker, which still has to mark.
+      :sys.suspend(Thumbnailer)
+      later = post(ctx, [image(:png, 64, 32)])
+      restart_worker()
+      idle()
+      assert outcomes(rows(left)) == [{"none", "interrupted"}]
+      assert outcomes(rows(later)) == [{"made", nil}]
+    end
+
+    test "4. a new lock on the folder is not a new server: nothing posted is marked", ctx do
+      serve()
+      :sys.suspend(Thumbnailer)
+      message = post(ctx, [image(:png, 64, 32)])
+      stop_supervised!(Techat.ServingLock)
+      start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
+      restart_worker()
+      idle()
+      assert outcomes(rows(message)) == [{"made", nil}]
+    end
+
+    test "5. a worker in a VM that is no server leaves both kinds alone", ctx do
+      thumbnail_config(rescan_ms: 10)
+      left = left_by_last_server(ctx)
+      full = left_by_last_server(ctx)
+      [%{id: id}] = rows(full)
+
+      Repo.update_all(from(u in Upload, where: u.id == ^id),
+        set: [thumbnail_status: "none", thumbnail_reason: "queue_full"]
+      )
+
+      restart_worker()
+      given = post(ctx, [image(:png, 64, 32)])
+      assert_announced(given, [{"made", nil}])
+      Process.sleep(100)
+      idle()
+      assert outcomes(rows(left)) == [{"pending", nil}]
+      assert outcomes(rows(full)) == [{"none", "queue_full"}]
+    end
+  end
+
+  # An image queued when the server it was posted to stopped.
+  defp left_by_last_server(ctx) do
+    :sys.suspend(Thumbnailer)
+    post(ctx, [image(:png, 64, 32)])
+  end
+
+  # Runs a server's start with the worker paused after its `n`th query, then
+  # after the next, until it is idle before that many. Returns how many.
+  defp every_step(ctx, ending, renders, n) do
+    Repo.delete_all(Upload)
+    left = left_by_last_server(ctx)
+    {go_on, detach} = pause_after_query(n)
+    start_server()
+
+    receive do
+      {:paused, worker} ->
+        fresh = post(ctx, [image(:png, 64, 32)])
+        [%{id: fresh_id}] = rows(fresh)
+        detach.()
+
+        if ending == :goes_on do
+          go_on.(worker)
+        else
+          ref = Process.monitor(worker)
+          Process.exit(worker, :kill)
+          assert_receive {:DOWN, ^ref, _, _, _}
+          wait_for_worker(worker)
+        end
+
+        idle()
+        assert {n, outcomes(rows(left))} == {n, [{"none", "interrupted"}]}
+        assert {n, outcomes(rows(fresh))} == {n, [{"made", nil}]}
+        assert {n, renders.()} == {n, [fresh_id]}
+        assert {n, announced(fresh)} == {n, [[{"made", nil}]]}
+        every_step(ctx, ending, renders, n + 1)
+    after
+      500 ->
+        detach.()
+        idle()
+        n - 1
+    end
+  end
+
+  # Only the worker started next counts: the one there now is replaced.
+  defp pause_after_query(n) do
+    test = self()
+    id = "pause-#{System.unique_integer()}"
+    old = Process.whereis(Thumbnailer)
+    count = :counters.new(1, [])
+
+    :telemetry.attach(
+      id,
+      [:techat, :repo, :query],
+      fn _, _, _, _ ->
+        if self() == Process.whereis(Thumbnailer) and self() != old do
+          :counters.add(count, 1, 1)
+
+          if :counters.get(count, 1) == n do
+            send(test, {:paused, self()})
+            receive do: (:go_on -> :ok)
+          end
+        end
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+    {&send(&1, :go_on), fn -> :telemetry.detach(id) end}
   end
 end

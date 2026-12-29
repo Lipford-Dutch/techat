@@ -1274,6 +1274,9 @@ Decided in M12 (2026-11-30):
     same folder refuses to start. Taken only when the endpoint serves
     (`Phoenix.Endpoint.server?/2`), so tests, `mix run` and commands never
     take it; the upload temp folder is emptied only once it is taken.
+    Asking whether it is held only reads the file and taking it reserves
+    the file, which readers cannot prevent, so asking never keeps a server,
+    a backup or a restore from starting (`Techat.FileLock`).
 128. **What a backup is** (`Techat.Backup`): one `.tar.gz`, mode 0600,
     never replacing a file (it is put in place with a hard link, or across
     file systems through a private partial file beside it), holding
@@ -1626,7 +1629,10 @@ Decided in M12 (2026-11-30):
     full meanwhile wait on disk as `pending`. A running server owns every
     `pending` and `queue_full` row, so the backfill leaves both to it,
     and its worker looks for any left behind by another error every 5
-    minutes (#200, #208). A thumbnail is sent `private, no-cache` with
+    minutes (#200, #208). Which rows the last server left is settled once
+    for each start, by the newest upload's id, before the worker and the
+    endpoint run; the rules are in `Techat.Uploads.Thumbnailer`. A
+    thumbnail is sent `private, no-cache` with
     its stored name as ETag, so access is asked again on each use and a
     kept copy costs a 304. **Known risk, accepted for
     v1.4.0:** libvips is a NIF in the server's own VM, so a decoder crash

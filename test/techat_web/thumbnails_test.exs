@@ -205,12 +205,10 @@ defmodule TechatWeb.ThumbnailsTest do
     end
 
     test "the server stopped with it queued", ctx do
-      # A server's next start marks what it left queued interrupted: a new
-      # serving lock, then a new worker under it (#169).
-      start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
+      # A server's next start marks what it left queued interrupted (#169).
       :sys.suspend(Thumbnailer)
       upload = send_image(ctx, image(:png, 64, 32), "queued.png")
-      restart_worker()
+      start_server()
       assert_no_preview(ctx, upload, "interrupted")
     end
 
