@@ -9,7 +9,12 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
   # restarted on a database file of its own with the ordinary pool.
   use ExUnit.Case, async: false
 
+  # For `Phoenix.LiveViewTest.live/2`.
+  @endpoint TechatWeb.Endpoint
+
   import Ecto.Query, only: [from: 2]
+  import Phoenix.ConnTest, only: [get: 2]
+  import Phoenix.LiveViewTest, only: [live: 2, render: 1]
   import ExUnit.CaptureLog
   import Techat.{AccountsFixtures, ImageFixtures, UploadsFixtures}
   import TechatWeb.ConnCase, only: [eventually: 3]
@@ -1111,6 +1116,32 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       assert Enum.count(ctx.renders.(), &(&1 == upload.id)) == 1
     end
 
+    # What counts in the end: another member's open room draws it, once.
+    for {name, deaths} <- [{"the worker dies", 1}, {"two workers die", 2}] do
+      test "7. an open room ends with one thumbnail though #{name} around a post", ctx do
+        reader = member_fixture()
+        conn = TechatWeb.ConnCase.sign_in_member(Phoenix.ConnTest.build_conn(), reader)
+        {:ok, room, _html} = live(conn, "/rooms/general")
+
+        {poster, upload, go_on} = paused_post(ctx)
+        # Made before its message is out: by two looks, or by the first pass
+        # of a worker that replaces a dead one.
+        if unquote(deaths) == 1, do: look() && look(), else: kill_worker()
+        assert outcomes([Repo.reload!(upload)]) == [{"made", nil}]
+        :sys.suspend(Thumbnailer)
+        go_on.()
+        Task.await(poster)
+        kill_worker()
+        assert drawn(room, upload) == {1, 1}
+
+        # Hearing it again changes nothing.
+        look()
+        look()
+        for _ <- 1..3, do: Thumbnails.announce(upload.id)
+        assert drawn(room, upload) == {1, 1}
+      end
+    end
+
     test "7. still pending when it is handed over, as the worker dies, is made by the next",
          ctx do
       :sys.suspend(Thumbnailer)
@@ -1245,6 +1276,15 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     assert_receive {:DOWN, ^ref, _, _, _}
     wait_for_worker(worker)
     idle()
+  end
+
+  # How many buttons and thumbnails of the image the page has.
+  defp drawn(room, upload) do
+    html = render(room)
+    count = fn text -> length(String.split(html, text)) - 1 end
+
+    {count.(~s(id="room-upload-open-#{upload.id}")),
+     count.(~s(src="/uploads/#{upload.id}/thumbnail))}
   end
 
   defp look do
