@@ -702,7 +702,7 @@ pub fn reveal_file(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::RngCore;
+    use crate::test_dirs::temp_dir;
     use std::env;
 
     #[test]
@@ -774,15 +774,6 @@ mod tests {
                 "{name}"
             );
         }
-    }
-
-    fn temp_dir(label: &str) -> PathBuf {
-        let mut bytes = [0u8; 6];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let suffix: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        let dir = env::temp_dir().join(format!("techat-desktop-test-{label}-{suffix}"));
-        fs::create_dir_all(&dir).unwrap();
-        dir
     }
 
     #[test]
