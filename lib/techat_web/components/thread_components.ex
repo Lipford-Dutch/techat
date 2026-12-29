@@ -112,15 +112,15 @@ defmodule TechatWeb.ThreadComponents do
   attr :viewer_id, :integer, required: true
   attr :can_post, :boolean, required: true
   attr :can_pin, :boolean, default: false
-  attr :members, :list, default: [], doc: "who `@` offers in the reply box (M3)"
+  attr :members, :list, default: [], doc: "who `@` offers in the reply box"
   attr :search, :boolean, default: false, doc: "ask the server who `@` offers, for a big room"
   attr :upload, :any, default: nil, doc: "the composer's files, `@uploads.reply_files`"
 
   attr :startable, :list,
     default: [],
-    doc: "the agents the viewer may ask to start (M8): the reply action and composer button"
+    doc: "the agents the viewer may ask to start: the reply action and composer button"
 
-  attr :chooser, :map, default: nil, doc: "the open agent chooser for a reply (M8), or nil"
+  attr :chooser, :map, default: nil, doc: "the open agent chooser for a reply, or nil"
 
   def thread_panel(assigns) do
     ~H"""

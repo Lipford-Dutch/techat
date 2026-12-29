@@ -61,11 +61,12 @@ which Campfire's feature list does not mention. If neither reason mattered, the 
 | 13 | Installed web app and push notifications for mentions, direct messages, questions waiting on you and work that finished or failed | v1 | M10 | Web Push with the install's own keys |
 | 14 | Search across messages you can see | v1 | M11 | SQLite FTS5 |
 | 15 | Docker image, compose file, Cloudflare Tunnel guide, backup and restore | v1 | M12 | `docs/DEPLOY.md`, written for the first real host (Docker on one always-on computer behind a tunnel) with a placeholder address |
-| 16 | Reactions from a fixed palette of six (Done, Agree, Looking, Thanks, Celebrate, Question); no custom emoji | v1.1 | #64 | Decision 154. Not yet on the API or MCP |
+| 16 | Reactions from a fixed palette of six (Done, Agree, Looking, Thanks, Celebrate, Question); no custom emoji | v1.1 | #64 | Decision 154. On the API and MCP from v1.4 (#99) |
 | 16a | Strip EXIF and other metadata (which can hold a location) from uploaded photos and images | v1.1 | #64 | Decision 156. Pure-Elixir JPEG and PNG metadata stripping at upload ingest |
 | 17 | Email notifications when someone has been away | Later | | Needs the owner's SMTP |
 | 18 | Incoming webhooks in the shape other tools already send | Later | | The HTTP API covers scripts in v1 |
-| 19 | Roles beyond owner and member; message retention rules | Later | | |
+| 19 | A guest role, for people who see only the rooms they are added to | v1.3 | #98 | Decision 158 |
+| 19a | Message retention rules | Later | | |
 | 20 | Native mobile or desktop apps | Later | | Not ruled out. In v1 the installed web app is the client |
 | 21 | A hosted or managed service | Later | | Not ruled out. The licence lets anyone offer one |
 | 22 | Voice and video calls | Later | | Need relay servers, so not in v1 |
@@ -194,7 +195,6 @@ daisyUI 5.5.20 as `config/config.exs` and `mix.exs` name them. Generated with
 | `tz` (0.28) | The IANA time zone database, so times show in each viewer's own zone. Elixir ships no zone data; `tz` is pure Elixir and bundles it (M2) |
 | No Web Push library | Decided in M10: VAPID signing (ES256) and the `aes128gcm` encryption of RFC 8291 are written directly on Erlang's `:crypto` and `:public_key` (`lib/techat/push/`, about 150 lines), and sent over Erlang's own `:ssl`. Both candidates were checked on 2026-11-30 (`mix hex.info`, hex.pm): `web_push_elixir` 0.8.0 (May 2026; MIT; small, its 0.6 and 0.7 never released) needs `jose` and `req` (so `finch`, `mint`, `nimble_pool`); `ex_nudge` 1.0.2 (July 2025, no release since; MIT) needs `jose` and `httpoison` (so `hackney` and its own certificate bundle). Neither lets the caller pin the address a host resolved to, so neither can keep a send from reaching an inside address after a DNS change between the check and the connect, and both follow their HTTP client's redirect rules. What techat needs is two pieces of code the RFCs specify exactly, tested against a fake push service that decrypts what it receives (decision 116) |
 | No MCP library | Decided in M7: the endpoint is written directly, in `lib/techat_web/mcp/`. `ex_mcp` 1.8.1 (the community library; there is no official Elixir SDK) was compared. It would bring `plug_cowboy`, `mint`, `mint_web_socket`, `jose`, `ex_json_schema` and more into an app that serves with Bandit and needs none of them, it carries a client, stdio, SSE and an agent-control protocol techat does not use, and six of its last eight releases were retired within weeks. What techat needs is one controller and five methods of JSON-RPC (`server/discover`, `initialize`, `ping`, `tools/list`, `tools/call`), about the size of one API controller, with no new package (decision 91) |
-| `ex_mcp`, or no library | There is no official Elixir SDK for MCP. `ex_mcp` (1.8.1) is the community option; M7 evaluates it against writing the small HTTP endpoint directly |
 | `vix` (0.46, with its precompiled libvips 8.18.8) | Image thumbnails (#102): a thumbnail per JPEG, PNG, GIF and WebP attachment, its EXIF orientation applied to the pixels and no metadata kept. Writing image decoders is not worth it, and the browser cannot be trusted to make a server's thumbnail (an agent's upload and old files have no browser). `vix` downloads a precompiled NIF and one shared libvips (the sharp-libvips build) for every target techat ships: Docker amd64 and arm64 (glibc), desktop macOS arm64, Windows x64 and Linux x64, and a source install, so `mix deps.get` needs no compiler and no system library, and the Dockerfile is unchanged. Measured in the spike (`origin/spike/102-images`, run 50956407596): it adds about 22 MB to every build (the Docker image 139.8 to 162.7 MB on amd64, 157.3 to 179.8 MB on arm64; the desktop release 54.4 to 76.5 MB on macOS, about 9.6 MB more compressed, +22.2 MB on Windows, +21.6 MB on Linux) and about 0.15 s to a cold start (amd64 1.13 s to 1.28 s, arm64 1.39 s to 1.53 s). The released images say more: v1.4.0's amd64 image is 237 MB against v1.3.0's 208 MB, 29 MB larger with everything else 1.4.0 added (#168 review). `image` (on top of `vix`) was not taken: two thirds of the added module load for nothing techat uses. The wrapper is MIT; libvips and some of what it bundles are LGPLv3, dynamically linked as one separate file, with their notices in `priv/precompiled_libvips/THIRD-PARTY-NOTICES.md`. libvips runs inside the server's VM: only `Techat.Uploads.Thumbnails.Vips` calls it, from one worker (decision 159) |
 | Go 1.27 (in `mise.toml`) and `github.com/pelletier/go-toml/v2` (2.4) | The connector (M9) only. Go builds one static file per platform with no runtime. Its standard library has no TOML parser and JSON allows no comments, so the commented sample config and "unknown key on line N" need one; go-toml v2 has no dependencies of its own and reports the line of a syntax error, a wrong type or an unknown key |
 
@@ -229,10 +229,11 @@ Ids are integers; rooms also have a short slug used in URLs and by agents.
 ## 6. HTTP API and MCP contract
 
 Agents authenticate with `Authorization: Bearer <token>`. From v1.1 a person
-can too, with a personal access token (`tcp_`) scoped to `read`, `write` and
-`start_agents` (off by default); see decision 153.
+can too, with a personal access token (`tcp_`) scoped to `read`, `write`,
+`admin` (owners only) and `start_agents` (both off by default); see decision 153.
 
-Built in M6 and written up, with examples, in `docs/AGENTS-API.md`.
+The first version's calls. `docs/AGENTS-API.md` lists every call there is now,
+with examples.
 
 ```
 GET  /api/rooms                         rooms the agent belongs to
@@ -258,15 +259,12 @@ The connector endpoints take a connector token, which belongs to a person and ca
 only see work for that person's agents. They are written up in
 `docs/CONNECTOR-API.md` (M8), the same contract Cairn serves.
 
-MCP tools: `list_rooms`, `read_room`, `read_thread`, `post_message`,
-`ask_question`, `check_answer`, `search` (M7) and `check_mentions` (M8). `check_answer` may wait a short, bounded time for
-an answer and then returns "still waiting"; it never blocks without limit.
+The MCP tools are defined in `lib/techat_web/mcp/tools.ex`. `check_answer` may
+wait a short, bounded time for an answer and then returns "still waiting"; it never blocks without limit.
 Connecting an agent is written up in `docs/CONNECT-AN-AGENT.md`.
 
-Mix tasks for the owner: `mix techat.owner` (first owner on a headless install),
-`mix techat.agent add|list|revoke`, `mix techat.backup`, `mix techat.restore`.
-In the release, with no Mix: `techatctl owner`, `agent`, `search rebuild`,
-`push-keys`, `backup`, `restore` and `migrate` (M12, `Techat.Release`).
+The owner's commands are mix tasks (`mix help --search techat`) and, in the
+release, `techatctl` (`techatctl help`); both run `Techat.Release`.
 The connector: `techat-connector init`, `run`, `check` and `version`.
 Configuration is by environment variables; `TECHAT_DATA` sets where the database
 and uploads live.
@@ -890,8 +888,8 @@ Decided in M6 (2026-11-30):
     debugger ever answers `/api`. Any other path or method under `/api` is
     the same JSON 404. Times are ISO 8601 UTC to the second. A message
     carries its body as typed (`@Name`, never the marks), the member ids it
-    mentions, its files (id, name, type, size; agents do not download them
-    in v1), its question and a `url` that opens it for a person.
+    mentions, its files (id, name, type, size; agents download them from
+    v1.4, #100), its question and a `url` that opens it for a person.
 85. **Rate limits per agent** (`Techat.Accounts.AgentLimiter`, the shared
     `Techat.Limiter`): 60 writes and 600 reads in each clock minute by
     default (`:posts_per_minute`, `:reads_per_minute`), keyed by kind and
@@ -1256,7 +1254,7 @@ Decided in M10 (2026-11-30):
 125. **Colors outside CSS come from CSS.** The manifest's colors and the
     `theme-color` meta tags read `--color-base-100` of each daisyUI theme in
     `assets/css/app.css` when the app compiles (`TechatWeb.ThemeColors`), so
-    the theme stays the one place a color 
+    the theme stays the one place a color is set.
 
 Decided in M12 (2026-11-30):
 
@@ -1520,8 +1518,8 @@ Decided in M12 (2026-11-30):
     message and an unknown key, counts against `ActionLimiter` (`react`, 30
     in 10 seconds), and sends `{:reactions_changed, message}` on the room's
     topic, not `:message_updated`, so an edit in progress keeps its form.
-    Removing a message deletes its reactions. The API and MCP do not carry
-    them yet. The quick switcher (Cmd+K or Ctrl+K) lists exactly the
+    Removing a message deletes its reactions. The API and MCP carry them
+    from v1.4 (#99). The quick switcher (Cmd+K or Ctrl+K) lists exactly the
     sidebar's rooms and direct messages, already checked and already on the
     page, and filters them in the browser: no new query, no new route, and
     nothing the sidebar would not show.

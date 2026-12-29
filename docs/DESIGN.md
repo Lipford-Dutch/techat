@@ -49,9 +49,8 @@ the names and the rules. Change both in the same PR.
   seconds and send again.", "This message has too much nested formatting.
   Simplify it and send again." Leaving a private room as its last member:
   "You are the last member. Archive the room instead of leaving it."
-- Errors say what happened and what to do: "Upload is over 25 MB. Try a
-  smaller file." "This room has no folder in your connector config, so
-  nothing was started." "That email and password do not match. Check both
+- Errors say what happened and what to do: "This room has no
+  folder in your connector config, so nothing was started." "That email and password do not match. Check both
   and try again."
 - Accounts: "sign in" and "sign out" (never "log in"), "invite link",
   "reset link", "deactivate" and "reactivate" (never "delete" for a member).
@@ -1039,28 +1038,10 @@ gives classes like `btn-primary`, `badge-secondary`, `text-warning` and
 `bg-agent-tint`, `text-ink-muted`, `border-line-strong` and `bg-avatar-3`. Spacing uses
 Tailwind's default 4px scale (`p-1` = `space-1`, `p-3` = `space-3`).
 
-## 8. Components and what is still open
+## 8. Components
 
-Re-synced with the code after M6 (2026-11-30). Every chat component in
-`docs/design/components-reference.css` that v1 has built so far is in §6 as
-built: the message group and message body, the agent message, agent badge
-and work label, the question card, the thread line and thread panel, the
-composer, the room list item, the upload preview, the avatar (with the
-agent ring) and the presence dot. Changed in the re-sync: the composer's
-send button is icon-only (the doc said "labelled Send"); the room list's
-empty line was missing; a threads-page parent that is files only now shows
-its file names; the question card's words for everyone but the person asked
-were new.
-
-Avatars without a photo show initials on one of six `avatar-*` tints picked
-from the member's id (M1); M5 added the photo in the same component. The
-logo and app icon are chosen (see §6, "Logo and app icon").
-
-- Built in M10: the Notifications page, what a notification says, and the
-  installed app's colors (§6).
-- Built in M8: the work request status line, "Ask to start" in the
-  composer and on a message, the Work page, "Your connectors" (now on
-  Connectors and tokens) and the allow-list on an agent's page (§6).
+Every chat component is described in §6 as built. The plain-CSS sketch they
+started from is `docs/design/components-reference.css`.
 
 ## Connected apps
 

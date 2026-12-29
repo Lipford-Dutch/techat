@@ -1,8 +1,7 @@
 # Builds the documentation site (mkdocs.yml, docs/) on pull requests that
 # change it. --strict fails on any broken link or missing page. It builds and
 # publishes nothing else: the site is static files, served from the
-# maintainers' own host (see docs/README.md). Kept apart from ci.yml, which
-# ignores docs-only changes.
+# maintainers' own host (see docs/README.md).
 name: Docs
 
 on:
