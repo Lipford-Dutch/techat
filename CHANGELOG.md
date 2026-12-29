@@ -2,19 +2,24 @@
 
 What changed in each version of techat. The version is in `VERSION`.
 
-## Unreleased
+## 1.5.0
+
+Fixes, some of which change what people see. A browser where nobody has
+opened techat for 30 days stops getting notifications. A webhook or linked
+app at a cloud metadata address is refused. In Docker, seven settings in
+`.env` that did nothing now take effect: check yours before you update.
 
 ### Fixed
 
-- Fresh checkouts can download Tailwind during `mix setup` with GitHub’s longer certificate chain. (#178)
-- `compose.yml` passes on every setting in `docs/CONFIG.md` that applies to Docker. `TECHAT_AGENT_DISCOVERY`, `TECHAT_HELP_URL`, `TECHAT_THUMBNAIL_MAX_MEGAPIXELS`, `TECHAT_THUMBNAIL_MAX_DECODE_MB`, `TECHAT_MAX_RESTORE_GB`, `TECHAT_WORK_QUEUE_TIMEOUT_HOURS` and `POOL_SIZE` in `.env` were ignored.
-- The connector no longer reports a finished session twice when another session ends while it is still stopping what the first left running.
-- A session unused for 30 days, already signed out, is now deleted within the hour, and the push device it turned on goes with it, so that browser gets no more notifications. To get them again there, sign in and turn notifications on for the device again. Expired password reset links are deleted too.
-- A malformed signed thumbnail address answers 400 with `Referrer-Policy: no-referrer`, as a malformed download address does, instead of 401.
-- A webhook with **Allow private addresses**, or a linked app, can no longer reach a cloud provider's metadata service at an address outside the link-local ranges, or through an IPv6 address that carries an IPv4 one.
-- In the desktop app, **Download the newer version** on the error page opens the releases page again; it did nothing. **Download** beside "techat … is available" opens one page instead of two, and no longer disappears after an error.
-- When the desktop app cannot remove a server, the server list says why and keeps the server. It showed nothing before.
-- The desktop app takes a server address only as a plain origin: `https://tauri.localhost`, which is its own page, and spellings such as `https://chat.example.com/admin/..`, `https://127.1` or `https://%74echat.example.com` are refused. A server saved earlier with such an address stays in the list, marked to edit or remove, and is never opened. It saves its server list through a new file readable only by you.
+- Fresh checkouts can download Tailwind during `mix setup` with GitHub’s longer certificate chain. (#178, #182)
+- `compose.yml` passes on every setting in `docs/CONFIG.md` that applies to Docker. `TECHAT_AGENT_DISCOVERY`, `TECHAT_HELP_URL`, `TECHAT_THUMBNAIL_MAX_MEGAPIXELS`, `TECHAT_THUMBNAIL_MAX_DECODE_MB`, `TECHAT_MAX_RESTORE_GB`, `TECHAT_WORK_QUEUE_TIMEOUT_HOURS` and `POOL_SIZE` in `.env` were ignored; a value you set there earlier takes effect when you update. (#181)
+- The connector no longer reports a finished session twice when another session ends while it is still stopping what the first left running. (#181)
+- A browser where nobody has opened techat for 30 days stops getting notifications. It was already signed out; now its session is deleted within the hour, and the device's notifications go with it. Signing back in does not resume them: turn them on again for that device. Expired password reset links are deleted too. (#180)
+- A malformed signed thumbnail address answers 400 with `Referrer-Policy: no-referrer`, as a malformed download address does, instead of 401. (#180)
+- A webhook or linked app at a cloud provider's metadata address is now refused even with **Allow private addresses** on, when it is saved and at each send. Before, only the link-local ones were; now so are those elsewhere, and IPv6 addresses that carry a refused IPv4 one. The refusal no longer suggests allowing private addresses. (#179)
+- In the desktop app, **Download the newer version** on the error page opens the releases page again; it did nothing. **Download** beside "techat … is available" opens one page instead of two, and no longer disappears after an error. (#185)
+- When the desktop app cannot remove a server, the server list says why and keeps the server. It showed nothing before. (#185)
+- The desktop app takes a server address only as a plain origin: `https://tauri.localhost`, which is its own page, and spellings such as `https://chat.example.com/admin/..`, `https://127.1` or `https://%74echat.example.com` are refused. A server saved earlier with such an address stays in the list, marked to edit or remove, and is never opened. It saves its server list through a new file readable only by you. (#185)
 
 ## 1.4.0
 

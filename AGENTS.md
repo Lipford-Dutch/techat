@@ -11,7 +11,7 @@ connector alone is Go. "Done" for v1 is every row marked v1 in
 `docs/PLAN.md` §3 passing `scripts/accept.sh` on Linux and macOS.
 
 ## Status
-The server is at v1.4.0 (see `VERSION`). M0–M12 are complete. The
+The server is at v1.5.0 (see `VERSION`). M0–M12 are complete. The
 Tauri v2 desktop app lives in `desktop/`. The installed web app also
 works on phones. The first two-person deployment check is in
 `docs/DEPLOY.md` section 6.
