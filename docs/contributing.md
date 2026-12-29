@@ -63,6 +63,18 @@ screenshots stay in the scratch folder it prints. The `Browser` workflow
 runs the same script on pull requests that change what the browser runs.
 Anything new a browser does needs a check here.
 
+## Photos and thumbnails
+
+- The **Attach photos** picker asks for `image/jpeg,image/png,image/gif,image/webp`,
+  which should make Safari on an iPhone convert an HEIC photo to JPEG
+  (WebKit bugs 239001 and 303803 report both ways). **Not yet checked on a
+  real iPhone**: pick an HEIC photo with it on an iPhone and check that the
+  message gets a JPEG (its preview appears, no HEIC refusal), then record the
+  iOS version here.
+- Thumbnails are made by `Techat.Uploads.Thumbnailer`, one at a time; the
+  reasons a file has none are listed in `Techat.Uploads.Thumbnails`.
+  `techatctl uploads thumbnails` makes what is missing.
+
 ## How changes are checked
 
 Four workflows run on a pull request, each only when the pull request
