@@ -17,7 +17,7 @@ every contributor and CI use the same versions.
 Nothing else is needed: Tailwind and esbuild come as standalone binaries that
 `mix setup` downloads. There is no Node toolchain.
 
-## The six commands
+## The commands { #the-six-commands }
 
 | Command | What it does |
 |---|---|
@@ -29,55 +29,36 @@ Nothing else is needed: Tailwind and esbuild come as standalone binaries that
 | `bash scripts/accept.sh` | The acceptance: format check, warnings-as-errors compile, tests and the connector's gate, with the live checks against a running server beside them |
 | `bash scripts/browser-check.sh` | The real-browser check: Chromium, driven by Playwright through `uvx`, against a server on a scratch install |
 
-The database and, later, uploads live in the folder `TECHAT_DATA` names. In dev
+The database and uploads live in the folder `TECHAT_DATA` names. In dev
 it defaults to `data/` in the repo (git-ignored); tests use a temp folder; prod
 requires it. `Techat.Data` is the one place that knows these paths.
 
 ## Where things live
 
-Marked **now** where the folder exists today; the rest arrive with the
-milestone in `docs/PLAN.md` §7.
-
 ```
-lib/techat/               the core: contexts that hold every rule (now: Accounts, Chat, Data, Health, Repo, Search, Uploads)
-lib/techat/accounts/      now: members, sessions, invites, reset links, the sign-in limiter
-lib/techat/chat/          now: rooms, memberships, messages, the access rule, Markdown, unread state,
-                          mentions, direct messages; threads later
-lib/techat/questions/     ask and answer between agents and people (M6)
-lib/techat/work/          now: work requests, the allow-list, connector tokens, the connector's queue,
-                          the time limits and their sweeper (M8)
-lib/techat/uploads/       now: files on disk, what a file is from its bytes, photos, the sweeper
-lib/techat/search/        now: the FTS5 index, the plain-text and query rules, the search limiter
-lib/techat/backup/        now: backup and restore: the archive, its manifest, the database copy (M12)
-lib/techat/release.ex     now: the operator's commands, for the release (techatctl) and the mix tasks
-lib/techat/push/          now: devices and settings, the keys, VAPID, the RFC 8291 encryption, the
-                          endpoint check, the sender, the throttle and who is told what (M10)
-lib/techat_web/           now: router, endpoint, layouts, MemberAuth (sessions in the browser),
-                          RoomsSidebar (the sidebar: rooms, direct messages, unread counts),
-                          PresenceHook (who is here), Times (formats times), MessageEntries,
-                          SearchHighlight (marks matched words, escaped first)
-lib/techat_web/channels/  now: Presence (Phoenix Presence, who is online)
-lib/techat_web/components/ now: function components; the room page's parts each have a file
-                          (message, message group, composer, room list, uploads) so later milestones can
-                          plug in through their slots without editing the same lines
-lib/techat_web/live/      now: LiveViews (setup, sign in, invite, reset, home, profile, members,
-                          a room, browse rooms, new room, mentions, new direct message, search)
-lib/techat_web/controllers/ now: sign in and out, /healthz, serving stored files, and error pages
-lib/mix/tasks/            now: our own mix tasks (techat.owner, techat.agent, techat.search.rebuild,
-                          techat.push.keys, techat.backup, techat.restore), each a thin wrapper over Techat.Release
-priv/service_worker/      now: sw.js, the service worker, served at /sw.js (M10)
-lib/techat_web/api/       now: the HTTP API for agents: plugs, controllers, JSON shapes
-lib/techat_web/mcp/       now: the MCP endpoint: a module plug (Origin), the controller, the
-                          JSON-RPC protocol, the tools and their argument checks
-assets/css/app.css        now: the theme, fonts and type styles (see docs/DESIGN.md)
-assets/js/app.js          now: the LiveView client and the parameters it sends on connect
-priv/static/fonts/        now: Source Sans 3 and JetBrains Mono, each with OFL.txt
-priv/repo/migrations/     now: database migrations (create with mix ecto.gen.migration)
-config/                   now: per-environment settings; runtime.exs reads env variables
-test/                     now: tests for contexts, LiveViews and controllers
-connector/                the connector, a separate Go program (M9)
-rel/overlays/bin/         now: scripts copied into the release: server, migrate, techatctl, healthcheck
-Dockerfile, compose.yml   now: the image and the plain Docker install (docs/DEPLOY.md)
+lib/techat/                 the core: one context per subject, each holding its rules
+                            (Accounts, Chat, Questions, Work, Uploads, Search, Push, Webhooks, ...)
+lib/techat/accounts/, ...   the modules behind the context of the same name
+lib/techat/release.ex       the operator's commands, for techatctl and the mix tasks
+lib/techat_web/             router, endpoint, sign-in, the hooks every page shares
+lib/techat_web/live/        LiveViews, one per page
+lib/techat_web/components/  function components, one file per part of a page
+lib/techat_web/controllers/ sign in and out, /healthz, stored files, error pages
+lib/techat_web/channels/    Presence (who is online)
+lib/techat_web/api/         the HTTP API: plugs, controllers, JSON shapes
+lib/techat_web/mcp/         the MCP endpoint: the protocol, the tools and their argument checks
+lib/mix/tasks/              our own mix tasks, each a thin wrapper over Techat.Release
+assets/css/app.css          the theme, fonts and type styles (see docs/DESIGN.md)
+assets/js/app.js            the LiveView client and the parameters it sends on connect
+priv/static/fonts/          Source Sans 3 and JetBrains Mono, each with its license
+priv/service_worker/        sw.js, the service worker, served at /sw.js
+priv/repo/migrations/       database migrations (create with mix ecto.gen.migration)
+config/                     per-environment settings; runtime.exs reads env variables
+test/                       tests for contexts, LiveViews and controllers
+connector/                  the connector, a separate Go program
+desktop/                    the desktop app, in Tauri (docs/DESKTOP.md)
+rel/                        the release's start environment and scripts
+Dockerfile, compose.yml     the image and the plain Docker install (docs/DEPLOY.md)
 ```
 
 ## Processes, PubSub and LiveView, in plain words
@@ -117,14 +98,14 @@ Dockerfile, compose.yml   now: the image and the plain Docker install (docs/DEPL
     file's size instead of one.
   - `Techat.Uploads.Sweeper`, like the checkpointer below, is only a
     timer: once an hour it removes files a failed upload left behind.
-  - `Techat.Push.Throttle` (M10) keeps, per person and conversation, when
+  - `Techat.Push.Throttle` keeps, per person and conversation, when
     the last notification went, so a burst makes one. It answers through
     `GenServer.call`, which handles one call at a time, so two events at once
     cannot both decide to send.
-  - `Techat.Push.Dispatch` (M10) takes each event that may notify someone
+  - `Techat.Push.Dispatch` takes each event that may notify someone
     as a message (`GenServer.cast`, which does not wait for an answer), and
     works through them one at a time, so posting never waits for it.
-  - `Techat.Push.Outbox` (M10) keeps which people have a send in flight and
+  - `Techat.Push.Outbox` keeps which people have a send in flight and
     who waits, and starts each send as a task under `Techat.Push.Tasks`, a
     `Task.Supervisor`. It watches each task with `Process.monitor/1`, which
     sends it a `:DOWN` message when the task ends for any reason; that is
@@ -207,7 +188,7 @@ Dockerfile, compose.yml   now: the image and the plain Docker install (docs/DEPL
   first and only then wraps matched words in `<mark>`, so a message can never
   inject markup.
 
-## Idioms the HTTP API uses (M6)
+## Idioms the HTTP API uses { #idioms-the-http-api-uses-m6 }
 
 - **Plugs and pipelines.** A plug is a function that takes the connection
   and returns it changed, or halted with a response. The router's `:api`
@@ -234,7 +215,7 @@ Dockerfile, compose.yml   now: the image and the plain Docker install (docs/DEPL
   Rescuing is rare in Elixir, which prefers `{:error, reason}`; here the
   library raises, so the plug catches it at the edge.
 
-## Idioms the MCP endpoint uses (M7)
+## Idioms the MCP endpoint uses { #idioms-the-mcp-endpoint-uses-m7 }
 
 - **A module plug.** `TechatWeb.Mcp.Origin` is a plug written as a module
   rather than a function: `init/1` prepares its options once, at compile
@@ -250,7 +231,7 @@ Dockerfile, compose.yml   now: the image and the plain Docker install (docs/DEPL
   `tools/list` sends the maps as they are, and `TechatWeb.Mcp.Schema` checks
   a call's arguments against the same map, so the two cannot drift apart.
 
-## Idioms work requests use (M8)
+## Idioms work requests use { #idioms-work-requests-use-m8 }
 
 - **A conditional update as a lock.** Handing a request to a connector is
   `Repo.update_all` with `where: status == "queued" and is_nil(handed_out_at)`.
@@ -276,7 +257,7 @@ Dockerfile, compose.yml   now: the image and the plain Docker install (docs/DEPL
   not stop the next. Tests call `sweep/1` directly with a time in the
   future instead of waiting.
 
-## Releases and techatctl (M12)
+## Releases and techatctl { #releases-and-techatctl-m12 }
 
 `mix release` (with `MIX_ENV=prod`, as the `Dockerfile` runs it) packs the
 compiled app, its dependencies and the Erlang runtime into

@@ -80,11 +80,10 @@ macOS is not run on pull requests. A maintainer starts `CI` by hand on a
 branch (`gh workflow run CI --ref <branch>`), which adds a macOS run, once
 before each release.
 
-Nothing on GitHub requires any of these to pass, or to have run, before a
-pull request is merged into `main`: there is no branch protection or ruleset
-today. The gate is the reviewer, who reads the whole diff, checks that the
-workflows above passed and, for a change none of them covers, runs the
-scripts by hand.
+GitHub requires only the Ubuntu `CI` job before a merge into `main`. The rest
+is up to the reviewer, who reads the whole diff, checks that the other
+workflows passed and, for a change none of them covers, runs the scripts by
+hand.
 
 ## Working on these docs
 

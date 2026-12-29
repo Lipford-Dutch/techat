@@ -126,26 +126,12 @@ only when someone opens the image or downloads it. One thumbnail is made at
 a time, by libvips inside the server, which uses about 10 MB for a 12 or 48
 megapixel photo (a baseline JPEG, as cameras and phones save them) and at
 most about 64 MB for any image it accepts, and gives it back when the
-thumbnail is done. Measured in the Docker image (amd64): the idle server
-was at 245 MB; thirty 16-megapixel progressive JPEGs posted one after
-another took it no higher than 309 MB and left it at 255 MB a minute
-later, and thirty posted at once left it at 261 MB. `scripts/docker-check.sh`
-fails if twelve of them leave the server more than 40 MB bigger after a
-minute, or take it more than 128 MB above where it started (64 MB for the
-thumbnail, the rest for the upload beside it). Posting many large
-files at once takes memory for the uploads themselves, thumbnails or not:
-thirty 5 MB images at once took the server to about 640 MB for a moment.
-The release's start script sets the system allocator to return freed
-memory at once: on Linux (`MALLOC_MMAP_THRESHOLD_=131072` and
-`MALLOC_ARENA_MAX=2`) that keeps the idle server about 35 MB smaller and
-what thumbnails leave behind about 10 MB smaller; on macOS
-(`MallocLargeCache=0`) a 92 MB decode left 186 MB behind without it, and
-the server sat about 90 MB higher. In the macOS release (macOS 26.6,
-arm64) thirty such JPEGs through the worker took the server from 104 MB
-to 117 MB after the first and no higher than 127 MB after that, back to
-105 MB a few seconds later; the desktop workflow's release check fails if
-ten of them grow it more than 32 MB after the first. Set any of them
-yourself to override it.
+thumbnail is done. Posting many large files at once takes memory for the
+uploads themselves, thumbnails or not: thirty 5 MB images at once took the
+server to about 640 MB for a moment. So that freed memory goes back to the
+system, the release's start script sets `MALLOC_MMAP_THRESHOLD_=131072` and
+`MALLOC_ARENA_MAX=2` (Linux) and `MallocLargeCache=0` (macOS). Set any of
+them yourself to override it.
 Images stored before thumbnails existed show their
 original until `techatctl uploads thumbnails` (or `mix
 techat.uploads.thumbnails`) makes theirs; it can run while the chat runs,

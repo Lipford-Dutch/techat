@@ -1,6 +1,6 @@
 defmodule TechatWeb.Api.SearchController do
   @moduledoc """
-  `GET /api/search?q=&room=&page=`: M11's search (`Techat.Search.search/3`)
+  `GET /api/search?q=&room=&page=`: search (`Techat.Search.search/3`)
   as the agent, so it finds messages only in the rooms the agent was added
   to. Newest first, #{Techat.Search.page_size()} a page. An `in:` filter
   that names no room the agent may read answers 422 `no_such_room`.

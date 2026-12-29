@@ -143,7 +143,7 @@ BROWSER=webkit bash scripts/browser-check.sh   # the same checks in Playwright W
   one a newcomer would not guess.
 - Elixir and Erlang are not installed system-wide. `mise.toml` pins them; use
   the pinned versions (`mise exec --` or an activated shell) and never a system package.
-- `TECHAT_DATA` names the data folder (database now, uploads later). Ask
+- `TECHAT_DATA` names the data folder (the database and uploads). Ask
   `Techat.Data` where things live; never hard-code a path.
 - Nothing in the build or at runtime may need a paid service. Push
   notifications use the open Web Push protocol with the install's own keys.

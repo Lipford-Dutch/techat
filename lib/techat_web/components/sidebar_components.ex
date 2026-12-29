@@ -1,6 +1,6 @@
 defmodule TechatWeb.SidebarComponents do
   @moduledoc """
-  The sidebar's parts added in M3: the unread badge, the avatar with presence, the
+  Parts of the sidebar: the unread badge, the avatar with presence, the
   "Mentions" link and the direct message list with its "New direct message"
   link. See `docs/DESIGN.md` section 6.
   """

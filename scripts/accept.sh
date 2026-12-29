@@ -631,10 +631,9 @@ python3 -c 'import sys; sys.stdout.write("{\"body\": \"" + "x" * 66000 + "\"}")'
 
 # M7: with an agent in general, curl speaks MCP to POST /mcp with the agent's
 # token, as a client would: initialize (answered with a protocol version),
-# the initialized notification (202), then tools/list, which names all nine
-# tools (M8 added check_mentions); the same request without a token is a JSON
-# 401; a foreign Origin is a 403; GET is a 405; and the token is not in the
-# server's log.
+# the initialized notification (202), then tools/list, which names every
+# tool; the same request without a token is a JSON 401; a foreign Origin is a
+# 403; GET is a 405; and the token is not in the server's log.
 mcp_token="$(seed_field mcp_token)"
 
 # mcp BODY [CURL ARGS...]: one JSON-RPC message to /mcp; the response goes to
