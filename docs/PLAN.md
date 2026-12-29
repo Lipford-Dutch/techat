@@ -1621,8 +1621,11 @@ Decided in M12 (2026-11-30):
     turn, and an image that found it full is queued again when the worker
     is idle; every "none" goes out to open pages like a thumbnail made, so
     they show "No preview". While the database is busy the worker keeps
-    what it could not save, starts nothing else and tries again every
-    5 seconds (#200). A thumbnail is sent `private, no-cache` with
+    what it could not save, starts nothing else and tries again, 5 seconds
+    later at first and at most a minute apart; images that find the queue
+    full meanwhile wait on disk as `pending`. A running server owns every
+    `pending` and `queue_full` row, so the backfill leaves both to it
+    (#200, #208). A thumbnail is sent `private, no-cache` with
     its stored name as ETag, so access is asked again on each use and a
     kept copy costs a 304. **Known risk, accepted for
     v1.4.0:** libvips is a NIF in the server's own VM, so a decoder crash

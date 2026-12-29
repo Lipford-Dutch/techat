@@ -17,17 +17,22 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
   alias Exqlite.Sqlite3
   alias Techat.Accounts.Scope
   alias Techat.{Chat, Repo}
-  alias Techat.Uploads.{Storage, Thumbnailer, Upload}
+  alias Techat.Uploads.{Storage, Thumbnailer, Thumbnails, Upload}
 
   setup_all do
     root = Path.join(System.tmp_dir!(), "techat-busy-test-#{System.unique_integer([:positive])}")
-    File.mkdir_p!(root)
-    db = Path.join(root, "techat.db")
+    data_dir = System.get_env("TECHAT_DATA")
+    System.put_env("TECHAT_DATA", root)
+    db = Techat.Data.database_path!()
     {:ok, _, _} = Techat.Backup.Database.migrate(db)
 
     :ok = Supervisor.terminate_child(Techat.Supervisor, Repo)
 
     on_exit(fn ->
+      if data_dir,
+        do: System.put_env("TECHAT_DATA", data_dir),
+        else: System.delete_env("TECHAT_DATA")
+
       {:ok, _} = Supervisor.restart_child(Techat.Supervisor, Repo)
       Sandbox.mode(Repo, :manual)
       File.rm_rf!(root)
@@ -66,7 +71,7 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     on_exit(fn -> :telemetry.detach(id) end)
     {:ok, lock} = Sqlite3.open(db)
     on_exit(fn -> Sqlite3.close(lock) end)
-    %{scope: Scope.for_member(member), general: general, lock: lock}
+    %{member: member, scope: Scope.for_member(member), general: general, lock: lock}
   end
 
   defp post(ctx, contents) do
@@ -79,12 +84,13 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     do: Repo.all(from(u in Upload, where: u.message_id == ^message.id, order_by: u.id))
 
   # Runs `fun` with SQLite's write lock held by another connection until
-  # the worker has been told `times` times that the database is busy.
-  defp while_locked(ctx, times \\ 1, fun) do
+  # the worker has been told that the database is busy, then `last`.
+  defp while_locked(ctx, fun, last \\ fn -> :ok end) do
     capture_log(fn ->
       :ok = Sqlite3.execute(ctx.lock, "BEGIN IMMEDIATE")
       fun.()
-      for _ <- 1..times, do: assert_receive({:query, :error, "UPDATE" <> _})
+      assert_receive {:query, :error, "UPDATE" <> _}
+      last.()
       :ok = Sqlite3.execute(ctx.lock, "ROLLBACK")
     end)
   end
@@ -127,6 +133,7 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
   end
 
   test "images that found the queue full are not forgotten", ctx do
+    serve()
     thumbnail_config(max_queue: 1)
     :sys.suspend(Thumbnailer)
     message = post(ctx, for(_ <- 1..3, do: image(:png, 64, 32)))
@@ -139,7 +146,7 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     message = post(ctx, [image(:png, 64, 32)])
     [upload] = rows(message)
     run = fn -> Task.async(fn -> Thumbnailer.run(upload.id) end) end
-    while_locked(ctx, 3, fn -> send(self(), {:run, run.()}) end)
+    while_locked(ctx, fn -> send(self(), {:run, run.()}) end)
     assert_received {:run, task}
     assert Task.await(task) == :made
   end
@@ -160,8 +167,7 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
 
   test "an outcome saved by a worker killed before it announced it is announced by the next",
        ctx do
-    start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
-    restart_worker()
+    serve()
 
     for {bytes, outcome} <- [
           {image(:png, 64, 32), {"made", nil}},
@@ -208,5 +214,246 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       pid when is_pid(pid) and pid != old -> :sys.get_state(pid)
       _ -> Process.sleep(5) && wait_for_worker(old)
     end
+  end
+
+  # This VM is the server: its worker has recovered and owns what waits.
+  defp serve do
+    start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
+    restart_worker()
+    :sys.get_state(Thumbnailer)
+  end
+
+  # Every `:message_updated` for the message so far, as outcomes.
+  defp announced(message) do
+    id = message.id
+
+    receive do
+      {:message_updated, %{id: ^id, uploads: uploads}} -> [outcomes(uploads) | announced(message)]
+    after
+      0 -> []
+    end
+  end
+
+  # Waits until the worker has nothing left to do.
+  defp idle(ms \\ 20_000) do
+    case :sys.get_state(Thumbnailer) do
+      %{running: nil, waiting: 0, unsettled: [], retry: nil, rescan: nil} -> :ok
+      state when ms <= 0 -> flunk("still busy: #{inspect(state)}")
+      _ -> Process.sleep(10) && idle(ms - 10)
+    end
+  end
+
+  test "a sweep during a long wait leaves nothing announced without its file", ctx do
+    :sys.suspend(Thumbnailer)
+    message = post(ctx, [image(:png, 64, 32)])
+    [upload] = rows(message)
+
+    while_locked(ctx, fn -> :sys.resume(Thumbnailer) end, fn -> :sys.suspend(Thumbnailer) end)
+
+    # As after an hour's wait: every file is old enough to be swept.
+    for path <- Path.wildcard(Path.join(Storage.root(), "??/??/*")),
+        do: File.touch!(path, System.os_time(:second) - 7200)
+
+    :ok = Techat.Uploads.sweep()
+    assert [{"pending", nil}] = outcomes(rows(message))
+    :sys.resume(Thumbnailer)
+    assert_announced(message, [{"made", nil}])
+
+    conn =
+      Phoenix.ConnTest.build_conn()
+      |> TechatWeb.ConnCase.sign_in_member(ctx.member)
+      |> Phoenix.ConnTest.dispatch(TechatWeb.Endpoint, :get, "/uploads/#{upload.id}/thumbnail")
+
+    assert conn.status == 200
+    assert <<"RIFF", _::32, "WEBP", _::binary>> = conn.resp_body
+  end
+
+  test "a backfill in another VM leaves the server's overflow to it: one render, one announcement",
+       ctx do
+    serve()
+    command = start_command()
+    thumbnail_config(retry_ms: 3_000)
+    test = self()
+    renders = "renders-#{System.unique_integer()}"
+
+    :telemetry.attach(
+      renders,
+      [:techat, :thumbnail, :render],
+      fn _, _, %{upload_id: id}, _ -> send(test, {:render, id}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(renders) end)
+
+    # Left `queue_full`, then taken back by a worker that finds the
+    # database busy when it saves.
+    :sys.suspend(Thumbnailer)
+    message = post(ctx, [image(:png, 64, 32)])
+    [%{id: id}] = rows(message)
+    Repo.update_all(Upload, set: [thumbnail_status: "none", thumbnail_reason: "queue_full"])
+    while_locked(ctx, fn -> restart_worker() end)
+
+    assert {:ok, %{made: 0, failed: 0}} =
+             :peer.call(command, Thumbnails, :backfill, [], 30_000)
+
+    assert_announced(message, [{"made", nil}])
+    idle()
+    assert announced(message) == []
+    assert_received {:render, ^id}
+    refute_received {:render, ^id}
+  end
+
+  # A second VM on the same data folder, as `techatctl` is.
+  defp start_command do
+    paths = Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
+    {:ok, peer, _} = :peer.start_link(%{connection: :standard_io, args: paths})
+
+    env =
+      for {app, _, _} <- Application.loaded_applications(),
+          do: {app, Application.get_all_env(app)}
+
+    env =
+      update_in(env, [Access.filter(&(elem(&1, 0) == :techat)), Access.elem(1)], fn env ->
+        repo =
+          Keyword.merge(env[Repo], pool: DBConnection.ConnectionPool, pool_size: 2, database: nil)
+
+        Keyword.merge(env, [{:tool, true}, {Repo, Keyword.delete(repo, :database)}])
+      end)
+
+    for {app, _} <- env, do: :peer.call(peer, :application, :load, [app])
+    :ok = :peer.call(peer, :application, :set_env, [env])
+    {:ok, _} = :peer.call(peer, :application, :ensure_all_started, [:techat], 30_000)
+    peer
+  end
+
+  test "images past the queue's length wait on disk, not in memory, and are all made", ctx do
+    thumbnail_config(max_queue: 5, max_queue_per_member: 3)
+    serve()
+    :sys.suspend(Thumbnailer)
+    messages = for _ <- 1..12, do: post(ctx, for(_ <- 1..5, do: image(:png, 16, 8)))
+
+    while_locked(ctx, fn ->
+      :sys.resume(Thumbnailer)
+      state = :sys.get_state(Thumbnailer)
+      assert state.waiting <= 3
+      assert length(state.unsettled) <= 2
+    end)
+
+    idle()
+
+    for message <- messages,
+        do: assert(outcomes(rows(message)) == List.duplicate({"made", nil}, 5))
+  end
+
+  test "more images than one batch reads are all made (#208)", ctx do
+    thumbnail_config(max_queue: 1)
+    :sys.suspend(Thumbnailer)
+    message = post(ctx, for(_ <- 1..6, do: image(:png, 16, 8)))
+    :sys.resume(Thumbnailer)
+    idle()
+    assert outcomes(rows(message)) == List.duplicate({"made", nil}, 6)
+  end
+
+  test "only an error that can clear counts as busy" do
+    queued = DBConnection.ConnectionError.exception("dropped from queue", :queue_timeout)
+    lost = DBConnection.ConnectionError.exception("connection is closed", :error)
+
+    assert Thumbnails.busy?(%Exqlite.Error{message: "Database busy"})
+    assert Thumbnails.busy?(queued)
+    # As a preload's task exits with it.
+    assert Thumbnails.busy?({{queued, []}, {Task.Supervised, :stream, [5_000]}})
+    refute Thumbnails.busy?(lost)
+    refute Thumbnails.busy?(%Exqlite.Error{message: "database or disk is full"})
+    refute Thumbnails.busy?({:noproc, {GenServer, :call, []}})
+  end
+
+  test "it waits longer after each try", ctx do
+    thumbnail_config(retry_ms: 40, max_retry_ms: 150)
+    :sys.suspend(Thumbnailer)
+    message = post(ctx, [image(:png, 64, 32)])
+
+    while_locked(ctx, fn -> :sys.resume(Thumbnailer) end, fn ->
+      gaps =
+        for _ <- 1..4 do
+          since = System.monotonic_time(:millisecond)
+          assert_receive {:query, :error, "UPDATE" <> _}
+          System.monotonic_time(:millisecond) - since
+        end
+
+      # 40, 80, then never more than 150 to wait; a slow machine adds to each.
+      for {gap, least} <- Enum.zip(gaps, [30, 70, 140, 140]), do: assert(gap >= least)
+      assert %{delay: 150} = :sys.get_state(Thumbnailer)
+    end)
+
+    assert_announced(message, [{"made", nil}])
+    # Back to the first wait once it has saved.
+    assert %{delay: nil, retry: nil} = :sys.get_state(Thumbnailer)
+  end
+
+  test "an error that is not a busy database is not tried again and holds up nothing", ctx do
+    serve()
+    :sys.suspend(Thumbnailer)
+    message = post(ctx, [image(:png, 64, 32), image(:png, 64, 32)])
+    [first, _] = rows(message)
+
+    Repo.query!("""
+    CREATE TRIGGER refuse BEFORE UPDATE ON uploads WHEN old.id = #{first.id}
+    BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END
+    """)
+
+    log =
+      capture_log(fn ->
+        :sys.resume(Thumbnailer)
+        assert_announced(message, [{"pending", nil}, {"made", nil}])
+        idle()
+      end)
+
+    Repo.query!("DROP TRIGGER refuse")
+    assert log =~ "database or disk is full"
+    # Asked once, and once more by the batch that reads what is left.
+    assert length(Regex.scan(~r/disk is full/, log)) <= 2
+  end
+
+  test "an image already announced is not announced again after a crash", ctx do
+    serve()
+    thumbnail_config(max_queue: 1, retry_ms: 1_000)
+    :sys.suspend(Thumbnailer)
+    a = post(ctx, [image(:png, 64, 32)])
+    worker = Process.whereis(Thumbnailer)
+    ref = Process.monitor(worker)
+
+    # B waits in the queue and C finds it full, while A cannot be saved.
+    while_locked(ctx, fn -> :sys.resume(Thumbnailer) end, fn -> :sys.suspend(Thumbnailer) end)
+    b = post(ctx, [image(:png, 64, 32)])
+    c = post(ctx, [image(:png, 64, 32)])
+
+    # The next row saved after A's is where the worker stalls and dies.
+    [%{id: a_id}] = rows(a)
+    test = self()
+    stall = "stall-#{System.unique_integer()}"
+
+    :telemetry.attach(
+      stall,
+      [:techat, :repo, :query],
+      fn _, _, %{query: query, params: params}, _ ->
+        if self() == worker and query =~ ~r/^UPDATE "uploads"/ and a_id not in params do
+          send(test, :stalled)
+          Process.sleep(:infinity)
+        end
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(stall) end)
+    :sys.resume(Thumbnailer)
+    assert_receive :stalled
+    assert announced(a) == [[{"made", nil}]]
+    Process.exit(worker, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}
+    wait_for_worker(worker)
+    idle()
+    assert announced(a) == []
+
+    for message <- [b, c], do: assert([{"made", nil}] = outcomes(rows(message)))
   end
 end
