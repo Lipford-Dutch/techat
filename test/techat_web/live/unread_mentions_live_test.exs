@@ -2,6 +2,7 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
   use TechatWeb.ConnCase
 
   import Phoenix.LiveViewTest
+  import TechatWeb.LiveHelpers
   import Ecto.Query, only: [from: 2]
 
   alias Techat.{Chat, Repo}
@@ -21,18 +22,6 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
       sam_conn: sign_in_member(conn, sam),
       rae_conn: sign_in_member(Phoenix.ConnTest.build_conn(), rae)
     }
-  end
-
-  defp scope(member), do: Scope.for_member(member)
-
-  defp send_message(view, body) do
-    view |> form("#composer", message: %{body: body}) |> render_submit()
-  end
-
-  defp stop_view(view) do
-    ref = Process.monitor(view.pid)
-    GenServer.stop(view.pid, :normal)
-    assert_receive {:DOWN, ^ref, :process, _, _}
   end
 
   defp collect_viewer_queries do
@@ -135,7 +124,7 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
         nil
       )
 
-      messages = for n <- 1..100, do: message_fixture(sam, general, "number #{n}")
+      for n <- 1..100, do: message_fixture(sam, general, "number #{n}")
 
       # One viewer goes away halfway through a second run of messages.
       {_, leaver} = hd(viewers)
@@ -161,8 +150,6 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
 
       for {member, _} <- others,
           do: assert(Chat.last_read_id(scope(member), general) == List.last(rest).id)
-
-      _ = messages
     end
 
     test "a focused page writes its marker on its timer and when it loses focus",
@@ -311,15 +298,14 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
     end
 
     test "past 50 mentions in one message the sender is told",
-         %{sam_conn: sam_conn, rae_conn: rae_conn} do
+         %{sam_conn: sam_conn} do
       {:ok, sam_view, _} = live(sam_conn, ~p"/rooms/general")
-      _ = rae_conn
       html = send_message(sam_view, String.duplicate("@Rae Lee ", 51))
       assert html =~ "Only the first 50 mentions in a message count"
     end
 
     test "completion lists active members only; a big room asks the server by prefix",
-         %{sam: sam, sam_conn: sam_conn, rae: rae, general: general} do
+         %{sam_conn: sam_conn, rae: rae} do
       gone = member_fixture(%{"name" => "Gone Member"})
 
       Repo.update_all(from(m in Techat.Accounts.Member, where: m.id == ^gone.id),
@@ -348,7 +334,6 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
           do: render_hook(view, "mention_search", params)
 
       assert Process.alive?(view.pid)
-      _ = {sam, general}
     end
 
     test "opening a room shows the New line above the first unread message",
@@ -439,7 +424,7 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
 
   describe "mentions" do
     test "a mention reaches the mentions page and the count, tinted, with the composer's list",
-         %{sam_conn: sam_conn, rae_conn: rae_conn, rae: rae, sam: sam} do
+         %{sam_conn: sam_conn, rae_conn: rae_conn} do
       {:ok, sam_view, _} = live(sam_conn, ~p"/rooms/general")
       {:ok, rae_view, _} = live(rae_conn, ~p"/profile")
 
@@ -470,7 +455,6 @@ defmodule TechatWeb.UnreadMentionsLiveTest do
       # Read once the end is on screen, so the mention no longer counts.
       render_hook(room_view, "caught_up", %{})
       refute has_element?(room_view, "#mentions-count")
-      _ = {rae, sam}
     end
 
     test "a mention of someone not in the room mentions nobody", %{sam: sam, rae_conn: rae_conn} do

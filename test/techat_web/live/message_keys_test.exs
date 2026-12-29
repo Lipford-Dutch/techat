@@ -9,7 +9,6 @@ defmodule TechatWeb.MessageKeysTest do
   use TechatWeb.ConnCase
 
   import Phoenix.LiveViewTest
-  import Techat.ChatFixtures
 
   alias Techat.{Chat, Repo}
   alias Techat.Accounts.Scope

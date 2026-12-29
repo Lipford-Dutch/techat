@@ -2,6 +2,7 @@ defmodule TechatWeb.ThreadUploadsTest do
   use TechatWeb.ConnCase
 
   import Phoenix.LiveViewTest
+  import TechatWeb.LiveHelpers
   require Ecto.Query
 
   alias Techat.{Chat, Repo}
@@ -33,12 +34,6 @@ defmodule TechatWeb.ThreadUploadsTest do
         do: %{name: name, content: content, type: MIME.from_path(name)}
       )
     )
-  end
-
-  defp send_reply(view, body, also \\ "false") do
-    view
-    |> form("#thread-composer", reply: %{body: body, also_in_room: also})
-    |> render_submit()
   end
 
   defp newest_reply do

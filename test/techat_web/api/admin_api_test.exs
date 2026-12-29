@@ -1,6 +1,8 @@
 defmodule TechatWeb.Api.AdminApiTest do
   use TechatWeb.ApiCase
 
+  import Techat.DataCase, only: [errors_on: 1]
+
   import Ecto.Query
 
   alias Techat.Repo
@@ -175,9 +177,5 @@ defmodule TechatWeb.Api.AdminApiTest do
       token_scope = %{Scope.for_member(sam) | token_scopes: ["read", "write"]}
       assert {:error, :not_found} = PersonalTokens.rotate_token(token_scope, record.id)
     end
-  end
-
-  defp errors_on(changeset) do
-    Ecto.Changeset.traverse_errors(changeset, fn {message, _} -> message end)
   end
 end

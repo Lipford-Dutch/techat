@@ -99,7 +99,7 @@ defmodule TechatWeb.RoomsPinsTopicsDmsTest do
   end
 
   test "Members popover ends with Add people, open-room copy link, Add one of your agents, and inline errors",
-       %{sam_conn: sam_conn, sam: sam, rae: rae, general: general} do
+       %{sam_conn: sam_conn, sam: sam, rae: rae} do
     sam_scope = Scope.for_member(sam)
     {:ok, agent, _token} = Agents.add_agent(sam_scope, %{"name" => "Claude"})
 
@@ -145,7 +145,6 @@ defmodule TechatWeb.RoomsPinsTopicsDmsTest do
     priv_view |> element("#add-member-form") |> render_submit(%{"member_id" => rae.id})
     assert has_element?(priv_view, "#room-member-#{rae.id}", "Rae Lee")
     refute has_element?(priv_view, "#members-popover-error")
-    _ = general
   end
 
   test "confirmations and visible errors in Browse rooms and Agents page",

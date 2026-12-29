@@ -1,5 +1,5 @@
-defmodule TechatWeb.UploadsWithM3Test do
-  @moduledoc "Uploads and photos where M3 (direct messages, unread, mentions, presence) meets them."
+defmodule TechatWeb.UploadsAcrossPagesTest do
+  @moduledoc "Uploads and photos in direct messages, unread counts, mentions and presence."
   use TechatWeb.ConnCase
 
   import Phoenix.LiveViewTest
@@ -24,8 +24,6 @@ defmodule TechatWeb.UploadsWithM3Test do
       owner_conn: sign_in_member(build_conn(), owner)
     }
   end
-
-  defp scope(member), do: Scope.for_member(member)
 
   defp files_only(member, room, attrs \\ %{}) do
     {:ok, message} =
@@ -101,7 +99,7 @@ defmodule TechatWeb.UploadsWithM3Test do
     end
   end
 
-  describe "the photo shows wherever M3 shows an avatar" do
+  describe "the photo shows wherever a page shows an avatar" do
     setup %{rae: rae} do
       {:ok, rae} = Uploads.set_photo(scope(rae), rae.id, temp_file(png(), "me.png"))
       %{rae: rae, src: ~s(img[src="/photos/#{rae.photo_id}"])}

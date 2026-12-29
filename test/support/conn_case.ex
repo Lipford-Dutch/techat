@@ -27,19 +27,21 @@ defmodule TechatWeb.ConnCase do
 
   setup tags, do: setup_case(tags)
 
+  def scope(member), do: Techat.Accounts.Scope.for_member(member)
+
+  @doc "Tries `fun` every `every` ms for up to `ms`, and answers whether it came true."
+  def eventually(fun, ms, every) do
+    cond do
+      fun.() -> true
+      ms <= 0 -> false
+      true -> Process.sleep(every) && eventually(fun, ms - every, every)
+    end
+  end
+
   @doc "The sandbox, fresh limiters and an empty uploads folder; returns `conn`."
   def setup_case(tags) do
     Techat.DataCase.setup_sandbox(tags)
-    Techat.Accounts.SignInLimiter.reset()
-    Techat.Chat.PostLimiter.reset()
-    Techat.Chat.ActionLimiter.reset()
-    Techat.Accounts.AgentLimiter.reset()
-    Techat.Work.ConnectorLimiter.reset()
-    Techat.Uploads.UploadLimiter.reset()
-    Techat.Uploads.ByteLimiter.reset()
-    # Each test starts with an empty uploads folder.
-    File.rm_rf!(Techat.Uploads.Storage.root())
-    File.rm_rf!(Techat.UploadsFixtures.test_files_dir())
+    Techat.DataCase.reset_limits_and_uploads()
     {:ok, conn: Phoenix.ConnTest.build_conn()}
   end
 

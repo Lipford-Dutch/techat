@@ -4,31 +4,12 @@ defmodule TechatWeb.Api.AgentParityTest do
   import Ecto.Query
   import Phoenix.LiveViewTest
   alias Techat.{Accounts, Chat, Questions, Repo, Work}
-  alias Techat.Accounts.Agents
   alias Techat.Chat.ActionLimiter
   alias Techat.Questions.Question
 
   @huge_id "99999999999999999999"
   @neg_id "-1"
   @unknown_id "999999999"
-
-  defp delete_api(token, path),
-    do: Phoenix.ConnTest.dispatch(api_conn(token), TechatWeb.Endpoint, :delete, path)
-
-  defp put_api(token, path),
-    do: Phoenix.ConnTest.dispatch(api_conn(token), TechatWeb.Endpoint, :put, path)
-
-  defp patch_json(token, path, body) do
-    token
-    |> api_conn([{"content-type", "application/json"}])
-    |> Phoenix.ConnTest.dispatch(TechatWeb.Endpoint, :patch, path, Jason.encode!(body))
-  end
-
-  defp revoked_agent_token(sam, room) do
-    {temp, temp_token} = agent_fixture(sam, %{name: "Revoked", rooms: [room]})
-    {:ok, _} = Agents.revoke_agent(Scope.for_member(sam), temp.id)
-    temp_token
-  end
 
   describe "DELETE /api/messages/:id" do
     test "deletes own message idempotently and enforces access, scopes and bad ids", %{

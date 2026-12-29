@@ -3,6 +3,7 @@ defmodule TechatWeb.UnreadComposerTest do
   use TechatWeb.ConnCase
 
   import Phoenix.LiveViewTest
+  import TechatWeb.LiveHelpers
 
   alias Techat.Chat
   alias Techat.Chat.Messages
@@ -21,14 +22,6 @@ defmodule TechatWeb.UnreadComposerTest do
       sam_conn: sign_in_member(conn, sam),
       rae_conn: sign_in_member(Phoenix.ConnTest.build_conn(), rae)
     }
-  end
-
-  defp scope(member), do: Scope.for_member(member)
-
-  defp stop_view(view) do
-    ref = Process.monitor(view.pid)
-    GenServer.stop(view.pid, :normal)
-    assert_receive {:DOWN, ^ref, :process, _, _}
   end
 
   describe "opening a room with more than a page unread" do
@@ -177,8 +170,6 @@ defmodule TechatWeb.UnreadComposerTest do
         {:ok, view, _} = live(conn, ~p"/rooms/general")
         refute has_element?(view, "#edit-form-#{mine.id}")
       end
-
-      _ = view
     end
 
     test "of someone else's message is not opened by a reconnect", %{

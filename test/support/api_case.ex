@@ -12,7 +12,7 @@ defmodule TechatWeb.ApiCase do
       use TechatWeb, :verified_routes
       import Plug.Conn
       import Phoenix.ConnTest
-      import TechatWeb.ConnCase, only: [sign_in_member: 2]
+      import TechatWeb.ConnCase, only: [eventually: 3, sign_in_member: 2]
       import TechatWeb.ApiCase
       import Techat.AccountsFixtures
       import Techat.ChatFixtures
@@ -77,6 +77,32 @@ defmodule TechatWeb.ApiCase do
   @doc "A GET with the token."
   def get_api(token, path),
     do: Phoenix.ConnTest.dispatch(api_conn(token), TechatWeb.Endpoint, :get, path)
+
+  @doc "A DELETE with the token."
+  def delete_api(token, path),
+    do: Phoenix.ConnTest.dispatch(api_conn(token), TechatWeb.Endpoint, :delete, path)
+
+  @doc "A PUT with the token and no body."
+  def put_api(token, path),
+    do: Phoenix.ConnTest.dispatch(api_conn(token), TechatWeb.Endpoint, :put, path)
+
+  @doc "Sends a JSON body as a PATCH with the token."
+  def patch_json(token, path, body) do
+    token
+    |> api_conn([{"content-type", "application/json"}])
+    |> Phoenix.ConnTest.dispatch(TechatWeb.Endpoint, :patch, path, Jason.encode!(body))
+  end
+
+  @doc "The token of an agent of `person`'s that was in `room` and is now revoked."
+  def revoked_agent_token(person, room) do
+    {agent, token} =
+      Techat.AccountsFixtures.agent_fixture(person, %{name: "Revoked", rooms: [room]})
+
+    {:ok, _} =
+      Techat.Accounts.Agents.revoke_agent(Techat.Accounts.Scope.for_member(person), agent.id)
+
+    token
+  end
 
   @doc "The decoded JSON body, asserting the status and that it is JSON."
   def json!(conn, status) do

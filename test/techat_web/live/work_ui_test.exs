@@ -10,10 +10,7 @@ defmodule TechatWeb.WorkUITest do
   import Phoenix.LiveViewTest
 
   alias Techat.{Chat, Repo, Work}
-  alias Techat.Accounts.Scope
   alias Techat.Work.Request
-
-  defp scope(member), do: Scope.for_member(member)
 
   setup %{conn: conn} do
     _owner = owner_fixture(%{"name" => "Olive"})

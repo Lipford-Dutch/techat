@@ -3,7 +3,6 @@ defmodule TechatWeb.GuestLiveTest do
   use TechatWeb.ConnCase
 
   import Phoenix.LiveViewTest
-  import Techat.ChatFixtures
   import Ecto.Query
 
   alias Techat.{Chat, Repo}
@@ -148,7 +147,7 @@ defmodule TechatWeb.GuestLiveTest do
 
   describe "a member made a guest" do
     test "loses the open room they had open, and Browse rooms closes", ctx do
-      %{conn: conn, owner: owner, sam: sam} = ctx
+      %{conn: conn, owner: owner} = ctx
       rae = member_fixture(%{"name" => "Rae Member"})
       rae_conn = sign_in_member(conn, rae)
 
@@ -159,7 +158,6 @@ defmodule TechatWeb.GuestLiveTest do
 
       assert_redirect(room_view, ~p"/")
       assert_redirect(browse_view, ~p"/")
-      _ = sam
     end
   end
 

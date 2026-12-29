@@ -10,10 +10,8 @@ defmodule TechatWeb.FirstHourTest do
   import Phoenix.LiveViewTest
 
   alias Techat.{Chat, Repo}
-  alias Techat.Accounts.{Admin, GettingStarted, Invites, Member, MemberToken, Scope}
+  alias Techat.Accounts.{Admin, GettingStarted, Invites, Member, MemberToken}
   alias Techat.Push.Subscription
-
-  defp scope(member), do: Scope.for_member(member)
 
   defp session_token(conn), do: Plug.Conn.get_session(conn, :member_token)
 
@@ -387,7 +385,7 @@ defmodule TechatWeb.FirstHourTest do
     end
 
     test "Who is it for shows in Pending invites, the link and on the invite page",
-         %{conn: conn, owner: owner} do
+         %{conn: conn} do
       {:ok, view, _} = live(conn, ~p"/members")
       assert has_element?(view, ~s(#invite-for[maxlength="80"]))
 
@@ -407,7 +405,6 @@ defmodule TechatWeb.FirstHourTest do
       {:ok, page, html} = live(Phoenix.ConnTest.build_conn(), url)
       assert has_element?(page, "#invite-greeting", "Keith invited you, Sam.")
       assert html =~ ~s(value="Sam")
-      _ = owner
     end
 
     test "without a name it is as before; a name that cannot be one is refused at the field",

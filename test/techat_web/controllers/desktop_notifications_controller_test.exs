@@ -9,11 +9,8 @@ defmodule TechatWeb.DesktopNotificationsControllerTest do
   import Ecto.Query, only: [from: 2]
 
   alias Techat.{Chat, FakePush, Questions, Repo}
-  alias Techat.Accounts.Scope
   alias Techat.Chat.ActionLimiter
   alias Techat.Push.{Holds, Throttle}
-
-  defp scope(member), do: Scope.for_member(member)
 
   # Web Push runs only in the tests tagged `:push`, which wait for every
   # delivery to end; elsewhere a delivery could outlive its test.

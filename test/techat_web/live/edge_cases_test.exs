@@ -1,14 +1,12 @@
-defmodule TechatWeb.ReviewRound1UITest do
-  @moduledoc "Review round 1, on screen: huge ids in events, the badge's mark, names with a middle dot, marks in a typed body, a removed or withdrawn question."
+defmodule TechatWeb.EdgeCasesLiveTest do
+  @moduledoc "Edge cases on screen: huge ids in events, the badge's mark, names with a middle dot, marks in a typed body, a removed or withdrawn question."
   use TechatWeb.ConnCase
 
   import Phoenix.LiveViewTest
   import Ecto.Query, only: [from: 2]
 
   alias Techat.{Accounts, Chat, Questions}
-  alias Techat.Accounts.{Agents, Scope}
-
-  defp scope(member), do: Scope.for_member(member)
+  alias Techat.Accounts.Agents
 
   setup %{conn: conn} do
     _owner = owner_fixture(%{"name" => "Olive"})

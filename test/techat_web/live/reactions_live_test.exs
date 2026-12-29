@@ -22,8 +22,6 @@ defmodule TechatWeb.ReactionsLiveTest do
     }
   end
 
-  defp scope(member), do: Scope.for_member(member)
-
   test "every reaction palette key has a Heroicon class in the web layer" do
     icons = TechatWeb.ReactionComponents.icons()
     keys = Techat.Chat.Reactions.keys()
