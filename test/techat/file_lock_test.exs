@@ -39,29 +39,26 @@ defmodule Techat.FileLockTest do
     end
   end
 
-  # Another process stopped as it gets in to read: it has the lock SQLite
-  # takes there for an instant, a shared one on this byte (`unixLock`), and
-  # does not go on until the function returned is called.
+  # A real `SELECT` in another process, stopped just as SQLite gets in to
+  # read (see the script). The function returned lets it go on and waits
+  # until it has read; it keeps the file open until the test ends.
   defp stop_a_reader_getting_in(path) do
-    File.touch!(path)
-
-    code = """
-    import fcntl, sys
-    f = open(sys.argv[1], "rb")
-    fcntl.lockf(f, fcntl.LOCK_SH, 1, 0x40000000)
-    print("in", flush=True)
-    sys.stdin.read()
-    """
+    script = Path.expand("../support/stopped_reader.py", __DIR__)
 
     port =
       Port.open({:spawn_executable, System.find_executable("python3")}, [
         :binary,
-        args: ["-c", code, path]
+        line: 100,
+        args: [script, path]
       ])
 
-    assert_receive {^port, {:data, "in\n"}}, 10_000
-    # Its input ends, and so does it, and its lock with it.
-    fn -> Port.close(port) end
+    assert_receive {^port, {:data, {:eol, "in"}}}, 10_000
+
+    fn ->
+      Port.command(port, "\n")
+      assert_receive {^port, {:data, {:eol, "read " <> result}}}, 10_000
+      result
+    end
   end
 
   test "it has one owner, in this process and in another", %{path: path} do
@@ -125,8 +122,9 @@ defmodule Techat.FileLockTest do
     refute FileLock.held?(path)
     refute :peer.call(vm, FileLock, :held?, [path])
 
-    let_go.()
-    assert {:ok, lock} = eventually_taken(path)
+    # Nobody held it, so the reader gets its answer.
+    assert let_go.() == "0"
+    assert {:ok, lock} = FileLock.take(path)
     assert FileLock.held?(path)
     assert :peer.call(vm, FileLock, :held?, [path])
     assert :peer.call(vm, FileLock, :take, [path]) == :busy
@@ -162,10 +160,5 @@ defmodule Techat.FileLockTest do
     # It has touched nothing, and a restore is right that no server runs.
     refute_received :cleared
     refute ServingLock.held?(dir)
-  end
-
-  defp eventually_taken(path) do
-    # The other process has a moment to end.
-    with :unseen <- FileLock.take(path), do: FileLock.take(path)
   end
 end
