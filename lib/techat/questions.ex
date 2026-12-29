@@ -25,9 +25,6 @@ defmodule Techat.Questions do
   @doc "The longest `?wait=` accepted, in seconds."
   def max_wait_seconds, do: @max_wait_seconds
 
-  @doc "How many questions the questions page lists at once."
-  def page_size, do: @page_size
-
   ## Asking
 
   @doc """
@@ -200,8 +197,8 @@ defmodule Techat.Questions do
   end
 
   @doc false
-  # Withdraws every waiting question that matches, for a `reason` from
-  # `Question.withdrawn_reasons/0`. Filters: `agent_ids:`, `asked_id:`,
+  # Withdraws every waiting question that matches, for the given `reason`.
+  # Filters: `agent_ids:`, `asked_id:`,
   # `room_id:`, `message_id:`. Runs in the caller's transaction and returns
   # the questions for `announce/1` after it commits.
   def withdraw_for(filters, reason) when is_binary(reason) do
@@ -349,13 +346,6 @@ defmodule Techat.Questions do
 
   @doc false
   def topic(question_id), do: "question:#{question_id}"
-
-  @doc """
-  Subscribes the calling process to the acting person's question count:
-  `:questions_changed` arrives on their member topic (see
-  `Techat.Chat.subscribe_my_rooms/1`), so nothing more is needed.
-  """
-  def subscribe_mine(scope), do: Chat.subscribe_my_rooms(scope)
 
   @doc false
   # Tells everyone concerned that these questions were asked or closed: an

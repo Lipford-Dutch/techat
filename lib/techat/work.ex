@@ -25,11 +25,9 @@ defmodule Techat.Work do
   defdelegate get_request(scope, id), to: Requests
   defdelegate cancel(scope, id), to: Requests
   defdelegate retry(scope, id), to: Requests
-  defdelegate list_requests(scope, page \\ 1), to: Requests
   defdelegate tab_counts(scope, opts \\ []), to: Requests
   defdelegate list_tab(scope, tab, opts \\ []), to: Requests
   defdelegate filter_agent(scope, id), to: Requests
-  defdelegate page_size, to: Requests
   defdelegate done_page_size, to: Requests
 
   @doc "True when the member owns the agent or is on its allow-list."

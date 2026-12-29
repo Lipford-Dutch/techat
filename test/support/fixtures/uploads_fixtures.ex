@@ -13,6 +13,12 @@ defmodule Techat.UploadsFixtures do
       height::16, width::16, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xD9>>
   end
 
+  # Stripping leaves a single orientation-only APP1 immediately after the JPEG header.
+  def jpeg_orientation(<<0xFF, 0xD8, 0xFF, 0xE1, 34::16, exif::binary-size(32), _::binary>>),
+    do: Techat.Uploads.Metadata.exif_orientation(exif)
+
+  def jpeg_orientation(_), do: nil
+
   @doc "The bytes of a GIF header."
   def gif(width \\ 10, height \\ 20),
     do: <<"GIF89a", width::little-16, height::little-16, 0, 0, 0, ";">>

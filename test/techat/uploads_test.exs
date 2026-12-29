@@ -564,7 +564,7 @@ defmodule Techat.UploadsTest do
       assert {upload.width, upload.height} == {600, 800}
       stored = File.read!(Uploads.path(upload))
       refute stored =~ "GPS"
-      assert Techat.Uploads.Metadata.jpeg_orientation(stored) == 6
+      assert jpeg_orientation(stored) == 6
       assert Techat.Uploads.FileType.detect_binary(stored) == {"image/jpeg", 600, 800}
 
       # Member photo
@@ -573,7 +573,7 @@ defmodule Techat.UploadsTest do
       assert {photo.width, photo.height} == {600, 800}
       stored_photo = File.read!(Uploads.path(photo))
       refute stored_photo =~ "GPS"
-      assert Techat.Uploads.Metadata.jpeg_orientation(stored_photo) == 6
+      assert jpeg_orientation(stored_photo) == 6
 
       # Agent photo
       {agent, _token} = agent_fixture(sam, %{"name" => "Claude"})
@@ -582,7 +582,7 @@ defmodule Techat.UploadsTest do
       assert {agent_photo.width, agent_photo.height} == {600, 800}
       stored_agent_photo = File.read!(Uploads.path(agent_photo))
       refute stored_agent_photo =~ "GPS"
-      assert Techat.Uploads.Metadata.jpeg_orientation(stored_agent_photo) == 6
+      assert jpeg_orientation(stored_agent_photo) == 6
     end
 
     test "strips eXIf and tEXt chunks from uploaded PNG profile photos and updates stored size",

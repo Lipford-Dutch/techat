@@ -27,12 +27,6 @@ defmodule Techat.MixProject do
     ]
   end
 
-  def cli do
-    [
-      preferred_envs: [precommit: :test]
-    ]
-  end
-
   # `mix release` (MIX_ENV=prod): start scripts for Unix (Linux/macOS) and
   # Windows (for the Tauri desktop app), plus the scripts in rel/overlays/bin.
   defp releases do
@@ -98,7 +92,7 @@ defmodule Techat.MixProject do
   defp aliases do
     [
       setup: ["deps.get", "ecto.setup", "assets.setup", "assets.build"],
-      "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],
+      "ecto.setup": ["ecto.create", "ecto.migrate", "app.start"],
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
@@ -107,8 +101,7 @@ defmodule Techat.MixProject do
         "tailwind techat --minify",
         "esbuild techat --minify",
         "phx.digest"
-      ],
-      precommit: ["compile --warnings-as-errors", "deps.unlock --unused", "format", "test"]
+      ]
     ]
   end
 end

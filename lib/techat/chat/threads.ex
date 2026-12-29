@@ -15,9 +15,6 @@ defmodule Techat.Chat.Threads do
   @page_size 50
   @threads_page_size 30
 
-  @doc "How many replies one page of a thread holds."
-  def page_size, do: @page_size
-
   @doc "How many threads one page of `/threads` holds."
   def threads_page_size, do: @threads_page_size
 

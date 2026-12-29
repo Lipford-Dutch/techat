@@ -15,8 +15,6 @@ defmodule Techat.Push.Subscription do
   use Ecto.Schema
   import Ecto.Changeset
 
-  @endpoint_max_bytes 2_048
-
   schema "push_subscriptions" do
     field :endpoint, :string, redact: true
     field :p256dh, :binary, redact: true
@@ -30,9 +28,6 @@ defmodule Techat.Push.Subscription do
 
     timestamps(type: :utc_datetime, updated_at: false)
   end
-
-  @doc "The longest endpoint accepted, in bytes."
-  def endpoint_max_bytes, do: @endpoint_max_bytes
 
   @doc "A changeset for the name of a device."
   def name_changeset(subscription, attrs) do

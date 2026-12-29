@@ -113,7 +113,7 @@ defmodule Techat.Uploads.MetadataTest do
       refute stripped =~ "GPS"
       refute stripped =~ "TestPhone"
       assert FileType.detect_binary(stripped) == {"image/jpeg", 600, 800}
-      assert Metadata.jpeg_orientation(stripped) == 6
+      assert Techat.UploadsFixtures.jpeg_orientation(stripped) == 6
 
       # Stripping again is a no-op when only the minimal orientation APP1 remains.
       assert Metadata.strip(stripped, "image/jpeg") == :unchanged
@@ -140,7 +140,7 @@ defmodule Techat.Uploads.MetadataTest do
 
       refute stripped =~ "Exif"
       refute stripped =~ "GPS"
-      assert Metadata.jpeg_orientation(stripped) == nil
+      assert Techat.UploadsFixtures.jpeg_orientation(stripped) == nil
       assert FileType.detect_binary(stripped) == {"image/jpeg", 800, 600}
     end
 

@@ -115,41 +115,6 @@ defmodule Techat.Uploads.Metadata do
 
   def webp_exif_orientation(tiff) when is_binary(tiff), do: tiff_orientation(tiff)
 
-  @doc """
-  Returns the first EXIF Orientation tag (`1..8`) found in a JPEG's `APP1`
-  segments before the first scan, or `nil` when absent or not a JPEG.
-  """
-  def jpeg_orientation(<<0xFF, 0xD8, rest::binary>>), do: scan_jpeg_orientation(rest)
-  def jpeg_orientation(_), do: nil
-
-  defp scan_jpeg_orientation(<<0xFF, 0xFF, rest::binary>>),
-    do: scan_jpeg_orientation(<<0xFF, rest::binary>>)
-
-  defp scan_jpeg_orientation(<<0xFF, marker, _::binary>>) when marker in [0xDA, 0xD9], do: nil
-
-  defp scan_jpeg_orientation(<<0xFF, marker, rest::binary>>)
-       when marker in 0xD0..0xD8 or marker == 0x01,
-       do: scan_jpeg_orientation(rest)
-
-  defp scan_jpeg_orientation(<<0xFF, 0xE1, len::16, rest::binary>>)
-       when len >= 2 and byte_size(rest) >= len - 2 do
-    payload_len = len - 2
-    payload = binary_part(rest, 0, payload_len)
-
-    case exif_orientation(payload) do
-      nil -> scan_jpeg_orientation(binary_part(rest, payload_len, byte_size(rest) - payload_len))
-      orientation -> orientation
-    end
-  end
-
-  defp scan_jpeg_orientation(<<0xFF, marker, len::16, rest::binary>>)
-       when marker not in [0x00, 0xFF] and len >= 2 and byte_size(rest) >= len - 2 do
-    payload_len = len - 2
-    scan_jpeg_orientation(binary_part(rest, payload_len, byte_size(rest) - payload_len))
-  end
-
-  defp scan_jpeg_orientation(_), do: nil
-
   defp read_ifd_orientation(tiff, offset, endian)
        when offset >= 8 and offset + 2 <= byte_size(tiff) do
     count =

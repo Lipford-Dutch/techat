@@ -94,7 +94,4 @@ defmodule Techat.Uploads.Thumbnails.Vips do
 
   @doc "Stops the evaluation of an image another process is computing."
   def kill(image), do: Image.kill(image)
-
-  @doc "The loader names `render/5` accepts."
-  def loaders, do: @loaders
 end
