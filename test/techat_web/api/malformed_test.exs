@@ -169,7 +169,10 @@ defmodule TechatWeb.Api.MalformedTest do
     end
   end
 
-  test "without a token, malformed requests are 401 before anything is read" do
+  # The endpoint reads the body before the router checks the token (decision
+  # 84 in docs/PLAN.md), so a body that is not JSON is 400 to anyone. `/mcp`
+  # reads its own body, after the token.
+  test "without a token, a body that is not JSON is 400 and any other request 401" do
     assert assert_4xx(send_raw(nil, :post, hd(@posts), "{")) == 400
     assert assert_4xx(send_raw(nil, :post, hd(@posts), "{}")) == 401
   end
