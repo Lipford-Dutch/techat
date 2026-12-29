@@ -4,6 +4,10 @@ What changed in each version of techat. The version is in `VERSION`.
 
 ## Unreleased
 
+### Fixed
+
+- Fresh checkouts can download Tailwind during `mix setup` with GitHub’s longer certificate chain. (#178)
+
 ## 1.4.0
 
 ### Added
