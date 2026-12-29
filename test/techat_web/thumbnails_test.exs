@@ -92,12 +92,16 @@ defmodule TechatWeb.ThumbnailsTest do
         assert upload.thumbnail_status == "made", "#{name}: #{inspect(upload)}"
 
         # The page that sent it shows the thumbnail without a reload.
-        assert eventually(fn ->
-                 has_element?(
-                   view,
-                   ~s(#room-upload-open-#{upload.id}[data-preview="thumbnail"] img[src="/uploads/#{upload.id}/thumbnail"][alt="#{name}"])
-                 )
-               end)
+        assert eventually(
+                 fn ->
+                   has_element?(
+                     view,
+                     ~s(#room-upload-open-#{upload.id}[data-preview="thumbnail"] img[src="/uploads/#{upload.id}/thumbnail"][alt="#{name}"])
+                   )
+                 end,
+                 5_000,
+                 25
+               )
 
         refute has_element?(view, ~s(#message-#{id} img[src="/uploads/#{upload.id}"]))
         assert_webp_thumbnail(get(conn, ~p"/uploads/#{upload.id}/thumbnail"))
@@ -373,23 +377,19 @@ defmodule TechatWeb.ThumbnailsTest do
 
   # The page that was open all along says "No preview", and the row why.
   defp assert_no_preview(ctx, upload, reason) do
-    assert eventually(fn ->
-             has_element?(
-               ctx.view,
-               ~s(#room-upload-open-#{upload.id}[data-preview="none"]),
-               "No preview"
-             )
-           end),
+    assert eventually(
+             fn ->
+               has_element?(
+                 ctx.view,
+                 ~s(#room-upload-open-#{upload.id}[data-preview="none"]),
+                 "No preview"
+               )
+             end,
+             5_000,
+             25
+           ),
            "no \"No preview\" for #{reason}: #{inspect(Repo.get(Upload, upload.id))}"
 
     assert Repo.get!(Upload, upload.id).thumbnail_reason == reason
-  end
-
-  defp eventually(fun, ms \\ 5_000) do
-    cond do
-      fun.() -> true
-      ms <= 0 -> false
-      true -> Process.sleep(25) && eventually(fun, ms - 25)
-    end
   end
 end

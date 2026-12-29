@@ -5,18 +5,11 @@ defmodule TechatWeb.Mcp.AgentParityTest do
   import TechatWeb.McpCase
 
   alias Techat.{Accounts, Chat, Questions, Repo, Work}
-  alias Techat.Accounts.Agents
   alias Techat.Chat.ActionLimiter
 
   @huge_id 99_999_999_999_999_999_999
   @neg_id -1
   @unknown_id 999_999_999
-
-  defp revoked_agent_token(sam, room) do
-    {temp, temp_token} = agent_fixture(sam, %{name: "RevokedMcp", rooms: [room]})
-    {:ok, _} = Agents.revoke_agent(Scope.for_member(sam), temp.id)
-    temp_token
-  end
 
   defp mcp_401!(token, tool, args) do
     conn = legacy(token, 1, "tools/call", %{"name" => tool, "arguments" => args})

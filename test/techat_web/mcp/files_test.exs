@@ -214,7 +214,7 @@ defmodule TechatWeb.Mcp.FilesTest do
     refute Repo.exists?(Upload)
   end
 
-  describe "large bodies (review round 1)" do
+  describe "large bodies" do
     setup do
       old = Application.get_env(:techat, Techat.Accounts.AgentLimiter)
 

@@ -2,6 +2,7 @@ defmodule TechatWeb.RoomLiveTest do
   use TechatWeb.ConnCase
 
   import Phoenix.LiveViewTest
+  import TechatWeb.LiveHelpers
   import Ecto.Query, only: [from: 2, where: 2]
 
   alias Techat.{Chat, Repo}
@@ -23,12 +24,6 @@ defmodule TechatWeb.RoomLiveTest do
       sam_conn: sign_in_member(conn, sam),
       rae_conn: sign_in_member(Phoenix.ConnTest.build_conn(), rae)
     }
-  end
-
-  defp scope(member), do: Scope.for_member(member)
-
-  defp send_message(view, body) do
-    view |> form("#composer", message: %{body: body}) |> render_submit()
   end
 
   defp message_ids(view) do
@@ -346,7 +341,7 @@ defmodule TechatWeb.RoomLiveTest do
     end
   end
 
-  describe "round 2" do
+  describe "refusals" do
     test "a failed save_edit of your own message from another room changes nothing here",
          %{sam_conn: sam_conn, sam: sam} do
       other = room_fixture(sam, name: "Elsewhere")
@@ -511,9 +506,9 @@ defmodule TechatWeb.RoomLiveTest do
 
       ids = message_ids(view)
       assert length(ids) == 50
-      # Both renders (plain HTML, then connected) together; since M3 this
-      # includes the sidebar's unread counts and the room's member list, and
-      # since M8 the agents the member may ask to start and the messages'
+      # Both renders (plain HTML, then connected) together. This
+      # includes the sidebar's unread counts and the room's member list,
+      # the agents the member may ask to start and the messages'
       # work requests (one query for the page, not one per message), since
       # #64 their reactions (again one query for the page), since #93 the
       # sidebar's Agents section (one query when empty), and since #98

@@ -1,8 +1,8 @@
-defmodule TechatWeb.Api.ReviewRound1Test do
-  @moduledoc "API edge cases found in review: ids past 2^63, stuck idempotency claims, HTML errors, rate keys, marks, removed answers, token spellings."
+defmodule TechatWeb.Api.EdgeCasesTest do
+  @moduledoc "API edge cases: ids past 2^63, stuck idempotency claims, HTML errors, rate keys, marks, removed answers, token spellings."
   use TechatWeb.ApiCase
 
-  alias Techat.{Chat, Idempotency, Questions}
+  alias Techat.{Chat, Idempotency}
   alias Techat.Accounts.Agents
 
   describe "ids past the 64-bit limit" do
@@ -87,7 +87,7 @@ defmodule TechatWeb.Api.ReviewRound1Test do
         assert error!(conn, 400) == "bad_request"
       end
 
-      # Without a token: JSON too, and the token is answered first (M8 review).
+      # Without a token: JSON too, and the token is answered first.
       assert error!(get_api(nil, "/api/rooms?q=%C3%28"), 401) == "unauthorized"
       assert error!(get_api(token, "/api/rooms/%FF/messages"), 400) == "bad_request"
     end
@@ -155,7 +155,6 @@ defmodule TechatWeb.Api.ReviewRound1Test do
   test "a withdrawn question says why", %{token: token, sam: sam, agent: agent, general: g} do
     q = json!(post_json(token, "/api/rooms/general/questions", %{"body" => "?"}), 201)
     {:ok, _} = Agents.remove_from_room(Scope.for_member(sam), agent.id, g.id)
-    _ = Questions
     # The agent can no longer read the room, but still learns how its question ended.
     shown = json!(get_api(token, "/api/questions/#{q["id"]}"), 200)
     assert {shown["status"], shown["withdrawn_reason"]} == {"withdrawn", "agent_removed"}

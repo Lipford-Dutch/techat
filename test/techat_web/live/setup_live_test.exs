@@ -137,8 +137,7 @@ defmodule TechatWeb.SetupLiveTest do
       assert code_field?(html)
     end
 
-    test "a forwarded request from this machine still needs the code, proxy trusted or not, opted in or not",
-         %{conn: conn} do
+    test "a forwarded request from this machine still needs the code, proxy trusted or not, opted in or not" do
       on_exit(fn -> Application.put_env(:techat, :local_setup, true) end)
 
       for local_setup <- [true, false],
@@ -153,8 +152,6 @@ defmodule TechatWeb.SetupLiveTest do
         {:ok, _view, html} = live(conn, ~p"/setup")
         assert code_field?(html), header
       end
-
-      _ = conn
     end
 
     test "a hand-made save with no code from far away creates nothing", %{conn: conn} do

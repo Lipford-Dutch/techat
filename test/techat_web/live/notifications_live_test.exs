@@ -9,10 +9,7 @@ defmodule TechatWeb.NotificationsLiveTest do
   import Phoenix.LiveViewTest
 
   alias Techat.{Chat, FakePush, Push, Repo}
-  alias Techat.Accounts.Scope
   alias Techat.Push.{Subscription, Throttle}
-
-  defp scope(member), do: Scope.for_member(member)
 
   setup %{conn: conn} do
     previous = Application.get_env(:techat, Techat.Push)

@@ -31,6 +31,11 @@ defmodule Techat.DataCase do
 
   setup tags do
     Techat.DataCase.setup_sandbox(tags)
+    reset_limits_and_uploads()
+  end
+
+  @doc "Each test starts with fresh limiters and an empty uploads folder."
+  def reset_limits_and_uploads do
     Techat.Accounts.SignInLimiter.reset()
     Techat.Chat.PostLimiter.reset()
     Techat.Chat.ActionLimiter.reset()
@@ -38,7 +43,6 @@ defmodule Techat.DataCase do
     Techat.Work.ConnectorLimiter.reset()
     Techat.Uploads.UploadLimiter.reset()
     Techat.Uploads.ByteLimiter.reset()
-    # Each test starts with an empty uploads folder.
     File.rm_rf!(Techat.Uploads.Storage.root())
     File.rm_rf!(Techat.UploadsFixtures.test_files_dir())
     :ok

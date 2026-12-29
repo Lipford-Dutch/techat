@@ -4,7 +4,6 @@ defmodule TechatWeb.QuickSwitcherTest do
   import Phoenix.LiveViewTest
 
   alias Techat.Chat
-  alias Techat.Accounts.Scope
 
   setup %{conn: conn} do
     _owner = owner_fixture(%{"name" => "Olive Owner"})
@@ -20,8 +19,6 @@ defmodule TechatWeb.QuickSwitcherTest do
       rae_conn: sign_in_member(Phoenix.ConnTest.build_conn(), rae)
     }
   end
-
-  defp scope(member), do: Scope.for_member(member)
 
   test "lists the member's rooms and direct messages with the shortcut and the sidebar button",
        %{sam_conn: sam_conn, sam: sam, rae: rae} do

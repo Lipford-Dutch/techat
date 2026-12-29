@@ -20,8 +20,6 @@ defmodule TechatWeb.MentionsLiveTest do
     }
   end
 
-  defp scope(member), do: Scope.for_member(member)
-
   test "a new mention arrives at the top, live, marked New", %{
     sam: sam,
     rae_conn: rae_conn,

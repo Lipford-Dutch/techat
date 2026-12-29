@@ -84,7 +84,7 @@ defmodule TechatWeb.Api.FilesTest do
 
   describe "files in the message shape" do
     test "every endpoint that returns a message carries files with a working url", ctx do
-      %{sam: sam, general: general, token: token, agent: agent} = ctx
+      %{sam: sam, general: general, token: token} = ctx
 
       message =
         message_with_files(
@@ -94,16 +94,14 @@ defmodule TechatWeb.Api.FilesTest do
           "zebrafile for @Claude"
         )
 
-      reply = message_with_files(sam, general, [{"r", "reply.txt"}])
+      message_with_files(sam, general, [{"r", "reply.txt"}])
       {:ok, _} = Chat.pin_message(Scope.for_member(sam), message.id)
 
-      {:ok, threaded} =
+      {:ok, _} =
         Chat.create_message(Scope.for_member(sam), general, %{
           "body" => "in thread",
           "parent_id" => message.id
         })
-
-      _ = {reply, threaded, agent}
 
       shapes = [
         fn -> json!(get_api(token, "/api/rooms/general/messages"), 200)["messages"] end,
@@ -604,21 +602,12 @@ defmodule TechatWeb.Api.FilesTest do
     end
   end
 
-  ## Review round 1
+  ## Uploads cut off or refused part way
 
   defp pending_entries do
     case File.ls(Storage.pending_dir()) do
       {:ok, names} -> Enum.filter(names, &String.starts_with?(&1, "api-"))
       _ -> []
-    end
-  end
-
-  # Waits up to `ms` for `fun` to be true.
-  defp eventually(fun, ms \\ 3_000) do
-    cond do
-      fun.() -> true
-      ms <= 0 -> false
-      true -> Process.sleep(50) && eventually(fun, ms - 50)
     end
   end
 
@@ -752,9 +741,9 @@ defmodule TechatWeb.Api.FilesTest do
       port = live_server()
       body = multipart([{:file, "a.bin", :binary.copy("x", 300_000)}])
       socket = partial_upload(port, ctx.token, body, 150_000)
-      assert eventually(fn -> pending_entries() != [] end)
+      assert eventually(fn -> pending_entries() != [] end, 3_000, 50)
       :gen_tcp.close(socket)
-      assert eventually(fn -> pending_entries() == [] end)
+      assert eventually(fn -> pending_entries() == [] end, 3_000, 50)
     end
 
     test "a body sent too slowly is ended, and leaves nothing", ctx do
@@ -768,7 +757,7 @@ defmodule TechatWeb.Api.FilesTest do
       socket = partial_upload(port, ctx.token, body, 150_000)
       # The server ends the request: the socket closes without an answer.
       assert {:error, :closed} = :gen_tcp.recv(socket, 0, 5_000)
-      assert eventually(fn -> pending_entries() == [] end)
+      assert eventually(fn -> pending_entries() == [] end, 3_000, 50)
     end
 
     test "a steady body below the slowest rate is ended, however often it sends", ctx do
@@ -801,7 +790,7 @@ defmodule TechatWeb.Api.FilesTest do
 
       assert closed
       assert System.monotonic_time(:millisecond) - started < 5_000
-      assert eventually(fn -> pending_entries() == [] end)
+      assert eventually(fn -> pending_entries() == [] end, 3_000, 50)
     end
 
     test "when the watcher is gone, finishing still removes the files and gives the bytes back",

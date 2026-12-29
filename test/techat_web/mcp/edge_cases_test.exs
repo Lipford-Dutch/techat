@@ -1,4 +1,4 @@
-defmodule TechatWeb.Mcp.ReviewRound1Test do
+defmodule TechatWeb.Mcp.EdgeCasesTest do
   use TechatWeb.ApiCase
 
   import TechatWeb.McpCase

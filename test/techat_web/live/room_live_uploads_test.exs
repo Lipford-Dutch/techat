@@ -2,6 +2,7 @@ defmodule TechatWeb.RoomLiveUploadsTest do
   use TechatWeb.ConnCase
 
   import Phoenix.LiveViewTest
+  import TechatWeb.LiveHelpers
 
   alias Techat.{Chat, Repo}
   alias Techat.Accounts.Scope
@@ -31,10 +32,6 @@ defmodule TechatWeb.RoomLiveUploadsTest do
   end
 
   defp mime(name), do: MIME.from_path(name)
-
-  defp send_message(view, body) do
-    view |> form("#composer", message: %{body: body}) |> render_submit()
-  end
 
   test "an HEIC photo is refused as it is chosen, with one sentence", %{sam_conn: sam_conn} do
     {:ok, view, _} = live(sam_conn, ~p"/rooms/general")
@@ -264,7 +261,11 @@ defmodule TechatWeb.RoomLiveUploadsTest do
       render_upload(input, "a.bin")
       GenServer.stop(view.pid, :normal)
 
-      assert eventually(fn -> Techat.Uploads.ByteLimiter.reserve(sam.id, 600_000) == :ok end)
+      assert eventually(
+               fn -> Techat.Uploads.ByteLimiter.reserve(sam.id, 600_000) == :ok end,
+               1_000,
+               20
+             )
     end
 
     test "a file that went into a message is counted once", %{sam: sam, sam_conn: conn} do
@@ -279,16 +280,13 @@ defmodule TechatWeb.RoomLiveUploadsTest do
       assert Techat.Uploads.ByteLimiter.reserve(sam.id, 1) == {:error, :upload_bytes_exceeded}
       GenServer.stop(view.pid, :normal)
 
-      assert eventually(fn -> Techat.Uploads.ByteLimiter.reserve(sam.id, 400_000) == :ok end)
-      assert Techat.Uploads.ByteLimiter.reserve(sam.id, 1) == {:error, :upload_bytes_exceeded}
-    end
-  end
+      assert eventually(
+               fn -> Techat.Uploads.ByteLimiter.reserve(sam.id, 400_000) == :ok end,
+               1_000,
+               20
+             )
 
-  defp eventually(fun, tries \\ 50) do
-    cond do
-      fun.() -> true
-      tries == 0 -> false
-      true -> Process.sleep(20) && eventually(fun, tries - 1)
+      assert Techat.Uploads.ByteLimiter.reserve(sam.id, 1) == {:error, :upload_bytes_exceeded}
     end
   end
 

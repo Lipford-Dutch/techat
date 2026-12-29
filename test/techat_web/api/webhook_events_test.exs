@@ -6,18 +6,6 @@ defmodule TechatWeb.Api.WebhookEventsTest do
   alias Techat.{Chat, FakePush, Webhooks}
   alias Techat.Webhooks.Signature
 
-  defp delete_api(token, path),
-    do: Phoenix.ConnTest.dispatch(api_conn(token), TechatWeb.Endpoint, :delete, path)
-
-  defp put_api(token, path),
-    do: Phoenix.ConnTest.dispatch(api_conn(token), TechatWeb.Endpoint, :put, path)
-
-  defp patch_json(token, path, body) do
-    token
-    |> api_conn([{"content-type", "application/json"}])
-    |> Phoenix.ConnTest.dispatch(TechatWeb.Endpoint, :patch, path, Jason.encode!(body))
-  end
-
   setup %{owner: owner} do
     service = FakePush.start()
 

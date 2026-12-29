@@ -2,6 +2,7 @@ defmodule TechatWeb.ThreadPanelTest do
   use TechatWeb.ConnCase
 
   import Phoenix.LiveViewTest
+  import TechatWeb.LiveHelpers
   import Ecto.Query, only: [from: 2]
 
   alias Techat.{Chat, Repo}
@@ -22,14 +23,6 @@ defmodule TechatWeb.ThreadPanelTest do
       sam_conn: sign_in_member(conn, sam),
       rae_conn: sign_in_member(Phoenix.ConnTest.build_conn(), rae)
     }
-  end
-
-  defp scope(member), do: Scope.for_member(member)
-
-  defp send_reply(view, body, also \\ "false") do
-    view
-    |> form("#thread-composer", reply: %{body: body, also_in_room: also})
-    |> render_submit()
   end
 
   defp reply_fixture(member, room, parent, body \\ "A reply") do
@@ -150,7 +143,7 @@ defmodule TechatWeb.ThreadPanelTest do
 
   describe "access" do
     test "a non-member of a private room cannot open, read or post to its threads",
-         %{sam: sam, rae_conn: rae_conn, rae: rae, general: general} do
+         %{sam: sam, rae_conn: rae_conn, rae: rae} do
       private = room_fixture(sam, kind: "private", name: "Secret")
       parent = message_fixture(sam, private, "classified")
       reply_fixture(sam, private, parent, "also classified")
@@ -176,7 +169,6 @@ defmodule TechatWeb.ThreadPanelTest do
       render_hook(view, "thread_edit", %{"id" => parent.id})
       assert Repo.get!(Message, parent.id).reply_count == 1
       assert Repo.aggregate(Message, :count) == 2
-      _ = general
     end
 
     test "a thread that does not exist answers 404 by URL", %{sam_conn: sam_conn} do
