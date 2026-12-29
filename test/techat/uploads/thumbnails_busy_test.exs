@@ -862,6 +862,121 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     end
   end
 
+  describe "a post under way" do
+    setup ctx do
+      thumbnail_config(rescan_ms: 60_000)
+      serve()
+      idle()
+      Map.put(ctx, :renders, watch_renders())
+    end
+
+    test "8. is left alone by a look, however new its row", ctx do
+      {poster, upload, go_on} = paused_post(ctx)
+      look()
+      assert {[], [{"pending", nil}]} = {ctx.renders.(), outcomes([Repo.reload!(upload)])}
+      go_on.()
+      message = Task.await(poster)
+      idle()
+      assert heard(message) == [{:created, [{"pending", nil}]}, {:updated, [{"made", nil}]}]
+      assert ctx.renders.() == [upload.id]
+    end
+
+    test "7. that outlasts two looks is followed by its outcome all the same", ctx do
+      {poster, upload, go_on} = paused_post(ctx)
+      look()
+      look()
+      assert ctx.renders.() == [upload.id]
+
+      # However many images were done with since.
+      thumbnail_config(max_queue: 100, max_queue_per_member: 100)
+      for _ <- 1..60, do: post(ctx, [png(50_000, 50_000)])
+      idle()
+      go_on.()
+      message = Task.await(poster)
+      idle()
+
+      assert [{:updated, made}, {:created, [{"pending", nil}]}, {:updated, made}] = heard(message)
+      assert made == [{"made", nil}]
+      assert ctx.renders.() == []
+    end
+
+    test "7. that finds the queue full and the database busy is too", ctx do
+      {poster, upload, go_on} = paused_post(ctx)
+      look()
+      look()
+      assert outcomes([Repo.reload!(upload)]) == [{"made", nil}]
+      thumbnail_config(retry_ms: 500)
+      :sys.suspend(Thumbnailer)
+      other = post(ctx, [image(:png, 64, 32)])
+
+      while_locked(ctx, fn -> :sys.resume(Thumbnailer) end, fn ->
+        thumbnail_config(max_queue: 0)
+        go_on.()
+        message = Task.await(poster)
+        assert %{owed: [_]} = :sys.get_state(Thumbnailer)
+        send(self(), {:posted, message})
+      end)
+
+      assert_received {:posted, message}
+      idle()
+      assert {:updated, [{"made", nil}]} = List.last(heard(message))
+      assert outcomes(rows(other)) == [{"made", nil}]
+    end
+  end
+
+  defp look do
+    send(Thumbnailer, :look_again)
+    idle()
+  end
+
+  # What an open page is told about the message, in order.
+  defp heard(%{id: id} = message) do
+    receive do
+      {:message_created, %{id: ^id} = m} -> [{:created, outcomes(m.uploads)} | heard(message)]
+      {:message_updated, %{id: ^id} = m} -> [{:updated, outcomes(m.uploads)} | heard(message)]
+    after
+      0 -> []
+    end
+  end
+
+  # Another process posts an image and is paused once it has read the saved
+  # message back, before it sends it out and hands the image over.
+  defp paused_post(ctx) do
+    test = self()
+    id = "post-#{System.unique_integer()}"
+
+    poster =
+      Task.async(fn ->
+        receive do: (:start -> :ok)
+        Repo.checkout(fn -> post(ctx, [image(:png, 64, 32)]) end)
+      end)
+
+    :telemetry.attach(
+      id,
+      [:techat, :repo, :query],
+      fn _, _, %{query: query}, _ ->
+        if poster.pid in [self() | Process.get(:"$callers", [])] and
+             query =~ ~r/^SELECT .* FROM "uploads" .*"message_id"/ do
+          send(test, {:read_back, self()})
+          receive do: (:go_on -> :ok)
+        end
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+    send(poster.pid, :start)
+    assert_receive {:read_back, pid}, 5_000
+    upload = Repo.one!(from(u in Upload, order_by: [desc: u.id], limit: 1))
+
+    go_on = fn ->
+      :telemetry.detach(id)
+      send(pid, :go_on)
+    end
+
+    {poster, upload, go_on}
+  end
+
   # Several looks come while the retry waits; it is still the same worker
   # and the same timer.
   defp looks_during_retry do

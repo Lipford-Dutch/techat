@@ -219,17 +219,14 @@ defmodule Techat.Uploads.Thumbnails do
 
   @doc false
   # At most `limit` rows after `after_id` that found the queue full, oldest
-  # first, with the member who posted each: `[{upload_id, member_id}]`. With
-  # `pending?`, also those still `pending`, for a server's worker, which
-  # leaves them so when the database is busy.
-  def unqueued(after_id, limit, pending?) do
-    statuses = if pending?, do: ["pending"], else: []
-
+  # first, with the member who posted each: `[{upload_id, member_id}]`; and
+  # those still `pending` up to the id `known`, for a server's worker.
+  def unqueued(after_id, limit, known) do
     Repo.all(
       from(u in attachments(),
         where: u.id > ^after_id,
         where:
-          u.thumbnail_status in ^statuses or
+          (u.thumbnail_status == "pending" and u.id <= ^known) or
             (u.thumbnail_status == "none" and u.thumbnail_reason == "queue_full"),
         order_by: [asc: u.id],
         limit: ^limit,

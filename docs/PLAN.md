@@ -1625,11 +1625,11 @@ Decided in M12 (2026-11-30):
     is idle; every "none" goes out to open pages like a thumbnail made, so
     they show "No preview". While the database is busy the worker keeps
     what it could not save, starts nothing else and tries again, 5 seconds
-    later at first and at most a minute apart; images that find the queue
-    full meanwhile wait on disk as `pending`. A running server owns every
+    later at first and at most a minute apart. A running server owns every
     `pending` and `queue_full` row, so the backfill leaves both to it,
-    and its worker looks for any left behind by another error every 5
-    minutes (#200, #208). Which rows the last server left is settled once
+    and its worker looks every 5 minutes for any left behind by another
+    error, leaving alone those not yet there at the look before
+    (#200, #208). Which rows the last server left is settled once
     for each start, by the newest upload's id, before the worker and the
     endpoint run; the rules are in `Techat.Uploads.Thumbnailer`. A
     thumbnail is sent `private, no-cache` with
