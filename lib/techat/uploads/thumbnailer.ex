@@ -75,8 +75,11 @@ defmodule Techat.Uploads.Thumbnailer do
      that replaces a dead one reads them back, whether or not a message about
      them was lost with it. The image that was being made is not one of them:
      it is marked `interrupted` (or announced, when its outcome was already
-     saved). Before and after that, in this worker or a later one, no batch
-     and no late message has it made again: only the backfill does.
+     saved). **An image marked `interrupted` is made again only by an
+     operator's backfill, never by the running server**: no batch reads it, a
+     late message about it only has it announced, and a full queue does not
+     turn it into `queue_full`. Nor is it made before the marking has worked,
+     in this worker or a later one.
   5. **No other VM looks for these rows once it has seen a server.** A worker
      in a VM that is not a server (a command, `mix run`, `iex -S mix`) has no
      line and never reads a `pending` row it was not given. The backfill asks

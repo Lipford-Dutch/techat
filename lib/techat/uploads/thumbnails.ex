@@ -291,10 +291,18 @@ defmodule Techat.Uploads.Thumbnails do
 
   @doc false
   # Marks a row as having no thumbnail, `reason` saying why, unless it was
-  # settled meanwhile.
+  # settled meanwhile. A full queue says nothing new about one marked
+  # `interrupted`, which would be made again if it were marked `queue_full`.
   def mark_none(id, reason) do
+    row = from(u in Upload, where: u.id == ^id)
+
+    row =
+      if reason == :queue_full,
+        do: where(row, [u], is_nil(u.thumbnail_reason) or u.thumbnail_reason != "interrupted"),
+        else: row
+
     Repo.update_all(
-      unsettled(from(u in Upload, where: u.id == ^id)),
+      unsettled(row),
       set: [thumbnail_status: "none", thumbnail_reason: Atom.to_string(reason)]
     )
 

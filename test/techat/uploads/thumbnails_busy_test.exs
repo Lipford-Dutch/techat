@@ -1142,6 +1142,62 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       assert {:updated, [{"made", nil}]} = List.last(heard(message))
     end
 
+    # A worker dies making the image of a post that is not out yet. Then the
+    # post goes out, and its message to the worker comes later still.
+    for {name, full?, busy?} <- [
+          {"with room in the queue", false, false},
+          {"with the queue full", true, false},
+          {"with the queue full and the database busy", true, true}
+        ] do
+      test "4. does not have an image made again that a worker died making, #{name}", ctx do
+        {poster, upload, go_on} = paused_post(ctx)
+        look()
+        release_jobs = hold_jobs()
+        send(Thumbnailer, :look_again)
+        assert_receive {:held, _job, id}
+        assert id == upload.id
+        :sys.get_state(Thumbnailer)
+        release_jobs.()
+        kill_worker()
+        assert ctx.renders.() == [id]
+        thumbnail_config(retry_ms: 3_000)
+
+        # The database is found busy with another image.
+        if unquote(busy?) do
+          :sys.suspend(Thumbnailer)
+          post(ctx, [image(:png, 64, 32)])
+          resume = fn -> :sys.resume(Thumbnailer) end
+          while_locked(ctx, resume, fn -> :sys.suspend(Thumbnailer) end)
+          assert [_] = ctx.renders.()
+        end
+
+        if unquote(full?), do: thumbnail_config(max_queue: 0)
+        go_on.()
+        message = Task.await(poster)
+        interrupted = [{"none", "interrupted"}]
+
+        assert heard(message) ==
+                 [
+                   {:updated, interrupted},
+                   {:created, [{"pending", nil}]},
+                   {:updated, interrupted}
+                 ]
+
+        # As when the poster had read the row just before it was marked.
+        Thumbnailer.enqueue(id, ctx.member.id)
+        if unquote(busy?), do: :sys.resume(Thumbnailer)
+        state = :sys.get_state(Thumbnailer)
+        assert state.owed == if(unquote(busy?), do: [id], else: [])
+        thumbnail_config(max_queue: 50)
+        look()
+        look()
+
+        assert heard(message) == [{:updated, interrupted}]
+        assert outcomes(rows(message)) == interrupted
+        assert ctx.renders.() == []
+      end
+    end
+
     test "7. that finds the queue full and the database busy is too", ctx do
       thumbnail_config(retry_ms: 3_000)
       :sys.suspend(Thumbnailer)
