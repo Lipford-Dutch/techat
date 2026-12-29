@@ -15,11 +15,20 @@ permissions:
   contents: write
 
 env:
+  RELEASE_TAG: ${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
   OTP_VERSION: "29.1.3"
   ELIXIR_VERSION: "1.20.5"
 
 jobs:
+  tests:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      checkout_ref: ${{ github.sha }}
+
   build-macos:
+    needs: tests
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -29,14 +38,7 @@ jobs:
       # VERSION's, and the tag's when one is released.
       - name: Check the desktop version
         shell: bash
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          TAG="$RELEASE_TAG"
-          if [ -z "$TAG" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          fi
-          bash scripts/desktop-version-check.sh "$TAG"
+        run: bash scripts/desktop-version-check.sh "$RELEASE_TAG"
 
       - name: Setup Erlang/OTP & Elixir
         uses: erlef/setup-beam@v1
@@ -56,12 +58,12 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             desktop/src-tauri/target
-          key: techat-desktop-macos-${{ hashFiles('mix.lock', 'desktop/src-tauri/Cargo.toml') }}
+          key: techat-desktop-macos-${{ hashFiles('mix.lock', 'desktop/src-tauri/Cargo.lock') }}
           restore-keys: |
             techat-desktop-macos-
 
       - name: Install tauri-cli (prebuilt)
-        run: npm install -g @tauri-apps/cli@2
+        run: npm install -g @tauri-apps/cli@2.13.1
 
       - name: Build & stage self-contained Elixir OTP release
         env:
@@ -87,7 +89,7 @@ jobs:
         run: |
           chmod -R u+w src-tauri/resources src-tauri/target 2>/dev/null || true
           rm -rf src-tauri/target/release/bundle
-          tauri build --bundles app
+          tauri build --bundles app -- --locked
 
       - name: Sign, Apple-notarize, staple DMG & upload
         env:
@@ -101,15 +103,16 @@ jobs:
         run: |
           set -euo pipefail
           APPLE_SIGN_IDENTITY="${APPLE_SIGN_IDENTITY:-Developer ID Application: Keith Bloemendaal (7J7BA9AK78)}"
-          TAG="${{ inputs.release_tag }}"
-          if [ -z "$TAG" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          fi
+          TAG="$RELEASE_TAG"
           LABEL="${TAG:-dryrun}"
 
           APP_PATH="desktop/src-tauri/target/release/bundle/macos/techat.app"
           mkdir -p dist "$RUNNER_TEMP/dmg_root"
 
+          if [ -n "$TAG" ] && [ -z "$APPLE_CERT_P12" ]; then
+            echo "::error::A desktop release requires the Apple signing certificate." >&2
+            exit 1
+          fi
           if [ -n "$APPLE_CERT_P12" ]; then
             if [ -z "${APPLE_NOTARY_PASSWORD:-}" ] || [ -z "${APPLE_ID:-}" ] || [ -z "${APPLE_TEAM_ID:-}" ]; then
               echo "::error::APPLE_CERT_P12 is set, but APPLE_NOTARY_PASSWORD, APPLE_ID, or APPLE_TEAM_ID is empty. Refusing to skip notarization." >&2
@@ -149,7 +152,7 @@ jobs:
 
             # Sign all bundled BEAM/OTP Mach-O binaries and native NIF libraries first
             find "$APP_PATH/Contents/Resources" -type f \( -name "*.dylib" -o -name "*.bundle" -o -name "*.so" -o -perm +111 \) | while IFS= read -r f; do
-              if file "$f" | grep -q "Mach-O"; then
+              if [[ "$(file "$f")" == *Mach-O* ]]; then
                 codesign --force --options runtime --timestamp \
                   --entitlements "$RUNNER_TEMP/entitlements.plist" \
                   --sign "$APPLE_SIGN_IDENTITY" "$f"
@@ -215,6 +218,7 @@ jobs:
           path: dist/*
 
   build-windows:
+    needs: tests
     runs-on: windows-latest
     env:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
@@ -228,14 +232,7 @@ jobs:
       # VERSION's, and the tag's when one is released.
       - name: Check the desktop version
         shell: bash
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          TAG="$RELEASE_TAG"
-          if [ -z "$TAG" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          fi
-          bash scripts/desktop-version-check.sh "$TAG"
+        run: bash scripts/desktop-version-check.sh "$RELEASE_TAG"
 
       - name: Setup Erlang/OTP & Elixir
         uses: erlef/setup-beam@v1
@@ -255,13 +252,13 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             desktop/src-tauri/target
-          key: techat-desktop-windows-${{ hashFiles('mix.lock', 'desktop/src-tauri/Cargo.toml') }}
+          key: techat-desktop-windows-${{ hashFiles('mix.lock', 'desktop/src-tauri/Cargo.lock') }}
           restore-keys: |
             techat-desktop-windows-
 
       - name: Install tauri-cli (prebuilt)
         shell: pwsh
-        run: npm install -g @tauri-apps/cli@2
+        run: npm install -g @tauri-apps/cli@2.13.1
 
       - name: Build & stage self-contained Elixir OTP release
         shell: pwsh
@@ -294,14 +291,13 @@ jobs:
       - name: Build Techat Windows NSIS installer (Tauri v2)
         working-directory: desktop
         shell: pwsh
-        run: tauri build --bundles nsis
+        run: tauri build --bundles nsis -- --locked
 
       - name: Check Azure Artifact Signing secrets & authenticate
         id: check-azure
         shell: pwsh
         run: |
-          $tag = "${{ inputs.release_tag }}"
-          if (-not $tag -and $env:GITHUB_REF -like "refs/tags/v*") { $tag = $env:GITHUB_REF_NAME }
+          $tag = $env:RELEASE_TAG
           $label = if ($tag) { $tag } else { "dryrun" }
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
           $installer = Get-ChildItem "desktop\src-tauri\target\release\bundle\nsis\*.exe" | Select-Object -First 1
@@ -310,8 +306,10 @@ jobs:
 
           if ($env:AZURE_CLIENT_ID -and $env:AZURE_CLIENT_SECRET -and $env:AZURE_TENANT_ID) {
             az login --service-principal -u $env:AZURE_CLIENT_ID -p $env:AZURE_CLIENT_SECRET --tenant $env:AZURE_TENANT_ID --allow-no-subscriptions | Out-Null
+            if ($LASTEXITCODE) { throw "Azure sign-in failed" }
             "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           } else {
+            if ($tag) { throw "A desktop release requires Azure signing credentials." }
             "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             Write-Host "Skipping Windows signing (Azure secrets not set)."
           }
@@ -334,7 +332,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if ("${{ steps.check-azure.outputs.enabled }}" -eq "true") {
+          if ($env:RELEASE_TAG -or "${{ steps.check-azure.outputs.enabled }}" -eq "true") {
             $exe = Get-ChildItem "dist\*.exe" | Select-Object -First 1
             $sig = Get-AuthenticodeSignature $exe.FullName
             Write-Host "Signature Status: $($sig.Status) — Signer: $($sig.SignerCertificate.Subject)"
@@ -342,8 +340,7 @@ jobs:
               throw "Authenticode signature verification failed: $($sig.Status)"
             }
           }
-          $tag = "${{ inputs.release_tag }}"
-          if (-not $tag -and $env:GITHUB_REF -like "refs/tags/v*") { $tag = $env:GITHUB_REF_NAME }
+          $tag = $env:RELEASE_TAG
           if ($tag) {
             gh release view $tag -R $env:GITHUB_REPOSITORY 2>$null | Out-Null
             if ($LASTEXITCODE -eq 0) {
@@ -369,6 +366,7 @@ jobs:
           path: dist/*
 
   build-linux:
+    needs: tests
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -378,14 +376,7 @@ jobs:
       # VERSION's, and the tag's when one is released.
       - name: Check the desktop version
         shell: bash
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          TAG="$RELEASE_TAG"
-          if [ -z "$TAG" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          fi
-          bash scripts/desktop-version-check.sh "$TAG"
+        run: bash scripts/desktop-version-check.sh "$RELEASE_TAG"
 
       - name: Install Linux Tauri dependencies
         run: |
@@ -410,12 +401,12 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             desktop/src-tauri/target
-          key: techat-desktop-linux-${{ hashFiles('mix.lock', 'desktop/src-tauri/Cargo.toml') }}
+          key: techat-desktop-linux-${{ hashFiles('mix.lock', 'desktop/src-tauri/Cargo.lock') }}
           restore-keys: |
             techat-desktop-linux-
 
       - name: Install tauri-cli (prebuilt)
-        run: npm install -g @tauri-apps/cli@2
+        run: npm install -g @tauri-apps/cli@2.13.1
 
       - name: Build & stage self-contained Elixir OTP release
         env:
@@ -443,17 +434,14 @@ jobs:
         run: |
           chmod -R u+w src-tauri/resources src-tauri/target 2>/dev/null || true
           rm -rf src-tauri/target/release/bundle
-          tauri build --bundles deb,appimage
+          tauri build --bundles deb,appimage -- --locked
 
       - name: Package & upload Linux builds
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG="${{ inputs.release_tag }}"
-          if [ -z "$TAG" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          fi
+          TAG="$RELEASE_TAG"
           LABEL="${TAG:-dryrun}"
           mkdir -p dist
           # Artifact names stay Techat-<tag>-…: download links depend on them.
