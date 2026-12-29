@@ -19,18 +19,9 @@ defmodule Techat.Accounts.SessionPruning do
 
   @doc "Prunes expired sessions and reset links as of `now`."
   def prune(now \\ DateTime.utc_now(:second), batch_size \\ @batch_size) do
-    session_cutoff = DateTime.add(now, -MemberToken.session_validity_in_days(), :day)
-    reset_cutoff = DateTime.add(now, -MemberToken.reset_validity_in_hours(), :hour)
-
     %{
-      sessions:
-        from(t in MemberToken, where: t.context == "session" and t.used_at <= ^session_cutoff)
-        |> delete_in_batches(batch_size, 0),
-      resets:
-        from(t in MemberToken,
-          where: t.context == "reset_password" and t.inserted_at <= ^reset_cutoff
-        )
-        |> delete_in_batches(batch_size, 0)
+      sessions: now |> MemberToken.expired_sessions() |> delete_in_batches(batch_size, 0),
+      resets: now |> MemberToken.expired_resets() |> delete_in_batches(batch_size, 0)
     }
   end
 

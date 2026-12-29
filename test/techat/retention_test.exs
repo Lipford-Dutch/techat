@@ -179,6 +179,18 @@ defmodule Techat.RetentionTest do
       {token, session.id}
     end
 
+    # Push services' names resolve to a public address, with no DNS.
+    defp allow_push_hosts do
+      config = Application.get_env(:techat, Techat.Push, [])
+      on_exit(fn -> Application.put_env(:techat, Techat.Push, config) end)
+
+      Application.put_env(
+        :techat,
+        Techat.Push,
+        Keyword.put(config, :resolver, fn _ -> [{93, 184, 215, 14}] end)
+      )
+    end
+
     defp device!(member, token, endpoint) do
       {:ok, device} =
         Techat.Push.subscribe(
@@ -192,15 +204,7 @@ defmodule Techat.RetentionTest do
 
     test "a session unused for 30 days goes, with the device it turned on", %{owner: owner} do
       now = DateTime.utc_now(:second)
-      config = Application.get_env(:techat, Techat.Push, [])
-      on_exit(fn -> Application.put_env(:techat, Techat.Push, config) end)
-
-      Application.put_env(
-        :techat,
-        Techat.Push,
-        Keyword.put(config, :resolver, fn _ -> [{93, 184, 215, 14}] end)
-      )
-
+      allow_push_hosts()
       {old_token, old} = session!(owner, DateTime.add(now, -30 * 86_400 - 1))
       {token, current} = session!(owner, DateTime.add(now, -30 * 86_400 + 60))
       old_device = device!(owner, old_token, "https://push.example.com/old")
@@ -213,6 +217,82 @@ defmodule Techat.RetentionTest do
       assert Repo.get(MemberToken, current)
       assert Repo.get(Techat.Push.Subscription, device)
       assert {_member, _session} = Techat.Accounts.get_member_by_session_token(token)
+    end
+
+    test "signing in, the list of devices and the sweep agree to the second", %{owner: owner} do
+      # An hour from now, so the real clock decides nothing here.
+      now = DateTime.add(DateTime.utc_now(:second), 3_600)
+
+      for {offset, valid?} <- [{-1, false}, {0, false}, {1, true}],
+          # A caller's fraction of a second changes nothing.
+          now <- [now, %{now | microsecond: {999_999, 6}}] do
+        used_at = now |> DateTime.truncate(:second) |> DateTime.add(-30 * 86_400 + offset)
+        {_token, session} = session!(owner, used_at)
+
+        made_at = now |> DateTime.truncate(:second) |> DateTime.add(-24 * 3_600 + offset)
+        {_encoded, record} = MemberToken.build_reset_token(owner)
+        reset = Repo.insert!(%{record | inserted_at: made_at}).id
+
+        live = fn query, id -> Repo.exists?(from(t in query, where: t.id == ^id)) end
+        assert {offset, live.(MemberToken.live_sessions(now), session)} == {offset, valid?}
+        assert {offset, live.(MemberToken.live_resets(now), reset)} == {offset, valid?}
+
+        SessionPruning.prune(now)
+        assert {offset, live.(MemberToken, session)} == {offset, valid?}
+        assert {offset, live.(MemberToken, reset)} == {offset, valid?}
+      end
+    end
+
+    # The same through the functions the pages call. They read the clock
+    # themselves, so a try is kept only if it stayed within one second.
+    test "at the exact cutoff a session and a reset link are already refused", %{owner: owner} do
+      within_a_second = fn try_it, again ->
+        now = DateTime.utc_now(:second)
+        result = try_it.(now)
+        if DateTime.utc_now(:second) == now, do: result, else: again.(try_it, again)
+      end
+
+      for {offset, valid?} <- [{-1, false}, {0, false}, {5, true}] do
+        result =
+          within_a_second.(
+            fn now ->
+              {token, id} = session!(owner, DateTime.add(now, -30 * 86_400 + offset))
+              {encoded, record} = MemberToken.build_reset_token(owner)
+              Repo.insert!(%{record | inserted_at: DateTime.add(now, -24 * 3_600 + offset)})
+              {:ok, reset} = MemberToken.reset_token_query(encoded)
+              listed = Techat.Accounts.list_sessions(Scope.for_member(owner), nil)
+
+              {Techat.Accounts.get_member_by_session_token(token) != nil,
+               Enum.any?(listed, &(&1.id == id)), Repo.exists?(reset)}
+            end,
+            within_a_second
+          )
+
+        assert {offset, result} == {offset, {valid?, valid?, valid?}}
+      end
+    end
+
+    test "signing in again does not bring the device back; turning notifications on does",
+         %{owner: owner} do
+      allow_push_hosts()
+      scope = Scope.for_member(owner)
+      now = DateTime.utc_now(:second)
+      browser = FakePush.subscription_params(FakePush.browser(), "https://push.example.com/back")
+
+      {old_token, _} = session!(owner, now)
+      {:ok, _} = Techat.Push.subscribe(scope, browser, old_token)
+      Repo.update_all(MemberToken, set: [used_at: DateTime.add(now, -31 * 86_400)])
+      Sweeper.sweep(now)
+
+      # The browser still holds its subscription and offers it to the new session.
+      token = Techat.Accounts.generate_session_token(owner)
+      assert {:ok, 0} = Techat.Push.adopt_device(scope, token, browser)
+      assert Techat.Push.list_devices(scope) == []
+
+      assert {:ok, device} = Techat.Push.subscribe(scope, browser, token)
+      assert [%{id: id}] = Techat.Push.list_devices(scope)
+      assert id == device.id
+      assert device.session_token_id == Techat.Accounts.session_token_id(owner.id, token)
     end
 
     test "a reset link past its 24 hours goes; a live one and agent tokens stay",

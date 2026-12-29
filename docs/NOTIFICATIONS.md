@@ -148,7 +148,8 @@ address. techat sends nothing else to anyone.
 - A device the push service reports gone (404 or 410), or whose keys cannot
   be used, is removed at once; a device that keeps failing otherwise is
   removed after a week. A device goes with its sign-in, which ends after 30
-  days without opening techat. A device whose push service does not answer in time
+  days without opening techat; after signing in again, turn notifications on
+  for that device again. A device whose push service does not answer in time
   is skipped for five minutes, doubling to an hour, until it answers again.
 - Each person has at most one send in flight, so one person's slow push
   service never holds up anyone else's notifications.

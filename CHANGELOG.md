@@ -9,7 +9,7 @@ What changed in each version of techat. The version is in `VERSION`.
 - Fresh checkouts can download Tailwind during `mix setup` with GitHub’s longer certificate chain. (#178)
 - `compose.yml` passes on every setting in `docs/CONFIG.md` that applies to Docker. `TECHAT_AGENT_DISCOVERY`, `TECHAT_HELP_URL`, `TECHAT_THUMBNAIL_MAX_MEGAPIXELS`, `TECHAT_THUMBNAIL_MAX_DECODE_MB`, `TECHAT_MAX_RESTORE_GB`, `TECHAT_WORK_QUEUE_TIMEOUT_HOURS` and `POOL_SIZE` in `.env` were ignored.
 - The connector no longer reports a finished session twice when another session ends while it is still stopping what the first left running.
-- A session unused for 30 days, already signed out, is now deleted within the hour, and the push device it turned on goes with it, so that browser gets no more notifications until someone signs in there again. Expired password reset links are deleted too.
+- A session unused for 30 days, already signed out, is now deleted within the hour, and the push device it turned on goes with it, so that browser gets no more notifications. To get them again there, sign in and turn notifications on for the device again. Expired password reset links are deleted too.
 - A malformed signed thumbnail address answers 400 with `Referrer-Policy: no-referrer`, as a malformed download address does, instead of 401.
 
 ## 1.4.0
