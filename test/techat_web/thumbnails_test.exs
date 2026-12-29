@@ -6,15 +6,15 @@ defmodule TechatWeb.ThumbnailsTest do
   headers; agents get a signed `thumbnail_url`; and the photo picker asks
   for the four types only.
   """
-  # The thumbnail worker is outside each test: the sandbox is shared.
   use TechatWeb.ApiCase, async: false
+  use Techat.ThumbnailCase
 
   import Phoenix.LiveViewTest
   import Ecto.Query, only: [from: 2]
   import Techat.ImageFixtures
 
   alias Techat.{Chat, Repo}
-  alias Techat.Uploads.{Thumbnailer, Thumbnails, Upload}
+  alias Techat.Uploads.{Thumbnailer, Upload}
   alias TechatWeb.Api.{AgentAuth, FileAddress}
 
   @types [
@@ -23,13 +23,6 @@ defmodule TechatWeb.ThumbnailsTest do
     {:gif, "loop.gif", "image/gif"},
     {:webp, "pic.webp", "image/webp"}
   ]
-
-  setup do
-    old = Application.get_env(:techat, Thumbnails, [])
-    Application.put_env(:techat, Thumbnails, Keyword.put(old, :auto, true))
-    on_exit(fn -> Application.put_env(:techat, Thumbnails, old) end)
-    :ok
-  end
 
   defp settled(message_id, ms \\ 10_000) do
     uploads = Repo.all(from(u in Upload, where: u.message_id == ^message_id, order_by: u.id))
@@ -165,7 +158,7 @@ defmodule TechatWeb.ThumbnailsTest do
       general: general,
       token: token
     } do
-      Application.put_env(:techat, Thumbnails, auto: false)
+      thumbnail_config(auto: false)
       file = temp_file(image(:png, 40, 30), "later.png")
 
       {:ok, message} =
@@ -229,8 +222,7 @@ defmodule TechatWeb.ThumbnailsTest do
       start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
       :sys.suspend(Thumbnailer)
       upload = send_image(ctx, image(:png, 64, 32), "queued.png")
-      :ok = Supervisor.terminate_child(Techat.Supervisor, Thumbnailer)
-      {:ok, _} = Supervisor.restart_child(Techat.Supervisor, Thumbnailer)
+      restart_worker()
       assert_no_preview(ctx, upload, "interrupted")
     end
 
@@ -358,12 +350,6 @@ defmodule TechatWeb.ThumbnailsTest do
       # The general picker still takes any file.
       refute has_element?(view, ~s(#attach-form input[accept]))
     end
-  end
-
-  defp thumbnail_config(opts) do
-    old = Application.get_env(:techat, Thumbnails, [])
-    Application.put_env(:techat, Thumbnails, Keyword.merge(old, opts))
-    on_exit(fn -> Application.put_env(:techat, Thumbnails, old) end)
   end
 
   defp send_image(ctx, content, name) do

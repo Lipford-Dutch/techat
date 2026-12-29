@@ -6,8 +6,8 @@ defmodule Techat.Uploads.ThumbnailsTest do
   the worker survives a crash, a timeout and a full queue; removing a
   message removes its thumbnails; the backfill and the backup carry on.
   """
-  # The worker is one process outside each test: the sandbox is shared.
   use Techat.DataCase, async: false
+  use Techat.ThumbnailCase
 
   import Techat.ImageFixtures
 
@@ -18,16 +18,9 @@ defmodule Techat.Uploads.ThumbnailsTest do
   alias Techat.Uploads.Thumbnails.Vips
 
   setup do
-    thumbnail_config(auto: true)
     member = member_fixture(%{name: "Sam"})
     {:ok, general} = Chat.get_room(Scope.for_member(member), "general")
     %{member: member, scope: Scope.for_member(member), general: general}
-  end
-
-  defp thumbnail_config(opts) do
-    old = Application.get_env(:techat, Thumbnails, [])
-    Application.put_env(:techat, Thumbnails, Keyword.merge(old, opts))
-    on_exit(fn -> Application.put_env(:techat, Thumbnails, old) end)
   end
 
   defp post(ctx, files) do
@@ -612,16 +605,6 @@ defmodule Techat.Uploads.ThumbnailsTest do
       [upload] = Repo.all(from(u in Upload, where: u.message_id == ^message.id))
       assert {upload.thumbnail_status, upload.thumbnail_reason} == {"pending", nil}
     end
-  end
-
-  # Stops the worker and starts a new one, as the supervisor does after a
-  # crash, without counting against its restart limit (a test that killed
-  # it a few times would take the whole app down).
-  defp restart_worker do
-    old = Process.whereis(Thumbnailer)
-    :ok = Supervisor.terminate_child(Techat.Supervisor, Thumbnailer)
-    {:ok, new} = Supervisor.restart_child(Techat.Supervisor, Thumbnailer)
-    assert new != old
   end
 
   describe "removing" do
