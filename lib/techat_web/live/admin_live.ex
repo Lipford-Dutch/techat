@@ -21,10 +21,7 @@ defmodule TechatWeb.AdminLive do
       Phoenix.PubSub.subscribe(Techat.PubSub, Webhooks.topic())
     end
 
-    {zone, clock} =
-      if connected?(socket),
-        do: Times.from_connect_params(get_connect_params(socket)),
-        else: Times.from_connect_params(nil)
+    {zone, clock} = Times.from_connect_params(get_connect_params(socket))
 
     if connected?(socket), do: Phoenix.PubSub.subscribe(Techat.PubSub, Instance.topic())
 
@@ -321,9 +318,16 @@ defmodule TechatWeb.AdminLive do
             </button>
           </form>
         </details>
-        <.secret_box :if={@pair_code} id="pair-code" label="Pairing code" value={@pair_code}>
+        <.one_time_box
+          :if={@pair_code}
+          id="pair-code"
+          label="Pairing code"
+          value={@pair_code}
+          value_id="pair-code-value"
+          note_id="pair-code-copied"
+        >
           Use once within 10 minutes with {Techat.Link.origin()}.
-        </.secret_box>
+        </.one_time_box>
       </section>
       <section aria-labelledby="webhooks-heading" class="space-y-3 border-t border-line pt-6">
         <h2 id="webhooks-heading" class="text-author font-semibold">Outbound webhooks</h2>
@@ -522,9 +526,16 @@ defmodule TechatWeb.AdminLive do
           <.button variant="primary" phx-disable-with="Adding…">Add webhook</.button>
         </.form>
 
-        <.secret_box :if={@new_secret} id="new-secret" label="Signing secret" value={@new_secret}>
+        <.one_time_box
+          :if={@new_secret}
+          id="new-secret"
+          label="Signing secret"
+          value={@new_secret}
+          value_id="new-secret-value"
+          note_id="new-secret-copied"
+        >
           This is the only time the secret is shown. Give it to the receiving app.
-        </.secret_box>
+        </.one_time_box>
       </section>
 
       <section aria-labelledby="alerts-heading" class="space-y-3 border-t border-line pt-6">
@@ -631,41 +642,6 @@ defmodule TechatWeb.AdminLive do
         </.button>
       </section>
     </Layouts.app>
-    """
-  end
-
-  attr :id, :string, required: true
-  attr :label, :string, required: true
-  attr :value, :string, required: true
-  slot :inner_block
-
-  defp secret_box(assigns) do
-    ~H"""
-    <div id={@id} class="one-time grid max-w-[520px] gap-2 rounded-md bg-base-200 p-4">
-      <.field_label for={"#{@id}-value"}>{@label}</.field_label>
-      <div class="one-time__row flex gap-2">
-        <input
-          id={"#{@id}-value"}
-          type="text"
-          readonly
-          value={@value}
-          class="input w-full text-code font-mono"
-        />
-        <button
-          type="button"
-          class="btn"
-          phx-click={
-            JS.dispatch("techat:copy", to: "##{@id}-value", detail: %{note: "#{@id}-copied"})
-          }
-        >
-          Copy
-        </button>
-      </div>
-      <p id={"#{@id}-copied"} class="hidden text-meta font-medium text-success" aria-live="polite">
-        Copied.
-      </p>
-      <p class="text-meta font-medium text-ink-muted">{render_slot(@inner_block)}</p>
-    </div>
     """
   end
 
@@ -1076,9 +1052,7 @@ defmodule TechatWeb.AdminLive do
     assigns = assign(assigns, :dt, dt)
 
     ~H"""
-    <time :if={@dt} datetime={Times.iso(@dt)} title={Times.full(@dt, @zone, @clock)}>
-      {Times.short(@dt, @zone, @clock)}
-    </time>
+    <.short_time :if={@dt} at={@dt} zone={@zone} clock={@clock} />
     <span :if={is_nil(@dt) and is_binary(@at)}>{@at}</span>
     """
   end

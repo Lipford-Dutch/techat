@@ -26,9 +26,14 @@ defmodule TechatWeb.PushController do
 
   alias Techat.Push
 
-  def renew(conn, params) do
+  def renew(conn, params), do: answer(conn, &Push.renew_device(&1, &2, params))
+
+  def adopt(conn, params), do: answer(conn, &Push.adopt_device(&1, &2, params))
+
+  # Runs `call` with the signed-in member's scope and session token, for a
+  # JSON request from this app's own pages.
+  defp answer(conn, call) do
     scope = conn.assigns.current_scope
-    token = get_session(conn, :member_token)
 
     cond do
       not json?(conn) ->
@@ -41,34 +46,11 @@ defmodule TechatWeb.PushController do
         send_resp(conn, 404, "")
 
       true ->
-        case Push.renew_device(scope, token, params) do
-          {:ok, _device} -> send_resp(conn, 204, "")
+        case call.(scope, get_session(conn, :member_token)) do
+          {:ok, _} -> send_resp(conn, 204, "")
           {:error, :not_found} -> send_resp(conn, 404, "")
           {:error, :too_fast} -> send_resp(conn, 429, "")
           {:error, :endpoint_taken} -> send_resp(conn, 409, "")
-          {:error, _reason} -> send_resp(conn, 400, "")
-        end
-    end
-  end
-
-  def adopt(conn, params) do
-    scope = conn.assigns.current_scope
-    token = get_session(conn, :member_token)
-
-    cond do
-      not json?(conn) ->
-        send_resp(conn, 415, "")
-
-      not same_origin?(conn) ->
-        send_resp(conn, 403, "")
-
-      is_nil(scope) ->
-        send_resp(conn, 404, "")
-
-      true ->
-        case Push.adopt_device(scope, token, params) do
-          {:ok, _count} -> send_resp(conn, 204, "")
-          {:error, :not_found} -> send_resp(conn, 404, "")
           {:error, _reason} -> send_resp(conn, 400, "")
         end
     end

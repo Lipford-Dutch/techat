@@ -21,10 +21,7 @@ defmodule TechatWeb.NotificationsLive do
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
 
-    {zone, clock} =
-      if connected?(socket),
-        do: Times.from_connect_params(get_connect_params(socket)),
-        else: Times.from_connect_params(nil)
+    {zone, clock} = Times.from_connect_params(get_connect_params(socket))
 
     {:ok,
      socket
@@ -154,22 +151,10 @@ defmodule TechatWeb.NotificationsLive do
             </div>
             <p class="flex flex-wrap gap-x-3 text-meta font-medium text-ink-muted">
               <span>
-                Added
-                <time
-                  datetime={Times.iso(device.inserted_at)}
-                  title={Times.full(device.inserted_at, @zone, @clock)}
-                >
-                  {Times.short(device.inserted_at, @zone, @clock)}
-                </time>
+                Added <.short_time at={device.inserted_at} zone={@zone} clock={@clock} />
               </span>
               <span :if={device.last_used_at}>
-                Last used
-                <time
-                  datetime={Times.iso(device.last_used_at)}
-                  title={Times.full(device.last_used_at, @zone, @clock)}
-                >
-                  {Times.short(device.last_used_at, @zone, @clock)}
-                </time>
+                Last used <.short_time at={device.last_used_at} zone={@zone} clock={@clock} />
               </span>
               <span :if={!device.last_used_at}>Not used yet</span>
             </p>
@@ -416,9 +401,7 @@ defmodule TechatWeb.NotificationsLive do
     do:
       "Notifications are blocked for techat in this browser. Allow them in the browser's settings for this site, then reload this page."
 
-  defp state_text("subscribed", nil), do: "Notifications are off on this device."
-
-  defp state_text("subscribed", current),
+  defp state_text("subscribed", current) when not is_nil(current),
     do: "Notifications are on for this device (#{current.name})."
 
   defp state_text(_off, _current), do: "Notifications are off on this device."

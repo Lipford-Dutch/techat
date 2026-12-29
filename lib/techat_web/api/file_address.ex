@@ -45,54 +45,37 @@ defmodule TechatWeb.Api.FileAddress do
   with no bearer token (a page or a test). `:signed_at` (seconds) is for
   tests.
   """
-  def url(upload_id, scope, opts \\ [])
-
-  def url(
-        upload_id,
-        %Scope{member: %Member{id: member_id}, credential: {_, _} = credential},
-        opts
-      )
-      when is_integer(upload_id) do
-    token =
-      Phoenix.Token.encrypt(
-        TechatWeb.Endpoint,
-        @salt,
-        {upload_id, member_id, credential},
-        Keyword.take(opts, [:signed_at]) ++ [max_age: @max_age]
-      )
-
-    TechatWeb.Endpoint.url() <>
-      "/api/files/#{upload_id}/download?" <> URI.encode_query(%{"token" => token})
-  end
-
-  def url(_upload_id, _scope, _opts), do: nil
+  def url(upload_id, scope, opts \\ []), do: address(upload_id, scope, "download", @salt, opts)
 
   @doc """
   The address of `upload_id`'s thumbnail (`/api/files/:id/thumbnail`), made
   and checked as `url/3`'s, under its own salt so neither address opens the
   other; nil as `url/3` is.
   """
-  def thumbnail_url(upload_id, scope, opts \\ [])
+  def thumbnail_url(upload_id, scope, opts \\ []),
+    do: address(upload_id, scope, "thumbnail", @thumbnail_salt, opts)
 
-  def thumbnail_url(
-        upload_id,
-        %Scope{member: %Member{id: member_id}, credential: {_, _} = credential},
-        opts
-      )
-      when is_integer(upload_id) do
+  defp address(
+         upload_id,
+         %Scope{member: %Member{id: member_id}, credential: {_, _} = credential},
+         path,
+         salt,
+         opts
+       )
+       when is_integer(upload_id) do
     token =
       Phoenix.Token.encrypt(
         TechatWeb.Endpoint,
-        @thumbnail_salt,
+        salt,
         {upload_id, member_id, credential},
         Keyword.take(opts, [:signed_at]) ++ [max_age: @max_age]
       )
 
     TechatWeb.Endpoint.url() <>
-      "/api/files/#{upload_id}/thumbnail?" <> URI.encode_query(%{"token" => token})
+      "/api/files/#{upload_id}/#{path}?" <> URI.encode_query(%{"token" => token})
   end
 
-  def thumbnail_url(_upload_id, _scope, _opts), do: nil
+  defp address(_upload_id, _scope, _path, _salt, _opts), do: nil
 
   @doc """
   The attachment an address names (`:file`, or `:thumbnail` for a

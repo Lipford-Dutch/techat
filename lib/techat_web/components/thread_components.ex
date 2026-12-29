@@ -8,13 +8,12 @@ defmodule TechatWeb.ThreadComponents do
   use Phoenix.Component
   use TechatWeb, :verified_routes
 
-  import TechatWeb.CoreComponents, only: [icon: 1]
+  import TechatWeb.CoreComponents, only: [icon: 1, short_time: 1]
   import TechatWeb.MemberComponents, only: [avatar: 1, member_name: 1]
   import TechatWeb.MessageComponents, only: [message: 1]
   import TechatWeb.MessageGroupComponents, only: [message_group: 1]
 
   alias Phoenix.LiveView.JS
-  alias TechatWeb.Times
 
   @doc "The path of a message's thread: its own, or its parent's for a reply."
   def thread_path(room, message),
@@ -77,14 +76,13 @@ defmodule TechatWeb.ThreadComponents do
         member={@message.last_replier}
         class="font-medium text-ink-muted"
       />
-      <time
+      <.short_time
         :if={@message.last_reply_at}
-        datetime={Times.iso(@message.last_reply_at)}
-        title={Times.full(@message.last_reply_at, @zone, @clock)}
+        at={@message.last_reply_at}
+        zone={@zone}
+        clock={@clock}
         class="font-medium text-ink-muted"
-      >
-        {Times.short(@message.last_reply_at, @zone, @clock)}
-      </time>
+      />
     </.link>
     """
   end

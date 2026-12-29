@@ -43,10 +43,3 @@ defmodule TechatWeb.Api.AdminController do
     }
   end
 end
-
-defmodule TechatWeb.Api.AdminController.RequireAdmin do
-  @moduledoc false
-  @behaviour Plug
-  def init(opts), do: opts
-  def call(conn, opts), do: TechatWeb.Api.AdminController.require_admin(conn, opts)
-end

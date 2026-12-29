@@ -149,7 +149,7 @@ defmodule TechatWeb.Api.FileController do
 
     posted? = match?({:ok, _}, result)
 
-    case replayed(result, scope) do
+    case MessageController.replayed(result, scope) do
       {:ok, message} ->
         {:ok, message} = Chat.get_message(scope, message.id)
 
@@ -169,9 +169,6 @@ defmodule TechatWeb.Api.FileController do
   defp also(value) when value in ["true", "1", "on"], do: {:ok, true}
   defp also(value) when value in ["false", "0", ""], do: {:ok, false}
   defp also(_), do: {:error, {:bad_param, "also_send_to_room"}}
-
-  defp replayed({:replay, id}, scope), do: Chat.get_message(scope, id)
-  defp replayed(result, _scope), do: result
 
   defp idempotency_key(conn), do: MessageController.idempotency_key(conn)
 

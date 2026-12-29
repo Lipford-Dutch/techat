@@ -310,11 +310,7 @@ defmodule TechatWeb.Mcp.Protocol do
       if era == :modern do
         result
         |> Map.put("resultType", "complete")
-        |> Map.update(
-          "_meta",
-          %{"io.modelcontextprotocol/serverInfo" => @server_info},
-          & &1
-        )
+        |> Map.put_new("_meta", %{"io.modelcontextprotocol/serverInfo" => @server_info})
       else
         result
       end

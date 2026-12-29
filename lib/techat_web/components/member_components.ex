@@ -203,13 +203,7 @@ defmodule TechatWeb.MemberComponents do
     ~H"""
     <span :if={is_nil(@at)}>Not active yet</span>
     <span :if={@at}>
-      Last active
-      <time
-        datetime={TechatWeb.Times.iso(@at)}
-        title={TechatWeb.Times.full(@at, @zone, @clock)}
-      >
-        {TechatWeb.Times.short(@at, @zone, @clock)}
-      </time>
+      Last active <TechatWeb.CoreComponents.short_time at={@at} zone={@zone} clock={@clock} />
     </span>
     """
   end

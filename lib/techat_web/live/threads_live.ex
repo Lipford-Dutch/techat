@@ -14,10 +14,7 @@ defmodule TechatWeb.ThreadsLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    {zone, clock} =
-      if connected?(socket),
-        do: Times.from_connect_params(get_connect_params(socket)),
-        else: Times.from_connect_params(nil)
+    {zone, clock} = Times.from_connect_params(get_connect_params(socket))
 
     # `threads_listener` asks the sidebar hook to pass `:threads_changed` on.
     {:ok, assign(socket, page_title: "Threads", zone: zone, clock: clock, threads_listener: true)}
@@ -97,12 +94,7 @@ defmodule TechatWeb.ThreadsLive do
               {replies(parent.reply_count)}
               <span :if={parent.last_reply_at}>
                 · last reply
-                <time
-                  datetime={Times.iso(parent.last_reply_at)}
-                  title={Times.full(parent.last_reply_at, @zone, @clock)}
-                >
-                  {Times.short(parent.last_reply_at, @zone, @clock, @now)}
-                </time>
+                <.short_time at={parent.last_reply_at} zone={@zone} clock={@clock} now={@now} />
               </span>
             </p>
           </div>

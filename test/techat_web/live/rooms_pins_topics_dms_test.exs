@@ -175,7 +175,7 @@ defmodule TechatWeb.RoomsPinsTopicsDmsTest do
              ~s(#agent-room-#{ops.id} button[phx-click="remove_room"][data-confirm="Claude leaves #ops, and its waiting questions there are withdrawn."])
            )
 
-    render_click(agent_view, "remove_room", %{"room-id" => "999999"})
+    render_click(agent_view, "remove_room", %{"room_id" => "999999"})
     assert render(agent_view) =~ "Could not remove Claude from that room."
 
     render_click(agent_view, "revoke", %{"id" => "999999"})

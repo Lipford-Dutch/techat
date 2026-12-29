@@ -22,10 +22,7 @@ defmodule TechatWeb.WorkLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    {zone, clock} =
-      if connected?(socket),
-        do: Times.from_connect_params(get_connect_params(socket)),
-        else: Times.from_connect_params(nil)
+    {zone, clock} = Times.from_connect_params(get_connect_params(socket))
 
     {:ok,
      socket
@@ -161,12 +158,7 @@ defmodule TechatWeb.WorkLive do
               asked by {r.requester.name}
             </span>
             <span class="min-w-0 max-w-full truncate" title={r.room.name}>in {r.room.name}</span>
-            <time
-              datetime={Times.iso(r.inserted_at)}
-              title={Times.full(r.inserted_at, @zone, @clock)}
-            >
-              {Times.short(r.inserted_at, @zone, @clock)}
-            </time>
+            <.short_time at={r.inserted_at} zone={@zone} clock={@clock} />
             <span :if={duration = ran_for(r)} class="tabular-nums">
               {duration}
             </span>

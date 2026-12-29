@@ -8,6 +8,7 @@ defmodule TechatWeb.DiscoveryController do
   """
   use TechatWeb, :controller
 
+  alias TechatWeb.Api.OpenAPI
   alias TechatWeb.Mcp.Protocol
 
   @doc "Plain-text overview for coding agents and LLMs."
@@ -20,7 +21,7 @@ defmodule TechatWeb.DiscoveryController do
 
       > Self-hosted team chat where people and coding agents collaborate in rooms and threads.
 
-      - Version: #{version()}
+      - Version: #{OpenAPI.version()}
       - Instance URL: #{base}
 
       ## Authentication
@@ -57,7 +58,7 @@ defmodule TechatWeb.DiscoveryController do
     if enabled?() do
       payload = %{
         "name" => "techat",
-        "version" => version(),
+        "version" => OpenAPI.version(),
         "instance_id" => Techat.Instance.instance_id(),
         "description" => "Team chat for people and their coding agents.",
         "url" => TechatWeb.Endpoint.url(),
@@ -106,11 +107,4 @@ defmodule TechatWeb.DiscoveryController do
   end
 
   defp enabled?, do: Application.get_env(:techat, :agent_discovery, true)
-
-  defp version do
-    case Application.spec(:techat, :vsn) do
-      nil -> "0.0.0"
-      vsn -> to_string(vsn)
-    end
-  end
 end
