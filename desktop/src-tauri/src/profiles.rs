@@ -44,6 +44,17 @@ pub struct RemoteProfileRecord {
     pub url: String,
 }
 
+impl From<&RemoteProfileRecord> for ServerProfile {
+    fn from(rec: &RemoteProfileRecord) -> Self {
+        Self {
+            id: rec.id.clone(),
+            name: rec.name.clone(),
+            mode: ServerMode::Remote,
+            url: Some(rec.url.clone()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileStore {
     #[serde(default = "default_version")]
@@ -489,16 +500,8 @@ impl ProfileStore {
     }
 
     pub fn all_profiles(&self) -> Vec<ServerProfile> {
-        let mut list = Vec::with_capacity(1 + self.remote_profiles.len());
-        list.push(ServerProfile::local());
-        for rec in &self.remote_profiles {
-            list.push(ServerProfile {
-                id: rec.id.clone(),
-                name: rec.name.clone(),
-                mode: ServerMode::Remote,
-                url: Some(rec.url.clone()),
-            });
-        }
+        let mut list = vec![ServerProfile::local()];
+        list.extend(self.remote_profiles.iter().map(ServerProfile::from));
         list
     }
 
@@ -509,12 +512,7 @@ impl ProfileStore {
         self.remote_profiles
             .iter()
             .find(|p| p.id == id)
-            .map(|rec| ServerProfile {
-                id: rec.id.clone(),
-                name: rec.name.clone(),
-                mode: ServerMode::Remote,
-                url: Some(rec.url.clone()),
-            })
+            .map(ServerProfile::from)
     }
 
     pub fn active_profile(&self) -> ServerProfile {
@@ -548,12 +546,7 @@ impl ProfileStore {
             name: clean_name,
             url: canonical_url,
         };
-        let profile = ServerProfile {
-            id: rec.id.clone(),
-            name: rec.name.clone(),
-            mode: ServerMode::Remote,
-            url: Some(rec.url.clone()),
-        };
+        let profile = ServerProfile::from(&rec);
         self.remote_profiles.push(rec);
         Ok(profile)
     }
@@ -586,12 +579,7 @@ impl ProfileStore {
             .ok_or_else(|| format!("Server profile '{id}' was not found."))?;
         rec.name = normalize_profile_name(name, &canonical_url);
         rec.url = canonical_url;
-        Ok(ServerProfile {
-            id: rec.id.clone(),
-            name: rec.name.clone(),
-            mode: ServerMode::Remote,
-            url: Some(rec.url.clone()),
-        })
+        Ok(ServerProfile::from(&*rec))
     }
 
     /// Removes a remote profile and saves the rest to `path`. When the save
@@ -626,12 +614,6 @@ impl ProfileStore {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RuntimeSnapshot {
-    pub local_port: Option<u16>,
-    pub active_origin: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SwitchPlan {
     /// Reuse the already-running local techat server on `port`.
     ReuseLocal { port: u16, origin: String },
@@ -639,30 +621,35 @@ pub enum SwitchPlan {
     StartLocal,
     /// Stop the local techat server (if running) and connect to the remote origin.
     ConnectRemote {
-        stop_local: bool,
         origin: String,
         profile_name: String,
     },
 }
 
-/// Computes the lifecycle transition for activating `target`.
-pub fn plan_switch(
-    runtime: &RuntimeSnapshot,
-    target: &ServerProfile,
+/// Plans the switch to `target`. A local server that does not answer its
+/// health check is forgotten first, so its port is never reused.
+pub fn forget_unhealthy_and_plan(
+    local_port: &mut Option<u16>,
     local_is_healthy: bool,
+    target: &ServerProfile,
 ) -> Result<SwitchPlan, String> {
+    if !local_is_healthy {
+        *local_port = None;
+    }
+    plan_switch(*local_port, target)
+}
+
+/// Computes the lifecycle transition for activating `target`. `local_port`
+/// is the local server's port, only when that server answers its health check.
+fn plan_switch(local_port: Option<u16>, target: &ServerProfile) -> Result<SwitchPlan, String> {
     match target.mode {
-        ServerMode::Local => {
-            if let Some(port) = runtime.local_port {
-                if local_is_healthy {
-                    return Ok(SwitchPlan::ReuseLocal {
-                        port,
-                        origin: format!("http://127.0.0.1:{port}"),
-                    });
-                }
-            }
-            Ok(SwitchPlan::StartLocal)
-        }
+        ServerMode::Local => Ok(match local_port {
+            Some(port) => SwitchPlan::ReuseLocal {
+                port,
+                origin: format!("http://127.0.0.1:{port}"),
+            },
+            None => SwitchPlan::StartLocal,
+        }),
         ServerMode::Remote => {
             let raw = target
                 .url
@@ -670,7 +657,6 @@ pub fn plan_switch(
                 .ok_or_else(|| "Remote profile is missing a server URL.".to_string())?;
             let origin = validate_and_normalize_origin(raw)?;
             Ok(SwitchPlan::ConnectRemote {
-                stop_local: runtime.local_port.is_some(),
                 origin,
                 profile_name: target.name.clone(),
             })
@@ -681,19 +667,9 @@ pub fn plan_switch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::env;
 
     fn temp_config_path(label: &str) -> std::path::PathBuf {
-        let mut bytes = [0u8; 6];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let mut suffix = String::new();
-        for b in bytes {
-            use std::fmt::Write as _;
-            let _ = write!(&mut suffix, "{b:02x}");
-        }
-        env::temp_dir()
-            .join(format!("techat-desktop-test-{label}-{suffix}"))
-            .join("server-profiles.json")
+        crate::test_dirs::temp_path(label).join("server-profiles.json")
     }
 
     #[test]
@@ -1396,25 +1372,13 @@ mod tests {
             url: Some("https://techat.example.org".to_string()),
         };
 
-        // Initial launch to local: starts local server.
-        let empty = RuntimeSnapshot {
-            local_port: None,
-            active_origin: None,
-        };
-        assert_eq!(
-            plan_switch(&empty, &local, false).unwrap(),
-            SwitchPlan::StartLocal
-        );
+        // No healthy local server: starts one.
+        assert_eq!(plan_switch(None, &local).unwrap(), SwitchPlan::StartLocal);
 
         // Local running -> Remote: stops local server and connects to remote.
-        let running_local = RuntimeSnapshot {
-            local_port: Some(41234),
-            active_origin: Some("http://127.0.0.1:41234".to_string()),
-        };
         assert_eq!(
-            plan_switch(&running_local, &remote, true).unwrap(),
+            plan_switch(Some(41234), &remote).unwrap(),
             SwitchPlan::ConnectRemote {
-                stop_local: true,
                 origin: "https://techat.example.org".to_string(),
                 profile_name: "Team chat".to_string(),
             }
@@ -1422,21 +1386,11 @@ mod tests {
 
         // Local running -> Local healthy: reuses existing local server.
         assert_eq!(
-            plan_switch(&running_local, &local, true).unwrap(),
+            plan_switch(Some(41234), &local).unwrap(),
             SwitchPlan::ReuseLocal {
                 port: 41234,
                 origin: "http://127.0.0.1:41234".to_string(),
             }
-        );
-
-        // Remote -> Local: starts local server.
-        let on_remote = RuntimeSnapshot {
-            local_port: None,
-            active_origin: Some("https://techat.example.org".to_string()),
-        };
-        assert_eq!(
-            plan_switch(&on_remote, &local, false).unwrap(),
-            SwitchPlan::StartLocal
         );
     }
 
@@ -1493,6 +1447,28 @@ mod tests {
         );
     }
 
+    // Open on the local workspace while its server runs but fails its check.
+    #[test]
+    fn an_unhealthy_local_server_is_started_again_not_reused() {
+        let local = ServerProfile::local();
+
+        let mut port = Some(41234);
+        let plan = forget_unhealthy_and_plan(&mut port, false, &local).unwrap();
+        assert_eq!(port, None);
+        assert_eq!(plan, SwitchPlan::StartLocal);
+
+        let mut port = Some(41234);
+        let plan = forget_unhealthy_and_plan(&mut port, true, &local).unwrap();
+        assert_eq!(port, Some(41234));
+        assert_eq!(
+            plan,
+            SwitchPlan::ReuseLocal {
+                port: 41234,
+                origin: "http://127.0.0.1:41234".to_string(),
+            }
+        );
+    }
+
     #[test]
     fn switch_plan_remote_to_remote_and_errors() {
         let other = ServerProfile {
@@ -1501,39 +1477,24 @@ mod tests {
             mode: ServerMode::Remote,
             url: Some("https://chat.example.net:8443/".to_string()),
         };
-        let on_remote = RuntimeSnapshot {
-            local_port: None,
-            active_origin: Some("https://techat.example.org".to_string()),
-        };
         assert_eq!(
-            plan_switch(&on_remote, &other, false).unwrap(),
+            plan_switch(None, &other).unwrap(),
             SwitchPlan::ConnectRemote {
-                stop_local: false,
                 origin: "https://chat.example.net:8443".to_string(),
                 profile_name: "Other".to_string(),
             }
-        );
-
-        // Local port recorded but unhealthy: start a fresh local server.
-        let stale_local = RuntimeSnapshot {
-            local_port: Some(41234),
-            active_origin: None,
-        };
-        assert_eq!(
-            plan_switch(&stale_local, &ServerProfile::local(), false).unwrap(),
-            SwitchPlan::StartLocal
         );
 
         let missing_url = ServerProfile {
             url: None,
             ..other.clone()
         };
-        assert!(plan_switch(&on_remote, &missing_url, false).is_err());
+        assert!(plan_switch(None, &missing_url).is_err());
 
         let unsafe_url = ServerProfile {
             url: Some("javascript:alert(1)".to_string()),
             ..other
         };
-        assert!(plan_switch(&on_remote, &unsafe_url, false).is_err());
+        assert!(plan_switch(None, &unsafe_url).is_err());
     }
 }

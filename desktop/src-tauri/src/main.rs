@@ -3,12 +3,14 @@
 mod local;
 mod notify;
 mod profiles;
+#[cfg(test)]
+mod test_dirs;
 mod updates;
 
 use local::{OutputTail, RotatingLog};
 use profiles::{
-    download_allowed, evaluate_navigation, evaluate_new_window, is_bundled_ui_url, plan_switch,
-    NavigationDecision, OutsideOpens, ProfileStore, RemoteProfileRecord, RuntimeSnapshot,
+    download_allowed, evaluate_navigation, evaluate_new_window, forget_unhealthy_and_plan,
+    is_bundled_ui_url, NavigationDecision, OutsideOpens, ProfileStore, RemoteProfileRecord,
     ServerMode, ServerProfile, SwitchPlan,
 };
 use rand::RngCore;
@@ -282,25 +284,16 @@ fn find_release_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let bin_name = release_binary_name();
     let mut candidates: Vec<PathBuf> = Vec::new();
 
+    // `tauri.conf.json` bundles `resources/`, which keeps its own name. Beside
+    // the app itself is where Windows and a development build have it.
     if let Ok(res_dir) = app.path().resource_dir() {
         candidates.push(res_dir.join("resources").join("release"));
-        candidates.push(res_dir.join("release"));
     }
-
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
             candidates.push(exe_dir.join("resources").join("release"));
-            candidates.push(exe_dir.join("release"));
-            if let Some(parent) = exe_dir.parent() {
-                candidates.push(parent.join("Resources").join("resources").join("release"));
-                candidates.push(parent.join("Resources").join("release"));
-            }
         }
     }
-
-    // Local development fallback
-    candidates.push(PathBuf::from("resources").join("release"));
-    candidates.push(PathBuf::from("src-tauri").join("resources").join("release"));
 
     for dir in &candidates {
         if dir.join("bin").join(bin_name).is_file() {
@@ -749,6 +742,14 @@ fn navigate_webview(handle: &AppHandle, url: &Url) {
     }
 }
 
+/// Shows the server at `origin`, now in use, and lets its pages notify.
+fn open_server(handle: &AppHandle, state: &AppState, origin: &str) {
+    grant_server(handle, state, origin);
+    if let Ok(url) = Url::parse(&format!("{origin}/")) {
+        navigate_webview(handle, &url);
+    }
+}
+
 /// Status and errors are drawn by the bundled UI. If the webview is showing a
 /// server page, go back to the bundled UI; on load it reads the state and
 /// shows the latest status or error itself.
@@ -1032,14 +1033,8 @@ fn activate_profile(handle: AppHandle, state: AppState, target: ServerProfile) {
         rt.server_exited = false;
         rt.refused = false;
         rt.first_run = false;
-        if !local_healthy {
-            rt.local_port = None;
-        }
-        let snap = RuntimeSnapshot {
-            local_port: rt.local_port,
-            active_origin: rt.active_origin.clone(),
-        };
-        (rt.generation, plan_switch(&snap, &target, local_healthy))
+        let plan = forget_unhealthy_and_plan(&mut rt.local_port, local_healthy, &target);
+        (rt.generation, plan)
     };
 
     let plan = match plan {
@@ -1058,13 +1053,9 @@ fn activate_profile(handle: AppHandle, state: AppState, target: ServerProfile) {
                 rt.active_origin = Some(origin.clone());
                 rt.status_message = "Connected to the local workspace.".to_string();
             }
-            grant_server(&handle, &state, &origin);
-            if let Ok(url) = Url::parse(&format!("{origin}/")) {
-                navigate_webview(&handle, &url);
-            }
+            open_server(&handle, &state, &origin);
         }
         SwitchPlan::ConnectRemote {
-            stop_local: _,
             origin,
             profile_name,
         } => {
@@ -1096,10 +1087,7 @@ fn activate_profile(handle: AppHandle, state: AppState, target: ServerProfile) {
                             rt.status_message = format!("Connected to {profile_name}.");
                             rt.last_error = None;
                         }
-                        grant_server(&handle, &state, &origin);
-                        if let Ok(url) = Url::parse(&format!("{origin}/")) {
-                            navigate_webview(&handle, &url);
-                        }
+                        open_server(&handle, &state, &origin);
                     }
                     Err(e) => show_ui_error(
                         &handle,
@@ -1278,10 +1266,7 @@ fn start_local(handle: AppHandle, state: AppState, generation: u64) {
                 rt.status_message = "Connected to the local workspace.".to_string();
                 rt.last_error = None;
             }
-            grant_server(&handle, &state, &local_origin);
-            if let Ok(url) = Url::parse(&format!("{local_origin}/")) {
-                navigate_webview(&handle, &url);
-            }
+            open_server(&handle, &state, &local_origin);
             thread::spawn(move || watch_local(handle, state, generation, pid));
             return;
         }
@@ -2193,12 +2178,7 @@ mod tests {
 
     #[cfg_attr(not(unix), allow(dead_code))]
     fn temp_dir(label: &str) -> PathBuf {
-        let mut bytes = [0u8; 6];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let suffix: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        let dir = std::env::temp_dir().join(format!("techat-desktop-test-{label}-{suffix}"));
-        fs::create_dir_all(&dir).unwrap();
-        fs::canonicalize(dir).unwrap()
+        fs::canonicalize(test_dirs::temp_dir(label)).unwrap()
     }
 
     /// Every file under `dir`, relative to it.

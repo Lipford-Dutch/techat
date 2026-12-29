@@ -505,15 +505,7 @@ mod tests {
 
     #[test]
     fn the_setting_is_on_by_default_and_kept() {
-        let dir = std::env::temp_dir().join(format!(
-            "techat-settings-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dirs::temp_dir("settings");
         let path = dir.join(SETTINGS_FILE);
         assert!(Settings::load(&path).check_for_updates);
 
