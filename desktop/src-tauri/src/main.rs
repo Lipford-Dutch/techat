@@ -9,9 +9,9 @@ mod updates;
 
 use local::{OutputTail, RotatingLog};
 use profiles::{
-    download_allowed, evaluate_navigation, evaluate_new_window, is_bundled_ui_url, plan_switch,
-    NavigationDecision, OutsideOpens, ProfileStore, RemoteProfileRecord, ServerMode, ServerProfile,
-    SwitchPlan,
+    download_allowed, evaluate_navigation, evaluate_new_window, forget_unhealthy_and_plan,
+    is_bundled_ui_url, NavigationDecision, OutsideOpens, ProfileStore, RemoteProfileRecord,
+    ServerMode, ServerProfile, SwitchPlan,
 };
 use rand::RngCore;
 use serde::Serialize;
@@ -1033,10 +1033,8 @@ fn activate_profile(handle: AppHandle, state: AppState, target: ServerProfile) {
         rt.server_exited = false;
         rt.refused = false;
         rt.first_run = false;
-        if !local_healthy {
-            rt.local_port = None;
-        }
-        (rt.generation, plan_switch(rt.local_port, &target))
+        let plan = forget_unhealthy_and_plan(&mut rt.local_port, local_healthy, &target);
+        (rt.generation, plan)
     };
 
     let plan = match plan {

@@ -626,9 +626,22 @@ pub enum SwitchPlan {
     },
 }
 
+/// Plans the switch to `target`. A local server that does not answer its
+/// health check is forgotten first, so its port is never reused.
+pub fn forget_unhealthy_and_plan(
+    local_port: &mut Option<u16>,
+    local_is_healthy: bool,
+    target: &ServerProfile,
+) -> Result<SwitchPlan, String> {
+    if !local_is_healthy {
+        *local_port = None;
+    }
+    plan_switch(*local_port, target)
+}
+
 /// Computes the lifecycle transition for activating `target`. `local_port`
 /// is the local server's port, only when that server answers its health check.
-pub fn plan_switch(local_port: Option<u16>, target: &ServerProfile) -> Result<SwitchPlan, String> {
+fn plan_switch(local_port: Option<u16>, target: &ServerProfile) -> Result<SwitchPlan, String> {
     match target.mode {
         ServerMode::Local => Ok(match local_port {
             Some(port) => SwitchPlan::ReuseLocal {
@@ -1431,6 +1444,28 @@ mod tests {
         assert_eq!(
             evaluate_navigation(&Url::parse("https://localhost/").unwrap(), None),
             NavigationDecision::Block
+        );
+    }
+
+    // Open on the local workspace while its server runs but fails its check.
+    #[test]
+    fn an_unhealthy_local_server_is_started_again_not_reused() {
+        let local = ServerProfile::local();
+
+        let mut port = Some(41234);
+        let plan = forget_unhealthy_and_plan(&mut port, false, &local).unwrap();
+        assert_eq!(port, None);
+        assert_eq!(plan, SwitchPlan::StartLocal);
+
+        let mut port = Some(41234);
+        let plan = forget_unhealthy_and_plan(&mut port, true, &local).unwrap();
+        assert_eq!(port, Some(41234));
+        assert_eq!(
+            plan,
+            SwitchPlan::ReuseLocal {
+                port: 41234,
+                origin: "http://127.0.0.1:41234".to_string(),
+            }
         );
     }
 
