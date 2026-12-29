@@ -39,7 +39,7 @@ defmodule Techat.ChatFixtures do
           room_id: room.id,
           author_id: member.id,
           body: body,
-          body_html: Markdown.to_html(body),
+          body_html: elem(Markdown.render(body, []), 0),
           inserted_at: DateTime.add(now, n - count, :second),
           updated_at: now
         }

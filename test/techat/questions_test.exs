@@ -106,7 +106,7 @@ defmodule Techat.QuestionsTest do
   test "two replies from the person at once: one answers, it closes once",
        %{sam: sam, agent: agent, general: g} do
     {:ok, q} = ask(agent, g, %{"body" => "?"})
-    Questions.subscribe_mine(scope(sam))
+    Chat.subscribe_my_rooms(scope(sam))
     Phoenix.PubSub.subscribe(Techat.PubSub, Questions.topic(q.id))
 
     results =
@@ -196,7 +196,7 @@ defmodule Techat.QuestionsTest do
 
   test "a question for someone with the room open is waiting on them at once",
        %{sam: sam, agent: agent, general: g} do
-    Questions.subscribe_mine(scope(sam))
+    Chat.subscribe_my_rooms(scope(sam))
     :ok = Chat.subscribe_room(scope(sam), g)
     {:ok, q} = ask(agent, g, %{"body" => "Now?"})
 

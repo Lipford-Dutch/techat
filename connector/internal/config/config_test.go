@@ -48,7 +48,7 @@ func problemAt(t *testing.T, body string, mode os.FileMode) Problem {
 }
 
 func TestLoadsTheSample(t *testing.T) {
-	cfg, err := Load(write(t, string(Sample()), 0o600))
+	cfg, err := Load(write(t, string(sample), 0o600))
 	if err != nil {
 		t.Fatal(err)
 	}

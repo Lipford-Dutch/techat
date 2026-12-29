@@ -162,14 +162,6 @@ defmodule Techat.Accounts.Member do
   def active?(%__MODULE__{deactivated_at: nil}), do: true
   def active?(%__MODULE__{}), do: false
 
-  @doc "True for an agent."
-  def agent?(%__MODULE__{kind: "agent"}), do: true
-  def agent?(_), do: false
-
-  @doc "True when the member is the owner of the install."
-  def owner?(%__MODULE__{role: "owner"}), do: true
-  def owner?(_), do: false
-
   @doc "True when the member is a guest: they see only the rooms they were added to."
   def guest?(%__MODULE__{role: "guest"}), do: true
   def guest?(_), do: false

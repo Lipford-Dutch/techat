@@ -31,7 +31,6 @@ defmodule Techat.Chat do
 
   ## Access
 
-  defdelegate check_read(scope, room), to: Access
   defdelegate check_post(scope, room), to: Access
   defdelegate can_read?(scope, room), to: Access
   defdelegate can_post?(scope, room), to: Access
@@ -92,7 +91,6 @@ defmodule Techat.Chat do
   defdelegate mark_mentions_read(scope), to: Mentions, as: :mark_all_read
   defdelegate mark_mention_read(scope, id), to: Mentions, as: :mark_read
   defdelegate max_mentions, to: Mentions
-  defdelegate mentions_page_size, to: Mentions, as: :page_size
 
   ## Messages
 
@@ -123,7 +121,6 @@ defmodule Techat.Chat do
   defdelegate list_replies(scope, parent, opts \\ []), to: Threads
   defdelegate list_replies_around(scope, parent, id), to: Threads
   defdelegate list_replies_after(scope, parent, after_id), to: Threads
-  defdelegate replies_page_size, to: Threads, as: :page_size
   defdelegate follow_thread(scope, message_id), to: Threads
   defdelegate unfollow_thread(scope, message_id), to: Threads
   defdelegate following?(scope, parent), to: Threads

@@ -47,7 +47,7 @@ defmodule Techat.Chat.AgentAccessTest do
   end
 
   test "a person may still read an open room before joining it", %{owner: owner, rooms: r} do
-    assert :ok = Chat.check_read(scope(owner), r.open)
+    assert :ok = Chat.Access.check_read(scope(owner), r.open)
   end
 
   test "the agent may read and post in the room it was added to",
@@ -67,7 +67,7 @@ defmodule Techat.Chat.AgentAccessTest do
       message = ctx.messages[@kind]
       reply = ctx.replies[@kind]
 
-      assert {:error, :not_found} = Chat.check_read(a, room)
+      assert {:error, :not_found} = Chat.Access.check_read(a, room)
       assert {:error, :not_found} = Chat.check_post(a, room)
       refute Chat.can_read?(a, room)
       assert {:error, :not_found} = Chat.get_room(a, room.slug)
@@ -130,7 +130,7 @@ defmodule Techat.Chat.AgentAccessTest do
     message_fixture(sam, r.direct, "zebra in direct")
     a = scope(agent)
 
-    assert {:error, :not_found} = Chat.check_read(a, r.direct)
+    assert {:error, :not_found} = Chat.Access.check_read(a, r.direct)
     assert {:error, :not_found} = Chat.check_post(a, r.direct)
     assert {:error, :not_found} = Chat.get_room(a, r.direct.slug)
     assert {:error, :not_found} = Chat.list_messages(a, r.direct)
@@ -146,13 +146,13 @@ defmodule Techat.Chat.AgentAccessTest do
     {:ok, _} = Agents.add_to_room(scope(sam), agent.id, room.id)
     {:ok, _} = Chat.archive_room(scope(sam), room.id)
 
-    assert :ok = Chat.check_read(scope(agent), room)
+    assert :ok = Chat.Access.check_read(scope(agent), room)
     assert {:error, :archived} = Chat.check_post(scope(agent), room)
   end
 
   test "a revoked agent reads and posts nowhere", %{sam: sam, agent: agent, general: g} do
     {:ok, _} = Agents.revoke_agent(scope(sam), agent.id)
-    assert {:error, :not_found} = Chat.check_read(scope(agent), g)
+    assert {:error, :not_found} = Chat.Access.check_read(scope(agent), g)
     assert Chat.list_my_rooms(scope(agent)) == []
   end
 

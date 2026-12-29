@@ -25,12 +25,8 @@ const (
 	ReasonBusy               = "busy"
 )
 
-// Progress kinds the contract knows.
-const (
-	ProgressInfo  = "info"
-	ProgressTool  = "tool"
-	ProgressError = "error"
-)
+// ProgressInfo is the progress kind this connector reports.
+const ProgressInfo = "info"
 
 // Features a server names in X-Connector-Features (techat v1.1 on).
 const (

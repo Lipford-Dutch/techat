@@ -17,9 +17,6 @@ var sample []byte
 // replaces it with the folder the sample is written to.
 const sampleTokenFile = `"~/.config/techat-connector/techat.token"`
 
-// Sample is the commented config init writes, as embedded.
-func Sample() []byte { return sample }
-
 // SampleFor is the sample to write at path: its token_file is techat.token
 // beside the config, wherever that is (init honours XDG_CONFIG_HOME and
 // --config), written with ~ for the home folder when it is under it.

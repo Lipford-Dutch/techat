@@ -32,9 +32,6 @@ defmodule Techat.Chat.Mentions do
   # an email), nor a slash or URL punctuation (so not inside a link).
   @at ~r/(?<![\p{L}\p{N}_\/?=&:#])@/u
 
-  @doc "How many mentions one page of the mentions page holds."
-  def page_size, do: @page_size
-
   @doc "The most mentions one message makes."
   def max_mentions, do: @max_mentions
 

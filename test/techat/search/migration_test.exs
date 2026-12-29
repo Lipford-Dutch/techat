@@ -82,7 +82,7 @@ defmodule Techat.Search.MigrationTest do
       room_id: room.id,
       author_id: member.id,
       body: body,
-      body_html: Techat.Chat.Markdown.to_html(body),
+      body_html: elem(Techat.Chat.Markdown.render(body, []), 0),
       deleted_at: nil,
       inserted_at: now,
       updated_at: now

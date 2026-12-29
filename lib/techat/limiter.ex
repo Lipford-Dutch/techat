@@ -46,11 +46,6 @@ defmodule Techat.Limiter do
     end)
   end
 
-  @doc "True when the key has no row in the current window and the table is full."
-  def refused_as_full?(table, key, window, max_rows) do
-    not :ets.member(table, {key, bucket(window)}) and full?(table, max_rows)
-  end
-
   @doc """
   Adds `amount` (one by default; bytes for a byte limit) to the key's
   current window and returns `:ok`, or `:full` without counting when the

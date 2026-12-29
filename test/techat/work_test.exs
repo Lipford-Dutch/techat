@@ -304,9 +304,9 @@ defmodule Techat.WorkTest do
       {:ok, _} = Work.allow_starter(scope(sam), agent.id, lee.id)
       a = request_fixture(lee, g, agent)
       b = request_fixture(sam, g, agent)
-      {sam_list, false} = Work.list_requests(scope(sam))
+      {sam_list, false} = Work.list_tab(scope(sam), "open")
       assert Enum.map(sam_list, & &1.id) == [b.id, a.id]
-      {lee_list, false} = Work.list_requests(scope(lee))
+      {lee_list, false} = Work.list_tab(scope(lee), "open")
       assert Enum.map(lee_list, & &1.id) == [a.id]
     end
   end

@@ -73,9 +73,6 @@ defmodule Techat.Chat.Message do
   @doc "What to preload on a message that is shown or sent out."
   def shown, do: @shown
 
-  @doc "The longest work label accepted, in characters."
-  def work_label_max, do: @work_label_max
-
   @doc """
   Adds an agent's work label from `attrs` (`"work_label"`): none when it is
   missing, nil or blank, else the name rule (`Techat.Names`) with at most
@@ -204,10 +201,6 @@ defmodule Techat.Chat.Message do
     |> String.replace(~r/(\d{3})(?=\d)/, "\\1,")
     |> String.reverse()
   end
-
-  @doc "True when the message is a thread reply."
-  def reply?(%__MODULE__{parent_id: nil}), do: false
-  def reply?(%__MODULE__{}), do: true
 
   @doc "True when the message has been removed."
   def deleted?(%__MODULE__{deleted_at: nil}), do: false

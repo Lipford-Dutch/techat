@@ -24,11 +24,6 @@ defmodule Techat.Questions.Question do
     timestamps(type: :utc_datetime_usec)
   end
 
-  @reasons ~w(agent_revoked agent_removed owner_deactivated asked_left asked_deactivated room_archived message_deleted)
-
-  @doc "The reasons a question is withdrawn for the agent."
-  def withdrawn_reasons, do: @reasons
-
   @doc "Why a withdrawn question was withdrawn, in words, or nil when the agent did it."
   def withdrawn_text("agent_revoked"), do: "The agent was revoked."
   def withdrawn_text("agent_removed"), do: "The agent was taken out of the room."

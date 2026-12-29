@@ -38,10 +38,6 @@ defmodule Techat.RoomAlerts do
     "critical" => "Critical",
     "resolved" => "Resolved"
   }
-  @known_sources ~w(onq rapport datum penciled)
-
-  @doc "The sources techat names in an alert's link; others are shown as sent."
-  def known_sources, do: @known_sources
 
   @doc "Every endpoint, newest first, for an active owner; else `[]`."
   def list_hooks(scope) do

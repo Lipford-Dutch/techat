@@ -12,16 +12,12 @@ defmodule Techat.Work.Requests do
   alias Techat.Chat.{Access, Membership, Message, Room}
   alias Techat.Work.{Connector, Events, Request, Rules, Starter}
 
-  @page_size 30
   @done_page_size 50
   @title_max 80
   # A connector that has not asked for work within this long is quiet.
   @quiet_after_seconds 120
   # The most requests the status line under one message shows.
   @shown_per_message 5
-
-  @doc "How many requests one page of the Work page holds."
-  def page_size, do: @page_size
 
   @doc "How many finished/cancelled requests one Done page holds."
   def done_page_size, do: @done_page_size
@@ -327,37 +323,6 @@ defmodule Techat.Work.Requests do
   end
 
   def get_request(_scope, _id), do: {:error, :not_found}
-
-  @doc """
-  One page of the Work page: the requests the acting person asked for and
-  those for their agents, newest first, as `{requests, more?}`. Pages
-  start at 1.
-  """
-  def list_requests(scope, page \\ 1)
-
-  def list_requests(%Scope{member: %Member{id: me}} = scope, page)
-      when is_integer(page) and page > 0 do
-    if Access.active?(scope) do
-      rows =
-        from(r in Request,
-          join: a in Member,
-          on: a.id == r.agent_id,
-          where: r.requester_id == ^me or a.owner_id == ^me,
-          order_by: [desc: r.id],
-          offset: ^((page - 1) * @page_size),
-          limit: ^(@page_size + 1),
-          preload: [:room, :requester, agent: :owner]
-        )
-        |> Repo.all()
-        |> with_quiet()
-
-      {Enum.take(rows, @page_size), length(rows) > @page_size}
-    else
-      {[], false}
-    end
-  end
-
-  def list_requests(_scope, _page), do: {[], false}
 
   @doc """
   Counts of visible work requests for each tab (`:open`, `:failed`, `:done`),
