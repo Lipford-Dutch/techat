@@ -32,7 +32,6 @@ defmodule TechatWeb.MessageGroupComponents do
     doc: "include the date when there is no day separator"
 
   attr :viewer_id, :integer, default: nil, doc: "the acting member, for the mention tint"
-  attr :now, :any, default: nil, doc: "the clock, for tests"
 
   attr :keys, :boolean,
     default: false,
@@ -42,7 +41,7 @@ defmodule TechatWeb.MessageGroupComponents do
 
   def message_group(assigns) do
     message = assigns.entry.message
-    now = assigns.now || DateTime.utc_now()
+    now = DateTime.utc_now()
 
     label =
       if assigns.show_date,

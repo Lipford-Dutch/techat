@@ -145,15 +145,6 @@ defmodule TechatWeb.MemberAuth do
     end
   end
 
-  @doc "Plug: sends a signed-in member away from sign-in and the like."
-  def redirect_if_member_is_authenticated(conn, _opts) do
-    if conn.assigns.current_scope do
-      conn |> redirect(to: ~p"/") |> halt()
-    else
-      conn
-    end
-  end
-
   defp maybe_store_return_to(%{method: "GET"} = conn) do
     put_session(conn, :member_return_to, current_path(conn))
   end

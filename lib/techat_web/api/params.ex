@@ -9,9 +9,6 @@ defmodule TechatWeb.Api.Params do
   @limit_default 50
   @limit_max 100
 
-  @doc "The largest `limit` a list takes."
-  def limit_max, do: @limit_max
-
   @doc "Text in `key`: required, or optional (nil when missing or null)."
   def text(params, key, required? \\ false) do
     case Map.fetch(params, key) do
