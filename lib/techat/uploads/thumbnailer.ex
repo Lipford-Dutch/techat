@@ -420,6 +420,9 @@ defmodule Techat.Uploads.Thumbnailer do
 
           {:render, path, shown, target, budget} ->
             worker = self()
+            # Before the job starts, or a worker killed just after leaves no
+            # trace of the image it was making.
+            in_flight(state, id)
 
             pid =
               spawn_link(fn ->
@@ -433,7 +436,6 @@ defmodule Techat.Uploads.Thumbnailer do
               end)
 
             timer = Process.send_after(self(), {:timeout, pid}, Thumbnails.timeout_ms())
-            in_flight(state, id)
             %{popped | running: %{id: id, pid: pid, from: from, timer: timer, image: nil}}
 
           {:none, reason} ->

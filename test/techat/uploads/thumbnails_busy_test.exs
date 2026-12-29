@@ -897,6 +897,39 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       end
     end
 
+    # Were it written down only after the job starts, a worker killed in
+    # between would leave no trace of the image. The job looks as it starts.
+    test "4. an image is written down before the job that makes it starts", ctx do
+      serve()
+      facts = :persistent_term.get({Thumbnailer, :server})
+      test = self()
+      id = "written-down-#{System.unique_integer()}"
+
+      :telemetry.attach(
+        id,
+        [:techat, :thumbnail, :render],
+        fn _, _, %{upload_id: id}, _ ->
+          send(test, {:written_down, id, :atomics.get(facts, 2)})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(id) end)
+      for _ <- 1..5, do: post(ctx, for(_ <- 1..10, do: image(:png, 16, 8)))
+      idle()
+
+      # Often enough that a job overtakes the worker at least once.
+      for _ <- 1..9 do
+        Repo.update_all(Upload, set: [thumbnail_status: "none", thumbnail_reason: "queue_full"])
+        look()
+      end
+
+      for _ <- 1..500 do
+        assert_received {:written_down, id, in_flight}
+        assert in_flight == id
+      end
+    end
+
     test "4. nor once it is marked, by a message that comes late: only by the backfill", ctx do
       serve()
       renders = watch_renders()
