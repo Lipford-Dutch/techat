@@ -52,7 +52,6 @@ defmodule Techat.Application do
           # While there is no owner, a server prints a new setup code
           # for /setup from another machine.
           Techat.Accounts.SetupCode,
-          {DNSCluster, query: Application.get_env(:techat, :dns_cluster_query) || :ignore},
           {Phoenix.PubSub, name: Techat.PubSub},
           # Who is here; needs PubSub, so it starts after it.
           TechatWeb.Presence,
