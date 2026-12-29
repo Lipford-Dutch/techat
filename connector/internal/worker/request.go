@@ -235,31 +235,31 @@ func (l *serverLoop) runSession(ctx context.Context, w api.Work, ai int, scope c
 	rec.Phase, rec.Ran, rec.Marker = state.Running, true, marker
 	l.save(rec)
 
-	exit := session.ExitCannotRun
+	// Each path saves the end once: the reporter may report the record at any
+	// moment after, and saving it again would have it reported again.
 	outPath := filepath.Join(l.sessions, fmt.Sprintf("%s-%s.log", l.cfg.Name, w.ID))
 	out, err := os.OpenFile(outPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		l.event(w.ID, "could not start: cannot open %s (%v)", outPath, err)
+		l.saveEnded(rec, session.ExitCannotRun)
 	} else {
 		proc, status, err := session.Start(session.Spec{
 			Program: agent.Program, Args: args, Dir: scope.Folder, Env: env, Marker: marker,
 			Stdin: stdin, Output: out, OutputMax: l.outputMax,
 		})
 		if err != nil {
-			exit = status
 			l.event(w.ID, "could not start: %v", err)
+			l.saveEnded(rec, status)
 		} else {
 			rec.Pid, rec.StartTime = proc.Pid(), proc.StartTime()
 			l.save(rec)
 			l.event(w.ID, "started agent %s in %s (process %d, output in %s)", agent.Label(), scope.Folder, proc.Pid(), outPath)
-			exit = l.watch(ctx, w, agent, proc)
-			l.saveEnded(rec, exit)
+			l.saveEnded(rec, l.watch(ctx, w, agent, proc))
 			proc.Cleanup(agent.StopGrace)
 			proc.CloseOutput(time.Second)
 		}
 		out.Close()
 	}
-	l.saveEnded(rec, exit)
 	l.slots.release(ai)
 	l.kickReporter()
 }
