@@ -29,8 +29,41 @@ defmodule Techat.Accounts.MemberToken do
     timestamps(type: :utc_datetime, updated_at: false)
   end
 
-  @doc "Days a session lasts without use."
-  def session_validity_in_days, do: @session_validity_in_days
+  @doc """
+  The sessions still valid at `now`: used in the last
+  #{@session_validity_in_days} days. Everything that reads or deletes
+  sessions by age asks here or `expired_sessions/1`, its exact opposite.
+  The cutoff is in whole seconds, as the column is: SQLite compares times
+  as text, so one with a fraction (Ecto's `ago/2`) sorts wrongly against
+  one without in the same second.
+  """
+  def live_sessions(now \\ DateTime.utc_now(:second)),
+    do: from(t in MemberToken, where: t.context == "session" and t.used_at > ^session_cutoff(now))
+
+  @doc "The sessions no longer valid at `now`."
+  def expired_sessions(now),
+    do:
+      from(t in MemberToken, where: t.context == "session" and t.used_at <= ^session_cutoff(now))
+
+  @doc "The reset tokens still valid at `now`, as `live_sessions/1`: made in the last #{@reset_validity_in_hours} hours."
+  def live_resets(now \\ DateTime.utc_now(:second)),
+    do:
+      from(t in MemberToken,
+        where: t.context == "reset_password" and t.inserted_at > ^reset_cutoff(now)
+      )
+
+  @doc "The reset tokens no longer valid at `now`."
+  def expired_resets(now),
+    do:
+      from(t in MemberToken,
+        where: t.context == "reset_password" and t.inserted_at <= ^reset_cutoff(now)
+      )
+
+  defp session_cutoff(now),
+    do: now |> DateTime.truncate(:second) |> DateTime.add(-@session_validity_in_days, :day)
+
+  defp reset_cutoff(now),
+    do: now |> DateTime.truncate(:second) |> DateTime.add(-@reset_validity_in_hours, :hour)
 
   @doc """
   A new session token and the record that stores it, with the user agent of
@@ -127,9 +160,8 @@ defmodule Techat.Accounts.MemberToken do
   session being this record.
   """
   def session_member_query(token) do
-    from t in MemberToken,
-      where: t.token == ^token and t.context == "session",
-      where: t.used_at > ago(@session_validity_in_days, "day"),
+    from t in live_sessions(),
+      where: t.token == ^token,
       join: m in assoc(t, :member),
       where: is_nil(m.deactivated_at),
       select: {m, t}
@@ -149,12 +181,7 @@ defmodule Techat.Accounts.MemberToken do
   """
   def reset_token_query(encoded) when is_binary(encoded) do
     with {:ok, token} <- decode(encoded) do
-      query =
-        from t in MemberToken,
-          where: t.token == ^hash(token) and t.context == "reset_password",
-          where: t.inserted_at > ago(@reset_validity_in_hours, "hour")
-
-      {:ok, query}
+      {:ok, from(t in live_resets(), where: t.token == ^hash(token))}
     end
   end
 

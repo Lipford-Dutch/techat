@@ -187,9 +187,8 @@ defmodule Techat.Accounts do
   belongs to it). Never the tokens themselves.
   """
   def list_sessions(%Scope{member: %Member{kind: "person", id: me}}, current_token) do
-    from(t in MemberToken,
-      where: t.member_id == ^me and t.context == "session",
-      where: t.used_at > ago(^MemberToken.session_validity_in_days(), "day"),
+    from(t in MemberToken.live_sessions(),
+      where: t.member_id == ^me,
       left_join: d in Techat.Push.Subscription,
       on: d.session_token_id == t.id,
       group_by: t.id,
