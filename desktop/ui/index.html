@@ -475,7 +475,7 @@
         var refused = state.rejected_profiles || [];
         state.profiles.concat(refused).forEach(function (profile) {
           var isRefused = refused.indexOf(profile) !== -1;
-          var active = profile.id === state.active_profile_id;
+          var active = !state.choice_pending && profile.id === state.active_profile_id;
           var li = document.createElement("li");
           li.className = "profile";
 
@@ -811,7 +811,7 @@
           openSwitcher();
         } else if (state && state.setup_failed) {
           renderError(state.last_error);
-        } else if (state && state.active_was_rejected) {
+        } else if (state && state.choice_pending) {
           openSwitcher();
         } else if (state && state.first_run) {
           setView("welcome");

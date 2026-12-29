@@ -56,10 +56,11 @@ pub struct ProfileStore {
     /// listed, never connected to, so their owner can edit or remove them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rejected_profiles: Vec<RemoteProfileRecord>,
-    /// The server in use was one of them when the file was loaded, and no
-    /// other has been chosen since.
-    #[serde(skip)]
-    pub active_was_rejected: bool,
+    /// The server in use became one of them and its owner has not chosen
+    /// another yet. Saved, so other edits and a restart do not end the wait;
+    /// only `select_profile` does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub choice_pending: bool,
 }
 
 fn default_version() -> u32 {
@@ -77,7 +78,7 @@ impl Default for ProfileStore {
             active_profile_id: LOCAL_PROFILE_ID.to_string(),
             remote_profiles: Vec::new(),
             rejected_profiles: Vec::new(),
-            active_was_rejected: false,
+            choice_pending: false,
         }
     }
 }
@@ -437,7 +438,7 @@ impl ProfileStore {
             });
         }
         store.remote_profiles = valid_remotes;
-        store.active_was_rejected = rejected.iter().any(|p| p.id == store.active_profile_id);
+        store.choice_pending |= rejected.iter().any(|p| p.id == store.active_profile_id);
         store.rejected_profiles = rejected;
         store.version = STORE_VERSION;
 
@@ -521,12 +522,18 @@ impl ProfileStore {
             .unwrap_or_else(ServerProfile::local)
     }
 
+    /// The server to open without being asked, as when the app starts, or
+    /// `None` while its owner has still to choose one.
+    pub fn startup_profile(&self) -> Option<ServerProfile> {
+        (!self.choice_pending).then(|| self.active_profile())
+    }
+
     pub fn select_profile(&mut self, id: &str) -> Result<ServerProfile, String> {
         let profile = self
             .find_profile(id)
             .ok_or_else(|| format!("Server profile '{id}' was not found."))?;
         self.active_profile_id = profile.id.clone();
-        self.active_was_rejected = false;
+        self.choice_pending = false;
         Ok(profile)
     }
 
@@ -892,8 +899,7 @@ mod tests {
         let mut store = store_with_a_refused_server(&path);
 
         // It was in use: the app shows the list instead of opening anything.
-        assert!(store.active_was_rejected);
-        assert_eq!(store.active_profile().id, LOCAL_PROFILE_ID);
+        assert_eq!(store.startup_profile(), None);
         assert!(store.select_profile("remote-old").is_err());
         assert!(store.all_profiles().iter().all(|p| p.id != "remote-old"));
 
@@ -905,8 +911,48 @@ mod tests {
         assert_eq!(store.rejected_profiles[0].url, "https://127.1");
 
         store.select_profile("remote-ok").unwrap();
-        assert!(!store.active_was_rejected);
+        assert_eq!(store.startup_profile().unwrap().id, "remote-ok");
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn only_choosing_a_server_ends_the_wait_for_a_choice() {
+        type Change = fn(&mut ProfileStore);
+        let changes: [(&str, Change); 5] = [
+            ("nothing", |_| {}),
+            ("add", |s| {
+                s.add_remote("New", "https://new.example.org").unwrap();
+            }),
+            ("edit another", |s| {
+                s.update_remote("remote-ok", "Renamed", "https://chat.example.org")
+                    .unwrap();
+            }),
+            ("correct it", |s| {
+                s.update_remote("remote-old", "Team chat", "https://techat.example.org")
+                    .unwrap();
+            }),
+            ("remove it", |s| {
+                s.remove_remote("remote-old").unwrap();
+            }),
+        ];
+        for (what, change) in changes {
+            let path = temp_config_path("pending");
+            let mut store = store_with_a_refused_server(&path);
+            change(&mut store);
+            store.save(&path).unwrap();
+            for restart in 1..=2 {
+                store = ProfileStore::load(&path);
+                assert_eq!(store.startup_profile(), None, "{what}, restart {restart}");
+                store.save(&path).unwrap();
+            }
+
+            // The local workspace is a choice like any other.
+            store.select_profile(LOCAL_PROFILE_ID).unwrap();
+            store.save(&path).unwrap();
+            let store = ProfileStore::load(&path);
+            assert_eq!(store.startup_profile(), Some(ServerProfile::local()));
+            let _ = fs::remove_dir_all(path.parent().unwrap());
+        }
     }
 
     #[test]
