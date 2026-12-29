@@ -12,6 +12,7 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
   import Techat.{AccountsFixtures, ImageFixtures, UploadsFixtures}
+  import TechatWeb.ConnCase, only: [eventually: 3]
 
   alias Ecto.Adapters.SQL.Sandbox
   alias Exqlite.Sqlite3
@@ -38,8 +39,15 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       File.rm_rf!(root)
     end)
 
+    # The queue's own defaults, but quicker to say no connection is free.
     start_supervised!(
-      {Repo, database: db, pool: DBConnection.ConnectionPool, pool_size: 3, busy_timeout: 20}
+      {Repo,
+       database: db,
+       pool: DBConnection.ConnectionPool,
+       pool_size: 3,
+       busy_timeout: 20,
+       queue_target: 50,
+       queue_interval: 100}
     )
 
     %{db: db}
@@ -273,17 +281,7 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     serve()
     command = start_command()
     thumbnail_config(retry_ms: 3_000)
-    test = self()
-    renders = "renders-#{System.unique_integer()}"
-
-    :telemetry.attach(
-      renders,
-      [:techat, :thumbnail, :render],
-      fn _, _, %{upload_id: id}, _ -> send(test, {:render, id}) end,
-      nil
-    )
-
-    on_exit(fn -> :telemetry.detach(renders) end)
+    renders = watch_renders()
 
     # Left `queue_full`, then taken back by a worker that finds the
     # database busy when it saves.
@@ -299,8 +297,91 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     assert_announced(message, [{"made", nil}])
     idle()
     assert announced(message) == []
-    assert_received {:render, ^id}
-    refute_received {:render, ^id}
+    assert renders.() == [id]
+  end
+
+  test "a backfill begun before the server leaves it what is posted since, and is outrun out loud",
+       ctx do
+    command = start_command()
+    thumbnail_config(auto: false)
+    offline = post(ctx, [image(:png, 64, 32), image(:png, 64, 32)])
+    thumbnail_config(auto: true)
+    [_, second] = rows(offline)
+    Repo.update_all(Upload, set: [thumbnail_status: nil])
+    {backfill, go_on} = paused_backfill(command)
+
+    # The server starts, and is sent an image, while the command is paused
+    # after its first.
+    serve()
+    :sys.suspend(Thumbnailer)
+    fresh = post(ctx, [image(:png, 64, 32)])
+    go_on.()
+    assert {:ok, %{made: 2, skipped: 0, failed: 0}} = Task.await(backfill, 30_000)
+    assert outcomes(rows(fresh)) == [{"pending", nil}]
+
+    # An image the server had queued but the command made first is
+    # announced here, once, without another render.
+    renders = watch_renders()
+    Thumbnailer.enqueue(second.id, ctx.member.id)
+    :sys.resume(Thumbnailer)
+    idle()
+    assert announced(fresh) == [[{"made", nil}]]
+    assert announced(offline) == [[{"made", nil}, {"made", nil}]]
+    [%{id: fresh_id}] = rows(fresh)
+    assert renders.() == [fresh_id]
+  end
+
+  # The backfill in the other VM, paused after its first image, and the
+  # function that lets it go on. A file says so: that VM can call nothing
+  # here, and has none of this test's code.
+  defp paused_backfill(command) do
+    dir = Techat.Data.dir!()
+    [paused, go] = for name <- ["paused", "go"], do: Path.join(dir, name)
+    on_exit(fn -> Enum.each([paused, go], &File.rm/1) end)
+
+    code = """
+    wait = fn wait -> File.exists?(go) || (Process.sleep(10) && wait.(wait)) end
+
+    Techat.Uploads.Thumbnails.backfill(fn _ ->
+      File.write!(paused, "")
+      wait.(wait)
+    end)
+    """
+
+    task =
+      Task.async(fn ->
+        {result, _} =
+          :peer.call(command, Code, :eval_string, [code, [paused: paused, go: go]], 60_000)
+
+        result
+      end)
+
+    assert eventually(fn -> File.exists?(paused) end, 30_000, 10)
+    {task, fn -> File.write!(go, "") end}
+  end
+
+  # Collects the ids the worker renders; the function returned gives them.
+  defp watch_renders do
+    test = self()
+    id = "renders-#{System.unique_integer()}"
+
+    :telemetry.attach(
+      id,
+      [:techat, :thumbnail, :render],
+      fn _, _, %{upload_id: upload_id}, _ -> send(test, {:render, upload_id}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+    &rendered/0
+  end
+
+  defp rendered do
+    receive do
+      {:render, id} -> [id | rendered()]
+    after
+      0 -> []
+    end
   end
 
   # A second VM on the same data folder, as `techatctl` is.
@@ -324,6 +405,47 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     :ok = :peer.call(peer, :application, :set_env, [env])
     {:ok, _} = :peer.call(peer, :application, :ensure_all_started, [:techat], 30_000)
     peer
+  end
+
+  test "images posted before the worker could look at what the last server left are not part of it",
+       ctx do
+    thumbnail_config(max_queue: 1, retry_ms: 500)
+    :sys.suspend(Thumbnailer)
+    left = post(ctx, [image(:png, 64, 32)])
+    test = self()
+
+    # Every connection of the pool is taken until the new worker has given
+    # up waiting for one.
+    holders =
+      for _ <- 1..3 do
+        pid =
+          spawn_link(fn ->
+            Repo.checkout(fn ->
+              send(test, :holding)
+              receive do: (:release -> :ok)
+            end)
+
+            send(test, :released)
+          end)
+
+        assert_receive :holding
+        pid
+      end
+
+    capture_log(fn ->
+      start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
+      restart_worker()
+      assert %{retry: timer, recover: true} = :sys.get_state(Thumbnailer, 30_000)
+      assert timer
+    end)
+
+    for pid <- holders, do: send(pid, :release)
+    for _ <- holders, do: assert_receive(:released)
+
+    messages = for _ <- 1..4, do: post(ctx, [image(:png, 64, 32)])
+    idle()
+    assert outcomes(rows(left)) == [{"none", "interrupted"}]
+    for message <- messages, do: assert(outcomes(rows(message)) == [{"made", nil}])
   end
 
   test "images past the queue's length wait on disk, not in memory, and are all made", ctx do
@@ -362,6 +484,8 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     assert Thumbnails.busy?(queued)
     # As a preload's task exits with it.
     assert Thumbnails.busy?({{queued, []}, {Task.Supervised, :stream, [5_000]}})
+    late = "connection not available because deadline reached while in queue"
+    assert Thumbnails.busy?(DBConnection.ConnectionError.exception(late))
     refute Thumbnails.busy?(lost)
     refute Thumbnails.busy?(%Exqlite.Error{message: "database or disk is full"})
     refute Thumbnails.busy?({:noproc, {GenServer, :call, []}})

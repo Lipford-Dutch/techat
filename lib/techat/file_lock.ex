@@ -13,7 +13,9 @@ defmodule Techat.FileLock do
   @doc "Takes the lock on `path`. Returns `{:ok, handle}`, or `:busy` while someone holds it."
   def take(path) do
     {:ok, db} = Exqlite.Sqlite3.open(path)
-    :ok = Exqlite.Sqlite3.execute(db, "PRAGMA busy_timeout = 0")
+    # `held?/1` has the file locked for the instant it looks: wait that out,
+    # or a server could be refused its own folder by someone only asking.
+    :ok = Exqlite.Sqlite3.execute(db, "PRAGMA busy_timeout = 250")
     :ok = Exqlite.Sqlite3.execute(db, "PRAGMA locking_mode = EXCLUSIVE")
 
     case Exqlite.Sqlite3.execute(db, "BEGIN EXCLUSIVE") do

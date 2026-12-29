@@ -94,11 +94,14 @@ defmodule Techat.Uploads.Thumbnailer do
       rescan: nil,
       # A server's worker, which also owns the rows still `pending`.
       serving: false,
-      # What the last worker left is still to be looked at: `true`, then the
-      # last id it may have left (`{:until, id}`), then `false`.
+      # What the last worker left is still to be looked at: `true`, or
+      # `{:until, id}` once the last id it may have left is known, then
+      # `false`.
       recover: true,
       # Outcomes not yet saved and announced, oldest first: `{step, from}`.
       unsettled: [],
+      # The images done with last, newest first, as many as a batch.
+      recent: [],
       # The timer of the next try, while the database is busy, and how long
       # the one after that waits.
       retry: nil,
@@ -119,7 +122,8 @@ defmodule Techat.Uploads.Thumbnailer do
   end
 
   @impl true
-  def handle_cast({:enqueue, id, lane}, state), do: {:noreply, add(state, id, lane, nil)}
+  def handle_cast({:enqueue, id, lane}, state),
+    do: {:noreply, state |> posted(id) |> add(id, lane, nil)}
 
   @impl true
   def handle_call({:run, id}, from, state), do: {:noreply, add(state, id, :backfill, from)}
@@ -154,8 +158,18 @@ defmodule Techat.Uploads.Thumbnailer do
   # its timer.
   def handle_info(_message, state), do: {:noreply, state, {:continue, :collect}}
 
-  # An image the worker already has is not queued twice: a batch read from
-  # the database may hold one whose message to the worker came later.
+  # An image posted before the worker could look at what the last one left
+  # is not part of that, nor is any after it.
+  defp posted(%{recover: true} = state, id), do: %{state | recover: {:until, id - 1}}
+
+  defp posted(%{recover: {:until, last}} = state, id),
+    do: %{state | recover: {:until, min(last, id - 1)}}
+
+  defp posted(state, _id), do: state
+
+  # An image the worker already has, or had, is not queued twice: a batch
+  # read from the database may hold one whose message to the worker came
+  # later.
   defp add(state, id, lane, from) do
     cond do
       from == nil and has?(state, id) ->
@@ -175,7 +189,7 @@ defmodule Techat.Uploads.Thumbnailer do
   end
 
   defp has?(state, id) do
-    (state.running != nil and state.running.id == id) or
+    (state.running != nil and state.running.id == id) or id in state.recent or
       Enum.any?(state.unsettled, fn {{_, unsettled, _}, _} -> unsettled == id end) or
       Enum.any?(state.lanes, fn {_, queue} -> :queue.any(fn {i, _} -> i == id end, queue) end)
   end
@@ -327,7 +341,8 @@ defmodule Techat.Uploads.Thumbnailer do
         # announce it again, whatever else still waits.
         if :counters.get(in_flight(), 1) == id, do: :counters.put(in_flight(), 1, 0)
         if from, do: GenServer.reply(from, outcome)
-        settle(%{state | unsettled: rest, delay: nil})
+        recent = Enum.take([id | state.recent], Thumbnails.max_queue())
+        settle(%{state | unsettled: rest, delay: nil, recent: recent})
     end
   end
 
@@ -336,23 +351,21 @@ defmodule Techat.Uploads.Thumbnailer do
   # One step of an outcome: the next one, or what to answer. A step may run
   # again after a busy database, so saving and announcing are apart: a row
   # already saved is only announced. A row with no thumbnail says why,
-  # except when it is gone or was settled before.
+  # except when it is gone. One another VM settled first, before the render
+  # or during it, is announced too: no page here can hear that VM.
   defp take({:save, id, {:ok, thumbnail}}) do
     case Thumbnails.record(id, thumbnail) do
       :made -> {:then, {:announce, id, :made}}
-      # Made by another VM, whose announcement no page here can hear.
       {:none, :gone} -> {:then, {:announce, id, {:none, :gone}}}
       {:error, reason} -> {:then, {:save, id, {:error, reason}}}
     end
   end
 
-  defp take({:save, _id, {:error, reason}}) when reason in [:gone, :already_made, :settled],
-    do: {:none, reason}
+  defp take({:save, _id, {:error, :gone}}), do: {:none, :gone}
 
   defp take({:save, id, {:error, reason}}) do
-    if Thumbnails.mark_none(id, reason),
-      do: {:then, {:announce, id, {:none, reason}}},
-      else: {:none, reason}
+    if reason not in [:already_made, :settled], do: Thumbnails.mark_none(id, reason)
+    {:then, {:announce, id, {:none, reason}}}
   end
 
   defp take({:announce, id, outcome}) do
