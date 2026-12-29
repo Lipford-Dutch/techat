@@ -30,6 +30,8 @@ defmodule Techat.Push.Endpoint do
     {{127, 0, 0, 0}, 8},
     # Link-local (cloud metadata services live here)
     {{169, 254, 0, 0}, 16},
+    # Azure's host agent and metadata, reachable only from inside Azure
+    {{168, 63, 129, 16}, 32},
     # Private use
     {{172, 16, 0, 0}, 12},
     # IETF protocol assignments

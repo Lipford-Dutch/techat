@@ -98,6 +98,33 @@ defmodule Techat.WebhooksTest do
         assert {:error, :private_address} = Target.check("http://#{host}/hook", true), host
       end
     end
+
+    # Cloud metadata services outside the link-local ranges, and each way an
+    # IPv6 address carries an IPv4 one: ::ffff:, ::, NAT64, 6to4 and Teredo
+    # (the server, then the client, whose bits are inverted).
+    @metadata ~w(100.100.100.200 168.63.129.16 192.0.0.192
+                 [fd00:ec2::254] [fd00:ec2::23] [fd20:ce::254]
+                 [::ffff:100.100.100.200] [::169.254.169.254]
+                 [64:ff9b::a9fe:a9fe] [64:ff9b:1::a9fe:a9fe] [2002:a9fe:a9fe::1]
+                 [2001:0:a9fe:a9fe::1] [2001:0:808:808::5601:5601])
+
+    test "no webhook reaches a cloud metadata service, private addresses allowed or not" do
+      for host <- @metadata do
+        assert {:error, :private_address} = Target.check("http://#{host}/hook", true), host
+        assert {:error, :private_address} = Target.check("https://#{host}/hook", false), host
+      end
+
+      # Their neighbours, and a translated address that is itself allowed, still work.
+      for host <- ~w(100.100.100.100 100.100.100.201 168.63.129.17 [fd00:ec3::254]
+                     [64:ff9b::a00:5]) do
+        assert {:ok, _} = Target.check("http://#{host}/hook", true), host
+      end
+    end
+
+    test "a Link request goes through the same check" do
+      assert {:error, :address_not_allowed} =
+               Techat.Link.HTTP.request("http://100.100.100.200", true, "GET", "/x", [], "")
+    end
   end
 
   describe "delivery" do
@@ -221,6 +248,41 @@ defmodule Techat.WebhooksTest do
       assert "Use an https address (or http with private addresses allowed)." in errors_on(
                changeset
              ).url
+    end
+
+    test "the address is checked again at each send, and nothing is sent to a refused one",
+         ctx do
+      config = Application.get_env(:techat, Techat.Webhooks)
+      on_exit(fn -> Application.put_env(:techat, Techat.Webhooks, config) end)
+
+      resolve_to = fn ips ->
+        Application.put_env(
+          :techat,
+          Techat.Webhooks,
+          Keyword.put(config, :resolver, fn "hook.example" -> ips end)
+        )
+      end
+
+      resolve_to.([{127, 0, 0, 1}])
+      port = URI.parse(ctx.service.url).port
+
+      {webhook, _} =
+        add(ctx.scope, ctx.service, %{
+          "url" => "http://hook.example:#{port}/in",
+          "events" => ["message.created"]
+        })
+
+      {:ok, _} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Allowed"})
+      assert_receive {:push_request, _}
+
+      # The service is still the first address, so without the check at send
+      # time this one would arrive too.
+      resolve_to.([{127, 0, 0, 1}, {169, 254, 169, 254}])
+      {:ok, _} = Techat.Chat.create_message(ctx.scope, ctx.general, %{"body" => "Refused"})
+      refute_receive {:push_request, _}, 100
+
+      assert Repo.get!(Webhooks.Webhook, webhook.id).last_error ==
+               Target.refusal(:private_address)
     end
 
     test "only an active owner manages webhooks, never through a token", ctx do
