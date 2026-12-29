@@ -6,7 +6,7 @@ defmodule Techat.ThumbnailCase do
 
   using do
     quote do
-      import Techat.ThumbnailCase, only: [thumbnail_config: 1, restart_worker: 0]
+      import Techat.ThumbnailCase, only: [hold_jobs: 0, thumbnail_config: 1, restart_worker: 0]
     end
   end
 
@@ -30,6 +30,30 @@ defmodule Techat.ThumbnailCase do
     stop_supervised!(Thumbnailer)
     new = start_supervised!(Thumbnailer)
     assert new != old
+  end
+
+  @doc """
+  Every thumbnail job from now on stops before it renders and stays there
+  until it is killed, so a test decides how it ends however fast the
+  machine is. The test is sent `{:held, job, upload_id}` for each. Returns
+  a function that lets later jobs run.
+  """
+  def hold_jobs do
+    test = self()
+    id = "hold-jobs-#{System.unique_integer()}"
+
+    :telemetry.attach(
+      id,
+      [:techat, :thumbnail, :render],
+      fn _, _, %{upload_id: upload_id}, _ ->
+        send(test, {:held, self(), upload_id})
+        Process.sleep(:infinity)
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+    fn -> :telemetry.detach(id) end
   end
 
   def thumbnail_config(opts) do

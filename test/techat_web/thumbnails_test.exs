@@ -184,28 +184,16 @@ defmodule TechatWeb.ThumbnailsTest do
     end
 
     test "too slow, and stopped", ctx do
+      hold_jobs()
       thumbnail_config(timeout_ms: 1)
-      upload = send_image(ctx, image(:png, 3000, 3000), "slow.png")
+      upload = send_image(ctx, image(:png, 64, 32), "slow.png")
       assert_no_preview(ctx, upload, "timeout")
     end
 
     test "its job crashed", ctx do
-      test = self()
-      id = "crash-#{System.unique_integer()}"
-
-      :telemetry.attach(
-        id,
-        [:techat, :thumbnail, :render],
-        fn _, _, _, _ -> send(test, :rendering) end,
-        nil
-      )
-
-      on_exit(fn -> :telemetry.detach(id) end)
-
-      # A large PNG has no shrink-on-load: time enough to catch it.
-      upload = send_image(ctx, image(:png, 6000, 6000), "slow.png")
-      assert_receive :rendering, 5_000
-      %{running: %{pid: job}} = :sys.get_state(Thumbnailer)
+      hold_jobs()
+      upload = send_image(ctx, image(:png, 64, 32), "crash.png")
+      assert_receive {:held, job, _id}
       Process.exit(job, :kill)
       assert_no_preview(ctx, upload, "crashed")
     end

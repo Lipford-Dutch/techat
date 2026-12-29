@@ -219,11 +219,13 @@ defmodule Techat.Uploads.Thumbnailer do
       {{id, from}, state} ->
         case safely(fn -> Thumbnails.plan(id) end) do
           {:render, path, shown, target, budget} ->
-            :telemetry.execute([:techat, :thumbnail, :render], %{}, %{upload_id: id})
             worker = self()
 
             pid =
               spawn_link(fn ->
+                # In the job, so a test's handler can hold it there.
+                :telemetry.execute([:techat, :thumbnail, :render], %{}, %{upload_id: id})
+
                 send(
                   worker,
                   {:rendered, self(), Vips.render(path, shown, target, budget, worker)}

@@ -454,24 +454,13 @@ defmodule Techat.Uploads.ThumbnailsTest do
     end
 
     test "a job killed mid-thumbnail leaves the message and a crashed row", ctx do
-      test = self()
-      id = "kill-the-job"
-
-      :telemetry.attach(
-        id,
-        [:techat, :thumbnail, :render],
-        fn _, _, _, _ -> send(test, :rendering) end,
-        nil
-      )
-
-      on_exit(fn -> :telemetry.detach(id) end)
-      # A large PNG has no shrink-on-load: plenty of time to catch it.
-      message = post(ctx, [{image(:png, 7000, 7000), "slow.png"}])
-      assert_receive :rendering, 5_000
-      %{running: %{pid: job}} = :sys.get_state(Thumbnailer)
+      let_go = hold_jobs()
+      message = post(ctx, [{image(:png, 64, 32), "crash.png"}])
+      assert_receive {:held, job, _id}
+      let_go.()
       Process.exit(job, :kill)
 
-      [upload] = settled(message, 30_000)
+      [upload] = settled(message)
       assert {upload.thumbnail_status, upload.thumbnail_reason} == {"none", "crashed"}
       assert {:ok, _} = Chat.get_message(ctx.scope, message.id)
       # The worker carries on.
@@ -480,9 +469,11 @@ defmodule Techat.Uploads.ThumbnailsTest do
     end
 
     test "a thumbnail that takes too long is stopped", ctx do
+      let_go = hold_jobs()
       thumbnail_config(timeout_ms: 1)
-      [upload] = settled(post(ctx, [{image(:png, 7000, 7000), "slow.png"}]), 30_000)
+      [upload] = settled(post(ctx, [{image(:png, 64, 32), "slow.png"}]))
       assert {upload.thumbnail_status, upload.thumbnail_reason} == {"none", "timeout"}
+      let_go.()
       thumbnail_config(timeout_ms: 30_000)
       [next] = settled(post(ctx, [{image(:png, 64, 32), "next.png"}]))
       assert next.thumbnail_status == "made"
@@ -547,27 +538,18 @@ defmodule Techat.Uploads.ThumbnailsTest do
       start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
       # The server's start, once.
       restart_worker()
-      test = self()
-      id = "worker-dies-mid-thumbnail"
-
-      :telemetry.attach(
-        id,
-        [:techat, :thumbnail, :render],
-        fn _, _, %{upload_id: upload_id}, _ -> send(test, {:rendering, upload_id}) end,
-        nil
-      )
-
-      on_exit(fn -> :telemetry.detach(id) end)
-      message = post(ctx, [{image(:png, 7000, 7000), "slow.png"}, {image(:png, 64, 32), "b.png"}])
+      let_go = hold_jobs()
+      message = post(ctx, [{image(:png, 64, 32), "slow.png"}, {image(:png, 64, 32), "b.png"}])
 
       [slow, quick] =
         Repo.all(from(u in Upload, where: u.message_id == ^message.id, order_by: u.id))
 
-      assert_receive {:rendering, upload_id}, 5_000
+      assert_receive {:held, _job, upload_id}
       assert upload_id == slow.id
+      let_go.()
       restart_worker()
 
-      [slow, made] = settled(message, 30_000)
+      [slow, made] = settled(message)
       assert {slow.thumbnail_status, slow.thumbnail_reason} == {"none", "interrupted"}
       assert {made.id, made.thumbnail_status} == {quick.id, "made"}
     end
