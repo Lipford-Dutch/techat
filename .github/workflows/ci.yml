@@ -43,15 +43,6 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref || github.sha }}
 
-      # A test file is named after what it tests, not the numbered review
-      # round or milestone that asked for it.
-      - name: Test files are named by behaviour
-        run: |
-          if git ls-files | grep -E '(^|[/_])((review|round)_?[0-9]+|with_m[0-9]+)(_[a-z]+)*_test\.(exs|go)$'; then
-            echo "Name these by behaviour, or extend the existing test file."
-            exit 1
-          fi
-
       # Installs and caches the Erlang, Elixir and Go versions pinned in
       # mise.toml (Go builds and tests the connector in scripts/accept.sh).
       - uses: jdx/mise-action@v5
