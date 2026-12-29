@@ -23,17 +23,10 @@ defmodule Techat.Uploads.ByteLimiter do
     key = {:member, member_id}
     window = window_seconds()
 
-    with :ok <- Limiter.hit(@table, key, window, @max_rows, bytes),
-         true <- Limiter.count(@table, key, window, 2) <= max_bytes() do
-      :ok
-    else
-      :full ->
-        {:error, :upload_bytes_exceeded}
-
-      false ->
-        Limiter.unhit(@table, key, window, bytes)
-        {:error, :upload_bytes_exceeded}
-    end
+    Limiter.reserve(@table, key, window, @max_rows, max_bytes(),
+      amount: bytes,
+      error: :upload_bytes_exceeded
+    )
   end
 
   def reserve(_member_id, _bytes), do: {:error, :upload_bytes_exceeded}

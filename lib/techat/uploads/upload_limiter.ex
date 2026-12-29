@@ -23,17 +23,10 @@ defmodule Techat.Uploads.UploadLimiter do
     key = {:member, member_id}
     window = window_seconds()
 
-    with :ok <- Limiter.hit(@table, key, window, @max_rows, count),
-         true <- Limiter.count(@table, key, window, 2) <= per_member() do
-      :ok
-    else
-      :full ->
-        {:error, :uploads_too_fast}
-
-      false ->
-        Limiter.unhit(@table, key, window, count)
-        {:error, :uploads_too_fast}
-    end
+    Limiter.reserve(@table, key, window, @max_rows, per_member(),
+      amount: count,
+      error: :uploads_too_fast
+    )
   end
 
   @doc "Takes back `count` files counted by `hit/2`."

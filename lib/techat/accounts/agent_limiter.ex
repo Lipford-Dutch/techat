@@ -26,23 +26,11 @@ defmodule Techat.Accounts.AgentLimiter do
   def hit(kind, agent_id) when kind in [:post, :read] and is_integer(agent_id) do
     key = {kind, agent_id}
 
-    with :ok <- Limiter.hit(@table, key, @window, @max_rows),
-         true <- Limiter.count(@table, key, @window) <= max(kind) do
-      :ok
-    else
-      :full ->
-        {:error, retry_after()}
-
-      false ->
-        Limiter.unhit(@table, key, @window)
-        {:error, retry_after()}
-    end
+    Limiter.reserve(@table, key, @window, @max_rows, max(kind), span: 1, error: :retry_after)
   end
 
   @doc "Forgets every count. For tests."
   def reset, do: Limiter.reset(@table)
-
-  defp retry_after, do: @window - rem(System.system_time(:second), @window)
 
   defp max(:post), do: config(:posts_per_minute, 60)
   defp max(:read), do: config(:reads_per_minute, 600)

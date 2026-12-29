@@ -45,16 +45,7 @@ defmodule Techat.Chat.Reactions do
   and `{:error, :too_fast}` past the limit.
   """
   def toggle_reaction(scope, message_id, key) do
-    with true <- key in @keys || {:error, :unknown_reaction},
-         {:ok, message} <- Techat.Chat.Messages.get_message(scope, message_id),
-         true <- not Message.deleted?(message) || {:error, :not_found},
-         :ok <- Access.check_post(scope, message.room),
-         :ok <- Techat.Chat.ActionLimiter.hit(:react, scope.member.id),
-         {:ok, change} <- Repo.transact(fn -> toggle(scope, message.id, key) end) do
-      message = reload(message.id)
-      Events.to_room(message.room_id, {:reactions_changed, message})
-      {:ok, change, message}
-    end
+    change_reaction(scope, message_id, key, :toggle)
   end
 
   @doc """
@@ -64,85 +55,78 @@ defmodule Techat.Chat.Reactions do
   removal and rate-limit rules as `toggle_reaction/3`.
   """
   def set_reaction(scope, message_id, key, on?) when is_boolean(on?) do
+    with {:ok, _change, message} <- change_reaction(scope, message_id, key, on?) do
+      {:ok, message}
+    end
+  end
+
+  defp change_reaction(scope, message_id, key, mode) do
     with true <- key in @keys || {:error, :unknown_reaction},
          {:ok, message} <- Techat.Chat.Messages.get_message(scope, message_id),
          true <- not Message.deleted?(message) || {:error, :not_found},
          :ok <- Access.check_post(scope, message.room),
          :ok <- Techat.Chat.ActionLimiter.hit(:react, scope.member.id),
-         {:ok, change} <- Repo.transact(fn -> apply_reaction(scope, message.id, key, on?) end) do
+         {:ok, change} <- Repo.transact(fn -> apply_reaction(scope, message.id, key, mode) end) do
       message = reload(message.id)
 
       if change != :unchanged do
         Events.to_room(message.room_id, {:reactions_changed, message})
       end
 
-      {:ok, message}
+      {:ok, change, message}
     end
   end
 
-  defp apply_reaction(scope, message_id, key, on?) do
-    me = scope.member.id
-
+  # Recheck under the write lock in case the message was removed or the member left.
+  defp apply_reaction(scope, message_id, key, mode) do
     with %Message{deleted_at: nil} = message <-
            Repo.get(Message, message_id) || {:error, :not_found},
          message = Repo.preload(message, :room),
          :ok <- Access.check_post(scope, message.room) do
-      if on? do
-        case Repo.insert_all(
-               Reaction,
-               [
-                 %{
-                   message_id: message_id,
-                   member_id: me,
-                   reaction: key,
-                   inserted_at: DateTime.utc_now(:second)
-                 }
-               ],
-               on_conflict: :nothing,
-               conflict_target: [:message_id, :member_id, :reaction]
-             ) do
-          {1, _} -> {:ok, :added}
-          {0, _} -> {:ok, :unchanged}
-        end
-      else
-        case Repo.delete_all(
-               from(r in Reaction,
-                 where: r.message_id == ^message_id and r.member_id == ^me and r.reaction == ^key
-               )
-             ) do
-          {0, _} -> {:ok, :unchanged}
-          {_, _} -> {:ok, :removed}
-        end
-      end
+      write_reaction(message_id, scope.member.id, key, mode)
     else
       %Message{} -> {:error, :not_found}
       error -> error
     end
   end
 
-  # Checked again under the write lock: a message removed or a room left a
-  # moment ago refuses it.
-  defp toggle(scope, message_id, key) do
-    me = scope.member.id
-    mine = from(r in Reaction, where: r.message_id == ^message_id and r.member_id == ^me)
+  defp write_reaction(message_id, member_id, key, true) do
+    case Repo.insert_all(
+           Reaction,
+           [
+             %{
+               message_id: message_id,
+               member_id: member_id,
+               reaction: key,
+               inserted_at: DateTime.utc_now(:second)
+             }
+           ],
+           on_conflict: :nothing,
+           conflict_target: [:message_id, :member_id, :reaction]
+         ) do
+      {1, _} -> {:ok, :added}
+      {0, _} -> {:ok, :unchanged}
+    end
+  end
 
-    with %Message{deleted_at: nil} = message <-
-           Repo.get(Message, message_id) || {:error, :not_found},
-         message = Repo.preload(message, :room),
-         :ok <- Access.check_post(scope, message.room) do
-      case Repo.delete_all(where(mine, [r], r.reaction == ^key)) do
-        {0, _} ->
-          %Reaction{message_id: message_id, member_id: me, reaction: key}
-          |> Repo.insert(on_conflict: :nothing)
+  defp write_reaction(message_id, member_id, key, mode) do
+    mine =
+      from(r in Reaction,
+        where: r.message_id == ^message_id and r.member_id == ^member_id and r.reaction == ^key
+      )
 
-          {:ok, :added}
+    case Repo.delete_all(mine) do
+      {0, _} when mode == :toggle ->
+        %Reaction{message_id: message_id, member_id: member_id, reaction: key}
+        |> Repo.insert(on_conflict: :nothing)
 
-        {_, _} ->
-          {:ok, :removed}
-      end
-    else
-      %Message{} -> {:error, :not_found}
-      error -> error
+        {:ok, :added}
+
+      {0, _} ->
+        {:ok, :unchanged}
+
+      {_, _} ->
+        {:ok, :removed}
     end
   end
 
