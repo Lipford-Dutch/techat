@@ -1,8 +1,7 @@
 defmodule Techat.Accounts.Scope do
   @moduledoc """
   Who is acting. Every context function that reads or writes on someone's
-  behalf takes a scope and checks access from it. Agents (M6) act through a
-  scope too.
+  behalf takes a scope and checks access from it. Agents use scopes too.
 
   `token_scopes` is nil for a browser session and an agent token, which may
   do everything their member may. A person acting through a personal access

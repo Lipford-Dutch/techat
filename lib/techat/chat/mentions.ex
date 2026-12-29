@@ -234,9 +234,7 @@ defmodule Techat.Chat.Mentions do
   end
 
   @doc false
-  # Each member a thread reply mentions follows its thread (M4's
-  # `Techat.Chat.Threads.follow_thread/2`, acting as that member, so it
-  # checks they may read it).
+  # Follow as the mentioned member so follow_thread/2 checks their access.
   def follow_mentioned(%Message{parent_id: nil}, _ids), do: :ok
   def follow_mentioned(_message, []), do: :ok
 

@@ -1,8 +1,8 @@
 defmodule Techat.Chat.Reaction do
   @moduledoc """
   One member's reaction to a message: a key from the palette in
-  `Techat.Chat.Reactions`, never free text. Written and removed only by
-  `Techat.Chat.toggle_reaction/3`.
+  `Techat.Chat.Reactions`, never free text. Both `Techat.Chat.toggle_reaction/3`
+  and `Techat.Chat.set_reaction/4` can add or remove it.
   """
   use Ecto.Schema
 

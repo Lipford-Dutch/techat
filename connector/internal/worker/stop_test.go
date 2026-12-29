@@ -17,7 +17,7 @@ import (
 	"github.com/Lipford-Dutch/techat/connector/internal/state"
 )
 
-// Finding 3: a child left in the session's group is stopped after a normal
+// A child left in the session's group is stopped after a normal
 // exit too.
 func TestChildrenLeftAfterANormalExitAreStopped(t *testing.T) {
 	h := newHarness(t)
@@ -76,7 +76,7 @@ func TestASessionReportedDuringItsCleanupIsReportedOnce(t *testing.T) {
 	}
 }
 
-// Finding 4: a child that moved to its own session (setsid) and ignores
+// A child that moved to its own session (setsid) and ignores
 // SIGTERM is still found by its marker and stopped, on a cancel and after a
 // normal exit. Linux only: macOS finds sessions by process group alone.
 func TestDaemonisedChildIsStoppedByItsMarker(t *testing.T) {
@@ -125,7 +125,7 @@ func TestDaemonisedChildIsStoppedByItsMarker(t *testing.T) {
 	}
 }
 
-// Finding 2: after a crash, a record whose process cannot be confirmed (its
+// After a crash, a record whose process cannot be confirmed (its
 // start time differs) is reported ended and its pid is never signalled.
 func TestUnconfirmedOrphanIsNotSignalled(t *testing.T) {
 	h := newHarness(t)

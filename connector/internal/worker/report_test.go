@@ -12,8 +12,6 @@ import (
 	"github.com/Lipford-Dutch/techat/connector/internal/state"
 )
 
-// Finding 1: a finished report that fails is retried until the server
-// gives a final answer.
 func TestFinishedIsRetriedUntilAccepted(t *testing.T) {
 	h := newHarness(t)
 	f := newFake(t, testToken)
@@ -132,7 +130,7 @@ func TestReportingGivesUpAfterTheLimit(t *testing.T) {
 	}
 }
 
-// Finding 5: a failing started is retried, and a request never acknowledged
+// A failing started is retried, and a request never acknowledged
 // as started is taken normally when handed out again.
 func TestStartedIsRetriedOn5xx(t *testing.T) {
 	h := newHarness(t)
@@ -176,7 +174,7 @@ func TestRequestNeverStartedIsTakenAgain(t *testing.T) {
 	}
 }
 
-// Finding 9: an id read back from the state file is checked before it goes
+// An id read back from the state file is checked before it goes
 // into a URL.
 func TestDamagedStateRecordIsDropped(t *testing.T) {
 	h := newHarness(t)
@@ -208,7 +206,7 @@ func writeState(t *testing.T, h *harness, recs []state.Record) {
 	}
 }
 
-// Finding 10: a request handed out again and again that this connector will
+// A request handed out again and again that this connector will
 // not start does not spin the loop.
 func TestRehandedRequestDoesNotSpinTheLoop(t *testing.T) {
 	h := newHarness(t)
@@ -231,7 +229,6 @@ func TestRehandedRequestDoesNotSpinTheLoop(t *testing.T) {
 	}
 }
 
-// Finding 8: an id match wins over a name match.
 func TestAgentIdWinsOverName(t *testing.T) {
 	h := newHarness(t)
 	f := newFake(t, testToken)
@@ -251,7 +248,6 @@ func TestAgentIdWinsOverName(t *testing.T) {
 	}
 }
 
-// Finding 11: a session's output is capped.
 func TestSessionOutputIsCapped(t *testing.T) {
 	h := newHarness(t)
 	h.top = "session_log_max_mb = 1\n"

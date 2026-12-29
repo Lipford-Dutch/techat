@@ -1,6 +1,6 @@
 defmodule Techat.Data do
   @moduledoc """
-  Where techat keeps what it stores: the database now, uploads later.
+  The data folder holds the SQLite database and uploaded files.
 
   The `TECHAT_DATA` environment variable names the folder. When it is unset,
   the `:default_data_dir` set in `config/dev.exs` or `config/test.exs` is used;
