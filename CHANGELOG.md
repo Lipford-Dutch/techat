@@ -14,7 +14,7 @@ What changed in each version of techat. The version is in `VERSION`.
 - A webhook with **Allow private addresses**, or a linked app, can no longer reach a cloud provider's metadata service at an address outside the link-local ranges, or through an IPv6 address that carries an IPv4 one.
 - In the desktop app, **Download the newer version** on the error page opens the releases page again; it did nothing. **Download** beside "techat … is available" opens one page instead of two, and no longer disappears after an error.
 - When the desktop app cannot remove a server, the server list says why and keeps the server. It showed nothing before.
-- The desktop app takes a server address only as a plain origin: `https://tauri.localhost`, which is its own page, and spellings such as `https://chat.example.com/admin/..`, `https://127.1` or `https://%74echat.example.com` are refused. It saves its server list through a new file readable only by you.
+- The desktop app takes a server address only as a plain origin: `https://tauri.localhost`, which is its own page, and spellings such as `https://chat.example.com/admin/..`, `https://127.1` or `https://%74echat.example.com` are refused. A server saved earlier with such an address stays in the list, marked to edit or remove, and is never opened. It saves its server list through a new file readable only by you.
 
 ## 1.4.0
 

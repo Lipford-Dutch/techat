@@ -8,8 +8,8 @@ mod updates;
 use local::{OutputTail, RotatingLog};
 use profiles::{
     download_allowed, evaluate_navigation, evaluate_new_window, is_bundled_ui_url, plan_switch,
-    NavigationDecision, OutsideOpens, ProfileStore, RuntimeSnapshot, ServerMode, ServerProfile,
-    SwitchPlan,
+    NavigationDecision, OutsideOpens, ProfileStore, RemoteProfileRecord, RuntimeSnapshot,
+    ServerMode, ServerProfile, SwitchPlan,
 };
 use rand::RngCore;
 use serde::Serialize;
@@ -121,6 +121,10 @@ struct AppState {
 #[derive(Debug, Clone, Serialize)]
 struct DesktopStateSnapshot {
     profiles: Vec<ServerProfile>,
+    /// Saved servers whose address is no longer accepted.
+    rejected_profiles: Vec<RemoteProfileRecord>,
+    /// The server in use became one of them: show the list, open nothing.
+    active_was_rejected: bool,
     active_profile_id: String,
     active_profile: ServerProfile,
     active_origin: Option<String>,
@@ -150,6 +154,8 @@ impl AppState {
         let active_profile = rt.store.active_profile();
         DesktopStateSnapshot {
             profiles: rt.store.all_profiles(),
+            rejected_profiles: rt.store.rejected_profiles.clone(),
+            active_was_rejected: rt.store.active_was_rejected,
             active_profile_id: active_profile.id.clone(),
             active_profile,
             active_origin: rt.active_origin.clone(),
@@ -1724,6 +1730,7 @@ fn main() {
                 !setup_failed && !config_path.exists() && !app_data_dir.join("data").exists();
             let store = ProfileStore::load(&config_path);
             let initial_profile = store.active_profile();
+            let active_was_rejected = store.active_was_rejected;
 
             let runtime = Arc::new(Mutex::new(RuntimeState {
                 store,
@@ -1919,7 +1926,8 @@ fn main() {
                 start_update_checks(handle.clone(), state.clone());
             }
 
-            if first_run || setup_failed {
+            // With the server in use refused, its owner chooses what to open.
+            if first_run || setup_failed || active_was_rejected {
                 update_window_title(&handle, &initial_profile);
             } else {
                 activate_profile(handle, state, initial_profile);

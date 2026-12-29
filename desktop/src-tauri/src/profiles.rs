@@ -52,6 +52,14 @@ pub struct ProfileStore {
     pub active_profile_id: String,
     #[serde(default)]
     pub remote_profiles: Vec<RemoteProfileRecord>,
+    /// Saved servers whose address is no longer accepted. They are kept and
+    /// listed, never connected to, so their owner can edit or remove them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejected_profiles: Vec<RemoteProfileRecord>,
+    /// The server in use was one of them when the file was loaded, and no
+    /// other has been chosen since.
+    #[serde(skip)]
+    pub active_was_rejected: bool,
 }
 
 fn default_version() -> u32 {
@@ -68,6 +76,8 @@ impl Default for ProfileStore {
             version: STORE_VERSION,
             active_profile_id: LOCAL_PROFILE_ID.to_string(),
             remote_profiles: Vec::new(),
+            rejected_profiles: Vec::new(),
+            active_was_rejected: false,
         }
     }
 }
@@ -398,17 +408,22 @@ impl ProfileStore {
             return Self::default();
         };
 
-        // Sanitize loaded remote profiles: drop invalid URLs or reserved/empty IDs.
+        // Sanitize loaded remote profiles: drop reserved, empty or repeated
+        // IDs, and set aside the servers whose address is not accepted.
         let mut seen_ids = std::collections::HashSet::new();
         let mut seen_urls = std::collections::HashSet::new();
         let mut valid_remotes = Vec::new();
+        let mut rejected = Vec::new();
+        let rejected_before = std::mem::take(&mut store.rejected_profiles);
 
-        for rec in store.remote_profiles.drain(..) {
+        for rec in store.remote_profiles.drain(..).chain(rejected_before) {
             let id = rec.id.trim().to_string();
             if id.is_empty() || id == LOCAL_PROFILE_ID || !seen_ids.insert(id.clone()) {
                 continue;
             }
             let Ok(canonical_url) = validate_and_normalize_origin(&rec.url) else {
+                let name = normalize_profile_name(&rec.name, &rec.url);
+                rejected.push(RemoteProfileRecord { id, name, ..rec });
                 continue;
             };
             if !seen_urls.insert(canonical_url.clone()) {
@@ -422,6 +437,8 @@ impl ProfileStore {
             });
         }
         store.remote_profiles = valid_remotes;
+        store.active_was_rejected = rejected.iter().any(|p| p.id == store.active_profile_id);
+        store.rejected_profiles = rejected;
         store.version = STORE_VERSION;
 
         // Guarantee active_profile_id refers to an existing profile, else fall back to Local.
@@ -509,6 +526,7 @@ impl ProfileStore {
             .find_profile(id)
             .ok_or_else(|| format!("Server profile '{id}' was not found."))?;
         self.active_profile_id = profile.id.clone();
+        self.active_was_rejected = false;
         Ok(profile)
     }
 
@@ -550,6 +568,10 @@ impl ProfileStore {
         {
             return Err(format!("Another profile already uses {canonical_url}."));
         }
+        // With an accepted address it is an ordinary server again.
+        if let Some(i) = self.rejected_profiles.iter().position(|p| p.id == id) {
+            self.remote_profiles.push(self.rejected_profiles.remove(i));
+        }
         let rec = self
             .remote_profiles
             .iter_mut()
@@ -581,9 +603,11 @@ impl ProfileStore {
         if id == LOCAL_PROFILE_ID {
             return Err("The built-in local workspace cannot be removed.".to_string());
         }
-        let before = self.remote_profiles.len();
+        let count = |s: &Self| s.remote_profiles.len() + s.rejected_profiles.len();
+        let before = count(self);
         self.remote_profiles.retain(|p| p.id != id);
-        if self.remote_profiles.len() == before {
+        self.rejected_profiles.retain(|p| p.id != id);
+        if count(self) == before {
             return Err(format!("Server profile '{id}' was not found."));
         }
         let was_active = self.active_profile_id == id;
@@ -820,6 +844,68 @@ mod tests {
         assert_eq!(loaded.remote_profiles.len(), 1);
         assert_eq!(loaded.remote_profiles[0].id, good.id);
         assert_eq!(loaded.active_profile_id, LOCAL_PROFILE_ID);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A list saved by a version that accepted `https://127.1`, in use.
+    fn store_with_a_refused_server(path: &Path) -> ProfileStore {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            path,
+            r#"{"version": 1, "active_profile_id": "remote-old", "remote_profiles": [
+                {"id": "remote-ok", "name": "Good", "url": "https://chat.example.org"},
+                {"id": "remote-old", "name": "Team chat", "url": "https://127.1"}
+            ]}"#,
+        )
+        .unwrap();
+        ProfileStore::load(path)
+    }
+
+    #[test]
+    fn a_saved_server_with_a_refused_address_stays_listed() {
+        let path = temp_config_path("refused-kept");
+        let mut store = store_with_a_refused_server(&path);
+
+        // Choosing another server, saving and loading again does not lose it.
+        store.select_profile("remote-ok").unwrap();
+        store.save(&path).unwrap();
+        let mut store = ProfileStore::load(&path);
+        assert_eq!(store.rejected_profiles.len(), 1);
+        assert_eq!(store.rejected_profiles[0].name, "Team chat");
+        assert_eq!(store.rejected_profiles[0].url, "https://127.1");
+
+        // Its owner can remove it, or edit it into an ordinary server.
+        let mut removed = store.clone();
+        assert_eq!(removed.remove_remote("remote-old"), Ok(false));
+        assert!(removed.rejected_profiles.is_empty());
+        store
+            .update_remote("remote-old", "Team chat", "https://techat.example.org")
+            .unwrap();
+        assert!(store.rejected_profiles.is_empty());
+        assert!(store.select_profile("remote-old").is_ok());
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_saved_server_with_a_refused_address_cannot_be_opened() {
+        let path = temp_config_path("refused-closed");
+        let mut store = store_with_a_refused_server(&path);
+
+        // It was in use: the app shows the list instead of opening anything.
+        assert!(store.active_was_rejected);
+        assert_eq!(store.active_profile().id, LOCAL_PROFILE_ID);
+        assert!(store.select_profile("remote-old").is_err());
+        assert!(store.all_profiles().iter().all(|p| p.id != "remote-old"));
+
+        // Editing it to another refused address changes nothing.
+        assert!(store
+            .update_remote("remote-old", "Team chat", "https://tauri.localhost")
+            .is_err());
+        assert!(store.select_profile("remote-old").is_err());
+        assert_eq!(store.rejected_profiles[0].url, "https://127.1");
+
+        store.select_profile("remote-ok").unwrap();
+        assert!(!store.active_was_rejected);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

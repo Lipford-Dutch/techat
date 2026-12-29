@@ -470,7 +470,11 @@
       function renderProfiles() {
         profilesEl.textContent = "";
         if (!state || !Array.isArray(state.profiles)) return;
-        state.profiles.forEach(function (profile) {
+        // Saved servers with an address the app no longer accepts: kept to
+        // edit or remove, with no way to connect.
+        var refused = state.rejected_profiles || [];
+        state.profiles.concat(refused).forEach(function (profile) {
+          var isRefused = refused.indexOf(profile) !== -1;
           var active = profile.id === state.active_profile_id;
           var li = document.createElement("li");
           li.className = "profile";
@@ -506,6 +510,12 @@
             off.textContent = "Notifications are off for this server";
             meta.appendChild(off);
           }
+          if (isRefused) {
+            var note = document.createElement("div");
+            note.className = "profile-note";
+            note.textContent = "techat no longer accepts this address. Edit or remove it.";
+            meta.appendChild(note);
+          }
 
           var actions = document.createElement("div");
           actions.className = "profile-actions";
@@ -514,10 +524,12 @@
               copyText(address, e.currentTarget);
             }));
           }
-          actions.appendChild(button(active ? "Open" : "Connect", active ? "small" : "primary small", function () {
-            connect(profile.id);
-          }));
-          if (profile.mode === "remote") {
+          if (!isRefused) {
+            actions.appendChild(button(active ? "Open" : "Connect", active ? "small" : "primary small", function () {
+              connect(profile.id);
+            }));
+          }
+          if (profile.mode === "remote" || isRefused) {
             actions.appendChild(button("Edit", "small", function () { openForm(profile); }));
             actions.appendChild(button("Remove", "danger small", function (e) { askRemove(profile, e.currentTarget); }));
           }
@@ -799,6 +811,8 @@
           openSwitcher();
         } else if (state && state.setup_failed) {
           renderError(state.last_error);
+        } else if (state && state.active_was_rejected) {
+          openSwitcher();
         } else if (state && state.first_run) {
           setView("welcome");
         } else if (state && state.last_error) {
