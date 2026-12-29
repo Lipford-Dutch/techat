@@ -13,9 +13,10 @@
 //! and later, and on Linux desktops), so the app carries no HTTP client of
 //! its own; where it is missing the check silently does nothing.
 
+use crate::local::system_program;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -146,7 +147,7 @@ pub const HTTPS_ONLY: Protocols = Protocols {
 /// not be asked (no `curl`, offline, a timeout, a scheme `protocols` does
 /// not allow).
 pub fn fetch(url: &str, timeout: Duration, protocols: Protocols) -> Option<(u16, String)> {
-    let mut cmd = Command::new(curl_path()?);
+    let mut cmd = Command::new(system_program("curl")?);
     // `-q` first: no `.curlrc` or `CURL_HOME` of the user's can add to or
     // change the request, and no proxy setting can send it elsewhere.
     for name in CLEARED_ENV {
@@ -207,40 +208,6 @@ const CLEARED_ENV: &[&str] = &[
     "NO_PROXY",
     "CURL_HOME",
 ];
-
-/// The system's own `curl`, by its full path, never the first one on
-/// `PATH`: none when it is not there, and then there is no check.
-pub fn curl_path() -> Option<PathBuf> {
-    let os = if cfg!(target_os = "windows") {
-        "windows"
-    } else if cfg!(target_os = "macos") {
-        "macos"
-    } else {
-        "linux"
-    };
-    let root = std::env::var_os("SystemRoot").map(PathBuf::from);
-    choose_curl(os, root.as_deref(), |p| p.is_file())
-}
-
-/// Where the system keeps `curl` on `os`, in order, the first that
-/// `exists`: `System32\curl.exe` in the Windows folder (`SystemRoot`,
-/// never a drive letter written here), `/usr/bin/curl` on macOS, and
-/// `/usr/bin/curl` then `/bin/curl` on Linux.
-pub fn choose_curl(
-    os: &str,
-    system_root: Option<&Path>,
-    exists: impl Fn(&Path) -> bool,
-) -> Option<PathBuf> {
-    let candidates: Vec<PathBuf> = match os {
-        "windows" => system_root
-            .filter(|root| root.is_absolute())
-            .map(|root| vec![root.join("System32").join("curl.exe")])
-            .unwrap_or_default(),
-        "macos" => vec![PathBuf::from("/usr/bin/curl")],
-        _ => vec![PathBuf::from("/usr/bin/curl"), PathBuf::from("/bin/curl")],
-    };
-    candidates.into_iter().find(|p| exists(p))
-}
 
 /// One check against `url` for an app at `current`.
 pub fn check(url: &str, current: &str, timeout: Duration) -> Option<Update> {
@@ -453,45 +420,7 @@ mod tests {
     }
 
     fn curl_present() -> bool {
-        curl_path().is_some()
-    }
-
-    #[test]
-    fn curl_is_the_systems_own_by_its_full_path() {
-        let all = |_: &Path| true;
-        let none = |_: &Path| false;
-        assert_eq!(
-            choose_curl("macos", None, all),
-            Some(PathBuf::from("/usr/bin/curl"))
-        );
-        assert_eq!(choose_curl("macos", None, none), None);
-        assert_eq!(
-            choose_curl("linux", None, all),
-            Some(PathBuf::from("/usr/bin/curl"))
-        );
-        assert_eq!(
-            choose_curl("linux", None, |p: &Path| p == Path::new("/bin/curl")),
-            Some(PathBuf::from("/bin/curl"))
-        );
-        assert_eq!(choose_curl("linux", None, none), None);
-
-        let root = if cfg!(windows) {
-            r"D:\Windows"
-        } else {
-            "/windows"
-        };
-        assert_eq!(
-            choose_curl("windows", Some(Path::new(root)), all),
-            Some(Path::new(root).join("System32").join("curl.exe"))
-        );
-        assert_eq!(choose_curl("windows", None, all), None);
-        assert_eq!(
-            choose_curl("windows", Some(Path::new("Windows")), all),
-            None
-        );
-
-        // Whatever `PATH` says: a curl in the working folder is never run.
-        assert!(curl_path().is_none_or(|p| p.is_absolute()));
+        system_program("curl").is_some()
     }
 
     #[test]
