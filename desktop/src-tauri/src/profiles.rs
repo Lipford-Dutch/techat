@@ -2,6 +2,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use url::Url;
@@ -76,6 +77,9 @@ impl Default for ProfileStore {
 /// Rules:
 /// - Must be an `https://` origin, OR `http://localhost` / `http://127.0.0.1` for local dev.
 /// - Origin-only: no credentials (`user:pass@`), no non-root path, no query, no fragment.
+/// - Written plainly: nothing the URL parser would tidy away (`/admin/..`, backslashes,
+///   control characters, `http://127.1`).
+/// - Never `tauri.localhost`, which is the app's own page.
 /// - Normalized to canonical `scheme://host[:port]` without a trailing slash.
 pub fn validate_and_normalize_origin(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
@@ -132,6 +136,30 @@ pub fn validate_and_normalize_origin(raw: &str) -> Result<String, String> {
         return Err("Server URL must not include a URL fragment (#...).".to_string());
     }
 
+    if host.trim_end_matches('.') == "tauri.localhost" {
+        return Err("This hostname is reserved for the desktop app.".to_string());
+    }
+
+    // The checks above read what the parser made of the address; this one
+    // reads it as typed, since the parser folds away dot segments, control
+    // characters and empty credentials, takes a backslash for a slash and
+    // turns other spellings of an IPv4 address into the usual one.
+    let typed = trimmed
+        .split_once("://")
+        .map(|(_, rest)| rest.strip_suffix('/').unwrap_or(rest))
+        .unwrap_or_default();
+    let typed_host = typed.split(':').next().unwrap_or_default();
+    if typed.is_empty()
+        || typed.contains(['/', '\\', '@'])
+        || trimmed.contains(char::is_control)
+        || (scheme == "http" && !typed_host.eq_ignore_ascii_case(host))
+    {
+        return Err(
+            "Enter the server origin only, written out in full (for example, https://techat.example.org)."
+                .to_string(),
+        );
+    }
+
     // url::Url normalizes scheme and ASCII host to lowercase and omits default ports via port().
     let canonical = match parsed.port() {
         Some(port) => format!("{scheme}://{host}:{port}"),
@@ -157,8 +185,12 @@ pub fn canonical_http_origin(url: &Url) -> Option<String> {
     })
 }
 
-/// Returns true if `url` is one of Tauri's built-in bundled UI origins.
+/// Returns true if `url` is one of Tauri's built-in bundled UI origins,
+/// which never have a port or credentials.
 pub fn is_bundled_ui_url(url: &Url) -> bool {
+    if !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
+        return false;
+    }
     match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
         "http" | "https" => url.host_str() == Some("tauri.localhost"),
@@ -395,16 +427,30 @@ impl ProfileStore {
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("failed serializing server profiles: {e}"))?;
-        let tmp_path = path.with_extension("json.tmp");
-        fs::write(&tmp_path, json.as_bytes())
-            .map_err(|e| format!("failed writing server profiles: {e}"))?;
+        // A new file under a name of its own, readable by its owner only from
+        // the start, so nothing already in the folder is written through.
+        let tmp_path = path.with_extension(generate_profile_id());
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-        fs::rename(&tmp_path, path).map_err(|e| format!("failed saving server profiles: {e}"))?;
-        Ok(())
+        let mut file = options
+            .open(&tmp_path)
+            .map_err(|e| format!("failed creating the server profiles file: {e}"))?;
+        let written = file
+            .write_all(json.as_bytes())
+            .map_err(|e| format!("failed writing server profiles: {e}"));
+        drop(file);
+        let saved = written.and_then(|()| {
+            fs::rename(&tmp_path, path).map_err(|e| format!("failed saving server profiles: {e}"))
+        });
+        if saved.is_err() {
+            let _ = fs::remove_file(&tmp_path);
+        }
+        saved
     }
 
     pub fn all_profiles(&self) -> Vec<ServerProfile> {
@@ -665,6 +711,88 @@ mod tests {
                 "expected '{input}' to be rejected"
             );
         }
+    }
+
+    #[test]
+    fn rejects_disguised_and_reserved_origins() {
+        let bad = [
+            // The app's own page.
+            "https://tauri.localhost",
+            "http://tauri.localhost",
+            "https://TAURI.localhost./",
+            "https://tauri.localhost:8443",
+            // Spellings the URL parser tidies into a bare origin.
+            "https://techat.example.org/admin/..",
+            "https://techat.example.org/.",
+            "https:/techat.example.org",
+            "https:techat.example.org",
+            "https:///techat.example.org",
+            "https:\\\\techat.example.org",
+            "https://techat.example.org\\",
+            "https://@techat.example.org",
+            "https://techat\n.example.org",
+            "https://techat.\texample.org",
+            // Other ways to write 127.0.0.1.
+            "http://127.1:3000",
+            "http://0x7f000001:3000",
+            "http://2130706433:3000",
+        ];
+        for input in bad {
+            assert!(
+                validate_and_normalize_origin(input).is_err(),
+                "expected {input:?} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn the_bundled_page_has_no_port_or_credentials() {
+        for (url, bundled) in [
+            ("tauri://localhost/index.html", true),
+            ("http://tauri.localhost/index.html", true),
+            ("https://tauri.localhost/index.html", true),
+            ("http://tauri.localhost:8080/index.html", false),
+            ("https://tauri.localhost:8443/", false),
+            ("http://user@tauri.localhost/", false),
+            ("http://user:pw@tauri.localhost/", false),
+            ("tauri://localhost:1/", false),
+        ] {
+            assert_eq!(
+                is_bundled_ui_url(&Url::parse(url).unwrap()),
+                bundled,
+                "{url}"
+            );
+        }
+    }
+
+    // Two elements with one id share the first one's handlers, and the
+    // second does nothing: Download on the error page was such a button.
+    #[test]
+    fn every_id_in_the_launcher_page_is_used_once() {
+        let page = include_str!("../../ui/index.html");
+        let mut seen = std::collections::HashSet::new();
+        for rest in page.split(" id=\"").skip(1) {
+            let id = rest.split('"').next().unwrap();
+            assert!(seen.insert(id), "two elements have the id {id}");
+        }
+        assert!(seen.contains("btn-download"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_never_writes_through_a_link_left_in_its_folder() {
+        let path = temp_config_path("link");
+        let dir = path.parent().unwrap();
+        fs::create_dir_all(dir).unwrap();
+        let other = dir.join("other");
+        fs::write(&other, "untouched").unwrap();
+        std::os::unix::fs::symlink(&other, path.with_extension("json.tmp")).unwrap();
+
+        ProfileStore::default().save(&path).unwrap();
+
+        assert_eq!(fs::read_to_string(&other).unwrap(), "untouched");
+        assert!(fs::symlink_metadata(&path).unwrap().is_file());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

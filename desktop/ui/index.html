@@ -318,7 +318,7 @@
       <div class="actions">
         <button id="btn-retry" class="primary" type="button">Retry</button>
         <button id="btn-quit" class="primary hidden" type="button">Quit</button>
-        <button id="btn-download" class="hidden" type="button">Download the newer version</button>
+        <button id="btn-download-newer" class="hidden" type="button">Download the newer version</button>
         <button id="btn-switcher-from-error" type="button">Switch server…</button>
         <button id="btn-use-local" class="hidden" type="button">Use local workspace</button>
         <button id="btn-open-logs" class="hidden" type="button">Open logs folder</button>
@@ -395,7 +395,7 @@
       var btnRetry = $("btn-retry");
       var btnOpenLogs = $("btn-open-logs");
       var btnQuit = $("btn-quit");
-      var btnDownload = $("btn-download");
+      var btnDownloadNewer = $("btn-download-newer");
       var btnSwitcherFromError = $("btn-switcher-from-error");
       var confirmRemove = $("confirm-remove");
       var removing = null;
@@ -447,7 +447,7 @@
         $("error").textContent = msg || "Something went wrong. Retry, or switch servers.";
         // Without its folder the app can do nothing: Quit is all it offers.
         btnQuit.classList.toggle("hidden", !setupFailed && !refused);
-        btnDownload.classList.toggle("hidden", !refused);
+        btnDownloadNewer.classList.toggle("hidden", !refused);
         btnRetry.classList.toggle("hidden", setupFailed || refused);
         btnSwitcherFromError.classList.toggle("hidden", setupFailed);
         btnUseLocal.classList.toggle("hidden", setupFailed || !remote);
@@ -743,7 +743,7 @@
       btnQuit.addEventListener("click", function () {
         if (invoke) invoke("quit_app").catch(function () {});
       });
-      btnDownload.addEventListener("click", function () {
+      btnDownloadNewer.addEventListener("click", function () {
         if (invoke) invoke("open_releases_page").catch(function () {});
       });
       btnOpenLogs.addEventListener("click", function () {
