@@ -330,10 +330,22 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     assert renders.() == [fresh_id]
   end
 
+  # The backfill in the other VM, held as it renders its first image.
+  defp held_backfill(command) do
+    paused_command(command, """
+    handler = fn _, _, _, _ -> pause.() end
+    :telemetry.attach("hold", [:techat, :thumbnail, :render], handler, nil)
+    Techat.Uploads.Thumbnails.backfill()
+    """)
+  end
+
   # The backfill in the other VM, paused after its first image, and the
   # function that lets it go on. A file says so: that VM can call nothing
   # here, and has none of this test's code.
-  defp paused_backfill(command) do
+  defp paused_backfill(command),
+    do: paused_command(command, "Techat.Uploads.Thumbnails.backfill(fn _ -> pause.() end)")
+
+  defp paused_command(command, code) do
     dir = Techat.Data.dir!()
     [paused, go] = for name <- ["paused", "go"], do: Path.join(dir, name)
     on_exit(fn -> Enum.each([paused, go], &File.rm/1) end)
@@ -341,10 +353,12 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     code = """
     wait = fn wait -> File.exists?(go) || (Process.sleep(10) && wait.(wait)) end
 
-    Techat.Uploads.Thumbnails.backfill(fn _ ->
+    pause = fn ->
       File.write!(paused, "")
       wait.(wait)
-    end)
+    end
+
+    #{code}
     """
 
     task =
@@ -686,17 +700,48 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       assert outcomes(rows(fresh)) == [{"made", nil}]
     end
 
-    test "1. a server that cannot draw it does not start", ctx do
+    test "1. a server that cannot draw it asks again, then does not start and says why", ctx do
+      thumbnail_config(start_retry_ms: 10)
       left = left_by_last_server(ctx)
+      asked = count_failed_asks()
       holders = take_pool()
 
-      capture_log(fn ->
-        assert_raise DBConnection.ConnectionError, fn -> Thumbnailer.server_starting() end
-      end)
+      log =
+        capture_log(fn ->
+          assert {:error, sentence} = Thumbnailer.server_starting()
+          assert sentence =~ "could not read the newest upload's id from its database"
+          assert sentence =~ "the database stayed busy"
+          assert sentence =~ "It is safe to start techat again."
+          send(self(), {:sentence, sentence})
+        end)
 
+      assert_received {:sentence, sentence}
+      assert log =~ sentence
+      assert asked.() == 5
       for pid <- holders, do: send(pid, :release)
       for _ <- holders, do: assert_receive(:released)
       assert outcomes(rows(left)) == [{"pending", nil}]
+    end
+
+    test "1. a database busy for a moment does not stop the start", ctx do
+      thumbnail_config(start_retry_ms: 200)
+      left = left_by_last_server(ctx)
+      count_failed_asks()
+      holders = take_pool()
+      # They let go once it has been told so the first time.
+      test = self()
+
+      spawn_link(fn ->
+        send(test, {:releaser, self()})
+        receive do: (:failed_ask -> for(pid <- holders, do: send(pid, :release)))
+      end)
+
+      assert_receive {:releaser, releaser}
+      Process.put(:tell, releaser)
+      start_server()
+      for _ <- holders, do: assert_receive(:released)
+      idle()
+      assert outcomes(rows(left)) == [{"none", "interrupted"}]
     end
 
     test "1. the application draws it once, before the worker and the endpoint", ctx do
@@ -792,6 +837,51 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       assert outcomes(rows(later)) == [{"made", nil}]
     end
 
+    for {name, refused} <- [
+          {"its marking", "NEW.thumbnail_reason = 'interrupted'"},
+          {"every update", "1"}
+        ] do
+      test "4. the image a worker died making is not made again while #{name} is refused", ctx do
+        serve()
+        renders = watch_renders()
+        release_jobs = hold_jobs()
+        died = post(ctx, [image(:png, 64, 32)])
+        assert_receive {:held, _job, id}
+
+        Repo.query!("""
+        CREATE TRIGGER refuse BEFORE UPDATE ON uploads WHEN old.id = #{id} AND #{unquote(refused)}
+        BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END
+        """)
+
+        release_jobs.()
+
+        log =
+          capture_log(fn ->
+            kill_worker()
+            # Nor at a look, by its own late message, or by a third worker.
+            look()
+            look()
+            Thumbnailer.enqueue(id, ctx.member.id)
+            idle()
+            kill_worker()
+            look()
+          end)
+
+        assert log =~ "disk is full"
+        assert outcomes(rows(died)) == [{"pending", nil}]
+        # Others are made meanwhile.
+        other = post(ctx, [image(:png, 64, 32)])
+        idle()
+        assert outcomes(rows(other)) == [{"made", nil}]
+
+        Repo.query!("DROP TRIGGER refuse")
+        look()
+        assert outcomes(rows(died)) == [{"none", "interrupted"}]
+        assert announced(died) == [[{"none", "interrupted"}]]
+        assert Enum.count(renders.(), &(&1 == id)) <= 1
+      end
+    end
+
     test "4. a new lock on the folder is not a new server: nothing posted is marked", ctx do
       serve()
       :sys.suspend(Thumbnailer)
@@ -801,6 +891,28 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       restart_worker()
       idle()
       assert outcomes(rows(message)) == [{"made", nil}]
+    end
+
+    test "5. an image a backfill had taken before the start is saved once and announced once",
+         ctx do
+      command = start_command()
+      message = left_by_last_server(ctx)
+      [%{id: id}] = rows(message)
+      Repo.update_all(Upload, set: [thumbnail_status: "none", thumbnail_reason: "queue_full"])
+      {backfill, go_on} = held_backfill(command)
+
+      serve()
+      idle()
+      assert [%{thumbnail_name: name}] = rows(message)
+      assert name
+      go_on.()
+      assert {:ok, %{made: 0, skipped: 1, failed: 0}} = Task.await(backfill, 30_000)
+      idle()
+
+      assert [%{id: ^id, thumbnail_status: "made", thumbnail_name: ^name}] = rows(message)
+      assert announced(message) == [[{"made", nil}]]
+      # The original and one thumbnail: the other was thrown away.
+      assert length(Path.wildcard(Path.join(Storage.root(), "??/??/*"))) == 2
     end
 
     test "5. a worker in a VM that is no server leaves both kinds alone", ctx do
@@ -939,6 +1051,38 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       assert {:updated, [{"made", nil}]} = List.last(heard(message))
       assert outcomes(rows(other)) == [{"made", nil}]
     end
+  end
+
+  # Counts what this process asks in vain, telling whoever `:tell` names.
+  defp count_failed_asks do
+    test = self()
+    id = "asks-#{System.unique_integer()}"
+    count = :counters.new(1, [])
+
+    :telemetry.attach(
+      id,
+      [:techat, :repo, :query],
+      fn _, _, %{result: {status, _}}, _ ->
+        if self() == test and status == :error do
+          :counters.add(count, 1, 1)
+          if pid = Process.get(:tell), do: send(pid, :failed_ask)
+        end
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+    fn -> :counters.get(count, 1) end
+  end
+
+  # As when it crashes: its supervisor starts the next.
+  defp kill_worker do
+    worker = Process.whereis(Thumbnailer)
+    ref = Process.monitor(worker)
+    Process.exit(worker, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}
+    wait_for_worker(worker)
+    idle()
   end
 
   defp look do

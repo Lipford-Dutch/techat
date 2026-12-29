@@ -51,7 +51,10 @@ defmodule Techat.ThumbnailCase do
     if !Process.whereis(Techat.ServingLock),
       do: start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
 
-    on_exit(fn -> :persistent_term.erase({Thumbnailer, :server}) end)
+    on_exit(fn ->
+      for key <- [:server, :died], do: :persistent_term.erase({Thumbnailer, key})
+    end)
+
     :ignore = Thumbnailer.server_starting()
     before_worker.()
     start_supervised!(Thumbnailer)

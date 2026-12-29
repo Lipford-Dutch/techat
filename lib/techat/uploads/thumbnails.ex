@@ -78,6 +78,9 @@ defmodule Techat.Uploads.Thumbnails do
   @doc "The longest it waits between two tries, in milliseconds."
   def max_retry_ms, do: config(:max_retry_ms, 60_000)
 
+  @doc "How long a server's start waits before it asks a busy database again, in milliseconds."
+  def start_retry_ms, do: config(:start_retry_ms, 1_000)
+
   @doc "How often a server's worker looks for images left without an outcome, in milliseconds."
   def rescan_ms, do: config(:rescan_ms, 300_000)
 
@@ -220,11 +223,12 @@ defmodule Techat.Uploads.Thumbnails do
   @doc false
   # At most `limit` rows after `after_id` that found the queue full, oldest
   # first, with the member who posted each: `[{upload_id, member_id}]`; and
-  # those still `pending` up to the id `known`, for a server's worker.
-  def unqueued(after_id, limit, known) do
+  # those still `pending` up to the id `known`, for a server's worker. None
+  # of `except`.
+  def unqueued(after_id, limit, known, except) do
     Repo.all(
       from(u in attachments(),
-        where: u.id > ^after_id,
+        where: u.id > ^after_id and u.id not in ^except,
         where:
           (u.thumbnail_status == "pending" and u.id <= ^known) or
             (u.thumbnail_status == "none" and u.thumbnail_reason == "queue_full"),
