@@ -317,7 +317,9 @@ defmodule TechatWeb.FirstHourTest do
 
       render_hook(view, "add_room", %{"room_id" => to_string(theirs.id)})
       assert {:error, :not_found} = Chat.get_room(scope(agent), theirs.slug)
-      render_hook(view, "remove_room", %{"room-id" => to_string(theirs.id)})
+      render_hook(view, "remove_room", %{"room_id" => to_string(theirs.id)})
+      # The agent's own page says so when this fails; the panel here does not.
+      refute render(view) =~ "Could not remove Claude"
       assert {:ok, _} = Chat.get_room(scope(agent), builds.slug)
       assert has_element?(view, "#connect-room-#{builds.id} input[checked]")
       refute has_element?(view, "#connect-room-#{theirs.id}")

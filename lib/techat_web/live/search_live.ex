@@ -16,10 +16,7 @@ defmodule TechatWeb.SearchLive do
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
 
-    {zone, clock} =
-      if connected?(socket),
-        do: Times.from_connect_params(get_connect_params(socket)),
-        else: Times.from_connect_params(nil)
+    {zone, clock} = Times.from_connect_params(get_connect_params(socket))
 
     {:ok,
      assign(socket,

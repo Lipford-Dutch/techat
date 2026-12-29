@@ -334,7 +334,7 @@ defmodule TechatWeb.AgentsUITest do
       render_hook(view, "remove_photo", %{})
       render_hook(view, "save_photo", %{})
       render_hook(view, "add_room", %{"room_id" => to_string(other.id)})
-      render_hook(view, "remove_room", %{"room-id" => to_string(private.id)})
+      render_hook(view, "remove_room", %{"room_id" => to_string(private.id)})
 
       refute has_element?(view, "#new-token-value")
       assert {:ok, ^tokens} = Agents.list_tokens(scope(sam), agent.id)
@@ -351,7 +351,7 @@ defmodule TechatWeb.AgentsUITest do
             {"rename", %{"agent" => %{"name" => %{"a" => 1}}}},
             {"add_room", %{"room_id" => %{"x" => 1}}},
             {"add_room", %{}},
-            {"remove_room", %{"room-id" => ["1"]}},
+            {"remove_room", %{"room_id" => ["1"]}},
             {"revoke", %{"id" => "not-a-number"}},
             {"revoke", %{}},
             {"add", %{"agent" => "x"}},

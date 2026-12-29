@@ -11,16 +11,13 @@ defmodule TechatWeb.TokensLive do
   alias TechatWeb.{FormParams, Times}
 
   alias Techat.Work
-  alias Techat.Accounts.{PersonalToken, PersonalTokens}
+  alias Techat.Accounts.PersonalTokens
 
   @impl true
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
 
-    {zone, clock} =
-      if connected?(socket),
-        do: Times.from_connect_params(get_connect_params(socket)),
-        else: Times.from_connect_params(nil)
+    {zone, clock} = Times.from_connect_params(get_connect_params(socket))
 
     {:ok,
      socket
@@ -62,44 +59,16 @@ defmodule TechatWeb.TokensLive do
           <.input field={@connector_form[:name]} type="text" label="Connector name" required />
           <.button variant="primary" phx-disable-with="Making…">Make a connector token</.button>
         </.form>
-        <div
+        <.one_time_box
           :if={@new_connector_token}
           id="new-connector-box"
-          class="one-time grid max-w-[520px] gap-2 rounded-md bg-base-200 p-4"
+          label="The connector's token"
+          value={@new_connector_token}
+          value_id="new-connector-token"
+          note_id="connector-copied"
         >
-          <.field_label for="new-connector-token">The connector's token</.field_label>
-          <div class="one-time__row flex gap-2">
-            <input
-              id="new-connector-token"
-              type="text"
-              readonly
-              value={@new_connector_token}
-              class="input w-full text-code font-mono"
-            />
-            <button
-              type="button"
-              class="btn"
-              phx-click={
-                JS.dispatch("techat:copy",
-                  to: "#new-connector-token",
-                  detail: %{note: "connector-copied"}
-                )
-              }
-            >
-              Copy
-            </button>
-          </div>
-          <p
-            id="connector-copied"
-            class="hidden text-meta font-medium text-success"
-            aria-live="polite"
-          >
-            Copied.
-          </p>
-          <p class="text-meta font-medium text-ink-muted">
-            This is the only time the token is shown. Put it in the connector's token file.
-          </p>
-        </div>
+          This is the only time the token is shown. Put it in the connector's token file.
+        </.one_time_box>
         <p :if={@connectors == []} id="no-connectors" class={empty_state_class()}>
           You have no connectors yet.
         </p>
@@ -113,13 +82,7 @@ defmodule TechatWeb.TokensLive do
               <p class="truncate text-body font-semibold">{c.name}</p>
               <p class="text-meta font-medium text-ink-muted">
                 <%= if c.last_seen_at do %>
-                  Last checked in
-                  <time
-                    datetime={Times.iso(c.last_seen_at)}
-                    title={Times.full(c.last_seen_at, @zone, @clock)}
-                  >
-                    {Times.short(c.last_seen_at, @zone, @clock)}
-                  </time>
+                  Last checked in <.short_time at={c.last_seen_at} zone={@zone} clock={@clock} />
                   <span :if={c.machine}>
                     from {c.machine}
                   </span>
@@ -182,37 +145,16 @@ defmodule TechatWeb.TokensLive do
           </fieldset>
           <.button variant="primary" phx-disable-with="Making…">Make a token</.button>
         </.form>
-        <div
+        <.one_time_box
           :if={@new_pat}
           id="new-pat-box"
-          class="one-time grid max-w-[520px] gap-2 rounded-md bg-base-200 p-4"
+          label="The token"
+          value={@new_pat}
+          value_id="new-pat-token"
+          note_id="pat-copied"
         >
-          <.field_label for="new-pat-token">The token</.field_label>
-          <div class="one-time__row flex gap-2">
-            <input
-              id="new-pat-token"
-              type="text"
-              readonly
-              value={@new_pat}
-              class="input w-full text-code font-mono"
-            />
-            <button
-              type="button"
-              class="btn"
-              phx-click={
-                JS.dispatch("techat:copy", to: "#new-pat-token", detail: %{note: "pat-copied"})
-              }
-            >
-              Copy
-            </button>
-          </div>
-          <p id="pat-copied" class="hidden text-meta font-medium text-success" aria-live="polite">
-            Copied.
-          </p>
-          <p class="text-meta font-medium text-ink-muted">
-            This is the only time the token is shown. Send it as Authorization: Bearer.
-          </p>
-        </div>
+          This is the only time the token is shown. Send it as Authorization: Bearer.
+        </.one_time_box>
         <p :if={@pats == []} id="no-pats" class={empty_state_class()}>
           You have no personal access tokens yet.
         </p>
@@ -223,13 +165,7 @@ defmodule TechatWeb.TokensLive do
               <p class="text-meta font-medium text-ink-muted">
                 {scope_words(t.scopes)} ·
                 <%= if t.last_used_at do %>
-                  Last used
-                  <time
-                    datetime={Times.iso(t.last_used_at)}
-                    title={Times.full(t.last_used_at, @zone, @clock)}
-                  >
-                    {Times.short(t.last_used_at, @zone, @clock)}
-                  </time>
+                  Last used <.short_time at={t.last_used_at} zone={@zone} clock={@clock} />
                 <% else %>
                   Not used yet.
                 <% end %>
@@ -420,10 +356,7 @@ defmodule TechatWeb.TokensLive do
       {"start_agents", "Start agents",
        "Ask an agent to start work on a message, as Ask to start does. Off unless you need it."}
     ]
-    |> Enum.filter(fn
-      {value, _, _} -> value in PersonalToken.scopes()
-      _ -> false
-    end)
+    |> Enum.filter(& &1)
   end
 
   defp scope_words(scopes) do

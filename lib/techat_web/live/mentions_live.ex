@@ -15,10 +15,7 @@ defmodule TechatWeb.MentionsLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    {zone, clock} =
-      if connected?(socket),
-        do: Times.from_connect_params(get_connect_params(socket)),
-        else: Times.from_connect_params(nil)
+    {zone, clock} = Times.from_connect_params(get_connect_params(socket))
 
     {:ok,
      socket
@@ -125,13 +122,12 @@ defmodule TechatWeb.MentionsLive do
               >
                 in {room_label(message.room, @current_scope)}
               </span>
-              <time
-                datetime={Times.iso(message.inserted_at)}
-                title={Times.full(message.inserted_at, @zone, @clock)}
+              <.short_time
+                at={message.inserted_at}
+                zone={@zone}
+                clock={@clock}
                 class="text-meta font-medium text-ink-muted"
-              >
-                {Times.short(message.inserted_at, @zone, @clock)}
-              </time>
+              />
             </div>
             <TechatWeb.MessageComponents.message_body message={message} scope="mention" />
             <.link

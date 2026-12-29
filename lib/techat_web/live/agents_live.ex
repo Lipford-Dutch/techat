@@ -24,10 +24,7 @@ defmodule TechatWeb.AgentsLive do
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
 
-    {zone, clock} =
-      if connected?(socket),
-        do: Times.from_connect_params(get_connect_params(socket)),
-        else: Times.from_connect_params(nil)
+    {zone, clock} = Times.from_connect_params(get_connect_params(socket))
 
     {:ok,
      socket
@@ -145,6 +142,9 @@ defmodule TechatWeb.AgentsLive do
       assign(socket, panel_agent: nil, panel_rooms: [])
     end
   end
+
+  defp reload_rooms(%{assigns: %{agent: nil}} = socket), do: {:noreply, load_panel(socket)}
+  defp reload_rooms(socket), do: {:noreply, reload(socket)}
 
   defp reload(socket) do
     case Agents.get_agent(socket.assigns.current_scope, socket.assigns.agent.id) do
@@ -467,7 +467,7 @@ defmodule TechatWeb.AgentsLive do
               type="button"
               class="btn btn-sm"
               phx-click="remove_room"
-              phx-value-room-id={room.id}
+              phx-value-room_id={room.id}
               data-confirm={"#{@agent.name} leaves ##{room.name}, and its waiting questions there are withdrawn."}
             >
               Remove<span class="sr-only"> from {room.name}</span>
@@ -633,7 +633,6 @@ defmodule TechatWeb.AgentsLive do
               checked={in?}
               phx-click={if in?, do: "remove_room", else: "add_room"}
               phx-value-room_id={room.id}
-              phx-value-room-id={room.id}
               data-confirm={
                 in? && "Take #{@agent.name} out of #{room.name}? It can no longer read or post there."
               }
@@ -717,34 +716,17 @@ defmodule TechatWeb.AgentsLive do
   # The one-time pattern of docs/DESIGN.md section 6, for a token.
   defp one_time_token(assigns) do
     ~H"""
-    <div id="new-token-box" class="space-y-2 rounded-md bg-base-200 p-3">
-      <.field_label for="new-token-value">The agent's token</.field_label>
-      <div class="flex gap-2">
-        <input
-          id="new-token-value"
-          type="text"
-          readonly
-          value={@token}
-          class="input w-full text-code font-mono"
-        />
-        <button
-          type="button"
-          class="btn"
-          phx-click={
-            JS.dispatch("techat:copy", to: "#new-token-value", detail: %{note: "token-copied"})
-          }
-        >
-          Copy
-        </button>
-      </div>
-      <p id="token-copied" class="hidden text-meta font-medium text-success" aria-live="polite">
-        Copied.
-      </p>
-      <p class="text-meta font-medium text-ink-muted">
-        This is the only time the token is shown. Copy it now and give it to the agent as
-        Authorization: Bearer and the token.
-      </p>
-    </div>
+    <.one_time_box
+      id="new-token-box"
+      class="space-y-2 rounded-md bg-base-200 p-3"
+      label="The agent's token"
+      value={@token}
+      value_id="new-token-value"
+      note_id="token-copied"
+    >
+      This is the only time the token is shown. Copy it now and give it to the agent as
+      Authorization: Bearer and the token.
+    </.one_time_box>
     """
   end
 
@@ -848,40 +830,41 @@ defmodule TechatWeb.AgentsLive do
   def handle_event("panel_tab", %{"tab" => tab}, socket) when tab in ~w(claude codex curl),
     do: {:noreply, assign(socket, panel_tab: tab)}
 
-  # On `/agents`, the rooms of the agent just added, from its panel.
-  def handle_event("add_room", %{"room_id" => room_id}, %{assigns: %{agent: nil}} = socket) do
-    case socket.assigns.new_agent do
-      %{} = a ->
-        case Agents.add_to_room(socket.assigns.current_scope, a.id, room_id) do
-          {:ok, room} ->
-            {:noreply,
-             socket |> put_flash(:info, "#{a.name} was added to #{room.name}.") |> load_panel()}
+  # The agent on its own page, or on `/agents` the one just added, in its panel.
+  def handle_event("add_room", %{"room_id" => room_id}, socket) do
+    with %{} = a <- socket.assigns.agent || socket.assigns.new_agent do
+      case Agents.add_to_room(socket.assigns.current_scope, a.id, room_id) do
+        {:ok, room} ->
+          put_flash(socket, :info, "#{a.name} was added to #{room.name}.")
 
-          {:error, _} ->
-            {:noreply,
-             socket
-             |> put_flash(:error, "That room cannot take this agent. Reload the page.")
-             |> load_panel()}
-        end
-
-      _ ->
-        {:noreply, socket}
+        {:error, _} ->
+          put_flash(socket, :error, "That room cannot take this agent. Reload the page.")
+      end
+      |> reload_rooms()
+    else
+      nil -> {:noreply, socket}
     end
   end
 
-  def handle_event("remove_room", %{"room-id" => room_id}, %{assigns: %{agent: nil}} = socket) do
-    case socket.assigns.new_agent do
-      %{} = a ->
-        case Agents.remove_from_room(socket.assigns.current_scope, a.id, room_id) do
-          {:ok, room} ->
-            {:noreply, socket |> put_flash(:info, "#{a.name} left #{room.name}.") |> load_panel()}
+  def handle_event("remove_room", %{"room_id" => room_id}, socket) do
+    with %{} = a <- socket.assigns.agent || socket.assigns.new_agent do
+      case Agents.remove_from_room(socket.assigns.current_scope, a.id, room_id) do
+        {:ok, room} ->
+          put_flash(socket, :info, "#{a.name} left #{room.name}.")
 
-          {:error, _} ->
-            {:noreply, load_panel(socket)}
-        end
+        {:error, _} when is_nil(socket.assigns.agent) ->
+          socket
 
-      _ ->
-        {:noreply, socket}
+        {:error, _} ->
+          put_flash(
+            socket,
+            :error,
+            "Could not remove #{a.name} from that room. Reload the page and try again."
+          )
+      end
+      |> reload_rooms()
+    else
+      nil -> {:noreply, socket}
     end
   end
 
@@ -915,35 +898,6 @@ defmodule TechatWeb.AgentsLive do
 
       {:error, _} ->
         {:noreply, socket}
-    end
-  end
-
-  def handle_event("add_room", %{"room_id" => room_id}, %{assigns: %{agent: %{} = a}} = socket) do
-    case Agents.add_to_room(socket.assigns.current_scope, a.id, room_id) do
-      {:ok, room} ->
-        {:noreply, socket |> put_flash(:info, "#{a.name} was added to #{room.name}.") |> reload()}
-
-      {:error, _} ->
-        {:noreply,
-         socket
-         |> put_flash(:error, "That room cannot take this agent. Reload the page.")
-         |> reload()}
-    end
-  end
-
-  def handle_event("remove_room", %{"room-id" => room_id}, %{assigns: %{agent: %{} = a}} = socket) do
-    case Agents.remove_from_room(socket.assigns.current_scope, a.id, room_id) do
-      {:ok, room} ->
-        {:noreply, socket |> put_flash(:info, "#{a.name} left #{room.name}.") |> reload()}
-
-      {:error, _} ->
-        {:noreply,
-         socket
-         |> put_flash(
-           :error,
-           "Could not remove #{a.name} from that room. Reload the page and try again."
-         )
-         |> reload()}
     end
   end
 
@@ -1054,13 +1008,7 @@ defmodule TechatWeb.AgentsLive do
         </span>
       <% :idle -> %>
         <span>
-          Idle since
-          <time
-            datetime={Times.iso(@state.last_used_at)}
-            title={Times.full(@state.last_used_at, @zone, @clock)}
-          >
-            {Times.short(@state.last_used_at, @zone, @clock)}
-          </time>
+          Idle since <.short_time at={@state.last_used_at} zone={@zone} clock={@clock} />
         </span>
       <% :not_connected -> %>
         <span class="inline-flex items-center gap-1 text-ink-muted">

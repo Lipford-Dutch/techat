@@ -13,10 +13,7 @@ defmodule TechatWeb.MembersLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    {zone, clock} =
-      if connected?(socket),
-        do: Times.from_connect_params(get_connect_params(socket)),
-        else: Times.from_connect_params(nil)
+    {zone, clock} = Times.from_connect_params(get_connect_params(socket))
 
     {:ok,
      assign(socket,
@@ -298,11 +295,7 @@ defmodule TechatWeb.MembersLive do
                 {guest_of(@invite_rooms[invite.id])} ·
               </span>
               <span :if={invite.role != "guest"}>Member ·</span>
-              works until
-              <time
-                datetime={Times.iso(invite.expires_at)}
-                title={Times.full(invite.expires_at, @zone, @clock)}
-              >{Times.short(invite.expires_at, @zone, @clock)}</time>
+              works until <.short_time at={invite.expires_at} zone={@zone} clock={@clock} />
             </span>
             <.button
               phx-click="revoke"
@@ -324,31 +317,17 @@ defmodule TechatWeb.MembersLive do
 
   defp one_time_link(assigns) do
     ~H"""
-    <div id={@id} class="space-y-2 rounded-md bg-base-200 p-3">
-      <label for={"#{@id}-url"} class="block text-meta font-medium break-words">{@link.label}</label>
-      <div class="flex gap-2">
-        <input
-          id={"#{@id}-url"}
-          type="text"
-          readonly
-          value={@link.url}
-          class="input w-full text-code font-mono"
-        />
-        <button
-          type="button"
-          class="btn"
-          phx-click={JS.dispatch("techat:copy", to: "##{@id}-url", detail: %{note: "#{@id}-copied"})}
-        >
-          Copy
-        </button>
-      </div>
-      <p id={"#{@id}-copied"} class="hidden text-meta font-medium text-success" aria-live="polite">
-        Copied.
-      </p>
-      <p class="text-meta font-medium text-ink-muted">
-        This is the only time the link is shown. Copy it now.
-      </p>
-    </div>
+    <.one_time_box
+      id={@id}
+      class="space-y-2 rounded-md bg-base-200 p-3"
+      label={@link.label}
+      label_class="block text-meta font-medium break-words"
+      value={@link.url}
+      value_id={"#{@id}-url"}
+      note_id={"#{@id}-copied"}
+    >
+      This is the only time the link is shown. Copy it now.
+    </.one_time_box>
     """
   end
 

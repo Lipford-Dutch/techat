@@ -11,10 +11,7 @@ defmodule TechatWeb.QuestionsLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    {zone, clock} =
-      if connected?(socket),
-        do: Times.from_connect_params(get_connect_params(socket)),
-        else: Times.from_connect_params(nil)
+    {zone, clock} = Times.from_connect_params(get_connect_params(socket))
 
     {:ok,
      socket
@@ -95,13 +92,12 @@ defmodule TechatWeb.QuestionsLive do
             >
               in {q.room.name}
             </span>
-            <time
-              datetime={Times.iso(q.inserted_at)}
-              title={Times.full(q.inserted_at, @zone, @clock)}
+            <.short_time
+              at={q.inserted_at}
+              zone={@zone}
+              clock={@clock}
               class="text-meta font-medium text-ink-muted"
-            >
-              {Times.short(q.inserted_at, @zone, @clock)}
-            </time>
+            />
           </div>
           <div class="message-body text-body break-words">
             {Phoenix.HTML.raw(Techat.Chat.Mentions.html(q.message))}

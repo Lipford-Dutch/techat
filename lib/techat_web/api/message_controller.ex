@@ -133,8 +133,9 @@ defmodule TechatWeb.Api.MessageController do
     end
   end
 
-  defp replayed({:replay, id}, scope), do: Chat.get_message(scope, id)
-  defp replayed(result, _scope), do: result
+  @doc false
+  def replayed({:replay, id}, scope), do: Chat.get_message(scope, id)
+  def replayed(result, _scope), do: result
 
   @doc false
   def idempotency_key(conn) do

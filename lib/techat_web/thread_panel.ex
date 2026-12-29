@@ -26,12 +26,7 @@ defmodule TechatWeb.ThreadPanel do
     ]
 
   alias Techat.Chat
-  alias TechatWeb.{FormParams, MessageEntries, MessageEvents, MessageFiles, UploadComponents}
-
-  # As in the room (`TechatWeb.RoomLive`): how long someone shows as typing,
-  # and how often a page says so.
-  @typing_ms Application.compile_env(:techat, :typing_ms, 5_000)
-  @typing_every_ms Application.compile_env(:techat, :typing_every_ms, 2_000)
+  alias TechatWeb.{FormParams, MessageEntries, MessageEvents, MessageFiles}
 
   @doc """
   Attaches the panel's hooks to the room page; call it from `mount/3`. The
@@ -201,7 +196,10 @@ defmodule TechatWeb.ThreadPanel do
         |> push_event("composer:sent", %{id: "thread-composer-body"})
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        put_thread(socket, form: to_form(attrs, as: :reply), error: first_error(changeset))
+        put_thread(socket,
+          form: to_form(attrs, as: :reply),
+          error: MessageEvents.first_error(changeset, "The reply was not sent. Try again.")
+        )
 
       {:error, reason} ->
         put_thread(socket, form: to_form(attrs, as: :reply), error: refusal(reason))
@@ -321,7 +319,7 @@ defmodule TechatWeb.ThreadPanel do
     now = System.monotonic_time(:millisecond)
     last = thread.typing_sent_at
 
-    if is_nil(last) or now - last >= @typing_every_ms do
+    if is_nil(last) or now - last >= MessageEvents.typing_every_ms() do
       Chat.typing(socket.assigns.current_scope, socket.assigns.room, thread.parent)
       put_thread(socket, typing_sent_at: now)
     else
@@ -373,8 +371,8 @@ defmodule TechatWeb.ThreadPanel do
   # room's composer, and never the member's own other windows.
   defp handle_info({:thread_typing, parent_id, member_id, name}, socket) do
     if open?(socket, parent_id) and member_id != socket.assigns.current_scope.member.id do
-      Process.send_after(self(), :thread_typing_expire, @typing_ms + 100)
-      until = System.monotonic_time(:millisecond) + @typing_ms
+      Process.send_after(self(), :thread_typing_expire, MessageEvents.typing_ms() + 100)
+      until = System.monotonic_time(:millisecond) + MessageEvents.typing_ms()
       typing = Map.put(socket.assigns.thread.typing, member_id, {name, until})
       {:halt, put_thread(socket, typing: typing)}
     else
@@ -474,26 +472,8 @@ defmodule TechatWeb.ThreadPanel do
   defp open?(%{assigns: %{thread: %{parent: %{id: id}}}}, id), do: true
   defp open?(_socket, _id), do: false
 
-  defp first_error(changeset) do
-    case changeset.errors do
-      [{_field, error} | _] -> TechatWeb.CoreComponents.translate_error(error)
-      [] -> "The reply was not sent. Try again."
-    end
-  end
+  defp refusal(reason), do: MessageEvents.refusal(reason, &plain_refusal/1)
 
-  defp refusal(reason) do
-    cond do
-      MessageFiles.refusal?(reason) -> UploadComponents.refusal(reason)
-      match?({:not_allowed, _}, reason) -> TechatWeb.WorkComponents.refusal(reason)
-      reason in [:one_agent, :agent_not_in_room] -> TechatWeb.WorkComponents.refusal(reason)
-      true -> plain_refusal(reason)
-    end
-  end
-
-  defp plain_refusal(:too_fast),
-    do: "You are posting too fast. Wait a few seconds and send again."
-
-  defp plain_refusal(:archived), do: "This room is archived, so it is read-only."
   defp plain_refusal(:not_joined), do: "Join this room to reply in its threads."
 
   defp plain_refusal(_),

@@ -89,12 +89,10 @@ defmodule TechatWeb.Api.OpenAPI do
           "summary" => "OpenAPI 3.1 schema",
           "description" =>
             "Returns this OpenAPI 3.1.0 JSON document. Requires `read` scope for personal access tokens.",
-          "responses" => %{
-            "200" => json_content("OpenAPI 3.1.0 document.", %{"type" => "object"}),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" => json_content("OpenAPI 3.1.0 document.", %{"type" => "object"})
+            })
         }
       },
       "/api/skill.md" => %{
@@ -103,17 +101,15 @@ defmodule TechatWeb.Api.OpenAPI do
           "summary" => "Agent onboarding instructions",
           "description" =>
             "Returns Markdown onboarding and copy-paste MCP setup snippets for Claude Code, Codex, Antigravity, Cursor, and generic MCP clients. Requires `read` scope for personal access tokens.",
-          "responses" => %{
-            "200" => %{
-              "description" => "Markdown onboarding instructions.",
-              "content" => %{
-                "text/markdown" => %{"schema" => %{"type" => "string"}}
+          "responses" =>
+            bearer_responses(%{
+              "200" => %{
+                "description" => "Markdown onboarding instructions.",
+                "content" => %{
+                  "text/markdown" => %{"schema" => %{"type" => "string"}}
+                }
               }
-            },
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "429" => ref_response("TooManyRequests")
-          }
+            })
         }
       },
       "/api/rooms" => %{
@@ -121,19 +117,17 @@ defmodule TechatWeb.Api.OpenAPI do
           "operationId" => "listRooms",
           "summary" => "List rooms",
           "description" => "Lists rooms the caller is a member of.",
-          "responses" => %{
-            "200" =>
-              json_content("Rooms list.", %{
-                "type" => "object",
-                "required" => ["rooms"],
-                "properties" => %{
-                  "rooms" => %{"type" => "array", "items" => ref_schema("Room")}
-                }
-              }),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" =>
+                json_content("Rooms list.", %{
+                  "type" => "object",
+                  "required" => ["rooms"],
+                  "properties" => %{
+                    "rooms" => %{"type" => "array", "items" => ref_schema("Room")}
+                  }
+                })
+            })
         }
       },
       "/api/rooms/{room}/pins" => %{
@@ -143,20 +137,18 @@ defmodule TechatWeb.Api.OpenAPI do
           "description" =>
             "Returns the room's pinned messages, newest pin first. Requires `read` scope for personal access tokens.",
           "parameters" => [ref_param("roomSlug")],
-          "responses" => %{
-            "200" =>
-              json_content("Pinned messages.", %{
-                "type" => "object",
-                "required" => ["pins"],
-                "properties" => %{
-                  "pins" => %{"type" => "array", "items" => ref_schema("PinnedMessage")}
-                }
-              }),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" =>
+                json_content("Pinned messages.", %{
+                  "type" => "object",
+                  "required" => ["pins"],
+                  "properties" => %{
+                    "pins" => %{"type" => "array", "items" => ref_schema("PinnedMessage")}
+                  }
+                }),
+              "404" => ref_response("NotFound")
+            })
         }
       },
       "/api/rooms/{room}/members" => %{
@@ -166,20 +158,18 @@ defmodule TechatWeb.Api.OpenAPI do
           "description" =>
             "Returns active people and agents in the room, without email addresses. Requires `read` scope for personal access tokens.",
           "parameters" => [ref_param("roomSlug")],
-          "responses" => %{
-            "200" =>
-              json_content("Room members.", %{
-                "type" => "object",
-                "required" => ["members"],
-                "properties" => %{
-                  "members" => %{"type" => "array", "items" => ref_schema("RoomMember")}
-                }
-              }),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" =>
+                json_content("Room members.", %{
+                  "type" => "object",
+                  "required" => ["members"],
+                  "properties" => %{
+                    "members" => %{"type" => "array", "items" => ref_schema("RoomMember")}
+                  }
+                }),
+              "404" => ref_response("NotFound")
+            })
         }
       },
       "/api/rooms/{room}/messages" => %{
@@ -214,22 +204,20 @@ defmodule TechatWeb.Api.OpenAPI do
               "description" => "Number of messages to return (1 to 100)."
             }
           ],
-          "responses" => %{
-            "200" =>
-              json_content("Page of messages.", %{
-                "type" => "object",
-                "required" => ["messages", "more"],
-                "properties" => %{
-                  "messages" => %{"type" => "array", "items" => ref_schema("Message")},
-                  "more" => %{"type" => "boolean"}
-                }
-              }),
-            "400" => ref_response("BadRequest"),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" =>
+                json_content("Page of messages.", %{
+                  "type" => "object",
+                  "required" => ["messages", "more"],
+                  "properties" => %{
+                    "messages" => %{"type" => "array", "items" => ref_schema("Message")},
+                    "more" => %{"type" => "boolean"}
+                  }
+                }),
+              "400" => ref_response("BadRequest"),
+              "404" => ref_response("NotFound")
+            })
         },
         "post" => %{
           "operationId" => "postRoomMessage",
@@ -264,18 +252,16 @@ defmodule TechatWeb.Api.OpenAPI do
               }
             }
           },
-          "responses" => %{
-            "201" => json_content("Created message.", ref_schema("Message")),
-            "400" => ref_response("BadRequest"),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "409" =>
-              error_response("A request with the same Idempotency-Key is still in progress."),
-            "413" => error_response("Request body exceeds 64 KB."),
-            "422" => ref_response("UnprocessableEntity"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "201" => json_content("Created message.", ref_schema("Message")),
+              "400" => ref_response("BadRequest"),
+              "404" => ref_response("NotFound"),
+              "409" =>
+                error_response("A request with the same Idempotency-Key is still in progress."),
+              "413" => error_response("Request body exceeds 64 KB."),
+              "422" => ref_response("UnprocessableEntity")
+            })
         }
       },
       "/api/messages/{id}" => %{
@@ -285,12 +271,7 @@ defmodule TechatWeb.Api.OpenAPI do
           "description" =>
             "Replaces the Markdown body of your own message in a room you can still post in. Requires `write` scope for personal access tokens.",
           "parameters" => [
-            %{
-              "name" => "id",
-              "in" => "path",
-              "required" => true,
-              "schema" => %{"type" => "integer", "minimum" => 1}
-            }
+            id_param()
           ],
           "requestBody" => %{
             "required" => true,
@@ -304,16 +285,14 @@ defmodule TechatWeb.Api.OpenAPI do
               }
             }
           },
-          "responses" => %{
-            "200" => json_content("Edited message.", ref_schema("Message")),
-            "400" => ref_response("BadRequest"),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "413" => error_response("Request body exceeds 64 KB."),
-            "422" => ref_response("UnprocessableEntity"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" => json_content("Edited message.", ref_schema("Message")),
+              "400" => ref_response("BadRequest"),
+              "404" => ref_response("NotFound"),
+              "413" => error_response("Request body exceeds 64 KB."),
+              "422" => ref_response("UnprocessableEntity")
+            })
         },
         "delete" => %{
           "operationId" => "deleteMessage",
@@ -321,21 +300,14 @@ defmodule TechatWeb.Api.OpenAPI do
           "description" =>
             "Removes your own message in a room you can still post in. Idempotent: deleting a message already removed succeeds with 204. Requires `write` scope for personal access tokens.",
           "parameters" => [
-            %{
-              "name" => "id",
-              "in" => "path",
-              "required" => true,
-              "schema" => %{"type" => "integer", "minimum" => 1}
-            }
+            id_param()
           ],
-          "responses" => %{
-            "204" => %{"description" => "Message deleted."},
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "422" => ref_response("UnprocessableEntity"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "204" => %{"description" => "Message deleted."},
+              "404" => ref_response("NotFound"),
+              "422" => ref_response("UnprocessableEntity")
+            })
         }
       },
       "/api/messages/{id}/reactions/{key}" => %{
@@ -345,12 +317,7 @@ defmodule TechatWeb.Api.OpenAPI do
           "description" =>
             "Adds one of the six reactions (`check`, `thumbs_up`, `eyes`, `heart`, `celebrate`, `question`) to a message. Idempotent. Requires `write` scope for personal access tokens.",
           "parameters" => [
-            %{
-              "name" => "id",
-              "in" => "path",
-              "required" => true,
-              "schema" => %{"type" => "integer", "minimum" => 1}
-            },
+            id_param(),
             %{
               "name" => "key",
               "in" => "path",
@@ -358,14 +325,12 @@ defmodule TechatWeb.Api.OpenAPI do
               "schema" => %{"type" => "string", "enum" => Techat.Chat.Reactions.keys()}
             }
           ],
-          "responses" => %{
-            "200" => json_content("Message with updated reactions.", ref_schema("Message")),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "422" => ref_response("UnprocessableEntity"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" => json_content("Message with updated reactions.", ref_schema("Message")),
+              "404" => ref_response("NotFound"),
+              "422" => ref_response("UnprocessableEntity")
+            })
         },
         "delete" => %{
           "operationId" => "removeReaction",
@@ -373,12 +338,7 @@ defmodule TechatWeb.Api.OpenAPI do
           "description" =>
             "Removes your reaction from a message. Idempotent. Requires `write` scope for personal access tokens.",
           "parameters" => [
-            %{
-              "name" => "id",
-              "in" => "path",
-              "required" => true,
-              "schema" => %{"type" => "integer", "minimum" => 1}
-            },
+            id_param(),
             %{
               "name" => "key",
               "in" => "path",
@@ -386,14 +346,12 @@ defmodule TechatWeb.Api.OpenAPI do
               "schema" => %{"type" => "string", "enum" => Techat.Chat.Reactions.keys()}
             }
           ],
-          "responses" => %{
-            "200" => json_content("Message with updated reactions.", ref_schema("Message")),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "422" => ref_response("UnprocessableEntity"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" => json_content("Message with updated reactions.", ref_schema("Message")),
+              "404" => ref_response("NotFound"),
+              "422" => ref_response("UnprocessableEntity")
+            })
         }
       },
       "/api/messages/{id}/pin" => %{
@@ -403,21 +361,14 @@ defmodule TechatWeb.Api.OpenAPI do
           "description" =>
             "Pins a top-level message in its room (up to five per room). Idempotent. Requires `write` scope for personal access tokens.",
           "parameters" => [
-            %{
-              "name" => "id",
-              "in" => "path",
-              "required" => true,
-              "schema" => %{"type" => "integer", "minimum" => 1}
-            }
+            id_param()
           ],
-          "responses" => %{
-            "200" => json_content("Pinned message.", ref_schema("Message")),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "422" => ref_response("UnprocessableEntity"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" => json_content("Pinned message.", ref_schema("Message")),
+              "404" => ref_response("NotFound"),
+              "422" => ref_response("UnprocessableEntity")
+            })
         },
         "delete" => %{
           "operationId" => "unpinMessage",
@@ -425,21 +376,14 @@ defmodule TechatWeb.Api.OpenAPI do
           "description" =>
             "Unpins a top-level message in its room. Idempotent. Requires `write` scope for personal access tokens.",
           "parameters" => [
-            %{
-              "name" => "id",
-              "in" => "path",
-              "required" => true,
-              "schema" => %{"type" => "integer", "minimum" => 1}
-            }
+            id_param()
           ],
-          "responses" => %{
-            "200" => json_content("Unpinned message.", ref_schema("Message")),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "422" => ref_response("UnprocessableEntity"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" => json_content("Unpinned message.", ref_schema("Message")),
+              "404" => ref_response("NotFound"),
+              "422" => ref_response("UnprocessableEntity")
+            })
         }
       },
       "/api/messages/{id}/thread" => %{
@@ -449,12 +393,7 @@ defmodule TechatWeb.Api.OpenAPI do
           "description" =>
             "Returns the parent message and its replies oldest first, 50 at a time. A reply id opens its parent's thread.",
           "parameters" => [
-            %{
-              "name" => "id",
-              "in" => "path",
-              "required" => true,
-              "schema" => %{"type" => "integer", "minimum" => 1}
-            },
+            id_param(),
             %{
               "name" => "before",
               "in" => "query",
@@ -462,23 +401,21 @@ defmodule TechatWeb.Api.OpenAPI do
               "description" => "Return replies older than this reply id."
             }
           ],
-          "responses" => %{
-            "200" =>
-              json_content("Thread parent and replies.", %{
-                "type" => "object",
-                "required" => ["parent", "replies", "more"],
-                "properties" => %{
-                  "parent" => ref_schema("Message"),
-                  "replies" => %{"type" => "array", "items" => ref_schema("Message")},
-                  "more" => %{"type" => "boolean"}
-                }
-              }),
-            "400" => ref_response("BadRequest"),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" =>
+                json_content("Thread parent and replies.", %{
+                  "type" => "object",
+                  "required" => ["parent", "replies", "more"],
+                  "properties" => %{
+                    "parent" => ref_schema("Message"),
+                    "replies" => %{"type" => "array", "items" => ref_schema("Message")},
+                    "more" => %{"type" => "boolean"}
+                  }
+                }),
+              "400" => ref_response("BadRequest"),
+              "404" => ref_response("NotFound")
+            })
         }
       },
       "/api/rooms/{room}/questions" => %{
@@ -513,18 +450,16 @@ defmodule TechatWeb.Api.OpenAPI do
               }
             }
           },
-          "responses" => %{
-            "201" => json_content("Created question.", ref_schema("Question")),
-            "400" => ref_response("BadRequest"),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "409" =>
-              error_response("A request with the same Idempotency-Key is still in progress."),
-            "413" => error_response("Request body exceeds 64 KB."),
-            "422" => ref_response("UnprocessableEntity"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "201" => json_content("Created question.", ref_schema("Question")),
+              "400" => ref_response("BadRequest"),
+              "404" => ref_response("NotFound"),
+              "409" =>
+                error_response("A request with the same Idempotency-Key is still in progress."),
+              "413" => error_response("Request body exceeds 64 KB."),
+              "422" => ref_response("UnprocessableEntity")
+            })
         }
       },
       "/api/questions/{id}" => %{
@@ -534,12 +469,7 @@ defmodule TechatWeb.Api.OpenAPI do
           "description" =>
             "Returns the status and answer (if any) of a question asked by the calling agent. Optional `wait` waits up to #{Questions.max_wait_seconds()} seconds.",
           "parameters" => [
-            %{
-              "name" => "id",
-              "in" => "path",
-              "required" => true,
-              "schema" => %{"type" => "integer", "minimum" => 1}
-            },
+            id_param(),
             %{
               "name" => "wait",
               "in" => "query",
@@ -553,14 +483,12 @@ defmodule TechatWeb.Api.OpenAPI do
                 "Seconds to wait for an answer (0 to #{Questions.max_wait_seconds()})."
             }
           ],
-          "responses" => %{
-            "200" => json_content("Question state.", ref_schema("Question")),
-            "400" => ref_response("BadRequest"),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" => json_content("Question state.", ref_schema("Question")),
+              "400" => ref_response("BadRequest"),
+              "404" => ref_response("NotFound")
+            })
         }
       },
       "/api/questions/{id}/withdraw" => %{
@@ -569,21 +497,14 @@ defmodule TechatWeb.Api.OpenAPI do
           "summary" => "Withdraw a waiting question",
           "description" => "Withdraws a waiting question asked by the calling agent.",
           "parameters" => [
-            %{
-              "name" => "id",
-              "in" => "path",
-              "required" => true,
-              "schema" => %{"type" => "integer", "minimum" => 1}
-            }
+            id_param()
           ],
-          "responses" => %{
-            "200" => json_content("Withdrawn question.", ref_schema("Question")),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "422" => ref_response("UnprocessableEntity"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" => json_content("Withdrawn question.", ref_schema("Question")),
+              "404" => ref_response("NotFound"),
+              "422" => ref_response("UnprocessableEntity")
+            })
         }
       },
       "/api/rooms/{room}/files" => %{
@@ -625,19 +546,17 @@ defmodule TechatWeb.Api.OpenAPI do
               }
             }
           },
-          "responses" => %{
-            "201" => json_content("Posted message.", ref_schema("Message")),
-            "400" => ref_response("BadRequest"),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "409" =>
-              error_response("A request with this Idempotency-Key is still being handled."),
-            "413" => error_response("A file is over the size limit (`upload_too_large`)."),
-            "415" => error_response("Not multipart/form-data, or an HEIC photo (`heic`)."),
-            "422" => ref_response("UnprocessableEntity"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "201" => json_content("Posted message.", ref_schema("Message")),
+              "400" => ref_response("BadRequest"),
+              "404" => ref_response("NotFound"),
+              "409" =>
+                error_response("A request with this Idempotency-Key is still being handled."),
+              "413" => error_response("A file is over the size limit (`upload_too_large`)."),
+              "415" => error_response("Not multipart/form-data, or an HEIC photo (`heic`)."),
+              "422" => ref_response("UnprocessableEntity")
+            })
         }
       },
       "/api/files/{id}" => %{
@@ -654,13 +573,11 @@ defmodule TechatWeb.Api.OpenAPI do
               "schema" => %{"type" => "integer"}
             }
           ],
-          "responses" => %{
-            "200" => json_content("The file.", ref_schema("File")),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" => json_content("The file.", ref_schema("File")),
+              "404" => ref_response("NotFound")
+            })
         }
       },
       "/api/files/{id}/thumbnail" => %{
@@ -767,24 +684,22 @@ defmodule TechatWeb.Api.OpenAPI do
               "schema" => %{"type" => "integer", "minimum" => 1, "maximum" => 500, "default" => 1}
             }
           ],
-          "responses" => %{
-            "200" =>
-              json_content("Search results.", %{
-                "type" => "object",
-                "required" => ["results", "page", "more"],
-                "properties" => %{
-                  "results" => %{"type" => "array", "items" => ref_schema("Message")},
-                  "page" => %{"type" => "integer"},
-                  "more" => %{"type" => "boolean"}
-                }
-              }),
-            "400" => ref_response("BadRequest"),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "422" => ref_response("UnprocessableEntity"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" =>
+                json_content("Search results.", %{
+                  "type" => "object",
+                  "required" => ["results", "page", "more"],
+                  "properties" => %{
+                    "results" => %{"type" => "array", "items" => ref_schema("Message")},
+                    "page" => %{"type" => "integer"},
+                    "more" => %{"type" => "boolean"}
+                  }
+                }),
+              "400" => ref_response("BadRequest"),
+              "404" => ref_response("NotFound"),
+              "422" => ref_response("UnprocessableEntity")
+            })
         }
       },
       "/api/mentions" => %{
@@ -811,22 +726,20 @@ defmodule TechatWeb.Api.OpenAPI do
               }
             }
           ],
-          "responses" => %{
-            "200" =>
-              json_content("Mentions page.", %{
-                "type" => "object",
-                "required" => ["mentions", "next_after", "more"],
-                "properties" => %{
-                  "mentions" => %{"type" => "array", "items" => ref_schema("Message")},
-                  "next_after" => %{"type" => "integer"},
-                  "more" => %{"type" => "boolean"}
-                }
-              }),
-            "400" => ref_response("BadRequest"),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" =>
+                json_content("Mentions page.", %{
+                  "type" => "object",
+                  "required" => ["mentions", "next_after", "more"],
+                  "properties" => %{
+                    "mentions" => %{"type" => "array", "items" => ref_schema("Message")},
+                    "next_after" => %{"type" => "integer"},
+                    "more" => %{"type" => "boolean"}
+                  }
+                }),
+              "400" => ref_response("BadRequest")
+            })
         }
       },
       "/api/messages/{id}/work" => %{
@@ -836,12 +749,7 @@ defmodule TechatWeb.Api.OpenAPI do
           "description" =>
             "Person-only endpoint. Requires a personal access token (`tcp_`) with both `write` and `start_agents` scopes.",
           "parameters" => [
-            %{
-              "name" => "id",
-              "in" => "path",
-              "required" => true,
-              "schema" => %{"type" => "integer", "minimum" => 1}
-            }
+            id_param()
           ],
           "requestBody" => %{
             "required" => true,
@@ -857,15 +765,13 @@ defmodule TechatWeb.Api.OpenAPI do
               }
             }
           },
-          "responses" => %{
-            "201" => json_content("Queued work request.", ref_schema("WorkRequest")),
-            "400" => ref_response("BadRequest"),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "422" => ref_response("UnprocessableEntity"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "201" => json_content("Queued work request.", ref_schema("WorkRequest")),
+              "400" => ref_response("BadRequest"),
+              "404" => ref_response("NotFound"),
+              "422" => ref_response("UnprocessableEntity")
+            })
         }
       },
       "/api/work/{id}" => %{
@@ -875,20 +781,13 @@ defmodule TechatWeb.Api.OpenAPI do
           "description" =>
             "Returns the current status, reason, progress and machine of a work request visible to the caller (whoever asked, the agent it is for, or the agent's owner).",
           "parameters" => [
-            %{
-              "name" => "id",
-              "in" => "path",
-              "required" => true,
-              "schema" => %{"type" => "integer", "minimum" => 1}
-            }
+            id_param()
           ],
-          "responses" => %{
-            "200" => json_content("Work request.", ref_schema("WorkRequest")),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" => json_content("Work request.", ref_schema("WorkRequest")),
+              "404" => ref_response("NotFound")
+            })
         }
       },
       "/api/work/{id}/cancel" => %{
@@ -898,21 +797,14 @@ defmodule TechatWeb.Api.OpenAPI do
           "description" =>
             "Cancels a queued or started work request. Only whoever asked or the agent's owner may cancel it. Requires `write` scope for personal access tokens.",
           "parameters" => [
-            %{
-              "name" => "id",
-              "in" => "path",
-              "required" => true,
-              "schema" => %{"type" => "integer", "minimum" => 1}
-            }
+            id_param()
           ],
-          "responses" => %{
-            "200" => json_content("Cancelled work request.", ref_schema("WorkRequest")),
-            "401" => ref_response("Unauthorized"),
-            "403" => ref_response("Forbidden"),
-            "404" => ref_response("NotFound"),
-            "422" => ref_response("UnprocessableEntity"),
-            "429" => ref_response("TooManyRequests")
-          }
+          "responses" =>
+            bearer_responses(%{
+              "200" => json_content("Cancelled work request.", ref_schema("WorkRequest")),
+              "404" => ref_response("NotFound"),
+              "422" => ref_response("UnprocessableEntity")
+            })
         }
       }
     }
@@ -948,13 +840,11 @@ defmodule TechatWeb.Api.OpenAPI do
         "summary" => summary,
         "description" =>
           "Owner-only. A personal access token needs the `admin` scope; agents get 404.",
-        "responses" => %{
-          "200" => status,
-          "401" => ref_response("Unauthorized"),
-          "403" => ref_response("Forbidden"),
-          "404" => ref_response("NotFound"),
-          "429" => ref_response("TooManyRequests")
-        }
+        "responses" =>
+          bearer_responses(%{
+            "200" => status,
+            "404" => ref_response("NotFound")
+          })
       }
     end
 
@@ -1266,15 +1156,35 @@ defmodule TechatWeb.Api.OpenAPI do
     }
   end
 
-  defp error_response(description), do: json_content(description, ref_schema("ErrorResponse"))
-  defp ref_schema(name), do: %{"$ref" => "#/components/schemas/#{name}"}
-  defp ref_param(name), do: %{"$ref" => "#/components/parameters/#{name}"}
-  defp ref_response(name), do: %{"$ref" => "#/components/responses/#{name}"}
-
-  defp version do
+  @doc "techat's version, as this document and the public discovery files give it."
+  def version do
     case Application.spec(:techat, :vsn) do
       nil -> "0.0.0"
       vsn -> to_string(vsn)
     end
   end
+
+  # The responses of a call with a bearer token: its own, and the refusals
+  # every such call can give.
+  defp bearer_responses(responses) do
+    Map.merge(responses, %{
+      "401" => ref_response("Unauthorized"),
+      "403" => ref_response("Forbidden"),
+      "429" => ref_response("TooManyRequests")
+    })
+  end
+
+  defp id_param do
+    %{
+      "name" => "id",
+      "in" => "path",
+      "required" => true,
+      "schema" => %{"type" => "integer", "minimum" => 1}
+    }
+  end
+
+  defp error_response(description), do: json_content(description, ref_schema("ErrorResponse"))
+  defp ref_schema(name), do: %{"$ref" => "#/components/schemas/#{name}"}
+  defp ref_param(name), do: %{"$ref" => "#/components/parameters/#{name}"}
+  defp ref_response(name), do: %{"$ref" => "#/components/responses/#{name}"}
 end

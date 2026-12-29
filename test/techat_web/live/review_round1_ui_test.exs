@@ -37,7 +37,7 @@ defmodule TechatWeb.ReviewRound1UITest do
       render_hook(view, "revoke", %{"id" => big})
       render_hook(view, "revoke", %{"id" => Integer.to_string(big)})
       render_hook(view, "add_room", %{"room_id" => big})
-      render_hook(view, "remove_room", %{"room-id" => Integer.to_string(big)})
+      render_hook(view, "remove_room", %{"room_id" => Integer.to_string(big)})
     end
 
     assert render(view) =~ "Claude"

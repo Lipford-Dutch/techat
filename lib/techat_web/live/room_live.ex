@@ -25,11 +25,6 @@ defmodule TechatWeb.RoomLive do
   import TechatWeb.ThreadComponents
   import TechatWeb.WorkComponents, only: [work_status: 1, start_action: 1, agent_chooser: 1]
 
-  # Someone who stops typing is shown as typing for this long (shorter in tests).
-  @typing_ms Application.compile_env(:techat, :typing_ms, 5_000)
-  # A page tells the room someone is typing at most this often (longer in
-  # tests, so a slow machine cannot let a second signal through).
-  @typing_every_ms Application.compile_env(:techat, :typing_every_ms, 2_000)
   # A focused page writes how far it has read at most this often.
   @read_flush_ms Application.compile_env(:techat, :read_flush_ms, 3_000)
   # Past this many members, `@` completion asks the server instead of
@@ -1102,12 +1097,7 @@ defmodule TechatWeb.RoomLive do
                 </span>
                 <span class="block truncate text-meta font-medium text-ink-muted">
                   {TechatWeb.MemberComponents.label(pin.author)} ·
-                  <time
-                    datetime={Times.iso(pin.inserted_at)}
-                    title={Times.full(pin.inserted_at, @zone, @clock)}
-                  >
-                    {Times.short(pin.inserted_at, @zone, @clock)}
-                  </time>
+                  <.short_time at={pin.inserted_at} zone={@zone} clock={@clock} />
                 </span>
               </.link>
               <button
@@ -1503,7 +1493,8 @@ defmodule TechatWeb.RoomLive do
         {:noreply,
          assign(socket,
            composer: to_form(Map.put(changeset, :action, :insert), as: :message),
-           composer_error: first_error(changeset)
+           composer_error:
+             MessageEvents.first_error(changeset, "The message was not sent. Try again.")
          )}
 
       # The composer stays, with the text and the reason, even if the room
@@ -1855,7 +1846,7 @@ defmodule TechatWeb.RoomLive do
     now = System.monotonic_time(:millisecond)
     last = socket.assigns.typing_sent_at
 
-    if is_nil(last) or now - last >= @typing_every_ms do
+    if is_nil(last) or now - last >= MessageEvents.typing_every_ms() do
       Chat.typing(socket.assigns.current_scope, socket.assigns.room)
       {:noreply, assign(socket, typing_sent_at: now)}
     else
@@ -1981,8 +1972,8 @@ defmodule TechatWeb.RoomLive do
       do: {:noreply, socket}
 
   def handle_info({:typing, member_id, name}, socket) do
-    Process.send_after(self(), :typing_expire, @typing_ms + 100)
-    until = System.monotonic_time(:millisecond) + @typing_ms
+    Process.send_after(self(), :typing_expire, MessageEvents.typing_ms() + 100)
+    until = System.monotonic_time(:millisecond) + MessageEvents.typing_ms()
     {:noreply, assign(socket, typing: Map.put(socket.assigns.typing, member_id, {name, until}))}
   end
 
@@ -2109,31 +2100,11 @@ defmodule TechatWeb.RoomLive do
 
   defp mentions_capped(socket, _message), do: socket
 
-  defp first_error(changeset) do
-    case changeset.errors do
-      [{_field, error} | _] -> TechatWeb.CoreComponents.translate_error(error)
-      [] -> "The message was not sent. Try again."
-    end
-  end
-
-  defp refusal(reason) do
-    cond do
-      MessageFiles.refusal?(reason) -> UploadComponents.refusal(reason)
-      work_refusal?(reason) -> WorkComponents.refusal(reason)
-      true -> plain_refusal(reason)
-    end
-  end
-
-  defp work_refusal?({:not_allowed, _agent}), do: true
-  defp work_refusal?(reason), do: reason in [:one_agent, :agent_not_in_room, :already_asked]
+  defp refusal(reason), do: MessageEvents.refusal(reason, &plain_refusal/1)
 
   defp plain_refusal(:last_member),
     do: "You are the last member. Archive the room instead of leaving it."
 
-  defp plain_refusal(:too_fast),
-    do: "You are posting too fast. Wait a few seconds and send again."
-
-  defp plain_refusal(:archived), do: "This room is archived, so it is read-only."
   defp plain_refusal(:not_joined), do: "Join this room to post in it."
   defp plain_refusal(:not_allowed), do: "Only the room's creator or the owner can do that."
   defp plain_refusal(:no_member), do: "That member cannot be added. Choose someone from the list."
@@ -2233,14 +2204,7 @@ defmodule TechatWeb.RoomLive do
     assigns = assign(assigns, :dt, Times.parse_iso(assigns.iso))
 
     ~H"""
-    <time
-      :if={@dt}
-      datetime={Times.iso(@dt)}
-      title={Times.full(@dt, @zone, @clock)}
-      class="tabular-nums"
-    >
-      {Times.short(@dt, @zone, @clock)}
-    </time>
+    <.short_time :if={@dt} at={@dt} zone={@zone} clock={@clock} class="tabular-nums" />
     """
   end
 end

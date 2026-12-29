@@ -15,10 +15,7 @@ defmodule TechatWeb.ProfileLive do
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
 
-    {zone, clock} =
-      if connected?(socket),
-        do: Times.from_connect_params(get_connect_params(socket)),
-        else: Times.from_connect_params(nil)
+    {zone, clock} = Times.from_connect_params(get_connect_params(socket))
 
     {:ok,
      socket
@@ -172,20 +169,8 @@ defmodule TechatWeb.ProfileLive do
                 </span>
               </p>
               <p class="text-meta font-medium text-ink-muted">
-                Signed in
-                <time
-                  datetime={Times.iso(session.signed_in_at)}
-                  title={Times.full(session.signed_in_at, @zone, @clock)}
-                >
-                  {Times.short(session.signed_in_at, @zone, @clock)}
-                </time>
-                · Last active
-                <time
-                  datetime={Times.iso(session.last_active_at)}
-                  title={Times.full(session.last_active_at, @zone, @clock)}
-                >
-                  {Times.short(session.last_active_at, @zone, @clock)}
-                </time>
+                Signed in <.short_time at={session.signed_in_at} zone={@zone} clock={@clock} />
+                · Last active <.short_time at={session.last_active_at} zone={@zone} clock={@clock} />
                 <span :if={session.notifications?}>· Gets notifications</span>
               </p>
             </div>

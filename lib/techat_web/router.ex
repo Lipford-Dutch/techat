@@ -2,6 +2,7 @@ defmodule TechatWeb.Router do
   use TechatWeb, :router
 
   import TechatWeb.MemberAuth
+  import TechatWeb.Api.AdminController, only: [require_admin: 2]
   import TechatWeb.Api.AgentAuth
   import TechatWeb.Api.ConnectorAuth
   import TechatWeb.SecurityHeaders, only: [content_security_policy: 2]
@@ -44,7 +45,7 @@ defmodule TechatWeb.Router do
     plug :no_store
     plug :authenticate_agent
     plug :rate_limit
-    plug TechatWeb.Api.AdminController.RequireAdmin
+    plug :require_admin
   end
 
   # Inbound room alerts from sibling apps: no session or cookie; each

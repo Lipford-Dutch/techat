@@ -30,6 +30,7 @@ defmodule TechatWeb.CoreComponents do
   use Gettext, backend: TechatWeb.Gettext
 
   alias Phoenix.LiveView.JS
+  alias TechatWeb.Times
 
   @doc """
   Renders flash notices.
@@ -154,6 +155,66 @@ defmodule TechatWeb.CoreComponents do
   def field_label(assigns) do
     ~H"""
     <label for={@for} class={field_label_class()} {@rest}>{render_slot(@inner_block)}</label>
+    """
+  end
+
+  @doc """
+  A value shown once (a token, a link): its label, the value to select, Copy
+  with "Copied." after it, and a sentence in the inner block. The one-time
+  pattern of docs/DESIGN.md section 6.
+  """
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :string, required: true
+  attr :value_id, :string, required: true, doc: "the id of the field Copy reads"
+  attr :note_id, :string, required: true, doc: "the id of the \"Copied.\" note"
+  attr :class, :string, default: "one-time grid max-w-[520px] gap-2 rounded-md bg-base-200 p-4"
+  attr :label_class, :string, default: nil, doc: "used instead of the field label's class"
+  slot :inner_block, required: true
+
+  def one_time_box(assigns) do
+    ~H"""
+    <div id={@id} class={@class}>
+      <label for={@value_id} class={@label_class || field_label_class()}>{@label}</label>
+      <div class="one-time__row flex gap-2">
+        <input
+          id={@value_id}
+          type="text"
+          readonly
+          value={@value}
+          class="input w-full text-code font-mono"
+        />
+        <button
+          type="button"
+          class="btn"
+          phx-click={JS.dispatch("techat:copy", to: "##{@value_id}", detail: %{note: @note_id})}
+        >
+          Copy
+        </button>
+      </div>
+      <p id={@note_id} class="hidden text-meta font-medium text-success" aria-live="polite">
+        Copied.
+      </p>
+      <p class="text-meta font-medium text-ink-muted">{render_slot(@inner_block)}</p>
+    </div>
+    """
+  end
+
+  @doc """
+  A time in a list, in the viewer's zone and clock, with the full time as its
+  `title` (`TechatWeb.Times`).
+  """
+  attr :at, DateTime, required: true
+  attr :zone, :string, required: true
+  attr :clock, :atom, default: :h24
+  attr :now, DateTime, default: nil, doc: "the page's own clock, when it keeps one"
+  attr :class, :string, default: nil
+
+  def short_time(assigns) do
+    ~H"""
+    <time datetime={Times.iso(@at)} title={Times.full(@at, @zone, @clock)} class={@class}>
+      {Times.short(@at, @zone, @clock, @now || DateTime.utc_now())}
+    </time>
     """
   end
 
