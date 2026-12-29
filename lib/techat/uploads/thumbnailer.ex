@@ -118,6 +118,23 @@ defmodule Techat.Uploads.Thumbnailer do
      announcement that failed is written down too. A row saved as
      `queue_full` needs none of this: it is made, and announced then.
 
+  ### What may replace what
+
+  Every change of a row's outcome, and the earlier ones it may replace. The
+  `UPDATE` itself checks this, so it holds whatever its caller knew.
+
+  | Now | `queue_full` | `interrupted` | made, or another reason | by the backfill: made, or another reason |
+  |---|---|---|---|---|
+  | none yet (an old row) | no | yes | yes | yes |
+  | `pending` | yes | yes | yes | yes |
+  | `queue_full` | no | yes | yes | yes |
+  | `interrupted` | no | no | no | **yes** |
+  | made, or another reason | no | no | no | no |
+
+  A server's start marks `interrupted` only what is `pending`. A new row is
+  `pending`, and nothing goes back to that. Whatever an update leaves alone
+  is announced as it is.
+
   Whatever the outcome, the message is sent out again, so an open page
   swaps the placeholder for the thumbnail or for "No preview".
   """
@@ -502,7 +519,7 @@ defmodule Techat.Uploads.Thumbnailer do
     do: settle(%{state | unsettled: state.unsettled ++ [{step, from}]})
 
   defp settle(%{retry: nil, unsettled: [{{_, id, _} = step, from} | rest]} = state) do
-    case safely(fn -> take(step) end) do
+    case safely(fn -> take(step, from != nil) end) do
       :busy ->
         retry_later(state)
 
@@ -539,22 +556,22 @@ defmodule Techat.Uploads.Thumbnailer do
   # already saved is only announced. A row with no thumbnail says why,
   # except when it is gone. One another VM settled first, before the render
   # or during it, is announced too: no page here can hear that VM.
-  defp take({:save, id, {:ok, thumbnail}}) do
-    case Thumbnails.record(id, thumbnail) do
+  defp take({:save, id, {:ok, thumbnail}}, again?) do
+    case Thumbnails.record(id, thumbnail, again?) do
       :made -> {:then, {:announce, id, :made}}
       {:none, :gone} -> {:then, {:announce, id, {:none, :gone}}}
       {:error, reason} -> {:then, {:save, id, {:error, reason}}}
     end
   end
 
-  defp take({:save, _id, {:error, :gone}}), do: {:told, {:none, :gone}}
+  defp take({:save, _id, {:error, :gone}}, _again?), do: {:told, {:none, :gone}}
 
-  defp take({:save, id, {:error, reason}}) do
-    if reason not in [:already_made, :settled], do: Thumbnails.mark_none(id, reason)
+  defp take({:save, id, {:error, reason}}, again?) do
+    if reason not in [:already_made, :settled], do: Thumbnails.mark_none(id, reason, again?)
     {:then, {:announce, id, {:none, reason}}}
   end
 
-  defp take({:announce, id, outcome}) do
+  defp take({:announce, id, outcome}, _again?) do
     Thumbnails.announce(id)
     {:told, outcome}
   end
@@ -606,7 +623,7 @@ defmodule Techat.Uploads.Thumbnailer do
     Enum.reduce_while(state.closing, state, fn id, state ->
       closed =
         safely(fn ->
-          Thumbnails.mark_none(id, :interrupted)
+          Thumbnails.mark_none(id, :interrupted, false)
           Thumbnails.announce(id)
           :closed
         end)

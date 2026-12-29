@@ -280,29 +280,32 @@ defmodule Techat.Uploads.Thumbnails do
       []
   end
 
-  # Rows whose outcome may still change: none yet, or one worth another try.
-  defp unsettled(query) do
+  # Rows whose outcome may still change: none yet, or `queue_full`; and
+  # `interrupted` when the backfill is asking (`again?`). Each update says
+  # itself what it may replace, whatever its caller knew: see the table in
+  # `Techat.Uploads.Thumbnailer`.
+  defp unsettled(query, again?) do
+    reasons = if again?, do: @retry_reasons, else: ["queue_full"]
+
     from(u in query,
       where:
         is_nil(u.thumbnail_status) or u.thumbnail_status == "pending" or
-          (u.thumbnail_status == "none" and u.thumbnail_reason in ^@retry_reasons)
+          (u.thumbnail_status == "none" and u.thumbnail_reason in ^reasons)
     )
   end
 
   @doc false
   # Marks a row as having no thumbnail, `reason` saying why, unless it was
-  # settled meanwhile. A full queue says nothing new about one marked
-  # `interrupted`, which would be made again if it were marked `queue_full`.
-  def mark_none(id, reason) do
+  # settled meanwhile. A full queue is news only about one still `pending`.
+  def mark_none(id, reason, again?) do
     row = from(u in Upload, where: u.id == ^id)
 
     row =
       if reason == :queue_full,
-        do: where(row, [u], is_nil(u.thumbnail_reason) or u.thumbnail_reason != "interrupted"),
-        else: row
+        do: where(row, [u], u.thumbnail_status == "pending"),
+        else: unsettled(row, again?)
 
-    Repo.update_all(
-      unsettled(row),
+    Repo.update_all(row,
       set: [thumbnail_status: "none", thumbnail_reason: Atom.to_string(reason)]
     )
 
@@ -428,12 +431,12 @@ defmodule Techat.Uploads.Thumbnails do
   # then the file is removed again. So it is when the database is busy: the
   # caller still has the bytes, and a file no row names would be swept
   # (`Techat.Uploads.sweep/1`) if the wait were long.
-  def record(upload_id, %{data: data} = thumbnail) do
+  def record(upload_id, %{data: data} = thumbnail, again?) do
     case Storage.put_binary(data) do
       {:ok, name} ->
         count =
           try do
-            record_file(upload_id, name, thumbnail)
+            record_file(upload_id, name, thumbnail, again?)
           rescue
             error ->
               if busy?(error), do: Storage.delete([name])
@@ -452,10 +455,10 @@ defmodule Techat.Uploads.Thumbnails do
     end
   end
 
-  defp record_file(upload_id, name, %{width: w, height: h, animated: animated}) do
+  defp record_file(upload_id, name, %{width: w, height: h, animated: animated}, again?) do
     {count, _} =
       Repo.update_all(
-        unsettled(from(u in Upload, where: u.id == ^upload_id)),
+        unsettled(from(u in Upload, where: u.id == ^upload_id), again?),
         set: [
           thumbnail_name: name,
           thumbnail_width: w,

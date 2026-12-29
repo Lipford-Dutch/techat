@@ -1024,6 +1024,37 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     end
   end
 
+  # The table under "What may replace what" in `Techat.Uploads.Thumbnailer`.
+  test "each update replaces only the outcomes it may", ctx do
+    thumbnail_config(auto: false)
+    [%{id: id}] = rows(post(ctx, [image(:png, 64, 32)]))
+    thumb = %{data: "webp", width: 1, height: 1, animated: false}
+    states = [nil, "pending", "queue_full", "interrupted", "timeout", "made"]
+
+    updates = [
+      {fn -> Thumbnails.mark_none(id, :queue_full, false) end, ["pending"]},
+      {fn -> Thumbnails.mark_none(id, :queue_full, true) end, ["pending"]},
+      {fn -> Thumbnails.mark_interrupted(id) end, ["pending"]},
+      {fn -> Thumbnails.mark_none(id, :interrupted, false) end, [nil, "pending", "queue_full"]},
+      {fn -> Thumbnails.mark_none(id, :crashed, false) end, [nil, "pending", "queue_full"]},
+      {fn -> Thumbnails.record(id, thumb, false) end, [nil, "pending", "queue_full"]},
+      {fn -> Thumbnails.mark_none(id, :crashed, true) end,
+       List.delete(states, "timeout") -- ["made"]},
+      {fn -> Thumbnails.record(id, thumb, true) end, List.delete(states, "timeout") -- ["made"]}
+    ]
+
+    for {{update, may}, n} <- Enum.with_index(updates), state <- states do
+      {status, reason} =
+        if state in [nil, "pending", "made"], do: {state, nil}, else: {"none", state}
+
+      set = [thumbnail_status: status, thumbnail_reason: reason, thumbnail_name: "before"]
+      Repo.update_all(from(u in Upload, where: u.id == ^id), set: set)
+      before = Repo.get!(Upload, id)
+      update.()
+      assert {n, state, Repo.get!(Upload, id) != before} == {n, state, state in may}
+    end
+  end
+
   describe "the periodic look" do
     test "6. leaves a start that waits for the database to its retry", ctx do
       thumbnail_config(rescan_ms: 50, retry_ms: 1_000)
@@ -1239,6 +1270,60 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       end
     end
 
+    # Later than above: the poster has read its rows, and found the image
+    # still `pending`, before the worker dies.
+    for {name, full?, busy?} <- [
+          {"with room in the queue", false, false},
+          {"with the queue full", true, false},
+          {"with the queue full and the database busy", true, true}
+        ] do
+      test "4. nor when it was handed over from an earlier read, #{name}", ctx do
+        {poster, upload, go_on} = paused_post(ctx)
+        look()
+        release_jobs = hold_jobs()
+        send(Thumbnailer, :look_again)
+        assert_receive {:held, _job, id}
+        assert id == upload.id
+        hand_over = pause_at_query(poster.pid, ~r/"thumbnail_status" != 'pending'/)
+        go_on.()
+        assert_receive {:paused_at_query, []}, 5_000
+        release_jobs.()
+        kill_worker()
+        assert ctx.renders.() == [id]
+        thumbnail_config(retry_ms: 3_000)
+
+        if unquote(busy?) do
+          :sys.suspend(Thumbnailer)
+          post(ctx, [image(:png, 64, 32)])
+          resume = fn -> :sys.resume(Thumbnailer) end
+          while_locked(ctx, resume, fn -> :sys.suspend(Thumbnailer) end)
+          assert [_] = ctx.renders.()
+        end
+
+        if unquote(full?), do: thumbnail_config(max_queue: 0)
+        hand_over.()
+        message = Task.await(poster)
+        if unquote(busy?), do: :sys.resume(Thumbnailer)
+        state = :sys.get_state(Thumbnailer)
+        assert state.owed == if(unquote(busy?), do: [id], else: [])
+        thumbnail_config(max_queue: 50)
+        look()
+        look()
+
+        interrupted = [{"none", "interrupted"}]
+
+        assert heard(message) ==
+                 [
+                   {:created, [{"pending", nil}]},
+                   {:updated, interrupted},
+                   {:updated, interrupted}
+                 ]
+
+        assert outcomes(rows(message)) == interrupted
+        assert ctx.renders.() == []
+      end
+    end
+
     test "7. that finds the queue full and the database busy is too", ctx do
       thumbnail_config(retry_ms: 3_000)
       :sys.suspend(Thumbnailer)
@@ -1286,6 +1371,28 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     assert_receive {:DOWN, ^ref, _, _, _}
     wait_for_worker(worker)
     idle()
+  end
+
+  # Pauses that process after the query, with the rows it has read.
+  defp pause_at_query(pid, pattern) do
+    test = self()
+    id = "query-#{System.unique_integer()}"
+
+    :telemetry.attach(
+      id,
+      [:techat, :repo, :query],
+      fn _, _, %{query: query, result: result}, _ ->
+        if self() == pid and query =~ pattern do
+          {:ok, %{rows: rows}} = result
+          send(test, {:paused_at_query, rows})
+          receive do: (:hand_over -> :ok)
+        end
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+    fn -> send(pid, :hand_over) end
   end
 
   # How many buttons and thumbnails of the image the page has.
