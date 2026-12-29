@@ -2,18 +2,16 @@ defmodule Techat.UploadsTest do
   use Techat.DataCase
 
   alias Techat.{Chat, Uploads}
-  alias Techat.Accounts.{Admin, Scope}
+  alias Techat.Accounts.Admin
   alias Techat.Uploads.{FileType, Storage, Upload}
 
   setup do
     owner = owner_fixture()
     sam = member_fixture(%{"name" => "Sam Taylor"})
     rae = member_fixture(%{"name" => "Rae Lee"})
-    {:ok, general} = Chat.get_room(Scope.for_member(sam), "general")
+    {:ok, general} = Chat.get_room(scope(sam), "general")
     %{owner: owner, sam: sam, rae: rae, general: general}
   end
-
-  defp scope(member), do: Scope.for_member(member)
 
   describe "stripping files stored before stripping existed" do
     # A file stored as uploaded, as before stripping: a row and its file.

@@ -7,10 +7,7 @@ defmodule Techat.Push.LevelsTest do
   use Techat.DataCase
 
   alias Techat.{Chat, FakePush, Questions}
-  alias Techat.Accounts.Scope
   alias Techat.Push.Throttle
-
-  defp scope(member), do: Scope.for_member(member)
 
   setup do
     previous = Application.get_env(:techat, Techat.Push)

@@ -3,9 +3,7 @@ defmodule Techat.ChatTest do
 
   alias Techat.Chat
   alias Techat.Chat.{Message, Room}
-  alias Techat.Accounts.{Admin, Invites, Scope}
-
-  defp scope(member), do: Scope.for_member(member)
+  alias Techat.Accounts.{Admin, Invites}
 
   setup do
     owner = owner_fixture(%{"name" => "Olive Owner"})

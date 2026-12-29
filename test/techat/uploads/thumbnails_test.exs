@@ -9,12 +9,9 @@ defmodule Techat.Uploads.ThumbnailsTest do
   # The worker is one process outside each test: the sandbox is shared.
   use Techat.DataCase, async: false
 
-  import Ecto.Query, only: [from: 2]
-  import Techat.AccountsFixtures
-  import Techat.UploadsFixtures
   import Techat.ImageFixtures
 
-  alias Techat.{Chat, Repo}
+  alias Techat.Chat
   alias Techat.Accounts.Scope
   alias Techat.Uploads
   alias Techat.Uploads.{FileType, Storage, Thumbnailer, Thumbnails, Upload}

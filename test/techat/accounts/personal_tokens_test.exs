@@ -1,8 +1,6 @@
 defmodule Techat.Accounts.PersonalTokensTest do
   use Techat.DataCase
 
-  import Techat.AccountsFixtures
-
   alias Techat.Accounts.{Admin, PersonalToken, PersonalTokens, Scope}
 
   setup do

@@ -2,10 +2,8 @@ defmodule Techat.WorkTest do
   use Techat.DataCase
 
   alias Techat.{Chat, Work}
-  alias Techat.Accounts.{Agents, Scope}
+  alias Techat.Accounts.Agents
   alias Techat.Work.Request
-
-  defp scope(member), do: Scope.for_member(member)
 
   setup do
     owner = owner_fixture(%{name: "Olive"})

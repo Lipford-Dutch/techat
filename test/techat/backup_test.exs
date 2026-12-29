@@ -753,7 +753,7 @@ defmodule Techat.BackupTest do
   end
 
   test "a file whose row is gone from the database copy is not backed up", ctx do
-    {owner, _room, name} = seed(ctx, 1)
+    {_owner, _room, name} = seed(ctx, 1)
     write_upload(ctx.dir, "cd/ef/" <> String.duplicate("cd", 16), "an orphan")
     archive = Path.join(ctx.root, "backup.tar.gz")
 
@@ -762,7 +762,6 @@ defmodule Techat.BackupTest do
 
     assert ("uploads/" <> name) in entries
     refute Enum.any?(entries, &String.starts_with?(&1, "uploads/cd/"))
-    _ = owner
   end
 
   test "a backup made by an older version restores into this one, migrated", ctx do

@@ -18,6 +18,17 @@ defmodule Techat.DataCase do
     end
   end
 
+  def scope(member), do: Techat.Accounts.Scope.for_member(member)
+
+  # The migration tests reload modules when rolling down and back up.
+  def migrate(direction, opts) do
+    path = Application.app_dir(:techat, "priv/repo/migrations")
+
+    ExUnit.CaptureIO.capture_io(:stderr, fn ->
+      Ecto.Migrator.run(Techat.Repo, path, direction, Keyword.merge([log: false], opts))
+    end)
+  end
+
   setup tags do
     Techat.DataCase.setup_sandbox(tags)
     Techat.Accounts.SignInLimiter.reset()

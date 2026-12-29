@@ -254,9 +254,10 @@ func TestConflictOnStartedRunsNothing(t *testing.T) {
 	}
 }
 
-func readPid(t *testing.T, path string) int {
+func readPid(t *testing.T, f *fakeapi.Server, path string) int {
+	t.Helper()
 	var pid int
-	ok := (&fakeapi.Server{}).WaitFor(5*time.Second, func() bool {
+	ok := f.WaitFor(5*time.Second, func() bool {
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return false
@@ -270,7 +271,7 @@ func readPid(t *testing.T, path string) int {
 	return pid
 }
 
-func strconvQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func TestCancelStopsTheSessionAndItsChildren(t *testing.T) {
 	h := newHarness(t)
@@ -279,7 +280,7 @@ func TestCancelStopsTheSessionAndItsChildren(t *testing.T) {
 
 	id := h.add(f, room("Claude", "a long session", f))
 	h.waitStatus(f, id, "started")
-	parent, child := readPid(t, filepath.Join(h.dir, "parent.pid")), readPid(t, filepath.Join(h.dir, "child.pid"))
+	parent, child := readPid(t, f, filepath.Join(h.dir, "parent.pid")), readPid(t, f, filepath.Join(h.dir, "child.pid"))
 	if !alive(parent) || !alive(child) {
 		t.Fatal("the session is not running")
 	}
@@ -296,8 +297,8 @@ func TestOneSessionPerAgentWithThreeQueued(t *testing.T) {
 	h := newHarness(t)
 	f := newFake(t, testToken)
 	lock := filepath.Join(h.dir, "running")
-	body := "mkdir " + strconvQuote(lock) + " || touch " + strconvQuote(filepath.Join(h.dir, "overlap")) +
-		"\nsleep 0.3\nrmdir " + strconvQuote(lock) + "\n"
+	body := "mkdir " + shellQuote(lock) + " || touch " + shellQuote(filepath.Join(h.dir, "overlap")) +
+		"\nsleep 0.3\nrmdir " + shellQuote(lock) + "\n"
 	h.start(h.config(h.serverTOML("techat", f, testToken, h.agentTOML("Claude", []string{h.script("one.sh", body)}, ""))), fastOptions())
 
 	ids := []int64{h.add(f, room("Claude", "first request", f)), h.add(f, room("Claude", "second request", f)), h.add(f, room("Claude", "third request", f))}
@@ -445,7 +446,7 @@ func TestStoppingTheConnectorStopsAndReportsSessions(t *testing.T) {
 
 	id := h.add(f, room("Claude", "a session cut short", f))
 	h.waitStatus(f, id, "started")
-	parent, child := readPid(t, filepath.Join(h.dir, "parent.pid")), readPid(t, filepath.Join(h.dir, "child.pid"))
+	parent, child := readPid(t, f, filepath.Join(h.dir, "parent.pid")), readPid(t, f, filepath.Join(h.dir, "child.pid"))
 	if err := h.stop(); err != nil {
 		t.Fatal(err)
 	}

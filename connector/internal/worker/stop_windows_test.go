@@ -65,7 +65,7 @@ func TestWindowsNormalExitStopsChildAndPreservesArgument(t *testing.T) {
 	if got := read(t, filepath.Join(h.dir, "prompt")); got != hostilePrompt {
 		t.Fatalf("got %q", got)
 	}
-	pid := readPid(t, filepath.Join(h.dir, "child.pid"))
+	pid := readPid(t, f, filepath.Join(h.dir, "child.pid"))
 	if !f.WaitFor(5*time.Second, func() bool { return !alive(pid) }) {
 		t.Fatal("child survived")
 	}

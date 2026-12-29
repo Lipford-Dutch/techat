@@ -3,17 +3,14 @@ defmodule Techat.Chat.UnreadMentionsDirectTest do
 
   alias Techat.Chat
   alias Techat.Chat.{Mention, Room}
-  alias Techat.Accounts.Scope
 
   setup do
     owner_fixture(%{"name" => "Olive Owner"})
     sam = member_fixture(%{"name" => "Sam Taylor"})
     rae = member_fixture(%{"name" => "Rae Lee"})
-    {:ok, general} = Chat.get_room(Scope.for_member(sam), "general")
+    {:ok, general} = Chat.get_room(scope(sam), "general")
     %{sam: sam, rae: rae, general: general}
   end
-
-  defp scope(member), do: Scope.for_member(member)
 
   describe "unread counts" do
     test "count someone else's messages after the last read, never your own",

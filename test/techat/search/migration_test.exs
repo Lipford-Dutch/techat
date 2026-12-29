@@ -3,20 +3,13 @@ defmodule Techat.Search.MigrationTest do
   # database, so it can show how messages that existed before it are indexed.
   use ExUnit.Case, async: false
 
+  import Techat.DataCase, only: [migrate: 2]
+
   alias Ecto.Adapters.SQL.Sandbox
   alias Techat.{Chat, Repo, Search}
   alias Techat.Accounts.Scope
 
   @version 20_261_130_113_622
-  @path Application.app_dir(:techat, "priv/repo/migrations")
-
-  # Loading a migration file again makes the compiler warn that the module is
-  # redefined; that is expected here.
-  defp migrate(direction, opts) do
-    ExUnit.CaptureIO.capture_io(:stderr, fn ->
-      Ecto.Migrator.run(Repo, @path, direction, Keyword.merge([log: false], opts))
-    end)
-  end
 
   test "a message that exists before the migration is found by its words, not its link address" do
     Sandbox.unboxed_run(Repo, fn ->

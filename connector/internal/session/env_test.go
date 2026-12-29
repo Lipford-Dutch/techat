@@ -13,12 +13,16 @@ func envOf(t *testing.T, w api.Work) (map[string]string, []string) {
 	t.Helper()
 	env, rejected := Env([]string{"HOME=/home/x", "TECHAT_ROOM=stale", "TOKEN_VAR=tcc_secret", "OTHER=has tcc_secret inside"},
 		server, w, "m4rk3r", []string{"TOKEN_VAR"}, []string{"tcc_secret"})
+	return envMap(env), rejected
+}
+
+func envMap(env []string) map[string]string {
 	m := map[string]string{}
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
 		m[k] = v
 	}
-	return m, rejected
+	return m
 }
 
 func TestSourceURLAllowsOnlyPlainCharacters(t *testing.T) {
@@ -47,12 +51,7 @@ func TestSourceURLAllowsOnlyPlainCharacters(t *testing.T) {
 func TestSourceURLOnThisMachineInAnotherLoopbackSpelling(t *testing.T) {
 	envFor := func(serverURL, u string) map[string]string {
 		env, _ := Env(nil, serverURL, api.Work{ID: "1", SourceURL: u}, "m", nil, nil)
-		m := map[string]string{}
-		for _, kv := range env {
-			k, v, _ := strings.Cut(kv, "=")
-			m[k] = v
-		}
-		return m
+		return envMap(env)
 	}
 	same := [][2]string{
 		{"http://127.0.0.1:4000", "http://localhost:4000/rooms/web/threads/8"},
