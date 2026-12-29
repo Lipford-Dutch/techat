@@ -1324,6 +1324,61 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       end
     end
 
+    # The same with nothing set for the test: the member's 20 places are
+    # taken by two posts of ten images while another image is being made.
+    for {name, busy?} <- [{"full", false}, {"full and the database busy", true}] do
+      test "4. nor with the ordinary limits, the member's lane #{name}", ctx do
+        assert Thumbnails.max_queue_per_member() == 20
+        {poster, upload, go_on} = paused_post(ctx)
+        id = upload.id
+        look()
+        release_jobs = hold_jobs()
+        send(Thumbnailer, :look_again)
+        assert_receive {:held, _job, ^id}
+        hand_over = pause_at_query(poster.pid, ~r/"thumbnail_status" != 'pending'/)
+        go_on.()
+        assert_receive {:paused_at_query, []}, 5_000
+        release_jobs.()
+        kill_worker()
+        assert ctx.renders.() == [id]
+
+        finish_render = hold_next_render()
+        others = [post(ctx, [image(:png, 64, 32)])]
+        assert eventually(fn -> :sys.get_state(Thumbnailer).running != nil end, 5_000, 5)
+        others = others ++ for _ <- 1..2, do: post(ctx, for(_ <- 1..10, do: image(:png, 16, 8)))
+        assert %{waiting: 20} = :sys.get_state(Thumbnailer)
+
+        if unquote(busy?) do
+          while_locked(ctx, finish_render, fn ->
+            hand_over.()
+
+            assert eventually(
+                     fn -> id in :sys.get_state(Thumbnailer).owed end,
+                     5_000,
+                     5
+                   )
+          end)
+        else
+          hand_over.()
+          # Told so, with the queue still full.
+          assert_receive {:message_updated, %{uploads: [%{id: ^id}]}}, 5_000
+          finish_render.()
+        end
+
+        message = Task.await(poster)
+        idle()
+        look()
+        look()
+        assert outcomes(rows(message)) == [{"none", "interrupted"}]
+        assert id not in ctx.renders.()
+        assert {:updated, [{"none", "interrupted"}]} = List.last(heard(message))
+
+        for other <- others,
+            outcome <- outcomes(rows(other)),
+            do: assert(outcome == {"made", nil})
+      end
+    end
+
     test "7. that finds the queue full and the database busy is too", ctx do
       thumbnail_config(retry_ms: 3_000)
       :sys.suspend(Thumbnailer)
@@ -1371,6 +1426,28 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     assert_receive {:DOWN, ^ref, _, _, _}
     wait_for_worker(worker)
     idle()
+  end
+
+  # Holds the next render until the function returned is called.
+  defp hold_next_render do
+    test = self()
+    id = "next-render-#{System.unique_integer()}"
+
+    :telemetry.attach(
+      id,
+      [:techat, :thumbnail, :render],
+      fn _, _, _, _ ->
+        :telemetry.detach(id)
+        send(test, {:render_held, self()})
+        receive do: (:finish -> :ok)
+      end,
+      nil
+    )
+
+    fn ->
+      assert_receive {:render_held, job}, 5_000
+      send(job, :finish)
+    end
   end
 
   # Pauses that process after the query, with the rows it has read.
