@@ -75,8 +75,8 @@ defmodule Techat.Uploads.Thumbnailer do
      that replaces a dead one reads them back, whether or not a message about
      them was lost with it. The image that was being made is not one of them:
      it is marked `interrupted` (or announced, when its outcome was already
-     saved), and until that has worked, in this worker or a later one, no
-     batch and no message has it made again.
+     saved). Before and after that, in this worker or a later one, no batch
+     and no late message has it made again: only the backfill does.
   5. **No other VM looks for these rows once it has seen a server.** A worker
      in a VM that is not a server (a command, `mix run`, `iex -S mix`) has no
      line and never reads a `pending` row it was not given. The backfill asks
@@ -89,17 +89,21 @@ defmodule Techat.Uploads.Thumbnailer do
      goes on: marking, saving, reading a batch and starting an image all
      wait for it, and there is never a second one. A batch is read only when
      the queue is empty and nothing is being made or saved. A pass over the
-     rows gets to its end before the next begins, however often one is due.
-  7. **A post is followed by its outcome.** A poster sends the message out
-     and only then hands the image over, and each image handed over is
-     announced after that, whatever was done about it before. So a page that
-     is shown `pending` always hears more. This does not rest on what the
-     worker remembers.
+     rows goes up by id and gets to its end before the next begins, however
+     often one is due. It has a row made once, even when the outcome cannot
+     be saved, unless an older image finds the queue full meanwhile and sends
+     it back to there.
+  7. **A post is followed by its outcome.** A poster sends the message out,
+     then reads its images' rows once more (`Thumbnails.queue/1`). An outcome
+     saved before that read is sent out by the poster; one saved after it is
+     announced under rule 9. So a page that is shown `pending` hears more,
+     whether or not the worker lives to read the poster's message. Should that
+     one read fail, the worker has to: it announces each image it is handed,
+     whatever was done about it before.
   8. **A pass keeps away from posts under way.** It reads a `pending` row
-     only if the row was there when the pass before began, one
-     `rescan_ms/0` ago or more. A row marked `queue_full` was handed over
-     already. Only a worker's first pass reads every `pending` row, and
-     rule 7 covers a post under way then.
+     only if the row was there when the pass before began. A row marked
+     `queue_full` was handed over already. Only a worker's first pass reads
+     every `pending` row, and rule 7 covers a post under way then.
   9. **What is saved is announced, at least once.** They are two steps, and
      the worker may die between them. So an image is written down outside
      the worker before its outcome is saved, as the one being made or as one
@@ -387,7 +391,7 @@ defmodule Techat.Uploads.Thumbnailer do
         rescan(state)
 
       {{id, from}, popped} ->
-        case safely(fn -> Thumbnails.plan(id) end) do
+        case safely(fn -> Thumbnails.plan(id, from != nil) end) do
           # Still first in its lane at the next try.
           :busy ->
             retry_later(state)
@@ -453,13 +457,15 @@ defmodule Techat.Uploads.Thumbnailer do
         retry_later(state)
 
       [_ | _] = rows ->
+        # In order, up to the first that does not fit: the next batch goes on
+        # there, and no row is queued twice.
         {state, left} =
-          Enum.reduce(rows, {state, nil}, fn {id, member_id}, {state, left} ->
+          Enum.reduce_while(rows, {state, nil}, fn {id, member_id}, {state, nil} ->
             lane = {:member, member_id}
 
             if room?(state, lane),
-              do: {push(state, id, lane, nil), left},
-              else: {state, left || id}
+              do: {:cont, {push(state, id, lane, nil), nil}},
+              else: {:halt, {state, id}}
           end)
 
         {last, _} = List.last(rows)

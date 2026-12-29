@@ -49,6 +49,8 @@ defmodule Techat.Uploads.Thumbnails do
 
   import Ecto.Query, warn: false
 
+  require Logger
+
   alias Techat.Repo
   alias Techat.Uploads.{FileType, Storage, Thumbnailer, Upload}
 
@@ -118,16 +120,45 @@ defmodule Techat.Uploads.Thumbnails do
 
   @doc """
   Queues a thumbnail for each pending image among `uploads` (rows of a
-  message just saved). Returns at once.
+  message just saved and sent out). Returns at once.
+
+  The worker may have found a row by itself before the message went out, and
+  announced it to pages that did not know the message yet. So the rows are
+  read once more: when one has an outcome by now, the message is sent out
+  again here. An outcome saved after this read is announced after it.
   """
   def queue(uploads) do
     if auto?() do
-      for %Upload{thumbnail_status: "pending", id: id, uploader_id: member_id} <-
-            List.wrap(uploads),
-          do: Thumbnailer.enqueue(id, member_id)
+      waiting = for %Upload{thumbnail_status: "pending"} = u <- List.wrap(uploads), do: u
+      settled = tell_settled(waiting)
+      for u <- waiting, u.id not in settled, do: Thumbnailer.enqueue(u.id, u.uploader_id)
     end
 
     :ok
+  end
+
+  defp tell_settled([]), do: []
+
+  # The message is posted whatever happens here: when the database refuses,
+  # every image goes to the worker, which announces it.
+  defp tell_settled([%Upload{message_id: message_id} | _] = waiting) do
+    ids = Enum.map(waiting, & &1.id)
+
+    settled =
+      Repo.all(
+        from(u in Upload, where: u.id in ^ids and u.thumbnail_status != "pending", select: u.id)
+      )
+
+    if settled != [], do: Techat.Chat.Messages.reannounce(message_id)
+    settled
+  rescue
+    error ->
+      Logger.warning("Thumbnails: #{Exception.message(error)}")
+      []
+  catch
+    :exit, reason ->
+      Logger.warning("Thumbnails: #{Exception.format_exit(reason)}")
+      []
   end
 
   @doc """
@@ -304,11 +335,12 @@ defmodule Techat.Uploads.Thumbnails do
   # What the worker needs to make one thumbnail, decided before libvips
   # sees anything: `{:render, path, size_shown, target, budget}` or
   # `{:none, reason}`. The size and the decoding facts are read again from
-  # the file's own header.
-  def plan(upload_id) do
+  # the file's own header. One marked `interrupted` is made only when the
+  # backfill asks (`again?`): it may have brought a worker or a server down.
+  def plan(upload_id, again?) do
     with %Upload{} = upload <- Repo.get(Upload, upload_id) || {:none, :gone},
          true <- upload.thumbnail_status != "made" || {:none, :already_made},
-         true <- unsettled?(upload) || {:none, :settled},
+         true <- unsettled?(upload, again?) || {:none, :settled},
          true <- Storage.valid_name?(upload.stored_name) || {:none, :missing},
          path = Storage.path!(upload.stored_name),
          true <- File.regular?(path) || {:none, :missing},
@@ -321,10 +353,10 @@ defmodule Techat.Uploads.Thumbnails do
     end
   end
 
-  defp unsettled?(%Upload{thumbnail_status: "none", thumbnail_reason: reason}),
-    do: reason in @retry_reasons
+  defp unsettled?(%Upload{thumbnail_status: "none", thumbnail_reason: reason}, again?),
+    do: reason == "queue_full" or (again? and reason in @retry_reasons)
 
-  defp unsettled?(_upload), do: true
+  defp unsettled?(_upload, _again?), do: true
 
   defp fits_decode?(facts, w, h) do
     case decode_cost(facts, w, h) do

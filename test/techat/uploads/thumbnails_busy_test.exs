@@ -882,6 +882,27 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       end
     end
 
+    test "4. nor once it is marked, by a message that comes late: only by the backfill", ctx do
+      serve()
+      renders = watch_renders()
+      release_jobs = hold_jobs()
+      died = post(ctx, [image(:png, 64, 32)])
+      assert_receive {:held, _job, id}
+      release_jobs.()
+      renders.()
+      kill_worker()
+      assert announced(died) == [[{"none", "interrupted"}]]
+
+      Thumbnailer.enqueue(id, ctx.member.id)
+      idle()
+      assert renders.() == []
+      assert outcomes(rows(died)) == [{"none", "interrupted"}]
+      assert announced(died) == [[{"none", "interrupted"}]]
+
+      assert Thumbnailer.run(id) == :made
+      assert renders.() == [id]
+    end
+
     test "4. a new lock on the folder is not a new server: nothing posted is marked", ctx do
       serve()
       :sys.suspend(Thumbnailer)
@@ -1065,24 +1086,73 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       assert ctx.renders.() == []
     end
 
-    test "7. that finds the queue full and the database busy is too", ctx do
+    test "7. is followed by its outcome though the worker dies with it in the mailbox", ctx do
+      thumbnail_config(retry_ms: 600)
+      left_by_last_server(ctx)
+      while_locked(ctx, fn -> start_server() end)
+
+      # The first pass makes the image before its message is out.
+      {poster, upload, go_on} = paused_post(ctx)
+      assert eventually(fn -> outcomes([Repo.reload!(upload)]) == [{"made", nil}] end, 5_000, 10)
+      idle()
+      :sys.suspend(Thumbnailer)
+      go_on.()
+      message = Task.await(poster)
+      kill_worker()
+      look()
+      look()
+
+      assert heard(message) == [
+               {:updated, [{"made", nil}]},
+               {:created, [{"pending", nil}]},
+               {:updated, [{"made", nil}]}
+             ]
+
+      assert Enum.count(ctx.renders.(), &(&1 == upload.id)) == 1
+    end
+
+    test "7. still pending when it is handed over, as the worker dies, is made by the next",
+         ctx do
+      :sys.suspend(Thumbnailer)
+      message = post(ctx, [image(:png, 64, 32)])
+      kill_worker()
+      assert heard(message) == [{:created, [{"pending", nil}]}, {:updated, [{"made", nil}]}]
+    end
+
+    test "7. is posted, and its image announced by the worker, when the rows cannot be read again",
+         ctx do
       {poster, upload, go_on} = paused_post(ctx)
       look()
       look()
       assert outcomes([Repo.reload!(upload)]) == [{"made", nil}]
-      thumbnail_config(retry_ms: 500)
+      :sys.suspend(Thumbnailer)
+      Repo.query!("ALTER TABLE uploads RENAME TO uploads_away")
+
+      log =
+        capture_log(fn ->
+          go_on.()
+          send(self(), {:posted, Task.await(poster)})
+        end)
+
+      Repo.query!("ALTER TABLE uploads_away RENAME TO uploads")
+      :sys.resume(Thumbnailer)
+      idle()
+      assert_received {:posted, message}
+      assert log =~ "no such table: uploads"
+      assert {:updated, [{"made", nil}]} = List.last(heard(message))
+    end
+
+    test "7. that finds the queue full and the database busy is too", ctx do
+      thumbnail_config(retry_ms: 3_000)
       :sys.suspend(Thumbnailer)
       other = post(ctx, [image(:png, 64, 32)])
 
-      while_locked(ctx, fn -> :sys.resume(Thumbnailer) end, fn ->
-        thumbnail_config(max_queue: 0)
-        go_on.()
-        message = Task.await(poster)
-        assert %{owed: [_]} = :sys.get_state(Thumbnailer)
-        send(self(), {:posted, message})
-      end)
-
-      assert_received {:posted, message}
+      while_locked(ctx, fn -> :sys.resume(Thumbnailer) end, fn -> :sys.suspend(Thumbnailer) end)
+      thumbnail_config(max_queue: 0)
+      message = post(ctx, [image(:png, 64, 32)])
+      :sys.resume(Thumbnailer)
+      assert %{owed: [_]} = :sys.get_state(Thumbnailer)
+      thumbnail_config(max_queue: 50)
       idle()
       assert {:updated, [{"made", nil}]} = List.last(heard(message))
       assert outcomes(rows(other)) == [{"made", nil}]
@@ -1172,6 +1242,27 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     end
 
     {poster, upload, go_on}
+  end
+
+  test "6. a pass makes each row once, whoever posted it and whether or not it can be saved",
+       ctx do
+    other = %{ctx | scope: Scope.for_member(member_fixture())}
+    renders = watch_renders()
+
+    capture_log(fn ->
+      # Posted before the worker is there: its first pass reads them all.
+      start_server(fn ->
+        for _ <- 1..4, do: post(ctx, for(_ <- 1..10, do: image(:png, 16, 8)))
+        [last] = rows(post(other, [image(:png, 16, 8)]))
+        refuse_updates(last)
+      end)
+
+      idle()
+    end)
+
+    ids = Repo.all(from(u in Upload, order_by: u.id, select: u.id))
+    assert length(ids) == 41
+    assert Enum.sort(renders.()) == ids
   end
 
   # Several looks come while the retry waits; it is still the same worker
