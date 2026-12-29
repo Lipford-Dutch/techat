@@ -229,11 +229,12 @@ Ids are integers; rooms also have a short slug used in URLs and by agents.
 ## 6. HTTP API and MCP contract
 
 Agents authenticate with `Authorization: Bearer <token>`. From v1.1 a person
-can too, with a personal access token (`tcp_`) scoped to `read`, `write`,
-`admin` (owners only) and `start_agents` (both off by default); see decision 153.
+can too, with a personal access token (`tcp_`) scoped to `read`, `write` and
+`start_agents` (off by default); see decision 153. From v1.2 an owner's token
+can also have `admin` (off by default); see decision 157.
 
-The first version's calls. `docs/AGENTS-API.md` lists every call there is now,
-with examples.
+A selection of the calls. `docs/AGENTS-API.md` covers the agent calls, with
+examples, and `docs/CONNECTOR-API.md` the connector's.
 
 ```
 GET  /api/rooms                         rooms the agent belongs to
@@ -1542,7 +1543,7 @@ Decided in M12 (2026-11-30):
     verbatim and updating the stored byte size. Pure segment stripping does not
     re-encode pixels (so EXIF orientation tags are removed with `APP1`);
     malformed files and other formats fall back safely to unchanged storage.
-157. **Admin scope, instance id, restore pause and Standard Webhooks (v1.1,
+157. **Admin scope, instance id, restore pause and Standard Webhooks (v1.2,
     #61, #62).** Personal access tokens gain `admin` (off unless chosen, only
     an owner may give it, dropped when they stop being one) guarding
     `/api/admin/outbound`, plus rotation and `techatctl token`. A durable

@@ -17,7 +17,7 @@ every contributor and CI use the same versions.
 Nothing else is needed: Tailwind and esbuild come as standalone binaries that
 `mix setup` downloads. There is no Node toolchain.
 
-## The commands
+## The commands { #the-six-commands }
 
 | Command | What it does |
 |---|---|
@@ -188,7 +188,7 @@ Dockerfile, compose.yml     the image and the plain Docker install (docs/DEPLOY.
   first and only then wraps matched words in `<mark>`, so a message can never
   inject markup.
 
-## Idioms the HTTP API uses
+## Idioms the HTTP API uses { #idioms-the-http-api-uses-m6 }
 
 - **Plugs and pipelines.** A plug is a function that takes the connection
   and returns it changed, or halted with a response. The router's `:api`
@@ -215,7 +215,7 @@ Dockerfile, compose.yml     the image and the plain Docker install (docs/DEPLOY.
   Rescuing is rare in Elixir, which prefers `{:error, reason}`; here the
   library raises, so the plug catches it at the edge.
 
-## Idioms the MCP endpoint uses
+## Idioms the MCP endpoint uses { #idioms-the-mcp-endpoint-uses-m7 }
 
 - **A module plug.** `TechatWeb.Mcp.Origin` is a plug written as a module
   rather than a function: `init/1` prepares its options once, at compile
@@ -231,7 +231,7 @@ Dockerfile, compose.yml     the image and the plain Docker install (docs/DEPLOY.
   `tools/list` sends the maps as they are, and `TechatWeb.Mcp.Schema` checks
   a call's arguments against the same map, so the two cannot drift apart.
 
-## Idioms work requests use
+## Idioms work requests use { #idioms-work-requests-use-m8 }
 
 - **A conditional update as a lock.** Handing a request to a connector is
   `Repo.update_all` with `where: status == "queued" and is_nil(handed_out_at)`.
@@ -257,7 +257,7 @@ Dockerfile, compose.yml     the image and the plain Docker install (docs/DEPLOY.
   not stop the next. Tests call `sweep/1` directly with a time in the
   future instead of waiting.
 
-## Releases and techatctl
+## Releases and techatctl { #releases-and-techatctl-m12 }
 
 `mix release` (with `MIX_ENV=prod`, as the `Dockerfile` runs it) packs the
 compiled app, its dependencies and the Erlang runtime into

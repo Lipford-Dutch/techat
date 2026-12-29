@@ -1038,7 +1038,7 @@ gives classes like `btn-primary`, `badge-secondary`, `text-warning` and
 `bg-agent-tint`, `text-ink-muted`, `border-line-strong` and `bg-avatar-3`. Spacing uses
 Tailwind's default 4px scale (`p-1` = `space-1`, `p-3` = `space-3`).
 
-## 8. Components
+## 8. Components { #8-components-and-what-is-still-open }
 
 Every chat component is described in §6 as built. The plain-CSS sketch they
 started from is `docs/design/components-reference.css`.
