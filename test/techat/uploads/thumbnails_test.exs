@@ -23,6 +23,13 @@ defmodule Techat.Uploads.ThumbnailsTest do
     %{member: member, scope: Scope.for_member(member), general: general}
   end
 
+  defp endless_evaluation do
+    {:ok, image} = Vix.Vips.Operation.gaussnoise(1_000_000, 1_000_000)
+    # When the test fails, or it would keep a core busy to the end of the suite.
+    on_exit(fn -> Vips.kill(image) end)
+    {image, Task.async(fn -> Vix.Vips.Operation.avg(image) end)}
+  end
+
   defp post(ctx, files) do
     files = for {content, name} <- files, do: temp_file(content, name)
     {:ok, message} = Chat.create_message(ctx.scope, ctx.general, %{"body" => ""}, files)
@@ -477,6 +484,52 @@ defmodule Techat.Uploads.ThumbnailsTest do
       thumbnail_config(timeout_ms: 30_000)
       [next] = settled(post(ctx, [{image(:png, 64, 32), "next.png"}]))
       assert next.thumbnail_status == "made"
+    end
+
+    # The time is up once the worker has the image. The test stands in for
+    # libvips at that point: it computes an image that would take hours, so
+    # only a stop ends it, and says when the time is up.
+    test "a thumbnail that takes too long as its pixels are computed is stopped (#209)", ctx do
+      let_go = hold_jobs()
+      message = post(ctx, [{image(:png, 64, 32), "slow.png"}])
+      assert_receive {:held, job, _id}
+      let_go.()
+
+      {image, evaluation} = endless_evaluation()
+      send(Thumbnailer, {:thumbnail_evaluating, job, image})
+      assert %{running: %{pid: ^job, image: %Vix.Vips.Image{}}} = :sys.get_state(Thumbnailer)
+      assert Task.yield(evaluation, 100) == nil
+
+      send(Thumbnailer, {:timeout, job})
+      assert {:error, _} = Task.await(evaluation, 10_000)
+      refute Process.alive?(job)
+      [upload] = settled(message)
+      assert {upload.thumbnail_status, upload.thumbnail_reason} == {"none", "timeout"}
+
+      [next] = settled(post(ctx, [{image(:png, 64, 32), "next.png"}]))
+      assert next.thumbnail_status == "made"
+    end
+
+    # The image a job sends is the one whose pixels it computes. A hundred
+    # megapixels outlast the message by far.
+    test "stopping the image a render sends ends that render (#209)" do
+      path =
+        Path.join(System.tmp_dir!(), "techat-large-#{System.unique_integer([:positive])}.png")
+
+      on_exit(fn -> File.rm(path) end)
+      {:ok, black} = Vix.Vips.Operation.black(10_000, 10_000)
+      :ok = Vix.Vips.Image.write_to_file(black, path)
+
+      test = self()
+      size = {10_000, 10_000}
+      render = fn -> Vips.render(path, size, {300, 300}, 100_000_000, test) end
+
+      stopped = Task.async(render)
+      assert_receive {:thumbnail_evaluating, _job, image}, 10_000
+      :ok = Vips.kill(image)
+      assert Task.await(stopped, 60_000) == {:error, :decode_error}
+      # Left alone, the same file gets its thumbnail.
+      assert {:ok, %{width: 300, height: 300}} = render.()
     end
 
     test "an exit from the database under the worker does not stop it", ctx do
