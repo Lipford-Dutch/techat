@@ -66,7 +66,12 @@ if ! (: 4>&1) 2>/dev/null; then
   fi
 fi
 
-here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
+# Not with "$(...)": a signal while bash 5.2 runs one can end this with status 2.
+case "$0" in
+  /*) here="${0%/*}" ;;
+  */*) here="$PWD/${0%/*}" ;;
+  *) here="$PWD" ;;
+esac
 # A command never starts the web server, even in the server's container.
 unset PHX_SERVER
 
@@ -169,7 +174,8 @@ answer() {
     100) exit 0 ;;
     101) exit 143 ;;
     0 | 143) stopped "$1" ;;
-    137) [ "$stop" = false ] || stopped "$1" ;;
+    # 134: a signal while the VM makes its threads has it abort (SIGABRT).
+    134 | 137) [ "$stop" = false ] || stopped "$1" ;;
     "") echo "techatctl could not start the command." >&4; exit 1 ;;
   esac
   exit "$status"

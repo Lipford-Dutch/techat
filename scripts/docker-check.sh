@@ -353,7 +353,7 @@ docker run --rm --tmpfs /data:uid=10001,mode=700 "$image" sh -c '
       st=0; wait "$pid" || st=$?
       kill "$limit" "$open" 2>/dev/null
       rm /tmp/in
-      [ "$st" = 143 ] || lost="$lost $delay ms (status $st),"
+      [ "$st" = 143 ] || { lost="$lost $delay ms (status $st),"; echo "at $delay ms it said:"; cat /tmp/out; }
       delay=$((delay + 20))
     done
     echo "$sh, $command:${lost:- none lost}"

@@ -513,6 +513,31 @@ defmodule Techat.RestoreKilledTest do
     ctl
   end
 
+  # A signal while the VM makes its threads has it abort. The stand-in asks for
+  # the stop itself.
+  test "a command whose VM aborts on a stop was stopped, and any other abort is told as it is",
+       ctx do
+    run = fn script, command ->
+      ctl = techatctl(ctx, "ulimit -c 0\n" <> script)
+      env = [{"TECHAT_DATA", ctx.dir}]
+      System.cmd("/bin/sh", [ctl, command], env: env, stderr_to_stdout: true)
+    end
+
+    on_stop = """
+    trap 'kill -ABRT $$' TERM
+    kill -TERM $PPID
+    while :; do sleep 0.05; done
+    """
+
+    said = "techatctl was stopped before it finished.\n"
+    assert run.(on_stop, "migrate") == {said, 143}
+
+    assert run.(on_stop, "restore") ==
+             {said <> "Run `techatctl restore --undo`, then the restore again.\n", 143}
+
+    assert run.("kill -ABRT $$", "migrate") == {"", 134}
+  end
+
   defp python(ctx, script, args) do
     script = Path.expand("../support/#{script}", __DIR__)
     env = [{"TECHAT_DATA", ctx.dir}]
@@ -564,6 +589,50 @@ defmodule Techat.RestoreKilledTest do
         signal(port)
         assert_receive {^port, {:exit_status, status}}, 9_000, "lost after #{delay} ms"
         assert {delay, status} == {delay, 143}
+      end
+    end
+
+    # What this is for is a fault of bash 5.2, the `sh` of Ubuntu 24.04: without
+    # the change, 2,000 stops find it there. Another shell gets fewer stops, or
+    # none, and says so.
+    test "a stop in the script's first milliseconds counts (#{shell} as sh)", ctx do
+      {stops, why} = early_stops(unquote(shell))
+      if why, do: IO.puts("\nStops in the first milliseconds, #{unquote(shell)} as sh: #{why}")
+
+      if stops > 0 do
+        ctl =
+          techatctl(ctx, ~s(: >"$BEGAN"; trap 'exit 101' TERM; while :; do sleep 0.02; done))
+
+        out = python(ctx, "early_stops.py", [unquote(shell), ctl, "#{stops}"])
+        assert out == "some came before the start\n"
+      end
+    end
+
+    test "techatctl finds its folder however it is called (#{shell} as sh)", ctx do
+      sh = as_sh(ctx, unquote(shell))
+      techatctl(ctx, ~s|echo "$0 in $(pwd -P)"; exit 100|)
+      root = Path.join(ctx.root, "an install")
+      File.rm_rf!(root)
+      File.mkdir_p!(root)
+      File.cp_r!(Path.join(ctx.root, "bin"), Path.join(root, "bin"))
+      File.rm(Path.join(ctx.root, "linked"))
+      File.ln_s!(root, Path.join(ctx.root, "linked"))
+
+      for {from, path, found} <- [
+            {"/", Path.join(root, "bin/techatctl"), Path.join(root, "bin/techat")},
+            {root, "bin/techatctl", Path.join(root, "bin/techat")},
+            {root, "./bin/techatctl", Path.join(root, "./bin/techat")},
+            {ctx.root, "an install/bin/techatctl", Path.join(root, "bin/techat")},
+            {Path.join(root, "bin"), "techatctl", Path.join(root, "bin/techat")},
+            {ctx.root, "linked/bin/techatctl", Path.join(ctx.root, "linked/bin/techat")}
+          ] do
+        env = [{"TECHAT_DATA", ctx.dir}]
+        assert {out, 0} = System.cmd(sh, [path, "migrate"], cd: from, env: env)
+        [called, in_folder] = String.split(String.trim(out), " in ")
+        assert Path.type(called) == :absolute
+        assert File.stat!(called).inode == File.stat!(found).inode
+        # The command itself still runs where the person is.
+        assert File.stat!(in_folder).inode == File.stat!(from).inode
       end
     end
 
@@ -745,6 +814,18 @@ defmodule Techat.RestoreKilledTest do
   defp split_at_start(lines) do
     lines = Enum.reject(lines, &(&1 == ""))
     Enum.split(lines, Enum.find_index(lines, &(&1 == "child=$!")))
+  end
+
+  # How many stops a shell gets, and why when it is not all 2,000.
+  defp early_stops(shell) do
+    {version, 0} = System.cmd(shell, ["-c", ~s(echo "$BASH_VERSION")])
+
+    case String.trim(version) do
+      "5.2" <> _ -> {2000, nil}
+      "3." <> _ = bash -> {0, "not run, as it is bash #{bash} and the fault is bash 5.2's."}
+      "" -> {200, "200 and not 2,000, as it is not bash and the fault is bash 5.2's."}
+      bash -> {200, "200 and not 2,000, as it is bash #{bash} and the fault is bash 5.2's."}
+    end
   end
 
   defp as_sh(ctx, shell) do
