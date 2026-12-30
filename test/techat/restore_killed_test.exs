@@ -548,8 +548,10 @@ defmodule Techat.RestoreKilledTest do
       assert run.(ctx.dir) == {"the command says why\n", 1}
       assert {"TECHAT_DATA is not set" <> _, 1} = run.(nil)
       File.rm!(Path.join(ctx.root, "bin/techat"))
-      assert {out, 127} = run.(ctx.dir)
-      assert out =~ "bin/techat"
+      # 127, or 1 from bash 3.2.
+      assert {out, status} = run.(ctx.dir)
+      assert status in [1, 127]
+      assert out =~ "bin/techat: "
     end
   end
 
