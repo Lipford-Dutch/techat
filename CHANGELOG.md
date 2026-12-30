@@ -2,6 +2,12 @@
 
 What changed in each version of techat. The version is in `VERSION`.
 
+## Unreleased
+
+### Fixed
+
+- Any signal that would end `techatctl` now stops its command first, and a stop still works when the system cannot start another process.
+
 ## 1.5.2
 
 Released 2026-12-30.
