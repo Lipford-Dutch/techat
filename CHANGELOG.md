@@ -4,6 +4,12 @@ What changed in each version of techat. The version is in `VERSION`.
 
 ## Unreleased
 
+### Changed
+
+- The server now refuses to start when a paused or hung program, such as a stopped `techatctl` command, is holding `serving.lock` in the data folder. Before, it could start without a restore being able to see it. The log says which file is held: end that program, then start techat again. (#203)
+- The server also refuses to start when it cannot read the newest upload's id from its database, so that it never mistakes older images for new ones. While the database is busy it tries five times, a second apart, before giving up. The log says why, and it is safe to start techat again. (#203)
+- Before you update, let any `techatctl uploads thumbnails` finish. One from the old version that is still running can briefly keep the new server from starting, and the log then says that another techat server is using the data folder. If that happens, wait for the command to finish and start techat again. (#203)
+
 ### Removed
 
 - `bin/migrate` is gone from the release. Migrations run at every start, and `techatctl migrate` runs them by hand, as before.
