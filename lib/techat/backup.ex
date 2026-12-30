@@ -40,7 +40,8 @@ defmodule Techat.Backup do
 
   Returns `{:ok, %{manifest: manifest, swept: names, undone: messages}}` or
   `{:error, reason}`; `swept` names stale staging folders it removed first,
-  `undone` says what it did about a restore that was killed part way.
+  `undone` says what it did about a restore that was killed part way. The
+  reason is `:not_read` when whatever reads standard output ended first.
   """
   def create(dir, target, opts \\ []) do
     target = if target == :stdout, do: :stdout, else: Path.expand(target)
@@ -123,13 +124,25 @@ defmodule Techat.Backup do
   defp deliver(archive, :stdout, _staging) do
     {:ok, out} = File.open("/dev/stdout", [:write, :binary, :raw])
 
+    # `IO.binwrite/2` raises what this returns.
     try do
-      archive |> File.stream!(65_536) |> Enum.each(&IO.binwrite(out, &1))
+      archive
+      |> File.stream!(65_536)
+      |> Enum.reduce_while(:ok, fn part, :ok ->
+        case :file.write(out, part) do
+          :ok ->
+            {:cont, :ok}
+
+          {:error, :epipe} ->
+            {:halt, {:error, :not_read}}
+
+          {:error, reason} ->
+            {:halt, {:error, "standard output could not be written (#{reason})"}}
+        end
+      end)
     after
       File.close(out)
     end
-
-    :ok
   end
 
   # A hard link puts the finished file in place in one step and never

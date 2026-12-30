@@ -441,6 +441,45 @@ defmodule Techat.RestoreKilledTest do
     {ctl, code}
   end
 
+  test "a backup that is not read to its end says so, and one that is ends well (#237)", ctx do
+    {ctl, code} = techatctl(ctx)
+
+    File.write!(code, """
+    for {k, v} <- :erlang.binary_to_term(File.read!(#{inspect(ctx.env)})),
+        do: Application.put_env(:techat, k, v)
+
+    Techat.Release.main(["backup", "-"])
+    """)
+
+    # More than a pipe holds, or it would all be written before anyone leaves.
+    File.write!(Path.join(ctx.dir, "push_keys.json"), :crypto.strong_rand_bytes(1_000_000))
+
+    run = fn then_to ->
+      script = ~s({ /bin/sh "$0" backup - 2>"$1/said"; echo $? >"$1/status"; } #{then_to})
+
+      {_, _} =
+        System.cmd("/bin/sh", ["-c", script, ctl, ctx.root], env: [{"TECHAT_DATA", ctx.dir}])
+
+      {File.read!(Path.join(ctx.root, "said")), File.read!(Path.join(ctx.root, "status"))}
+    end
+
+    assert run.("| head -c 10 >/dev/null") ==
+             {"The backup was not read to its end, so it is not complete.\n", "1\n"}
+
+    assert {"Backed up " <> _, "0\n"} = run.(~s(| cat >"$1/read.tar.gz"))
+    assert {:ok, names, _} = Backup.Archive.entries(Path.join(ctx.root, "read.tar.gz"))
+    assert "push_keys.json" in names
+
+    # Linux has a file that is always full.
+    if File.exists?("/dev/full") do
+      assert run.(">/dev/full") ==
+               {"No backup was made: standard output could not be written (enospc).\n", "1\n"}
+    end
+
+    # Nothing is left behind in the data folder.
+    assert Path.wildcard(Path.join(ctx.dir, ".backup-*"), match_dot: true) == []
+  end
+
   # At a real terminal, as `owner` waits for a password.
   for how <- ["ctrl-c", "term"] do
     test "a command that waits for typing ends on #{how}, and what was typed is gone", ctx do
