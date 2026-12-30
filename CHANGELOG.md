@@ -2,6 +2,12 @@
 
 What changed in each version of techat. The version is in `VERSION`.
 
+## Unreleased
+
+### Fixed
+
+- The desktop app accepts only its own launcher address for this system. Any other address on the launcher's host name is not opened, in the window or in the browser.
+
 ## 1.5.1
 
 Fixes. Image previews no longer stay blank after the database was busy,
