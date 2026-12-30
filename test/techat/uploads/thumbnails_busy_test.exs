@@ -64,6 +64,8 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
   setup %{db: db} do
     Techat.DataCase.reset_limits_and_uploads()
     Repo.query!("DROP TRIGGER IF EXISTS refuse")
+    Repo.query!("DROP TRIGGER IF EXISTS count_writes")
+    Repo.query!("DROP TABLE IF EXISTS writes")
     Repo.delete_all(Upload)
     thumbnail_config(retry_ms: 20)
     member = member_fixture()
@@ -1064,6 +1066,14 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     thumb = %{data: "webp", width: 1, height: 1, animated: false}
     states = [nil, "pending", "queue_full", "interrupted", "timeout", "made"]
 
+    # Counts the writes: one may leave the same outcome as before.
+    Repo.query!("CREATE TABLE writes (upload_id INTEGER)")
+
+    Repo.query!("""
+    CREATE TRIGGER count_writes AFTER UPDATE ON uploads
+    BEGIN INSERT INTO writes VALUES (new.id); END
+    """)
+
     updates = [
       {fn -> Thumbnails.mark_none(id, :queue_full, false) end, ["pending"]},
       {fn -> Thumbnails.mark_none(id, :queue_full, true) end, ["pending"]},
@@ -1082,10 +1092,14 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
 
       set = [thumbnail_status: status, thumbnail_reason: reason, thumbnail_name: "before"]
       Repo.update_all(from(u in Upload, where: u.id == ^id), set: set)
-      before = Repo.get!(Upload, id)
+      Repo.query!("DELETE FROM writes")
       update.()
-      assert {n, state, Repo.get!(Upload, id) != before} == {n, state, state in may}
+      %{rows: [[writes]]} = Repo.query!("SELECT count(*) FROM writes")
+      assert {n, state, writes} == {n, state, if(state in may, do: 1, else: 0)}
     end
+
+    Repo.query!("DROP TRIGGER count_writes")
+    Repo.query!("DROP TABLE writes")
   end
 
   describe "the periodic look" do
@@ -1373,6 +1387,10 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
         assert_receive {:paused_at_query, []}, 5_000
         release_jobs.()
         kill_worker()
+        # Told by the next worker, and out of the way: what counts below is
+        # what the hand-over brings.
+        assert_received {:message_updated, %{uploads: [%{id: ^id} = told]}}
+        assert outcomes([told]) == [{"none", "interrupted"}]
         assert ctx.renders.() == [id]
 
         finish_render = hold_next_render()
@@ -1393,8 +1411,10 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
           end)
         else
           hand_over.()
-          # Told so, with the queue still full.
-          assert_receive {:message_updated, %{uploads: [%{id: ^id}]}}, 5_000
+          # Told so again, with the queue still full.
+          assert_receive {:message_updated, %{uploads: [%{id: ^id} = told]}}, 5_000
+          assert outcomes([told]) == [{"none", "interrupted"}]
+          assert %{waiting: 20} = :sys.get_state(Thumbnailer)
           finish_render.()
         end
 
@@ -1404,7 +1424,13 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
         look()
         assert outcomes(rows(message)) == [{"none", "interrupted"}]
         assert id not in ctx.renders.()
-        assert {:updated, [{"none", "interrupted"}]} = List.last(heard(message))
+
+        # Without the update received above, when the database was not busy.
+        assert heard(message) ==
+                 [
+                   {:created, [{"pending", nil}]}
+                   | if(unquote(busy?), do: [{:updated, [{"none", "interrupted"}]}], else: [])
+                 ]
 
         for other <- others,
             outcome <- outcomes(rows(other)),
