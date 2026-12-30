@@ -4,8 +4,42 @@ What changed in each version of techat. The version is in `VERSION`.
 
 ## Unreleased
 
+## 1.5.3
+
+Released 2026-12-30.
+
+### Upgrading from 1.5.2
+
+Nobody is signed out, there is no database migration, and no setting is
+new. If you run a server with Docker, in the folder that holds
+`compose.yml`:
+
+1. Make sure no `techatctl restore` is running, and start none until you have finished.
+2. Back up, and check that it says "Backed up": `(umask 077; mkdir -p backups; docker compose exec -T techat techatctl backup - > backups/before-update.tar.gz)`
+3. Update as `docs/DEPLOY.md` says. `docker compose ps` should then say "healthy", and `docker compose logs --tail 50 techat` should have no line that starts with "techat: refused:". If there is one, it says what to do.
+4. Take a new backup with the new version, under another name.
+
+Images that were waiting for their preview get it by themselves after the
+update. Only if 1.5.2 did not stop normally (a power cut, or `kill -9`) can
+some show "No preview": `docker compose exec -T techat techatctl uploads thumbnails`
+makes them.
+
+If `techatctl` says "Permission denied", or the server will not start,
+since an earlier update from source: step 2 cannot work yet, so leave it
+out. Update to this version and build again, then take the backup. Only to
+build 1.5.2 or 1.5.1 again from that folder, to go back, first run
+`chmod -R a+rX assets config lib priv rel` in it.
+
+### Upgrading from 1.5.1
+
+Follow the six steps under 1.5.2 below, to this version instead. Images
+that were waiting while you updated may show "No preview" until you run step 6.
+If you already tried 1.5.2 and the server will not start, the last
+paragraph above says what to do.
+
 ### Fixed
 
+- A server built from source in a terminal where `umask 077` was set starts and runs its commands. Before, the upgrade steps set it and left it on, and the next build could not read its own files.
 - Any signal that would end `techatctl` now stops its command first, and a stop still works when the system cannot start another process.
 - A data folder whose name has brackets or braces works like any other.
 - When many images were posted while the database was busy, previews no longer pause while the server catches up with them. (#212)
@@ -27,7 +61,7 @@ new. If you run a server with Docker, in the folder that holds
 `compose.yml`:
 
 1. Make sure no `techatctl restore` is running, and start none until you have finished.
-2. Back up, and check that it says "Backed up": `umask 077; mkdir -p backups; docker compose exec -T techat techatctl backup - > backups/before-update.tar.gz`
+2. Back up, and check that it says "Backed up": `(umask 077; mkdir -p backups; docker compose exec -T techat techatctl backup - > backups/before-update.tar.gz)`
 3. Update as `docs/DEPLOY.md` says. `docker compose ps` should then say "healthy", and `docker compose logs --tail 50 techat` should have no line that starts with "techat: refused:". If there is one, it says what to do. The log is the sure sign: between restarts `docker compose ps` can say "health: starting".
 4. Check the lock files: `docker compose exec -T techat sh -c 'ls -l /data/restore.lock /data/serving.lock'` should show both, owned by `techat`. If one belongs to another user, give it back: `docker compose exec -T -u 0 techat sh -c 'chown -h techat /data/*.lock'`
 5. Take a new backup with the new version, under another name.
