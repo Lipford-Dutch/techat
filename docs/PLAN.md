@@ -1647,6 +1647,8 @@ Decided in M12 (2026-11-30):
     (#200, #208). Which rows the last server left is settled once
     for each start, by the newest upload's id, before the worker and the
     endpoint run; the rules are in `Techat.Uploads.Thumbnailer`. A
+    server sets a `queue_full` row to `pending` before decoding it, so an
+    image that brings the server down is set aside at the next start (#210). A
     thumbnail is sent `private, no-cache` with
     its stored name as ETag, so access is asked again on each use and a
     kept copy costs a 304. **Known risk, accepted for

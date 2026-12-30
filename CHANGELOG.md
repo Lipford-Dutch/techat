@@ -26,6 +26,7 @@ command before it starts again.
 - The desktop app takes an international server address only written out in full, such as `https://bücher.example`: no full-width letters or hidden characters in any part of it. A saved server whose address it no longer accepts stays in the list, marked to edit or remove, and is not opened. Every other saved server works as before. An address typed with another full stop, such as `。`, gets a hint to use a period.
 - A server the desktop app could not save is not left half added or edited. The list stays as it was, so you can try again.
 - When the desktop app cannot read its list of saved servers, it keeps a copy as `server-profiles.json.bad`, beside the list, before it starts a new one. Before, the next change to the list wrote over it. The copy is of the last list it could not read.
+- An image that brings the server down while its preview is made is not tried again at each start, also when it had waited because the queue was full. The next start sets it aside, and goes on with the others. `techatctl uploads thumbnails` tries it again. (#210)
 
 ## 1.5.1
 

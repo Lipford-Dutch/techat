@@ -408,7 +408,8 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
   defp start_command, do: start_other(tool: true, serve: false)
 
   # Another VM: a command, or a whole server on a port of its own.
-  defp start_other(tool: tool?, serve: serve?) do
+  # `before` is code that VM runs before the app starts.
+  defp start_other([tool: tool?, serve: serve?], before \\ "") do
     paths = Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
     {:ok, peer, _} = :peer.start_link(%{connection: :standard_io, args: paths})
 
@@ -436,6 +437,8 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
 
     for {app, _} <- env, do: :peer.call(peer, :application, :load, [app])
     :ok = :peer.call(peer, :application, :set_env, [env])
+    {:ok, _} = :peer.call(peer, :application, :ensure_all_started, [:telemetry])
+    :peer.call(peer, Code, :eval_string, [before])
     {:ok, _} = :peer.call(peer, :application, :ensure_all_started, [:techat], 30_000)
     peer
   end
@@ -932,6 +935,78 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       end
     end
 
+    # The whole VM ends as the image reaches libvips, as in a decoder's crash.
+    test "4. an image that brings the server down does so once, though it had found the queue full",
+         ctx do
+      [bad, good] = messages = for _ <- 1..2, do: left_by_last_server(ctx)
+      full = [thumbnail_status: "none", thumbnail_reason: "queue_full"]
+      Repo.update_all(Upload, set: full)
+      [%{id: bad_id}] = rows(bad)
+
+      dies = """
+      :telemetry.attach("dies", [:techat, :thumbnail, :render], fn _, _, %{upload_id: id}, _ ->
+        if id == #{bad_id}, do: :erlang.halt(9, flush: false)
+      end, nil)
+      """
+
+      Process.flag(:trap_exit, true)
+
+      # Its start, or what is asked of it, ends with it.
+      capture_log(fn ->
+        try do
+          server = start_other([tool: false, serve: true], dies)
+          ref = Process.monitor(server)
+          assert_receive {:DOWN, ^ref, _, _, _}, 10_000
+        catch
+          :exit, _ -> :died
+          :error, {:badmatch, _} -> :died
+        end
+      end)
+
+      dir = Techat.Data.dir!()
+      assert eventually(fn -> not Techat.ServingLock.held?(dir) end, 10_000, 20)
+      # It did reach the image, and only that one.
+      assert outcomes(rows(good)) == [{"none", "queue_full"}]
+
+      server = start_other([tool: false, serve: true], dies)
+
+      assert eventually(
+               fn ->
+                 Enum.map(messages, &outcomes(rows(&1))) ==
+                   [[{"none", "interrupted"}], [{"made", nil}]]
+               end,
+               10_000,
+               20
+             )
+
+      :peer.stop(server)
+      assert eventually(fn -> not Techat.ServingLock.held?(dir) end, 10_000, 20)
+    end
+
+    test "4. an image is not made while the database cannot say that it is", ctx do
+      thumbnail_config(auto: false)
+      [upload] = rows(message = post(ctx, [image(:png, 64, 32)]))
+      full = [thumbnail_status: "none", thumbnail_reason: "queue_full"]
+      Repo.update_all(Upload, set: full)
+      thumbnail_config(auto: true)
+      refuse_updates(upload)
+      renders = watch_renders()
+
+      log =
+        capture_log(fn ->
+          serve()
+          look()
+        end)
+
+      assert log =~ "disk is full"
+      assert renders.() == []
+      assert outcomes(rows(message)) == [{"none", "queue_full"}]
+      Repo.query!("DROP TRIGGER refuse")
+      look()
+      assert renders.() == [upload.id]
+      assert outcomes(rows(message)) == [{"made", nil}]
+    end
+
     test "4. nor once it is marked, by a message that comes late: only by the backfill", ctx do
       serve()
       renders = watch_renders()
@@ -1075,6 +1150,7 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     """)
 
     updates = [
+      {fn -> Thumbnails.mark_being_made(id) end, ["queue_full"]},
       {fn -> Thumbnails.mark_none(id, :queue_full, false) end, ["pending"]},
       {fn -> Thumbnails.mark_none(id, :queue_full, true) end, ["pending"]},
       {fn -> Thumbnails.mark_interrupted(id) end, ["pending"]},

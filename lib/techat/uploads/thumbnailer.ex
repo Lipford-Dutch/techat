@@ -71,7 +71,12 @@ defmodule Techat.Uploads.Thumbnailer do
   3. **`pending` rows up to the line are marked, never queued.** Until that
      has worked, every batch read from the database starts after the line.
      Then the line is dropped, for this worker and those after it, and older
-     rows that had found the queue full are made too.
+     rows that had found the queue full are made too. One of those that was
+     being made when the last server died is not among them: a server's
+     worker sets it to `pending` before libvips sees it, so it is marked. Nor
+     is one made while the database cannot save that. A backfill in another
+     VM does not do this, or a server starting meanwhile would mark an image
+     that is still being made.
   4. **Rows after the line are this worker's**, `pending` and `queue_full`
      alike. They are never marked for having been there at a start. A worker
      that replaces a dead one reads them back, whether or not a message about
@@ -123,16 +128,16 @@ defmodule Techat.Uploads.Thumbnailer do
   Every change of a row's outcome, and the earlier ones it may replace. The
   `UPDATE` itself checks this, so it holds whatever its caller knew.
 
-  | Now | `queue_full` | `interrupted` | made, or another reason | by the backfill: made, or another reason |
-  |---|---|---|---|---|
-  | none yet (an old row) | no | yes | yes | yes |
-  | `pending` | yes | yes | yes | yes |
-  | `queue_full` | no | yes | yes | yes |
-  | `interrupted` | no | no | no | **yes** |
-  | made, or another reason | no | no | no | no |
+  | Now | `pending` | `queue_full` | `interrupted` | made, or another reason | by the backfill: made, or another reason |
+  |---|---|---|---|---|---|
+  | none yet (an old row) | no | no | yes | yes | yes |
+  | `pending` | no | yes | yes | yes | yes |
+  | `queue_full` | as a server makes it | no | yes | yes | yes |
+  | `interrupted` | no | no | no | no | **yes** |
+  | made, or another reason | no | no | no | no | no |
 
   A server's start marks `interrupted` only what is `pending`. A new row is
-  `pending`, and nothing goes back to that. Whatever an update leaves alone
+  `pending`, and only `queue_full` goes back to that. Whatever an update leaves alone
   is announced as it is.
 
   Whatever the outcome, the message is sent out again, so an open page
@@ -404,7 +409,8 @@ defmodule Techat.Uploads.Thumbnailer do
   end
 
   # Starts the next job when none is running. What can be decided without
-  # libvips (a file gone, too much to decode) is decided here. With
+  # libvips (a file gone, too much to decode) is decided here, and that an
+  # image is being made is on its row before the job starts. With
   # nothing left, images that found the queue full are read back. While
   # the database is busy nothing starts.
   defp next(%{running: nil, retry: nil} = state) do
@@ -413,7 +419,7 @@ defmodule Techat.Uploads.Thumbnailer do
         rescan(state)
 
       {{id, from}, popped} ->
-        case safely(fn -> Thumbnails.plan(id, from != nil) end) do
+        case safely(fn -> Thumbnails.plan(id, from != nil, state.server != nil) end) do
           # Still first in its lane at the next try.
           :busy ->
             retry_later(state)
