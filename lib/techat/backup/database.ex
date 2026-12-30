@@ -85,7 +85,7 @@ defmodule Techat.Backup.Database do
       [as_pattern(folder), "**", "*.{ex,exs}"]
       |> Path.join()
       |> Path.wildcard()
-      |> Enum.filter(&(Path.basename(&1) =~ ~r/^[0-9]/))
+      |> Enum.filter(&(Path.basename(&1) =~ ~r/^[+-]?[0-9]/))
 
     cond do
       own == [] ->

@@ -127,6 +127,18 @@ defmodule Techat.InstallFolderNamesTest do
     end
   end
 
+  # Ecto reads the number with `Integer.parse/1`, which takes a sign.
+  test "a migration with a sign before its number is not the install's own", ctx do
+    for {file, n} <- Enum.with_index(["+5_x.exs", "-5_x.exs"]) do
+      folder = Path.join(ctx.root, "#{n}")
+      File.mkdir_p!(folder)
+      File.write!(Path.join(folder, "1_a.exs"), "")
+      assert Database.migrations_found(folder) == :ok
+      File.write!(Path.join(folder, file), "")
+      assert {:error, "This techat cannot use" <> _} = Database.migrations_found(folder)
+    end
+  end
+
   describe "techat that cannot use its migrations" do
     @said "This techat cannot use the database migrations in "
 
