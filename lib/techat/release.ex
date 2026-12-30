@@ -48,6 +48,7 @@ defmodule Techat.Release do
     restore FILE [--force] [--keep-connections]
                                         restore a backup (- for standard input); stop techat first.
                                         Outbound webhooks and push are paused afterwards unless --keep-connections
+    restore --undo                      put the data folder back after a restore that was killed part way
     outbound status | pause | resume    outbound webhooks and push notifications, and the instance id
     token add --owner EMAIL --name NAME [--scopes read,write,admin,start_agents]
                                         a personal access token; prints only the token
@@ -94,7 +95,7 @@ defmodule Techat.Release do
   def run(args) when is_list(args) do
     cond do
       Enum.any?(args, &(&1 in ["--help", "-h"])) -> usage()
-      opens_database?(args) -> with :ok <- Techat.SchemaCheck.check(), do: command(args)
+      opens_database?(args) -> with :ok <- database_to_open(), do: command(args)
       true -> command(args)
     end
   end
@@ -108,6 +109,13 @@ defmodule Techat.Release do
   # this build is still refused (`Techat.Backup.Database.check_techat/1`).
   defp opens_database?([first | _]), do: first not in ["help", "version", "restore", "backup"]
   defp opens_database?([]), do: false
+
+  # Nor may one be opened, or made anew, while a restore has moved only part
+  # of the files; `restore` and `backup` are the ways out of that too.
+  defp database_to_open do
+    with :ok <- Techat.Backup.unfinished_restore(Techat.Data.dir!()),
+         do: Techat.SchemaCheck.check()
+  end
 
   defp command(["owner" | args]) do
     with {:ok, %{name: name, email: email}} <- options(args, [:name, :email]),
@@ -179,6 +187,8 @@ defmodule Techat.Release do
   defp command(["push-keys"]), do: push_keys(false)
   defp command(["push-keys", "--rotate"]), do: push_keys(true)
   defp command(["backup", file]) when file != "", do: backup(file)
+
+  defp command(["restore", "--undo"]), do: undo_restore()
 
   defp command(["restore", file | flags]) when file != "" do
     if flags -- ["--force", "--keep-connections"] == [] and flags == Enum.uniq(flags),
@@ -864,6 +874,18 @@ defmodule Techat.Release do
 
       {:error, reason} ->
         {:error, "Nothing was restored: #{reason}."}
+    end
+  end
+
+  @doc """
+  Puts the data folder back as it was before a restore that was cut short
+  while it moved files (`Techat.Backup.undo/2`).
+  """
+  def undo_restore do
+    case Techat.Backup.undo(Techat.Data.dir!()) do
+      {:ok, []} -> {:ok, "No restore was cut short here, so there was nothing to undo."}
+      {:ok, messages} -> {:ok, Enum.join(messages, "\n")}
+      {:error, reason} -> {:error, "The restore was not undone: #{reason}."}
     end
   end
 

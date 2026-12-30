@@ -231,8 +231,22 @@ if config_env() == :prod do
             File.write!(temp, "", [:exclusive])
             File.chmod!(temp, 0o600)
             File.write!(temp, secret)
-            File.rename!(temp, path)
-            secret
+
+            # Never over one put there meanwhile: a restore may be bringing
+            # the install's own back. (Renamed where there are no hard links.)
+            case File.ln(temp, path) do
+              :ok ->
+                File.rm!(temp)
+                secret
+
+              {:error, :eexist} ->
+                File.rm!(temp)
+                String.trim(File.read!(path))
+
+              {:error, _no_links} ->
+                File.rename!(temp, path)
+                secret
+            end
 
           {:error, reason} ->
             raise "#{path} cannot be read (#{reason}); it holds the key that signs cookies."

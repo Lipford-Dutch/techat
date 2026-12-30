@@ -278,6 +278,26 @@ grep -q 'What it replaced is in /data/before-restore-' "$scratch/restore.out" ||
 compose start techat >/dev/null
 wait_healthy "$container"
 
+step "techat does not start on what a killed restore left; restore --undo puts it back (#211)"
+compose stop techat >/dev/null
+# As a restore leaves it when killed once the database had moved out.
+compose run --rm -T --no-deps techat sh -c '
+  kept=/data/before-restore-20260101T000000Z-00000000
+  mkdir "$kept" && mv /data/techat.db "$kept/" &&
+  echo "{\"staging\": \".restore-0000000000000000\", \"out\": [\"techat.db\"], \"in\": [\"techat.db\"]}" >"$kept/.swap.json"' ||
+  fail "a killed restore could not be set up"
+st=0
+compose run --rm -T --no-deps techat >"$scratch/refused.out" 2>&1 || st=$?
+[ "$st" = "1" ] || fail "techat on a half restored folder exited $st, not 1: $(cat "$scratch/refused.out")"
+grep -q '^techat: refused: A restore was cut short .*techatctl restore --undo' "$scratch/refused.out" ||
+  fail "techat on a half restored folder said: $(cat "$scratch/refused.out")"
+compose run --rm -T --no-deps techat sh -c '[ ! -e /data/techat.db ]' || fail "the refused start made a database"
+compose run --rm -T --no-deps techat techatctl restore --undo >"$scratch/restore.out" 2>&1 ||
+  fail "restore --undo failed: $(cat "$scratch/restore.out")"
+grep -q 'put back as it was' "$scratch/restore.out" || fail "restore --undo said: $(cat "$scratch/restore.out")"
+compose start techat >/dev/null
+wait_healthy "$container"
+
 step "the earlier data is back, the uploaded file included; the secret is unchanged"
 [ "$(compose exec -T techat sha256sum /data/secret_key_base)" = "$secret_before" ] || fail "the secret changed"
 [ "$(ctl push-keys)" = "$push_key" ] || fail "the push key changed"

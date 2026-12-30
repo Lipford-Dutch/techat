@@ -2,6 +2,20 @@
 
 What changed in each version of techat. The version is in `VERSION`.
 
+## Unreleased
+
+### Added
+
+- `techatctl restore --undo` puts the data folder back as it was before a restore that was killed while it moved files. (#211)
+
+### Changed
+
+- After a restore was killed while it moved files, the server no longer puts the data folder back by itself: it refuses to start, and says to run `techatctl restore --undo`. Running the restore again, or a backup, still puts the folder back first. Commands that open the database are refused until then too. (#211)
+
+### Fixed
+
+- The server does not start on a data folder while a restore is working there. Before, one started just as the restore moved its files was not stopped. Nor can two restores work on the same folder at once. (#211)
+
 ## 1.5.1
 
 Fixes. Image previews no longer stay blank after the database was busy,

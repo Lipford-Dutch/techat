@@ -6,6 +6,7 @@ defmodule Mix.Tasks.Techat.Restore do
       mix techat.restore techat-2026-12-01.tar.gz
       mix techat.restore techat-2026-12-01.tar.gz --force
       mix techat.restore techat-2026-12-01.tar.gz --keep-connections
+      mix techat.restore --undo
 
   It checks the whole archive before it changes anything and refuses one
   that fails its checksums, holds a link or a path outside the data folder,
@@ -15,10 +16,18 @@ defmodule Mix.Tasks.Techat.Restore do
   database is migrated to this version, and its outbound webhooks and push
   notifications are paused until an owner resumes them, unless `--keep-connections`. In a
   release: `techatctl restore`.
+
+  A restore that was killed while it moved files leaves a data folder no
+  server starts on; `--undo` puts it back as it was before that restore.
   """
   use Mix.Task
 
   @impl Mix.Task
+  def run(["--undo"]) do
+    Mix.Task.run("app.config")
+    Mix.Tasks.Techat.Agent.finish(Techat.Release.undo_restore())
+  end
+
   def run([file | flags]) do
     if flags -- ["--force", "--keep-connections"] != [] do
       Mix.raise("Usage: mix techat.restore FILE [--force] [--keep-connections]")

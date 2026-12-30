@@ -175,6 +175,7 @@ out of it):
 | `techatctl push-keys [--rotate]` | Prints the push public key; `--rotate` makes a new pair and removes every device, so each person turns notifications on again |
 | `techatctl backup FILE` | Backs up everything; `-` writes to standard output |
 | `techatctl restore FILE [--force] [--keep-connections]` | Restores a backup; `-` reads standard input. Stop techat first. Outbound webhooks and push notifications are paused afterwards unless `--keep-connections` |
+| `techatctl restore --undo` | Puts the data folder back as it was before a restore that was killed while it moved files ([Restore for real](#restore-for-real)) |
 | `techatctl outbound status \| pause \| resume` | The instance id, and whether outbound webhooks and push notifications are paused; pauses or resumes both |
 | `techatctl token add --owner EMAIL --name NAME [--scopes ...]` | Makes a personal access token and prints it, once; `token list`, `token rotate ID` and `token revoke ID` take `--owner EMAIL` too |
 | `techatctl connector add --owner EMAIL --name NAME` | Makes a connector token for that person and prints it, once, for a computer with no browser (`docs/CONNECTOR.md`); `connector list` (id, name, last check-in, machine) and `connector revoke ID` take `--owner EMAIL` too |
@@ -602,9 +603,19 @@ A file deleted in chat while a backup ran may be listed in the backup as
 missing (the backup says how many); its message shows the file as gone,
 as it would have a moment later anyway. A backup or restore that was killed
 leaves a working folder (`/data/.backup-…` or `/data/.restore-…`); the next
-backup, restore or start of techat removes it and says so. A restore killed
-while it was swapping files in is undone then too: the data folder goes back
-to what it held before, and the message says so. Run the restore again.
+backup, restore or start of techat removes it and says so.
+
+techat does not start while a restore is running. A restore killed while it
+was moving files leaves the data folder incomplete, and techat does not
+start on it: the log says that a restore was cut short. Put the folder back
+as it was before that restore, then start techat, or run the restore again
+(which puts it back first):
+
+```bash
+docker compose stop techat
+docker compose run --rm -T techat techatctl restore --undo
+docker compose up -d
+```
 
 On a new machine, set up sections 1 and 2 first (without creating the
 owner), then restore with `--force`: the empty install's database is

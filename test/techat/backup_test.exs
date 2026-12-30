@@ -5,7 +5,7 @@ defmodule Techat.BackupTest do
   use ExUnit.Case
 
   alias Techat.Backup
-  alias Techat.Backup.{Archive, Database, Staging}
+  alias Techat.Backup.{Archive, Database, Staging, Swap}
   alias Techat.Repo
 
   setup do
@@ -95,9 +95,11 @@ defmodule Techat.BackupTest do
   defp mode(path), do: Bitwise.band(File.lstat!(path).mode, 0o7777)
 
   # Every path under `dir` with its type, mode and checksum: what must not
-  # change when a restore is refused.
+  # change when a restore is refused. Not the empty file whose lock a server
+  # or a restore holds, which either makes when it is not there.
   defp listing(dir) do
     Path.wildcard(Path.join(dir, "**"), match_dot: true)
+    |> List.delete(Techat.ServingLock.path(dir))
     |> Enum.sort()
     |> Enum.map(fn path ->
       stat = File.lstat!(path)
@@ -274,13 +276,13 @@ defmodule Techat.BackupTest do
     defp wait_for_stale(dir, tries \\ 100) do
       :erlang.garbage_collect()
 
-      if Staging.stale(dir) == [] and tries > 0 do
+      if (Staging.stale(dir) == [] or Techat.ServingLock.held?(dir)) and tries > 0 do
         Process.sleep(20)
         wait_for_stale(dir, tries - 1)
       end
     end
 
-    test "is undone by the next start, whichever rename it got to", ctx do
+    test "is undone whichever rename it got to", ctx do
       {owner, room, name} = seed(ctx)
       archive = Path.join(ctx.root, "backup.tar.gz")
       {:ok, _} = Backup.create(ctx.dir, archive)
@@ -298,10 +300,10 @@ defmodule Techat.BackupTest do
             # The sweep alone never removes what was replaced.
             assert [_] = Staging.sweep(ctx.dir)
 
-            assert {:ok, [message]} = Techat.Backup.Swap.undo_interrupted(ctx.dir)
+            assert {:ok, [message]} = Swap.undo_interrupted(ctx.dir)
             assert message =~ "put back as it was"
             assert data(ctx.dir) == before, "killed after rename #{n}"
-            assert Techat.Backup.Swap.undo_interrupted(ctx.dir) == {:ok, []}
+            assert Swap.undo_interrupted(ctx.dir) == {:ok, []}
           end
 
           killed?
@@ -320,7 +322,7 @@ defmodule Techat.BackupTest do
       assert kill_restore(archive, empty, 2) == :killed
       assert File.exists?(Path.join(empty, "techat.db"))
       wait_for_stale(empty)
-      assert {:ok, [_]} = Techat.Backup.Swap.undo_interrupted(empty)
+      assert {:ok, [_]} = Swap.undo_interrupted(empty)
       assert data(empty) == []
     end
 
@@ -350,12 +352,40 @@ defmodule Techat.BackupTest do
       archive = Path.join(ctx.root, "backup.tar.gz")
       {:ok, _} = Backup.create(ctx.dir, archive)
 
+      second = Path.join(ctx.root, "second.tar.gz")
+      steps = :counters.new(1, [])
+
       hook = fn _to ->
-        assert Techat.Backup.Swap.undo_interrupted(ctx.dir) == {:ok, []}
+        :counters.add(steps, 1, 1)
+        before = data(ctx.dir)
+        assert {:error, "a restore is still moving files" <> _} = Swap.undo_interrupted(ctx.dir)
+        assert {:error, "techat is running on " <> _} = Backup.undo(ctx.dir)
+        assert {:error, "techat is running on " <> _} = Backup.restore(archive, ctx.dir)
+        assert {:error, "a restore is moving files" <> _} = Backup.create(ctx.dir, second)
+        assert {:error, "A restore is moving files" <> _} = Backup.unfinished_restore(ctx.dir)
         assert Staging.sweep(ctx.dir) == []
+        # Nor does a server start, or get as far as making anything.
+        assert {:error, {reason, _}} = start_supervised({Techat.ServingLock, dir: ctx.dir})
+        assert reason =~ "another techat server, or a restore, is using the data folder"
+        assert data(ctx.dir) == before
       end
 
       assert {:ok, _} = Backup.restore(archive, ctx.dir, force: true, after_rename: hook)
+      assert :counters.get(steps, 1) == 8
+      assert Backup.unfinished_restore(ctx.dir) == :ok
+      refute Techat.ServingLock.held?(ctx.dir)
+    end
+
+    test "is seen in a data folder whose name reads as a pattern", ctx do
+      seed(ctx)
+      archive = Path.join(ctx.root, "backup.tar.gz")
+      {:ok, _} = Backup.create(ctx.dir, archive)
+      odd = Path.join(ctx.root, "chat [1] {a,b}*")
+      assert kill_restore(archive, odd, 1) == :killed
+      wait_for_stale(odd)
+      assert {:error, "A restore was cut short" <> _} = Backup.unfinished_restore(odd)
+      assert {:ok, [_]} = Backup.undo(odd)
+      assert data(odd) == []
     end
 
     test "a database made meanwhile is set aside, not deleted", ctx do
@@ -369,7 +399,7 @@ defmodule Techat.BackupTest do
       File.write!(ctx.db, "a new one")
       File.write!(ctx.db <> "-wal", "its log")
 
-      assert {:ok, [message]} = Techat.Backup.Swap.undo_interrupted(ctx.dir)
+      assert {:ok, [message]} = Swap.undo_interrupted(ctx.dir)
       assert data(ctx.dir) == before
       [aside] = Regex.run(~r{/\S+/unfinished-restore}, message)
       assert File.read!(Path.join(aside, "techat.db")) == "a new one"
@@ -384,7 +414,7 @@ defmodule Techat.BackupTest do
       for journal <- ["half a jour", ~s({"staging": ".restore-x", "out": ["../evil"], "in": []})] do
         File.write!(Path.join(kept, ".swap.json"), journal)
         before = listing(ctx.dir)
-        assert {:error, reason} = Techat.Backup.Swap.undo_interrupted(ctx.dir)
+        assert {:error, reason} = Swap.undo_interrupted(ctx.dir)
         assert reason =~ "cannot be read; what a restore replaced is in #{kept}"
         assert listing(ctx.dir) == before
       end
@@ -419,7 +449,7 @@ defmodule Techat.BackupTest do
 
     # "uploads" is not there to move in.
     assert {:error, reason} =
-             Techat.Backup.Swap.run(ctx.dir, ".restore-x", new, ["techat.db", "uploads"], [
+             Swap.run(ctx.dir, ".restore-x", new, ["techat.db", "uploads"], [
                "techat.db",
                "uploads"
              ])
@@ -458,7 +488,7 @@ defmodule Techat.BackupTest do
     lock = start_supervised!({Techat.ServingLock, dir: ctx.dir})
     assert Techat.ServingLock.held?(ctx.dir)
     assert {:error, reason} = Backup.restore(archive, ctx.dir, force: true)
-    assert reason =~ "techat is running on #{ctx.dir}; stop it first"
+    assert reason =~ "techat is running on #{ctx.dir}, or a restore is; stop it first"
 
     # A second server on the same folder is refused too.
     assert {:error, _} = start_supervised({Techat.ServingLock, dir: ctx.dir}, id: :second)
@@ -658,7 +688,8 @@ defmodule Techat.BackupTest do
       empty = Path.join(ctx.root, "fresh")
       assert {:ok, _} = Backup.restore(craft(ctx, entries), empty)
 
-      for path <- Path.wildcard(Path.join(empty, "**"), match_dot: true) do
+      for path <- Path.wildcard(Path.join(empty, "**"), match_dot: true),
+          path != Techat.ServingLock.path(empty) do
         if File.dir?(path),
           do: assert(mode(path) in [0o700, 0o755], path),
           else: assert(mode(path) == 0o600, path)

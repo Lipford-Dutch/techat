@@ -1270,10 +1270,11 @@ Decided in M12 (2026-11-30):
 127. **A serving app holds a lock on its data folder**
     (`Techat.ServingLock`): an exclusive SQLite lock on `serving.lock`,
     which the operating system drops when the process ends, however it
-    ends. A restore refuses while it is held, and a second server on the
-    same folder refuses to start. Taken only when the endpoint serves
-    (`Phoenix.Endpoint.server?/2`), so tests, `mix run` and commands never
-    take it; the upload temp folder is emptied only once it is taken.
+    ends. A restore holds it too, from its start to its end, so a server,
+    a second server and a restore shut each other out. Taken only when the
+    endpoint serves (`Phoenix.Endpoint.server?/2`), so tests, `mix run` and
+    other commands never take it; the push keys are made and the upload
+    temp folder is emptied only once it is taken.
     Asking whether it is held only reads the file and taking it reserves
     the file, which readers cannot prevent, so asking never keeps a server,
     a backup or a restore from starting. The one exception is a program
@@ -1311,16 +1312,21 @@ Decided in M12 (2026-11-30):
     fails, so a failure at any step leaves the data folder as it was.
     The swap (`Techat.Backup.Swap`) first writes a journal of its renames
     into `before-restore-<time>/`, where what is replaced goes, and removes
-    it last: a restore killed in between is undone from the journal by the
-    next server start (which refuses to start if it cannot be), backup or
-    restore. Nothing replaced is ever in a folder the sweep removes. A
-    folder holding a database or uploads is replaced only with `--force`;
+    it last. While a journal is there the folder holds neither the old data
+    nor the new, so no server starts on it and no command opens its
+    database. A restore killed in between is undone from the journal by
+    `techatctl restore --undo`, the next backup or the next restore, not by
+    a server's start: by then `config/runtime.exs` has read the key that
+    signs cookies, or made one, from the incomplete folder. Nothing
+    replaced is ever in a folder the sweep removes. A folder holding a
+    database or uploads is replaced only with `--force`;
     what is replaced moves to `before-restore-<time>/`. `push_keys.json`
     and `secret_key_base` are replaced only when the archive holds them.
 130. **The secret is generated on first start** by `config/runtime.exs`
     when `SECRET_KEY_BASE` is unset, written to `secret_key_base` in the
-    data folder at 0600 (by a temporary name, then renamed), and read from
-    there after. Set, the variable wins and nothing is written.
+    data folder at 0600 (by a temporary name, then linked into place,
+    never over another), and read from there after. Set, the variable wins
+    and nothing is written.
 131. **The public address is `PHX_HOST`**, `https` unless it is this
     machine itself (`PHX_SCHEME` overrides), on port 443 for `https`.
     `https` makes the session cookie `Secure` and sends HSTS on every

@@ -20,21 +20,25 @@ defmodule Techat.Application do
 
   @impl true
   def start(_type, _args) do
-    # Before anything is written or migrated: a database a newer techat has
-    # migrated stops the start with one sentence and exit status 1.
-    refuse_newer_database()
+    # Before anything is written or migrated: a restore that has not finished
+    # moving files, or a database a newer techat has migrated, stops the
+    # start with one sentence and exit status 1.
+    refuse(Techat.Backup.unfinished_restore(Techat.Data.dir!()))
+    refuse(Techat.SchemaCheck.check())
     TechatWeb.RemoteIp.configure(Application.get_env(:techat, :trusted_proxies))
     # No token or signing secret ever reaches a log line.
     Techat.LogRedact.install()
     tool? = Application.get_env(:techat, :tool, false)
+    server? = not tool? and Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint)
     # The install's own push keys, made on the first start (a command
-    # leaves that to the server, or makes them when it needs them).
-    if not tool?, do: Techat.Push.Keys.ensure!()
+    # leaves that to the server, or makes them when it needs them). A server
+    # does so once the data folder is its own (`on_lock/0`).
+    if not tool? and not server?, do: Techat.Push.Keys.ensure!()
 
     # The desktop app's server stops when the app that started it is
     # gone (TECHAT_STOP_ON_STDIN_CLOSE); nothing else starts it.
     children =
-      serving_lock(not tool? and Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint)) ++
+      serving_lock(server?) ++
         Techat.StdinWatch.children() ++
         [
           TechatWeb.Telemetry,
@@ -98,7 +102,7 @@ defmodule Techat.Application do
     # The setup code and the one-shot start-up steps run in a server
     # only: not in commands, tests or `mix run`, where no endpoint serves.
     children =
-      if not tool? and Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint) do
+      if server? do
         children
       else
         Enum.reject(
@@ -136,19 +140,13 @@ defmodule Techat.Application do
   end
 
   # What the last run left behind: files half uploaded, and the working
-  # folder of a backup or restore that was killed. A restore killed while it
-  # moved files is undone first; when it cannot be, techat does not start,
-  # since the folder may hold no database and a new one would be made.
+  # folder of a backup or restore that was killed. No restore moves files
+  # from here on; one killed since the check in `start/2` is seen here.
   defp on_lock do
-    case Techat.Backup.Swap.undo_interrupted(Techat.Data.dir!()) do
-      {:ok, messages} ->
-        Enum.each(messages, &Logger.warning/1)
+    with {:error, sentence} <- Techat.Backup.unfinished_restore_here(Techat.Data.dir!()),
+         do: raise(sentence)
 
-      {:error, reason} ->
-        raise "A restore was interrupted and could not be undone: #{reason}. Nothing was deleted; " <>
-                "put that right, then start techat again."
-    end
-
+    Techat.Push.Keys.ensure!()
     Techat.Uploads.Storage.reset_pending!()
 
     if message =
@@ -156,15 +154,11 @@ defmodule Techat.Application do
        do: Logger.warning(message)
   end
 
-  defp refuse_newer_database do
-    case Techat.SchemaCheck.check() do
-      :ok ->
-        :ok
+  defp refuse(:ok), do: :ok
 
-      {:error, sentence} ->
-        Techat.SchemaCheck.print_refusal(sentence)
-        System.halt(1)
-    end
+  defp refuse({:error, sentence}) do
+    Techat.SchemaCheck.print_refusal(sentence)
+    System.halt(1)
   end
 
   defp child_module(%{id: id}), do: id
