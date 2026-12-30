@@ -513,6 +513,31 @@ defmodule Techat.RestoreKilledTest do
     ctl
   end
 
+  # A signal while the VM makes its threads has it abort. The stand-in asks for
+  # the stop itself.
+  test "a command whose VM aborts on a stop was stopped, and any other abort is told as it is",
+       ctx do
+    run = fn script, command ->
+      ctl = techatctl(ctx, "ulimit -c 0\n" <> script)
+      env = [{"TECHAT_DATA", ctx.dir}]
+      System.cmd("/bin/sh", [ctl, command], env: env, stderr_to_stdout: true)
+    end
+
+    on_stop = """
+    trap 'kill -ABRT $$' TERM
+    kill -TERM $PPID
+    while :; do sleep 0.05; done
+    """
+
+    said = "techatctl was stopped before it finished.\n"
+    assert run.(on_stop, "migrate") == {said, 143}
+
+    assert run.(on_stop, "restore") ==
+             {said <> "Run `techatctl restore --undo`, then the restore again.\n", 143}
+
+    assert run.("kill -ABRT $$", "migrate") == {"", 134}
+  end
+
   defp python(ctx, script, args) do
     script = Path.expand("../support/#{script}", __DIR__)
     env = [{"TECHAT_DATA", ctx.dir}]
