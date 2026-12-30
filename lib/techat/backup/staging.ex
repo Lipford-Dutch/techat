@@ -33,6 +33,10 @@ defmodule Techat.Backup.Staging do
             {:error,
              "a program that is paused or hung is holding the working folder #{path}. " <>
                "Nothing was changed; end that program, then try again"}
+
+          {:error, sentence} ->
+            File.rm_rf(path)
+            {:error, "#{sentence}. Nothing was changed; put that right, then try again"}
         end
 
       {output, _} ->

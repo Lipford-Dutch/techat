@@ -21,11 +21,14 @@ defmodule Techat.RestoreLock do
   def path(dir), do: Path.join(dir, @file_name)
 
   @doc "True while a restore works on the data folder `dir`."
-  def running?(dir), do: FileLock.held?(path(dir))
+  def running?(dir), do: state(dir) == :held
+
+  @doc "Whether a restore holds the lock on `dir` (`Techat.FileLock.state/1`)."
+  def state(dir), do: FileLock.state(path(dir))
 
   @doc """
   Takes the lock alone, for a restore: `{:ok, lock}`, or `{:error, reason}`
-  while another restore or a command has it.
+  while another restore or a command has it, or when it cannot be taken.
   """
   def take(dir) do
     case FileLock.take_alone(path(dir)) do
@@ -39,6 +42,9 @@ defmodule Techat.RestoreLock do
             {:error,
              "a techatctl command is using the database in #{dir}; wait until it has " <>
                "finished, or end it, and try again"}
+
+      {:error, sentence} ->
+        {:error, cannot(sentence)}
     end
   end
 
@@ -50,8 +56,14 @@ defmodule Techat.RestoreLock do
 
       :busy ->
         {:error, "a restore is running on the data folder #{dir}; wait until it has finished"}
+
+      {:error, sentence} ->
+        {:error, cannot(sentence)}
     end
   end
+
+  defp cannot(sentence),
+    do: "#{sentence}, so nothing was started or changed. Put that right, then try again."
 
   @doc "Runs `fun` with the lock shared; `{:error, reason}` while a restore runs."
   def sharing(dir, fun) do

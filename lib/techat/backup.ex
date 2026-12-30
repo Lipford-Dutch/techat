@@ -274,9 +274,15 @@ defmodule Techat.Backup do
   """
   def unfinished_restore(dir) do
     found = Swap.interrupted(dir)
+    lock = Techat.RestoreLock.state(dir)
 
     cond do
-      Techat.RestoreLock.running?(dir) or Swap.in_use?(dir, found) ->
+      match?({:error, _}, lock) ->
+        {:error,
+         "#{elem(lock, 1)}, so techat cannot tell whether a restore is running and nothing " <>
+           "was started. Put that right, then try again."}
+
+      lock == :held or Swap.in_use?(dir, found) ->
         {:error,
          "A restore is running on the data folder #{dir}. Wait until it has finished, then try again."}
 
@@ -311,6 +317,9 @@ defmodule Techat.Backup do
             {:error,
              "a program that is paused or hung is holding #{Techat.ServingLock.path(dir)}; " <>
                "end that program, then #{what}"}
+
+          {:error, sentence} ->
+            {:error, "#{sentence}. Nothing was changed; put that right, then #{what}"}
         end
       after
         Techat.FileLock.release(restoring)
