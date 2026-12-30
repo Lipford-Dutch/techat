@@ -25,6 +25,8 @@ defmodule Techat.Uploads.ThumbnailsTest do
 
   defp endless_evaluation do
     {:ok, image} = Vix.Vips.Operation.gaussnoise(1_000_000, 1_000_000)
+    # When the test fails, or it would keep a core busy to the end of the suite.
+    on_exit(fn -> Vips.kill(image) end)
     {image, Task.async(fn -> Vix.Vips.Operation.avg(image) end)}
   end
 
