@@ -15,9 +15,11 @@ set -eu
 stop=false child='' stopping=''
 trap 'stop=true; [ -z "$child" ] || stop_child' INT TERM HUP
 # A VM that has only just started loses a signal, so it gets one until it has
-# ended. After 5 seconds nothing can come of it any more.
+# ended. After 5 seconds nothing can come of it any more. Further signals
+# change nothing, or each would start those 5 seconds again. What this starts
+# from here on ignores them too, so it is ended with KILL.
 stop_child() {
-  [ -z "$stopping" ] || kill "$stopping" 2>/dev/null || :
+  trap '' INT TERM HUP
   {
     tries=0
     while [ "$tries" -lt 25 ] && kill -TERM "$child"; do
@@ -43,7 +45,8 @@ esac
 for arg in "$@"; do
   case "$arg" in --help | -h) opens_nothing=true ;; esac
 done
-if [ -z "$(printf '%s' "${TECHAT_DATA:-}" | tr -d '[:space:]')" ]; then
+case "${TECHAT_DATA:-}" in *[![:space:]]*) named=true ;; *) named=false ;; esac
+if [ "$named" = false ]; then
   if [ "$opens_nothing" = true ]; then
     export TECHAT_CTL_OPENS_NOTHING=true
   else
@@ -72,7 +75,9 @@ while kill -0 "$child" 2>/dev/null; do
   status=0
   wait "$child" 2>/dev/null || status=$?
 done
-[ -z "$stopping" ] || kill "$stopping" 2>/dev/null || :
+[ -z "$stopping" ] || kill -KILL "$stopping" 2>/dev/null || :
+# It has ended: a signal has nothing left to stop.
+trap '' INT TERM HUP
 
 # Whether this is the job at the front of its terminal. In the background the
 # terminal is the shell's, which reads what is typed. The image has no `ps`,
@@ -104,10 +109,10 @@ stopped() {
     [ "$1" != restore ] || echo "Run \`techatctl restore --undo\`, then the restore again."
   } >&2 &
   saying=$!
-  { sleep 1 || :; kill "$saying" || :; } </dev/null >/dev/null 2>&1 &
+  { sleep 1 || :; kill -KILL "$saying" || :; } </dev/null >/dev/null 2>&1 &
   limit=$!
   wait "$saying" 2>/dev/null || :
-  kill "$limit" 2>/dev/null || :
+  kill -KILL "$limit" 2>/dev/null || :
   exit 143
 }
 case "$status" in

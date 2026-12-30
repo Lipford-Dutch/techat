@@ -531,6 +531,26 @@ defmodule Techat.RestoreKilledTest do
     assert said =~ "techatctl restore --undo"
   end
 
+  test "however often it is told to stop, that takes no longer", ctx do
+    port = open_ctl(ctx, techatctl(ctx, "trap '' TERM; echo paused here; exec sleep 600"))
+    assert next_line(port) == "paused here"
+    {:os_pid, pid} = Port.info(port, :os_pid)
+    began = System.monotonic_time(:millisecond)
+
+    # One a second, until it has ended.
+    again = Task.async(fn -> keep_telling(pid) end)
+    assert_receive {^port, {:exit_status, 143}}, 12_000
+    assert (System.monotonic_time(:millisecond) - began) in 4_000..9_000
+    assert Task.await(again) >= 4
+  end
+
+  defp keep_telling(pid, times \\ 0) do
+    case System.cmd("kill", ["-TERM", to_string(pid)], stderr_to_stdout: true) do
+      {_, 0} -> Process.sleep(1_000) && keep_telling(pid, times + 1)
+      _ -> times
+    end
+  end
+
   # What it says has nowhere to go: a pipe that is full and that nobody reads.
   test "a command stops though nobody reads what it says", ctx do
     {ctl, code} = techatctl(ctx)
@@ -543,15 +563,16 @@ defmodule Techat.RestoreKilledTest do
     """)
 
     out = python(ctx, "stuck_output.py", [Path.join(ctx.dir, "ready"), "/bin/sh", ctl, "restore"])
-    assert out == "status 143\n"
+    assert out == "status 143\nleft 0\n"
 
-    # Nor does the script itself, when it has the last word.
+    # Nor does the script itself, when it has the last word: it is told again
+    # as it says it.
     ctl = techatctl(ctx, "touch \"$TECHAT_DATA/ready2\"; exec sleep 600")
 
     out =
       python(ctx, "stuck_output.py", [Path.join(ctx.dir, "ready2"), "/bin/sh", ctl, "restore"])
 
-    assert out == "status 143\n"
+    assert out == "status 143\nleft 0\n"
   end
 
   defp open_ctl(ctx, ctl) do

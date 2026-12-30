@@ -100,14 +100,18 @@ defmodule Techat.ReleaseTest do
     end)
   end
 
-  test "looking whether the disk is full removes what an earlier look left" do
-    dir = Path.join(System.tmp_dir!(), "techat-space-#{System.unique_integer([:positive])}")
-    File.mkdir_p!(dir)
-    on_exit(fn -> File.rm_rf!(dir) end)
-    File.write!(Path.join(dir, ".space-0011223344556677"), "x")
-    File.write!(Path.join(dir, "kept"), "x")
-    refute Techat.Disk.full?(dir)
-    assert File.ls!(dir) == ["kept"]
+  # The last two names read as patterns.
+  for name <- ["plain", "a[b]c", "q{x,y}"] do
+    test "looking whether the disk is full leaves nothing in a folder named #{name}" do
+      root = Path.join(System.tmp_dir!(), "techat-space-#{System.unique_integer([:positive])}")
+      dir = Path.join(root, unquote(name))
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(root) end)
+      File.write!(Path.join(dir, ".space-0011223344556677"), "x")
+      File.write!(Path.join(dir, "kept"), "x")
+      refute Techat.Disk.full?(dir)
+      assert File.ls!(dir) == ["kept"]
+    end
   end
 
   test "a failure is one plain sentence on standard error, exit 1" do
