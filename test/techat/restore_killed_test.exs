@@ -592,6 +592,44 @@ defmodule Techat.RestoreKilledTest do
       end
     end
 
+    # Without the change this is for, it fails where the shell is bash 5.2, as
+    # on Ubuntu 24.04. With the others it only guards.
+    test "a stop in the script's first milliseconds counts (#{shell} as sh)", ctx do
+      ctl =
+        techatctl(ctx, ~s(: >"$BEGAN"; trap 'exit 101' TERM; while :; do sleep 0.02; done))
+
+      out = python(ctx, "early_stops.py", [unquote(shell), ctl, "2000"])
+      assert out == "some came before the start\n"
+    end
+
+    test "techatctl finds its folder however it is called (#{shell} as sh)", ctx do
+      sh = as_sh(ctx, unquote(shell))
+      techatctl(ctx, ~s|echo "$0 in $(pwd -P)"; exit 100|)
+      root = Path.join(ctx.root, "an install")
+      File.rm_rf!(root)
+      File.mkdir_p!(root)
+      File.cp_r!(Path.join(ctx.root, "bin"), Path.join(root, "bin"))
+      File.rm(Path.join(ctx.root, "linked"))
+      File.ln_s!(root, Path.join(ctx.root, "linked"))
+
+      for {from, path, found} <- [
+            {"/", Path.join(root, "bin/techatctl"), Path.join(root, "bin/techat")},
+            {root, "bin/techatctl", Path.join(root, "bin/techat")},
+            {root, "./bin/techatctl", Path.join(root, "./bin/techat")},
+            {ctx.root, "an install/bin/techatctl", Path.join(root, "bin/techat")},
+            {Path.join(root, "bin"), "techatctl", Path.join(root, "bin/techat")},
+            {ctx.root, "linked/bin/techatctl", Path.join(ctx.root, "linked/bin/techat")}
+          ] do
+        env = [{"TECHAT_DATA", ctx.dir}]
+        assert {out, 0} = System.cmd(sh, [path, "migrate"], cd: from, env: env)
+        [called, in_folder] = String.split(String.trim(out), " in ")
+        assert Path.type(called) == :absolute
+        assert File.stat!(called).inode == File.stat!(found).inode
+        # The command itself still runs where the person is.
+        assert File.stat!(in_folder).inode == File.stat!(from).inode
+      end
+    end
+
     # The shell itself may have something to say of the processes it started.
     test "every stop ends, and only the command is heard (#{shell} as sh)", ctx do
       ctl =

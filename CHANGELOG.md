@@ -11,6 +11,7 @@ What changed in each version of techat. The version is in `VERSION`.
 - When many images were posted while the database was busy, previews no longer pause while the server catches up with them. (#212)
 - `techatctl backup -` says that the backup is not complete when whatever reads it stops before the end. Before, it said "Erlang error: :epipe". (#237)
 - A `techatctl` command stopped while the server's runtime was still starting ends with the status of a stop. Before, it could end with 134.
+- A `techatctl` command stopped in its first moments ends as a stop, also where `sh` is bash 5.2. Before, it could end there with status 2 and an odd message.
 
 ## 1.5.2
 

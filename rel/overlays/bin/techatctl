@@ -66,7 +66,12 @@ if ! (: 4>&1) 2>/dev/null; then
   fi
 fi
 
-here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
+# Not with "$(...)": a signal while bash 5.2 runs one can end this with status 2.
+case "$0" in
+  /*) here="${0%/*}" ;;
+  */*) here="$PWD/${0%/*}" ;;
+  *) here="$PWD" ;;
+esac
 # A command never starts the web server, even in the server's container.
 unset PHX_SERVER
 
