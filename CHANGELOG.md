@@ -2,7 +2,13 @@
 
 What changed in each version of techat. The version is in `VERSION`.
 
-## Unreleased
+## 1.5.1
+
+Fixes. Image previews no longer stay blank after the database was busy,
+after many images arrived at once, or after an error such as a full disk.
+If you run a server: `bin/migrate` is gone (`techatctl migrate` stays), and
+the server now refuses to start, and says why, in two cases below. Let any
+`techatctl uploads thumbnails` finish before you update.
 
 ### Changed
 
@@ -12,13 +18,13 @@ What changed in each version of techat. The version is in `VERSION`.
 
 ### Removed
 
-- `bin/migrate` is gone from the release. Migrations run at every start, and `techatctl migrate` runs them by hand, as before.
+- `bin/migrate` is gone from the release. Migrations run at every start, and `techatctl migrate` runs them by hand, as before. (#207)
 
 ### Fixed
 
-- An image's preview no longer stays blank when the database was busy as it was made. techat tries again, after 5 seconds at first and at most a minute apart, until the preview, or the reason there is none, is saved and shown in open rooms; before, the box stayed empty until the server was restarted and `techatctl uploads thumbnails` run. (#200)
-- When very many images arrive at once, those that found the queue full all get their preview once the server catches up. Some could keep showing "No preview". While a server runs, `techatctl uploads thumbnails` now leaves these to it. (#208)
-- An image whose preview could not be saved because of another error, such as a full disk, gets it within about ten minutes of the cause being removed, with no restart. (#200)
+- An image's preview no longer stays blank when the database was busy as it was made. techat tries again, after 5 seconds at first and at most a minute apart, until the preview, or the reason there is none, is saved and shown in open rooms; before, the box stayed empty until the server was restarted and `techatctl uploads thumbnails` run. (#200, #203)
+- When very many images arrive at once, those that found the queue full all get their preview once the server catches up. Some could keep showing "No preview". While a server runs, `techatctl uploads thumbnails` now leaves these to it. (#208, #203)
+- An image whose preview could not be saved because of another error, such as a full disk, gets it within about ten minutes of the cause being removed, with no restart. (#200, #203)
 
 ## 1.5.0
 
