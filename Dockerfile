@@ -53,7 +53,11 @@ RUN mix assets.deploy
 
 COPY config/runtime.exs config/
 COPY rel rel
-RUN mix release
+# The files keep the modes they have in the checkout, which are private after
+# a `umask 077`, and the app runs as another user than their owner. So
+# everything in the release can be read by everyone, as it is without that:
+# it holds no secret, and only its owner, root, can write to it.
+RUN mix release && chmod -R a+rX _build/prod/rel/techat
 
 # --- run ---------------------------------------------------------------------
 FROM ${RUNNER_IMAGE}
