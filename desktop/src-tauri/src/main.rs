@@ -1470,8 +1470,8 @@ fn add_remote_profile(
 ) -> Result<DesktopStateSnapshot, String> {
     {
         let mut rt = state.runtime.lock().expect("runtime mutex poisoned");
-        rt.store.add_remote(&name, &url)?;
-        rt.store.save(&state.config_path)?;
+        rt.store
+            .change_and_save(&state.config_path, |store| store.add_remote(&name, &url))?;
     }
     Ok(state.snapshot())
 }
@@ -1485,13 +1485,14 @@ fn update_remote_profile(
 ) -> Result<DesktopStateSnapshot, String> {
     {
         let mut rt = state.runtime.lock().expect("runtime mutex poisoned");
-        let updated = rt.store.update_remote(&id, &name, &url)?;
+        let updated = rt.store.change_and_save(&state.config_path, |store| {
+            store.update_remote(&id, &name, &url)
+        })?;
         if rt.store.active_profile_id == updated.id {
             // The old origin is no longer trusted; connecting again probes the new one.
             rt.allowed_origin = updated.url.clone();
             rt.active_origin = None;
         }
-        rt.store.save(&state.config_path)?;
     }
     Ok(state.snapshot())
 }
@@ -1504,7 +1505,9 @@ fn remove_remote_profile(
 ) -> Result<DesktopStateSnapshot, String> {
     let (was_active, fallback_profile) = {
         let mut rt = state.runtime.lock().expect("runtime mutex poisoned");
-        let was_active = rt.store.remove_remote_and_save(&id, &state.config_path)?;
+        let was_active = rt
+            .store
+            .change_and_save(&state.config_path, |store| store.remove_remote(&id))?;
         if was_active {
             rt.allowed_origin = None;
             rt.active_origin = None;
