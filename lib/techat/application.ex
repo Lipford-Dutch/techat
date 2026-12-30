@@ -20,16 +20,18 @@ defmodule Techat.Application do
 
   @impl true
   def start(_type, _args) do
-    # Before anything is written or migrated: a restore that has not finished
-    # moving files, or a database a newer techat has migrated, stops the
-    # start with one sentence and exit status 1.
+    tool? = Application.get_env(:techat, :tool, false)
+    server? = not tool? and Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint)
+    # Before anything is written or migrated: a restore that is running or
+    # was cut short, or a database a newer techat has migrated, stops the
+    # start with one sentence and exit status 1. No restore starts from here
+    # on; a server takes a lock of its own for that (`serving_lock/1`).
+    lock = if not server?, do: refuse(Techat.RestoreLock.share(Techat.Data.dir!()))
     refuse(Techat.Backup.unfinished_restore(Techat.Data.dir!()))
     refuse(Techat.SchemaCheck.check())
     TechatWeb.RemoteIp.configure(Application.get_env(:techat, :trusted_proxies))
     # No token or signing secret ever reaches a log line.
     Techat.LogRedact.install()
-    tool? = Application.get_env(:techat, :tool, false)
-    server? = not tool? and Phoenix.Endpoint.server?(:techat, TechatWeb.Endpoint)
     # The install's own push keys, made on the first start (a command
     # leaves that to the server, or makes them when it needs them). A server
     # does so once the data folder is its own (`on_lock/0`).
@@ -38,7 +40,7 @@ defmodule Techat.Application do
     # The desktop app's server stops when the app that started it is
     # gone (TECHAT_STOP_ON_STDIN_CLOSE); nothing else starts it.
     children =
-      serving_lock(server?) ++
+      if(server?, do: serving_lock(), else: beside_a_server(lock)) ++
         Techat.StdinWatch.children() ++
         [
           TechatWeb.Telemetry,
@@ -128,22 +130,22 @@ defmodule Techat.Application do
   # A server takes the data folder first: no other server may use it, and
   # files left mid-upload by its last run are of no use now. Anything else
   # (tests, `mix run`, a command) only makes sure the upload folder exists.
-  defp serving_lock(true) do
+  defp serving_lock do
     [
       {Techat.ServingLock, name: Techat.ServingLock, on_lock: &on_lock/0}
     ]
   end
 
-  defp serving_lock(false) do
+  defp beside_a_server(lock) do
     File.mkdir_p!(Techat.Uploads.Storage.pending_dir())
-    []
+    [{Techat.RestoreLock, lock}]
   end
 
   # What the last run left behind: files half uploaded, and the working
   # folder of a backup or restore that was killed. No restore moves files
   # from here on; one killed since the check in `start/2` is seen here.
   defp on_lock do
-    with {:error, sentence} <- Techat.Backup.unfinished_restore_here(Techat.Data.dir!()),
+    with {:error, sentence} <- Techat.Backup.unfinished_restore(Techat.Data.dir!()),
          do: raise(sentence)
 
     Techat.Push.Keys.ensure!()
@@ -155,6 +157,7 @@ defmodule Techat.Application do
   end
 
   defp refuse(:ok), do: :ok
+  defp refuse({:ok, value}), do: value
 
   defp refuse({:error, sentence}) do
     Techat.SchemaCheck.print_refusal(sentence)

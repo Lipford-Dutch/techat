@@ -23,6 +23,7 @@ defmodule Techat.Backup.Swap do
   @unfinished "unfinished-restore"
   # Beside a database someone opened after the restore was cut short.
   @sidecars ~w(techat.db-wal techat.db-shm)
+  @keys ~w(push_keys.json secret_key_base)
 
   @doc """
   Moves the names `out` out of `dir` and `incoming` from the folder `new`
@@ -105,11 +106,34 @@ defmodule Techat.Backup.Swap do
     journals ++ Enum.map(old_folders(dir), &{:old, &1})
   end
 
-  @doc "True while one of those `interrupted/1` returned is still running."
-  def running?(dir, found) do
-    # Techat 1.5.1 and older hold only the staging folder's lock.
-    Techat.ServingLock.held?(dir) or
-      Enum.any?(found, &(match?({:journal, _}, &1) and in_use?(dir, elem(&1, 1))))
+  @doc """
+  True while one of those `interrupted/1` returned is still running, under
+  techat 1.5.1 or older, which holds only its staging folder's lock.
+  """
+  def in_use?(dir, found) do
+    Enum.any?(found, fn
+      {:journal, kept} ->
+        match?({:ok, _}, read_journal(kept)) and
+          Techat.FileLock.held?(Path.join([dir, elem(read_journal(kept), 1).staging, ".lock"]))
+
+      {:old, _} ->
+        false
+    end)
+  end
+
+  @doc """
+  Forgets those that could not be undone, once a restore has replaced what
+  the folder held. What they moved out stays where it is.
+  """
+  def retire(dir) do
+    for found <- interrupted(dir) do
+      case found do
+        {:journal, kept} -> File.rename(Path.join(kept, @journal), Path.join(kept, "swap.json"))
+        {:old, staging} -> File.rename(Path.join(staging, "old"), Path.join(dir, kept_name()))
+      end
+    end
+
+    :ok
   end
 
   @doc """
@@ -131,9 +155,8 @@ defmodule Techat.Backup.Swap do
     end)
   end
 
-  defp resolve(dir, {:journal, kept}, hook) do
-    # Techat 1.5.1 and older hold only this lock while they restore.
-    if in_use?(dir, kept) do
+  defp resolve(dir, {:journal, kept} = found, hook) do
+    if in_use?(dir, [found]) do
       {:error, "a restore is still moving files in #{dir}; wait until it has finished"}
     else
       with {:ok, aside?} <- undo(dir, kept, Path.join(kept, @unfinished), hook) do
@@ -147,37 +170,63 @@ defmodule Techat.Backup.Swap do
     end
   end
 
-  # What version 1.0.0 left: the replaced files inside the staging folder,
-  # with no journal to say how far it got. Kept for a person to look at.
-  defp resolve(dir, {:old, old}, _hook) do
+  # Version 1.0.0 wrote no journal, but moved the same names in the same
+  # order, out into `old/` and then in from `new/`. So those two folders and
+  # the backup's own list of files say how far it got: from them comes the
+  # journal it would have written, and the rest is as above.
+  defp resolve(dir, {:old, staging}, hook) do
+    old = Path.join(staging, "old")
     kept = Path.join(dir, kept_name())
 
-    case File.rename(old, kept) do
-      :ok ->
-        {:ok,
-         "A restore was interrupted before it finished. What the data folder held before it is in #{kept}; " <>
-           "run the restore again, or stop techat and move those files back."}
+    with {:ok, out, incoming} <- moved_by_1_0(staging) do
+      File.rm(Path.join(old, @journal <> ".partial"))
 
-      {:error, reason} ->
-        {:error, "#{old} holds the data from before a restore and could not be moved (#{reason})"}
+      write_journal!(
+        old,
+        Jason.encode!(%{"staging" => Path.basename(staging), "out" => out, "in" => incoming})
+      )
+
+      case File.rename(old, kept) do
+        :ok ->
+          resolve(dir, {:journal, kept}, hook)
+
+        {:error, reason} ->
+          {:error,
+           "#{old} holds the data from before a restore and could not be moved (#{reason})"}
+      end
+    end
+  end
+
+  # Techat 1.0.0 moved these out, in this order, those that were there; then
+  # it moved in the names a backup has. An open database's own files are
+  # untouched only when nothing after them had moved.
+  defp moved_by_1_0(staging) do
+    old = Path.join(staging, "old")
+    new = Path.join(staging, "new")
+
+    with {:ok, text} <- File.read(Path.join(new, "manifest.json")),
+         {:ok, %{"files" => files}} when is_list(files) <- Jason.decode(text) do
+      names = for %{"path" => path} <- files, do: path
+      archived = ["techat.db", "uploads" | Enum.filter(@keys, &(&1 in names))]
+      incoming = Enum.reject(archived, &exists?(Path.join(new, &1)))
+      out = File.ls!(old) -- [@journal, @journal <> ".partial"]
+
+      untouched =
+        if incoming == [] and out -- ["techat.db" | @sidecars] == [], do: @sidecars, else: []
+
+      {:ok, Enum.uniq(out ++ untouched), incoming}
+    else
+      _ ->
+        {:error,
+         "a restore by techat 1.0.0 was cut short and #{staging} does not say how far it got. " <>
+           "Nothing was deleted; restore a backup with `techatctl restore FILE --force`"}
     end
   end
 
   defp old_folders(dir) do
     for staging <- Techat.Backup.Staging.stale(dir),
-        old = Path.join(staging, "old"),
-        Techat.Backup.Staging.holds_replaced_data?(staging),
-        do: old
-  end
-
-  defp in_use?(dir, kept) do
-    case read_journal(kept) do
-      {:ok, %{staging: staging}} ->
-        Techat.FileLock.held?(Path.join([dir, staging, ".lock"]))
-
-      _ ->
-        false
-    end
+        Techat.Backup.Staging.unfinished_1_0?(staging),
+        do: staging
   end
 
   # The plain names in a journal; one changed by hand moves nothing else.
@@ -190,7 +239,10 @@ defmodule Techat.Backup.Swap do
          true <- Enum.all?([staging | out ++ incoming], &plain_name?/1) do
       {:ok, %{staging: staging, out: out, in: incoming}}
     else
-      _ -> {:error, "#{path} cannot be read; what a restore replaced is in #{kept}"}
+      _ ->
+        {:error,
+         "#{path} cannot be read; what a restore replaced is in #{kept}. " <>
+           "Nothing was deleted; restore a backup with `techatctl restore FILE --force`"}
     end
   end
 

@@ -25,7 +25,11 @@ defmodule Techat.RestoreKilledTest do
       File.mkdir_p!(Path.join(dir, "uploads/ab/cd"))
       {:ok, _, _} = Database.migrate(Path.join(dir, "techat.db"))
       # What else the folder holds tells the two apart.
-      File.write!(Path.join(dir, "secret_key_base"), "the #{name} secret")
+      File.write!(
+        Path.join(dir, "secret_key_base"),
+        String.duplicate("the #{name} secret ", 5) <> "end"
+      )
+
       File.write!(Path.join(dir, "push_keys.json"), ~s({"public_key": "#{name}"}))
     end
 
@@ -74,10 +78,11 @@ defmodule Techat.RestoreKilledTest do
         do: which
   end
 
-  # Runs `call` in another operating system process, where `hook` stops it
-  # after its nth move, by way of a line of shell with it as `"$@"`.
-  defp start(shell, n, call, ctx) do
-    code = """
+  # A script that runs `call`, with a `hook` that says so and waits for ever
+  # after the nth move.
+  defp code(n, call, ctx) do
+    """
+    System.put_env("TECHAT_DATA", #{inspect(ctx.dir)})
     for {k, v} <- :erlang.binary_to_term(File.read!(#{inspect(ctx.env)})),
         do: Application.put_env(:techat, k, v)
     count = :counters.new(1, [])
@@ -91,22 +96,27 @@ defmodule Techat.RestoreKilledTest do
     {:ok, _} = #{call}
     IO.puts("finished")
     """
+  end
 
+  # Runs `call` in another operating system process, where `hook` stops it
+  # after its nth move, by way of a line of shell with it as `"$@"`.
+  defp start(shell, n, call, ctx) do
     paths = Enum.flat_map(:code.get_path(), &["-pa", List.to_string(&1)])
     elixir = System.find_executable("elixir")
 
     Port.open({:spawn_executable, "/bin/sh"}, [
       :binary,
       :exit_status,
+      :stderr_to_stdout,
       line: 1_000,
-      args: ["-c", shell, "sh", elixir | paths] ++ ["-e", code]
+      args: ["-c", shell, "sh", elixir | paths] ++ ["-e", code(n, call, ctx)]
     ])
   end
 
   # Stops `call` after its nth move, sends `signal` and waits until it is
   # gone. Its standard input is empty, as in a script. `:finished` when it
   # made fewer moves.
-  defp end_with(signal, n, call, ctx) do
+  defp end_with(signal, n, call, ctx, tell \\ nil) do
     port = start(~s(exec "$@" </dev/null), n, call, ctx)
 
     case next_line(port) do
@@ -116,8 +126,16 @@ defmodule Techat.RestoreKilledTest do
 
       "paused " <> pid ->
         {_, 0} = System.cmd("kill", ["-#{signal}", pid])
-        assert_receive {^port, {:exit_status, _}}, 30_000
-        :ended
+        assert_receive {^port, {:exit_status, status}}, 30_000
+        if tell == :status, do: {:ended, status, said(port)}, else: :ended
+    end
+  end
+
+  defp said(port) do
+    receive do
+      {^port, {:data, {_, line}}} -> line <> said(port)
+    after
+      0 -> ""
     end
   end
 
@@ -145,7 +163,7 @@ defmodule Techat.RestoreKilledTest do
         assert sentence =~ "Run `techatctl restore --undo`"
         # The same to a server that has just taken the folder.
         {:ok, lock} = Techat.ServingLock.take(ctx.dir)
-        assert Backup.unfinished_restore_here(ctx.dir) == {:error, sentence}
+        assert Backup.unfinished_restore(ctx.dir) == {:error, sentence}
         Techat.FileLock.release(lock)
         assert {:ok, [_]} = Backup.undo(ctx.dir)
         assert Backup.unfinished_restore(ctx.dir) == :ok
@@ -164,7 +182,7 @@ defmodule Techat.RestoreKilledTest do
     port = start(~s({ read -r _; cat "#{ctx.archive}"; } | "$@"), 0, restore, ctx)
     assert eventually(fn -> Techat.ServingLock.held?(ctx.dir) end, 30_000, 20)
     assert {:error, {reason, _}} = start_supervised({Techat.ServingLock, dir: ctx.dir})
-    assert reason =~ "another techat server, or a restore, is using the data folder"
+    assert reason =~ "a restore is running on the data folder"
 
     Port.command(port, "\n")
     assert next_line(port) == "finished"
@@ -195,11 +213,26 @@ defmodule Techat.RestoreKilledTest do
       if data, do: System.put_env("TECHAT_DATA", data), else: System.delete_env("TECHAT_DATA")
     end)
 
+    # Every command there is, but those that open no database.
+    {_, _, usage} = Techat.Release.outcome(["help"])
+    listed = for [_, name] <- Regex.scan(~r/^ {2,4}([a-z][a-z-]+) /m, usage), uniq: true, do: name
+    commands = listed -- ["help", "version", "restore", "backup"]
+    assert length(commands) > 8
+    {:ok, restoring} = Techat.RestoreLock.take(ctx.dir)
+
+    for command <- commands do
+      assert {1, :stderr, "A restore is running" <> _} = Techat.Release.outcome([command])
+    end
+
+    assert {1, :stderr, "No backup was made: a restore is running" <> _} =
+             Techat.Release.outcome(["backup", Path.join(ctx.root, "during.tar.gz")])
+
+    Techat.FileLock.release(restoring)
     assert end_with("KILL", 1, restore(ctx), ctx) == :ended
     refute File.exists?(Path.join(ctx.dir, "techat.db"))
 
-    for command <- [["members", "list"], ["migrate"], ["outbound", "status"]] do
-      assert {1, :stderr, "A restore was cut short" <> _} = Techat.Release.outcome(command)
+    for command <- commands do
+      assert {1, :stderr, "A restore was cut short" <> _} = Techat.Release.outcome([command])
     end
 
     refute File.exists?(Path.join(ctx.dir, "techat.db"))
@@ -209,5 +242,109 @@ defmodule Techat.RestoreKilledTest do
 
     assert {0, :stdio, "No restore was cut short" <> _} =
              Techat.Release.outcome(["restore", "--undo"])
+  end
+
+  test "the key that signs cookies is the one on disk, after undoing and after finishing", ctx do
+    for {n, which} <- Enum.map(1..@moves, &{&1, "old"}) ++ [{@moves + 1, "new"}] do
+      ended = end_with("KILL", n, restore(ctx), ctx)
+      # What a start reads, or makes, before it is refused.
+      server_key(ctx.dir)
+
+      if ended == :ended do
+        assert {:error, _} = Backup.unfinished_restore(ctx.dir)
+        assert {:ok, [_]} = Backup.undo(ctx.dir)
+      end
+
+      assert Backup.unfinished_restore(ctx.dir) == :ok
+      key = File.read!(Path.join(ctx.dir, "secret_key_base"))
+      assert {n, key} == {n, File.read!(Path.join([ctx.root, which, "secret_key_base"]))}
+      # This start and the one after it.
+      for _ <- 1..2, do: assert({n, server_key(ctx.dir)} == {n, key})
+    end
+  end
+
+  # The key a server started on `dir` signs cookies with.
+  defp server_key(dir) do
+    names = ["TECHAT_DATA", "PHX_SERVER", "SECRET_KEY_BASE"]
+    before = Map.new(names, &{&1, System.get_env(&1)})
+    System.put_env(%{"TECHAT_DATA" => dir, "PHX_SERVER" => "true", "SECRET_KEY_BASE" => nil})
+
+    try do
+      config = Config.Reader.read!("config/runtime.exs", env: :prod)
+      config[:techat][TechatWeb.Endpoint][:secret_key_base]
+    after
+      System.put_env(before)
+    end
+  end
+
+  test "SIGTERM is not taken for success, whatever the restore had done", ctx do
+    call = "Techat.Release.stoppable(fn -> #{restore(ctx)} end)"
+
+    for n <- 1..@moves do
+      assert {:ended, 143, said} = end_with("TERM", n, call, ctx, :status)
+      assert said =~ "techatctl was stopped before it finished. The restore did not finish"
+      assert said =~ "Run `techatctl restore --undo`"
+      assert {:ok, [_]} = Backup.undo(ctx.dir)
+      assert holds(ctx.dir) == ["old"]
+    end
+  end
+
+  # `techatctl` itself, with a `bin/techat` beside it that starts the VM as
+  # the release's does and stops after the nth move.
+  for signal <- ["TERM", "INT", "HUP"] do
+    test "techatctl restore ended by #{signal} does not exit 0, and does when it is done", ctx do
+      bin = Path.join(ctx.root, "bin")
+      File.mkdir_p!(bin)
+      File.cp!("rel/overlays/bin/techatctl", Path.join(bin, "techatctl"))
+      paths = Enum.map_join(:code.get_path(), " ", &"-pa '#{&1}'")
+      code = Path.join(bin, "code.exs")
+      elixir = System.find_executable("elixir")
+      File.write!(Path.join(bin, "techat"), "#!/bin/sh\nexec '#{elixir}' #{paths} '#{code}'\n")
+      File.chmod!(Path.join(bin, "techat"), 0o755)
+
+      ctl = fn n ->
+        work = "Techat.Release.stoppable(fn -> {:ok, _} = #{restore(ctx)} end)"
+        File.write!(code, code(n, work, ctx) <> "\nSystem.halt(100)")
+
+        Port.open({:spawn_executable, "/bin/sh"}, [
+          :binary,
+          :exit_status,
+          :stderr_to_stdout,
+          line: 1_000,
+          env: [{~c"TECHAT_DATA", to_charlist(ctx.dir)}],
+          args: [Path.join(bin, "techatctl"), "restore", "any"]
+        ])
+      end
+
+      port = ctl.(4)
+      assert "paused " <> _ = next_line(port)
+      {:os_pid, pid} = Port.info(port, :os_pid)
+      {_, 0} = System.cmd("kill", ["-#{unquote(signal)}", to_string(pid)])
+      assert_receive {^port, {:exit_status, 143}}, 30_000
+      assert said(port) =~ "Run `techatctl restore --undo`"
+      assert {:ok, [_]} = Backup.undo(ctx.dir)
+
+      port = ctl.(@moves + 1)
+      assert next_line(port) == "finished"
+      assert_receive {^port, {:exit_status, 0}}, 30_000
+      assert holds(ctx.dir) == ["new"]
+    end
+  end
+
+  test "a restore waits for no command and no command for it: each refuses the other", ctx do
+    {:ok, command} = Techat.RestoreLock.share(ctx.dir)
+    {:ok, another} = Techat.RestoreLock.share(ctx.dir)
+    refute Techat.RestoreLock.running?(ctx.dir)
+    assert {:error, reason} = Backup.restore(ctx.archive, ctx.dir, force: true)
+    assert reason =~ "a techatctl command is using the database in #{ctx.dir}"
+    # A server and a command do not mind each other.
+    start_supervised!({Techat.ServingLock, dir: ctx.dir})
+    stop_supervised!(Techat.ServingLock)
+    for lock <- [command, another], do: Techat.FileLock.release(lock)
+
+    {:ok, restoring} = Techat.RestoreLock.take(ctx.dir)
+    assert {:error, "a restore is running" <> _} = Techat.RestoreLock.share(ctx.dir)
+    Techat.FileLock.release(restoring)
+    assert {:ok, _} = Backup.restore(ctx.archive, ctx.dir, force: true)
   end
 end

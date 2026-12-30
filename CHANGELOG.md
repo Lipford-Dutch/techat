@@ -4,17 +4,21 @@ What changed in each version of techat. The version is in `VERSION`.
 
 ## Unreleased
 
+If a restore is ever stopped part way, techat now waits for you to run one
+command before it starts again.
+
 ### Added
 
-- `techatctl restore --undo` puts the data folder back as it was before a restore that was killed while it moved files. (#211)
+- `techatctl restore --undo` puts the data folder back as it was before a restore that was stopped or killed while it moved files. `docs/DEPLOY.md` has the steps, with Docker and without. (#211)
 
 ### Changed
 
-- After a restore was killed while it moved files, the server no longer puts the data folder back by itself: it refuses to start, and says to run `techatctl restore --undo`. Running the restore again, or a backup, still puts the folder back first. Commands that open the database are refused until then too. (#211)
+- The server does not start on a data folder that a restore left part way. It says to run `techatctl restore --undo`, and a Docker container keeps restarting until you do. Running the restore again, or a backup, still puts the folder back first. (#211)
+- `techatctl restore` ends with a status other than 0 when it is stopped (Ctrl-C, `docker stop`), and says what to run. (#211)
 
 ### Fixed
 
-- The server does not start on a data folder while a restore is working there. Before, one started just as the restore moved its files was not stopped. Nor can two restores work on the same folder at once. (#211)
+- A restore has the data folder to itself. While it runs, the server does not start, and other `techatctl` commands, backups included, and a second restore are refused; while a command runs, a restore is refused. (#211)
 
 ## 1.5.1
 

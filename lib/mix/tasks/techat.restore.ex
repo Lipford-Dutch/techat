@@ -25,7 +25,7 @@ defmodule Mix.Tasks.Techat.Restore do
   @impl Mix.Task
   def run(["--undo"]) do
     Mix.Task.run("app.config")
-    Mix.Tasks.Techat.Agent.finish(Techat.Release.undo_restore())
+    Mix.Tasks.Techat.Agent.finish(Techat.Release.stoppable(&Techat.Release.undo_restore/0))
   end
 
   def run([file | flags]) do
@@ -35,7 +35,8 @@ defmodule Mix.Tasks.Techat.Restore do
 
     Mix.Task.run("app.config")
 
-    Techat.Release.restore(file, "--force" in flags, "--keep-connections" in flags)
+    fn -> Techat.Release.restore(file, "--force" in flags, "--keep-connections" in flags) end
+    |> Techat.Release.stoppable()
     |> Mix.Tasks.Techat.Agent.finish()
   end
 

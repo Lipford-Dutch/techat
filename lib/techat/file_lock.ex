@@ -2,8 +2,8 @@ defmodule Techat.FileLock do
   @moduledoc """
   A lock held through an open file, for "is this still in use?" questions
   between processes: the serving app on its data folder
-  (`Techat.ServingLock`) and a backup or restore on its staging folder
-  (`Techat.Backup.Staging`).
+  (`Techat.ServingLock`), a restore on it (`Techat.RestoreLock`) and a
+  backup or restore on its staging folder (`Techat.Backup.Staging`).
 
   It is a SQLite lock on a small file. The operating system drops it when
   the process that holds it ends, however it ends, so a lock left by a crash
@@ -77,7 +77,44 @@ defmodule Techat.FileLock do
       else: shut_readers_out(db, path, rounds - 1)
   end
 
-  @doc "Lets go of a lock taken with `take/1`."
+  @doc """
+  Shares the lock on `path` with any number of others: `{:ok, handle}`, or
+  `:busy` while someone holds it alone.
+  """
+  def share(path) do
+    {:ok, db} = Sqlite3.open(path)
+
+    # An open read, kept until the handle closes.
+    with :ok <- Sqlite3.execute(db, "PRAGMA busy_timeout = 0"),
+         :ok <- Sqlite3.execute(db, "BEGIN"),
+         :ok <- Sqlite3.execute(db, "SELECT count(*) FROM sqlite_master") do
+      {:ok, db}
+    else
+      {:error, _busy} ->
+        Sqlite3.close(db)
+        :busy
+    end
+  end
+
+  @doc """
+  Takes the lock on `path` with nobody sharing it: `{:ok, handle}`, or
+  `:busy` while anyone does, or holds it alone. Waits a moment for those who
+  only ask (`held?/1`).
+  """
+  def take_alone(path) do
+    {:ok, db} = Sqlite3.open(path)
+
+    with :ok <- Sqlite3.execute(db, "PRAGMA busy_timeout = 1000"),
+         :ok <- Sqlite3.execute(db, "BEGIN EXCLUSIVE") do
+      {:ok, db}
+    else
+      {:error, _busy} ->
+        Sqlite3.close(db)
+        :busy
+    end
+  end
+
+  @doc "Lets go of a lock taken here, alone or shared."
   def release(handle), do: Sqlite3.close(handle)
 
   @doc """

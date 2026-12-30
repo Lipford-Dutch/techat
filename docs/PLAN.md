@@ -1274,7 +1274,9 @@ Decided in M12 (2026-11-30):
     a second server and a restore shut each other out. Taken only when the
     endpoint serves (`Phoenix.Endpoint.server?/2`), so tests, `mix run` and
     other commands never take it; the push keys are made and the upload
-    temp folder is emptied only once it is taken.
+    temp folder is emptied only once it is taken. Those share another,
+    `restore.lock` (`Techat.RestoreLock`), which a restore holds alone:
+    commands run beside a server and each other, never beside a restore.
     Asking whether it is held only reads the file and taking it reserves
     the file, which readers cannot prevent, so asking never keeps a server,
     a backup or a restore from starting. The one exception is a program
@@ -1316,9 +1318,9 @@ Decided in M12 (2026-11-30):
     nor the new, so no server starts on it and no command opens its
     database. A restore killed in between is undone from the journal by
     `techatctl restore --undo`, the next backup or the next restore, not by
-    a server's start: by then `config/runtime.exs` has read the key that
-    signs cookies, or made one, from the incomplete folder. Nothing
-    replaced is ever in a folder the sweep removes. A folder holding a
+    a server's start: a start only ever runs on a whole folder, with the
+    keys that are in it. Nothing replaced is ever in a folder the sweep
+    removes. A folder holding a
     database or uploads is replaced only with `--force`;
     what is replaced moves to `before-restore-<time>/`. `push_keys.json`
     and `secret_key_base` are replaced only when the archive holds them.

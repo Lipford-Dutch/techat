@@ -49,7 +49,12 @@ defmodule Techat.ServingLock do
         {:ok, lock}
 
       {:error, :busy} ->
-        {:stop, "another techat server, or a restore, is using the data folder #{dir}"}
+        {:stop,
+         if(Techat.RestoreLock.running?(dir),
+           do:
+             "a restore is running on the data folder #{dir}; start techat when it has finished",
+           else: "another techat server is already using the data folder #{dir}"
+         )}
 
       # Not served half held: a restore could not see this server.
       {:error, :unseen} ->

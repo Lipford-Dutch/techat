@@ -605,17 +605,34 @@ as it would have a moment later anyway. A backup or restore that was killed
 leaves a working folder (`/data/.backup-…` or `/data/.restore-…`); the next
 backup, restore or start of techat removes it and says so.
 
-techat does not start while a restore is running. A restore killed while it
-was moving files leaves the data folder incomplete, and techat does not
-start on it: the log says that a restore was cut short. Put the folder back
-as it was before that restore, then start techat, or run the restore again
-(which puts it back first):
+While a restore runs, techat does not start and `techatctl` commands that
+open the database are refused; while such a command runs, a restore is. A
+restore that you stop (Ctrl-C, `docker stop`) ends with a status other than
+0 and says what to do.
+
+A restore stopped or killed while it was moving files leaves the data folder
+incomplete, and techat does not start on it. In Docker the container then
+restarts over and over (`docker compose ps` says "Restarting"), and
+`docker compose logs techat` repeats:
+
+```
+techat: refused: A restore was cut short while it moved files, so the data folder /data is not complete and nothing was started on it. Run `techatctl restore --undo` to put it back as it was before that restore, then try again.
+```
+
+Put the folder back as it was before that restore, and start techat. With
+Docker:
 
 ```bash
 docker compose stop techat
 docker compose run --rm -T techat techatctl restore --undo
 docker compose up -d
 ```
+
+Without Docker, stop techat, run `techatctl restore --undo` with the same
+`TECHAT_DATA`, and start it again. Nothing is deleted: what the restore had
+put in place so far moves to `unfinished-restore` in its
+`before-restore-<time>-<id>` folder. To go on with the restore instead, run
+it again with `--force`; it puts the folder back first.
 
 On a new machine, set up sections 1 and 2 first (without creating the
 owner), then restore with `--force`: the empty install's database is

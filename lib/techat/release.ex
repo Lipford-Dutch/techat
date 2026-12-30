@@ -69,9 +69,60 @@ defmodule Techat.Release do
   the usage on standard error when the command was not one it knows.
   """
   def main(args \\ System.argv()) do
-    {status, device, text} = outcome(args)
+    {status, device, text} =
+      if match?(["restore" | _], args),
+        do: stoppable(fn -> outcome(args) end),
+        else: outcome(args)
+
     if text != "", do: IO.puts(device, text)
-    System.halt(status)
+    # `techatctl` waits for a restore and takes a plain 0 for one that ended
+    # without a word (stopped as the VM started, say).
+    done = System.get_env("TECHAT_CTL_DONE")
+    System.halt(if(status == 0 and done, do: String.to_integer(done), else: status))
+  end
+
+  @doc false
+  # Runs a restore, or the undoing of one, so that ending it (SIGTERM, and
+  # Ctrl-C through `techatctl`) is not taken for success: the VM on its own
+  # stops with status 0. The work is a process of its own, gone before
+  # anything is said about what it left. Returns what `work` does, or halts.
+  def stoppable(work) do
+    me = self()
+    {pid, ref} = spawn_monitor(fn -> send(me, {:outcome, self(), work.()}) end)
+
+    {:ok, trap} =
+      System.trap_signal(:sigterm, fn ->
+        ended = Process.monitor(pid)
+        Process.exit(pid, :kill)
+        receive do: ({:DOWN, ^ended, _, _, _} -> :ok)
+        IO.puts(:stderr, "techatctl was stopped before it finished. " <> stopped())
+        System.halt(143)
+      end)
+
+    receive do
+      {:outcome, ^pid, outcome} ->
+        System.untrap_signal(:sigterm, trap)
+        Process.demonitor(ref, [:flush])
+        outcome
+
+      {:DOWN, ^ref, _, _, :killed} ->
+        # The trap above ends the program.
+        Process.sleep(:infinity)
+
+      {:DOWN, ^ref, _, _, reason} ->
+        {1, :stderr, "The command failed: #{one_line(Exception.format_exit(reason))}"}
+    end
+  end
+
+  # The folder itself says how far it got (`Techat.Backup.Swap`).
+  defp stopped do
+    if Techat.Backup.Swap.interrupted(Techat.Data.dir!()) == [] do
+      "The data folder is complete: it holds what it held before or, if the restore " <>
+        "was just done, the restored data. To be sure, run the restore again."
+    else
+      "The restore did not finish and the data folder is not complete. Run " <>
+        "`techatctl restore --undo` to put it back as it was, or run the restore again."
+    end
   end
 
   @doc false
@@ -336,12 +387,17 @@ defmodule Techat.Release do
   def migrate do
     Application.ensure_all_started(:ecto_sqlite3)
     Application.ensure_loaded(@app)
+    dir = Techat.Data.dir!()
 
-    for repo <- Application.fetch_env!(@app, :ecto_repos) do
-      {:ok, _, _} = Ecto.Migrator.with_repo(repo, &Ecto.Migrator.run(&1, :up, all: true))
-    end
+    Techat.RestoreLock.sharing(dir, fn ->
+      with :ok <- Techat.Backup.unfinished_restore(dir) do
+        for repo <- Application.fetch_env!(@app, :ecto_repos) do
+          {:ok, _, _} = Ecto.Migrator.with_repo(repo, &Ecto.Migrator.run(&1, :up, all: true))
+        end
 
-    {:ok, "Migrated."}
+        {:ok, "Migrated."}
+      end
+    end)
   end
 
   @doc """
