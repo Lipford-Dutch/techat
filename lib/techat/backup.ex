@@ -437,7 +437,7 @@ defmodule Techat.Backup do
   defp empty_or_forced(dir, _) do
     db = Path.join(dir, @db)
     has_db = File.regular?(db) and File.stat!(db).size > 0
-    has_uploads = Path.wildcard(Path.join(dir, "uploads/*/*/*")) != []
+    has_uploads = Techat.Data.find(dir, "uploads/*/*/*") != []
 
     if has_db or has_uploads,
       do: {:error, "#{dir} already holds data; pass --force to replace it (a copy is kept)"},

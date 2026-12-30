@@ -15,11 +15,8 @@ defmodule Techat.Disk do
     written = File.write(probe, :binary.copy("x", 4096), [:exclusive, :sync])
     File.rm(probe)
     # And what a techat killed at this point left: no more than 4 KB each.
-    # Not before, or the space that gives back would hide a full disk. Listed,
-    # as the folder's own name may read as a pattern.
-    with {:ok, names} <- File.ls(dir) do
-      for ".space-" <> _ = name <- names, do: File.rm(Path.join(dir, name))
-    end
+    # Not before, or the space that gives back would hide a full disk.
+    for path <- Techat.Data.find(dir, ".space-*"), do: File.rm(path)
 
     written in [{:error, :enospc}, {:error, :edquot}]
   end

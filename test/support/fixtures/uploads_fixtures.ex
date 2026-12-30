@@ -55,7 +55,8 @@ defmodule Techat.UploadsFixtures do
 
   @doc "Every file under the uploads folder."
   def stored_files do
-    Path.wildcard(Path.join(Techat.Uploads.Storage.root(), "**/*"), match_dot: true)
+    Techat.Uploads.Storage.root()
+    |> Techat.Data.find("**/*")
     |> Enum.filter(&File.regular?/1)
   end
 
