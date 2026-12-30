@@ -2,10 +2,31 @@
 
 What changed in each version of techat. The version is in `VERSION`.
 
-## Unreleased
+## 1.5.2
+
+Released 2026-12-30.
 
 If a restore is ever stopped part way, techat now waits for you to run one
 command before it starts again.
+
+### Upgrading from 1.5.1
+
+Nobody is signed out, there is no database migration, and no setting is
+new. If you run a server with Docker, in the folder that holds
+`compose.yml`:
+
+1. Make sure no `techatctl restore` is running, and start none until you have finished.
+2. Back up, and check that it says "Backed up": `umask 077; mkdir -p backups; docker compose exec -T techat techatctl backup - > backups/before-update.tar.gz`
+3. Update as `docs/DEPLOY.md` says. `docker compose ps` should then say "healthy", and `docker compose logs --tail 50 techat` should have no line that starts with "techat: refused:". If there is one, it says what to do. The log is the sure sign: between restarts `docker compose ps` can say "health: starting".
+4. Check the lock files: `docker compose exec -T techat sh -c 'ls -l /data/restore.lock /data/serving.lock'` should show both, owned by `techat`. If one belongs to another user, give it back: `docker compose exec -T -u 0 techat sh -c 'chown -h techat /data/*.lock'`
+5. Take a new backup with the new version, under another name.
+6. An image that was waiting for its preview while you updated may show "No preview". `docker compose exec -T techat techatctl uploads thumbnails` makes it.
+
+Run every other `techatctl` command, backups included, as the user the
+server runs as: with Docker, without `-u 0`. While a restore runs, the
+server does not start and the other commands are refused, and each says
+why. That includes a `restore -` that still waits for its input: give it
+the input, or stop it.
 
 ### Added
 
@@ -15,7 +36,7 @@ command before it starts again.
 
 - The server does not start on a data folder that a restore left part way. It says to run `techatctl restore --undo`, and a Docker container keeps restarting until you do. Running the restore again, or a backup, still puts the folder back first. (#211)
 - `techatctl restore` ends with a status other than 0 when it is stopped (Ctrl-C, `docker stop`), and says what to run. (#211)
-- Any `techatctl` command that is stopped (Ctrl-C, `docker stop`) ends within a few seconds, with status 143, and says so. That includes one that waits for input, such as `restore -` or `owner`, and a `backup -` that nobody reads. (#211)
+- Any `techatctl` command that is stopped (Ctrl-C, `docker stop`) ends within a few seconds, with status 143, and says so. That includes one that waits for input, such as `restore -` or `owner`, and a `backup -` that nobody reads. This applies wherever you run `techatctl`, in Docker too. (#211)
 
 ### Fixed
 
