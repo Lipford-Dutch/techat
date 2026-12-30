@@ -10,8 +10,8 @@ mod updates;
 use local::{OutputTail, RotatingLog};
 use profiles::{
     download_allowed, evaluate_navigation, evaluate_new_window, forget_unhealthy_and_plan,
-    is_bundled_ui_url, NavigationDecision, OutsideOpens, ProfileStore, RemoteProfileRecord,
-    ServerMode, ServerProfile, SwitchPlan,
+    is_bundled_ui_url, may_open_in_browser, NavigationDecision, OutsideOpens, ProfileStore,
+    RemoteProfileRecord, ServerMode, ServerProfile, SwitchPlan,
 };
 use rand::RngCore;
 use serde::Serialize;
@@ -659,11 +659,7 @@ fn probe_remote_origin(origin: &str) -> Result<(), String> {
 }
 
 fn open_external_url(url: &Url) {
-    let scheme = url.scheme();
-    if (scheme != "http" && scheme != "https")
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
+    if !may_open_in_browser(url) {
         return;
     }
 
