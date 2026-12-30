@@ -24,7 +24,19 @@ app_pid=""
 app_log=""
 connector_pid=""
 job_pids=" "
-trap 'stop_jobs; stop_connector; stop_app; rm -rf "$scratch"' EXIT
+# The bash of macOS ends with 0 when a variable is not set and there is a trap,
+# so only a script that got to its last line has passed.
+finished=""
+cleanup() {
+  local status=$?
+  stop_jobs
+  stop_connector
+  stop_app
+  rm -rf "$scratch"
+  [ -n "$finished" ] || [ "$status" -ne 0 ] || status=1
+  exit "$status"
+}
+trap cleanup EXIT
 
 # --- helpers later milestones reuse -----------------------------------------
 
@@ -133,7 +145,13 @@ connector_gate() {
 m12_checks() {
   # Its own server: stop it however this job ends (a failure, or the script's trap).
   app_pid=""
-  trap 'stop_app' EXIT
+  m12_cleanup() {
+    local status=$?
+    stop_app
+    [ -n "$finished" ] || [ "$status" -ne 0 ] || status=1
+    exit "$status"
+  }
+  trap m12_cleanup EXIT
   m12_data="$scratch/m12-data"
   m12_env() { MIX_ENV=dev TECHAT_DATA="$m12_data" "$@"; }
   # m12_run CODE: Elixir with the app started as a command starts it.
@@ -192,6 +210,7 @@ m12_checks() {
   [ "$(cat "$scratch/m12.bodies")" = "Written before the backup" ] ||
     fail "after the restore the messages are: $(cat "$scratch/m12.bodies")"
   [ -f "$m12_data/$photo_file" ] || fail "the photo is not back after the restore"
+  finished=yes # of this job, which has its own shell
 }
 
 # --- gate --------------------------------------------------------------------
@@ -852,3 +871,4 @@ collect_job "mix test" "$test_job" "$scratch/test.log"
 cat "$scratch/test.log"
 
 echo "accept: ok"
+finished=yes

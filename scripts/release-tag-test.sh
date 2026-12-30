@@ -8,7 +8,16 @@ set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/release-tag.sh"
 repo="$(mktemp -d "${TMPDIR:-/tmp}/techat-reltag.XXXXXX")"
-trap 'rm -rf "$repo"' EXIT
+# The bash of macOS ends with 0 when a variable is not set and there is a trap,
+# so only a script that got to its last line has passed.
+finished=""
+cleanup() {
+  local status=$?
+  rm -rf "$repo"
+  [ -n "$finished" ] || [ "$status" -ne 0 ] || status=1
+  exit "$status"
+}
+trap cleanup EXIT
 failures=0
 
 git -C "$repo" init -q -b main
@@ -70,3 +79,4 @@ expect refused v2.0.1
 
 [ "$failures" -eq 0 ] || { echo "release-tag-test: $failures failed" >&2; exit 1; }
 echo "release-tag-test: ok"
+finished=yes
