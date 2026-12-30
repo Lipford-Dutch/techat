@@ -586,6 +586,68 @@ defmodule Techat.RestoreKilledTest do
       assert {"", 0} = System.cmd("/bin/sh", args ++ ["file"], env: env, stderr_to_stdout: true)
     end
 
+    test "any signal that would end the script ends the command first (#{shell} as sh)", ctx do
+      ctl =
+        techatctl(ctx, """
+        trap 'touch "$TECHAT_DATA/ended"; exit 101' TERM; touch "$TECHAT_DATA/ready"
+        for _ in #{String.duplicate("x ", 200)}; do sleep 0.05; done
+        """)
+
+      signals = ~w(HUP INT QUIT ABRT PIPE ALRM TERM USR1 USR2 XCPU XFSZ VTALRM PROF)
+      out = python(ctx, "every_signal.py", [unquote(shell), ctl | signals])
+      assert out == "tried 13\n"
+    end
+
+    test "with TECHAT_CTL_DEBUG an ordinary command is as quiet (#{shell} as sh)", ctx do
+      ctl = techatctl(ctx, "echo done; exit 100")
+      env = [{"TECHAT_DATA", ctx.dir}, {"TECHAT_CTL_DEBUG", "1"}]
+      sh = as_sh(ctx, unquote(shell))
+      assert System.cmd(sh, [ctl, "owner"], env: env, stderr_to_stdout: true) == {"done\n", 0}
+    end
+
+    test "a stop as the command ends does not hide how it ended (#{shell} as sh)", ctx do
+      # It ends once the signal has ended the script's wait, and before the
+      # script looks whether it is still there.
+      ctl =
+        techatctl(ctx, """
+        trap '' TERM; echo paused here
+        while [ ! -e "$TECHAT_DATA/go" ]; do sleep 0.02; done; exit 100
+        """)
+
+      put_in_ctl(ctl, :after, "    status=$?", """
+      [ -e "$TECHAT_DATA/go" ] || { touch "$TECHAT_DATA/go"; sleep 1; }
+      """)
+
+      port = open_ctl(ctx, ctl, as_sh(ctx, unquote(shell)))
+      assert next_line(port) == "paused here"
+      signal(port)
+      assert_receive {^port, {:exit_status, 0}}, 10_000
+      assert said(port) == ""
+    end
+
+    # The limit is on the script; root has none. bash 5 tries for 15 seconds.
+    @no_more "ulimit -u 1 2>/dev/null || ulimit -p 1"
+    test "no process can be started: said, and a stop still counts (#{shell} as sh)", ctx do
+      sh = as_sh(ctx, unquote(shell))
+      ctl = techatctl(ctx, "exit 100")
+      put_in_ctl(ctl, :before, ~s("$here/techat" eval), @no_more)
+      port = open_ctl(ctx, ctl, sh)
+      assert_receive {^port, {:exit_status, 1}}, 40_000
+      assert said(port) =~ "techatctl could not start the command."
+
+      # The command takes the signal, or is ended by it.
+      for takes <- ["trap 'exit 101' TERM;", ""] do
+        loop = "for _ in #{String.duplicate("x ", 200)}; do sleep 0.05; done; exit 100"
+        ctl = techatctl(ctx, "#{takes} echo paused here; #{loop}")
+        put_in_ctl(ctl, :after, "child=$!", @no_more)
+        port = open_ctl(ctx, ctl, sh)
+        assert next_line(port) == "paused here"
+        signal(port)
+        assert_receive {^port, {:exit_status, status}}, 60_000
+        assert {takes, status} == {takes, 143}
+      end
+    end
+
     # The rule at the top of the script. These end a shell, `set -e` or not.
     test "the script outlasts the command, whatever fails in it (#{shell} as sh)", ctx do
       ctl =
@@ -621,6 +683,24 @@ defmodule Techat.RestoreKilledTest do
         end
       end
     end
+  end
+
+  # Copies the script with `line` put in before or after each line that is `at`.
+  defp put_in_ctl(ctl, where, at, line) do
+    lines = ctl |> File.read!() |> String.split("\n")
+    assert Enum.any?(lines, &String.starts_with?(&1, at))
+
+    put =
+      Enum.flat_map(lines, fn l ->
+        case {String.starts_with?(l, at), where} do
+          {true, :before} -> [line, l]
+          {true, :after} -> [l, line]
+          _ -> [l]
+        end
+      end)
+
+    File.write!(ctl, Enum.join(put, "\n"))
+    ctl
   end
 
   defp split_at_start(lines) do

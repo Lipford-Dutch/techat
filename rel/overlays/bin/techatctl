@@ -9,24 +9,38 @@
 # status: 0 done, 1 failed (one sentence on standard error), 2 usage, 143
 # stopped before it finished.
 #
-# One rule holds for all of it: the script never exits while the command it
+# One rule holds for all of it: the script does not exit while the command it
 # started is still running. So whatever can fail is done before the start,
 # nothing after it can end the script (`set +eu`), and if something does all the
-# same, the EXIT trap waits for the command and reports what became of it.
+# same, the EXIT trap waits for the command and reports what became of it. A
+# signal that would end the script stops the command first. Those it cannot do
+# that for: KILL, which no program can catch; ILL, TRAP, BUS, FPE, SEGV, SYS
+# and EMT, which say that the shell itself is broken; and IO, POLL, PWR, STKFLT
+# and the real-time ones, which not every system has, so that naming them would
+# end the script there.
+#
+# 3 and 4 are the script's own: the command does not get a caller's descriptors
+# of those numbers.
 #
 # TECHAT_CTL_DEBUG=1 shows what the shell itself says once the command runs.
+# With it, a stop can wait for as long as nobody reads standard error.
 set -eu
 
 # First of all: in a container this may be process 1, to which a signal
 # without a trap does nothing.
-stop=false child='' stopping='' status=''
-trap 'stop=true; [ -z "$child" ] || stop_child' INT TERM HUP QUIT
+stop=false failed=false child='' stopping='' status=''
+signals='HUP INT QUIT ABRT PIPE ALRM TERM USR1 USR2 XCPU XFSZ VTALRM PROF'
+# shellcheck disable=SC2086
+trap 'stop=true; [ -z "$child" ] || stop_child' $signals
 # A VM that has only just started loses a signal, so it gets one until it has
 # ended. After 5 seconds nothing can come of it any more. Further signals
 # change nothing, or each would start those 5 seconds again. What this starts
 # from here on ignores them too, so it is ended with KILL.
 stop_child() {
-  trap '' INT TERM HUP QUIT
+  # shellcheck disable=SC2086
+  trap '' $signals
+  # Once from here, for when no other process can be started.
+  kill -TERM "$child" 2>/dev/null || :
   {
     tries=0
     while [ "$tries" -lt 25 ] && kill -TERM "$child"; do
@@ -112,6 +126,10 @@ drop_typed() {
 
 # The last word, when the command could not have it. Nobody may read that.
 stopped() {
+  # Saying it takes another process. When none can be started some shells end
+  # there, and from the EXIT trap with a status of their own.
+  [ "$failed" = false ] || exit 143
+  trap 'exit 143' EXIT
   {
     echo "techatctl was stopped before it finished."
     [ "$1" != restore ] || echo "Run \`techatctl restore --undo\`, then the restore again."
@@ -129,10 +147,10 @@ wait_for_it() {
   while [ -n "$child" ]; do
     wait "$child"
     status=$?
-    kill -0 "$child" && continue
+    kill -0 "$child" 2>/dev/null && continue
     # It may have ended just as a signal did that: ask once more. A shell that
     # has told its status already says 127.
-    wait "$child"
+    wait "$child" 2>/dev/null
     again=$?
     [ "$again" = 127 ] || status=$again
     child=''
@@ -140,7 +158,8 @@ wait_for_it() {
   [ -z "$stopping" ] || kill -KILL "$stopping"
   stopping=''
   # A signal has nothing left to stop.
-  trap '' INT TERM HUP QUIT
+  # shellcheck disable=SC2086
+  trap '' $signals
 }
 
 # Exits with what became of the command.
@@ -162,7 +181,7 @@ exec 3<&0 4>&2
 [ -n "${TECHAT_CTL_DEBUG:-}" ] || exec 2>/dev/null
 command="${1:-}"
 set +eu
-trap 'wait_for_it; answer "$command"' EXIT
+trap 'failed=true; wait_for_it; answer "$command"' EXIT
 "$here/techat" eval 'Techat.Release.main()' "$@" <&3 2>&4 3<&- 4>&- &
 child=$!
 [ "$stop" = false ] || stop_child
