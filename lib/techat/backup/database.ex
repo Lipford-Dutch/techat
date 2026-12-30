@@ -66,8 +66,7 @@ defmodule Techat.Backup.Database do
   @doc "The versions of every migration this version of techat has."
   def migrations do
     Application.app_dir(:techat, "priv/repo/migrations")
-    |> Path.join("*.exs")
-    |> Path.wildcard()
+    |> Techat.Data.find("[0-9]*.exs")
     |> Enum.map(fn file -> file |> Path.basename() |> Integer.parse() |> elem(0) end)
   end
 
@@ -206,13 +205,25 @@ defmodule Techat.Backup.Database do
   end
 
   @doc """
+  `Ecto.Migrator.run/3` for techat installed in any folder. Ecto reads the
+  whole path of the migrations as a pattern, so a `[` or `{` in it is given
+  as `[[]` or `[{]`, which match just that character. Not as `\\[`: on
+  Windows, where the desktop app runs a server, `Path.join/1` makes every
+  backslash a slash.
+  """
+  def run_migrations(repo, direction, opts) do
+    path = repo |> Ecto.Migrator.migrations_path() |> String.replace(["[", "{"], &"[#{&1}]")
+    Ecto.Migrator.run(repo, path, direction, opts)
+  end
+
+  @doc """
   Brings the database at `path` up to this version's schema, then rebuilds
   the search index if it is empty while messages exist. Returns
   `{:ok, migrations_run, messages_indexed}`.
   """
   def migrate(path) do
     with_repo(path, fn pid ->
-      ran = Ecto.Migrator.run(Techat.Repo, :up, all: true, dynamic_repo: pid, log: false)
+      ran = run_migrations(Techat.Repo, :up, all: true, dynamic_repo: pid, log: false)
       %{rows: [[fts]]} = Techat.Repo.query!("SELECT count(*) FROM messages_fts")
       %{rows: [[messages]]} = Techat.Repo.query!("SELECT count(*) FROM messages")
 

@@ -450,7 +450,8 @@ defmodule Techat.Release do
     Techat.RestoreLock.sharing(dir, fn ->
       with :ok <- Techat.Backup.unfinished_restore(dir) do
         for repo <- Application.fetch_env!(@app, :ecto_repos) do
-          {:ok, _, _} = Ecto.Migrator.with_repo(repo, &Ecto.Migrator.run(&1, :up, all: true))
+          migrate = &Techat.Backup.Database.run_migrations(&1, :up, all: true)
+          {:ok, _, _} = Ecto.Migrator.with_repo(repo, migrate)
         end
 
         {:ok, "Migrated."}
