@@ -20,13 +20,18 @@ import tempfile
 import time
 
 shell, ctl, times = sys.argv[1], sys.argv[2], int(sys.argv[3])
-root = tempfile.mkdtemp()
-sh = os.path.join(root, "sh")
-os.symlink(shell, sh)
-early = 0
 
-for n in range(times):
-    began = os.path.join(root, str(n))
+
+def end(child):
+    """Ends the script and what it started, whatever they do with a stop."""
+    if child.poll() is None:
+        subprocess.run(["pkill", "-KILL", "-P", str(child.pid)])
+        child.kill()
+        child.wait()
+
+
+def stop(sh, began):
+    """Whether one stop came before the command had started."""
     child = subprocess.Popen(
         [sh, ctl, "migrate"],
         stdin=subprocess.DEVNULL,
@@ -34,13 +39,24 @@ for n in range(times):
         stderr=subprocess.STDOUT,
         env=dict(os.environ, BEGAN=began),
     )
-    time.sleep(random.uniform(0, 0.006))
-    child.terminate()
-    said = child.communicate(timeout=20)[0].decode()
+    try:
+        time.sleep(random.uniform(0, 0.006))
+        child.terminate()
+        said = child.communicate(timeout=20)[0].decode()
+    except subprocess.TimeoutExpired:
+        sys.exit("a command had not ended 20 seconds after its stop")
+    finally:
+        end(child)
     if child.returncode == -signal.SIGTERM:
-        continue
+        return False
     if child.returncode != 143:
         print("status", child.returncode, said)
-    early += not os.path.exists(began)
+    return not os.path.exists(began)
+
+
+with tempfile.TemporaryDirectory() as root:
+    sh = os.path.join(root, "sh")
+    os.symlink(shell, sh)
+    early = sum(stop(sh, os.path.join(root, str(n))) for n in range(times))
 
 print("some came before the start" if early else "no stop came before the command had started")

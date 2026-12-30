@@ -4,7 +4,9 @@ defmodule Techat.RestoreKilledTest do
   the data folder is then all old or all new, and says so itself whenever it
   is neither.
 
-  Not `async`: it starts one Erlang VM after another.
+  Not `async`: it starts one Erlang VM after another. Each test has a folder of
+  its own, and what it started ends with it, also when it fails or runs out of
+  time.
   """
   use ExUnit.Case, async: false
 
@@ -17,8 +19,7 @@ defmodule Techat.RestoreKilledTest do
   @moves 8
 
   setup_all do
-    root = Path.join(System.tmp_dir!(), "techat-killed-#{System.unique_integer([:positive])}")
-    on_exit(fn -> File.rm_rf!(root) end)
+    root = folder()
 
     for name <- ["old", "new"] do
       dir = Path.join(root, name)
@@ -42,11 +43,35 @@ defmodule Techat.RestoreKilledTest do
     %{root: root, archive: archive, env: env}
   end
 
-  setup %{root: root} do
+  setup %{root: shared} do
+    root = folder()
+    for name <- ["old", "new"], do: File.cp_r!(Path.join(shared, name), Path.join(root, name))
     dir = Path.join(root, "data")
-    File.rm_rf!(dir)
     File.cp_r!(Path.join(root, "old"), dir)
-    %{dir: dir}
+    %{root: root, dir: dir}
+  end
+
+  # Not named by `System.unique_integer/1`, which another run could have too.
+  defp folder do
+    name = "techat-killed-" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+    root = Path.join(System.tmp_dir!(), name)
+    File.mkdir_p!(root)
+    on_exit(fn -> File.rm_rf!(root) end)
+    root
+  end
+
+  # `Port.open/2`, for a program that must not outlive the test. A port's
+  # program leads a process group, which holds what it starts as well.
+  defp open(program, opts) do
+    port = Port.open({:spawn_executable, program}, opts)
+
+    with {:os_pid, pid} <- Port.info(port, :os_pid) do
+      on_exit(fn ->
+        System.cmd("/bin/sh", ["-c", "kill -KILL -- -#{pid}"], stderr_to_stdout: true)
+      end)
+    end
+
+    port
   end
 
   defp name_room(db, name) do
@@ -104,7 +129,7 @@ defmodule Techat.RestoreKilledTest do
     paths = Enum.flat_map(:code.get_path(), &["-pa", List.to_string(&1)])
     elixir = System.find_executable("elixir")
 
-    Port.open({:spawn_executable, "/bin/sh"}, [
+    open("/bin/sh", [
       :binary,
       :exit_status,
       :stderr_to_stdout,
@@ -213,7 +238,7 @@ defmodule Techat.RestoreKilledTest do
     paths = Enum.flat_map(:code.get_path(), &["-pa", List.to_string(&1)])
 
     port =
-      Port.open({:spawn_executable, System.find_executable("elixir")}, [
+      open(System.find_executable("elixir"), [
         :binary,
         :exit_status,
         :stderr_to_stdout,
@@ -492,10 +517,7 @@ defmodule Techat.RestoreKilledTest do
       end, ["owner"])
       """)
 
-      script = Path.expand("../support/at_a_terminal.py", __DIR__)
-      env = [{"TECHAT_DATA", ctx.dir}]
-      args = [script, unquote(how), "/bin/sh", ctl, "owner"]
-      {out, 0} = System.cmd("python3", args, env: env, stderr_to_stdout: true)
+      out = python(ctx, "at_a_terminal.py", [unquote(how), "/bin/sh", ctl, "owner"])
       assert out =~ "status 143\n"
       assert out =~ "techatctl was stopped before it finished."
       refute out =~ "BREAK"
@@ -540,9 +562,19 @@ defmodule Techat.RestoreKilledTest do
 
   defp python(ctx, script, args) do
     script = Path.expand("../support/#{script}", __DIR__)
-    env = [{"TECHAT_DATA", ctx.dir}]
-    {out, 0} = System.cmd("python3", [script | args], env: env, stderr_to_stdout: true)
+    # Its own files go into the test's folder too.
+    env = [{~c"TECHAT_DATA", to_charlist(ctx.dir)}, {~c"TMPDIR", to_charlist(ctx.root)}]
+    opts = [:binary, :exit_status, :stderr_to_stdout, env: env, args: [script | args]]
+    assert {out, 0} = "python3" |> System.find_executable() |> open(opts) |> all()
     out
+  end
+
+  # All that `port` says, and the status it ends with.
+  defp all(port, said \\ "") do
+    receive do
+      {^port, {:data, more}} -> all(port, said <> more)
+      {^port, {:exit_status, status}} -> {said, status}
+    end
   end
 
   # The shell reads what is typed while the job runs.
@@ -593,19 +625,33 @@ defmodule Techat.RestoreKilledTest do
     end
 
     # What this is for is a fault of bash 5.2, the `sh` of Ubuntu 24.04: without
-    # the change, 2,000 stops find it there. Another shell gets fewer stops, or
-    # none, and says so.
-    test "a stop in the script's first milliseconds counts (#{shell} as sh)", ctx do
-      {stops, why} = early_stops(unquote(shell))
-      if why, do: IO.puts("\nStops in the first milliseconds, #{unquote(shell)} as sh: #{why}")
+    # the change, 2,000 stops find it there. Another shell gets fewer stops, and
+    # says so, or none, and the test is skipped.
+    {version, 0} = System.cmd(shell, ["-c", ~s(echo "$BASH_VERSION")])
 
-      if stops > 0 do
-        ctl =
-          techatctl(ctx, ~s(: >"$BEGAN"; trap 'exit 101' TERM; while :; do sleep 0.02; done))
-
-        out = python(ctx, "early_stops.py", [unquote(shell), ctl, "#{stops}"])
-        assert out == "some came before the start\n"
+    {stops, why} =
+      case String.trim(version) do
+        "5.2" <> _ -> {2000, nil}
+        "3." <> _ = bash -> {0, "not run, as it is bash #{bash}"}
+        "" -> {200, "200 and not 2,000, as it is not bash"}
+        bash -> {200, "200 and not 2,000, as it is bash #{bash}"}
       end
+
+    why =
+      why &&
+        "Stops in the first milliseconds, #{shell} as sh: #{why} and the fault is bash 5.2's."
+
+    if stops == 0 do
+      # ExUnit counts it as skipped, but does not say why.
+      IO.puts(why)
+      @tag skip: why
+    end
+
+    test "a stop in the script's first milliseconds counts (#{shell} as sh)", ctx do
+      IO.write(unquote(if why, do: "\n#{why}\n", else: ""))
+      ctl = techatctl(ctx, ~s(: >"$BEGAN"; trap 'exit 101' TERM; while :; do sleep 0.02; done))
+      out = python(ctx, "early_stops.py", [unquote(shell), ctl, unquote("#{stops}")])
+      assert out == "some came before the start\n"
     end
 
     test "techatctl finds its folder however it is called (#{shell} as sh)", ctx do
@@ -778,7 +824,7 @@ defmodule Techat.RestoreKilledTest do
           for name <- ["ready", "ended"], do: File.rm(Path.join(ctx.dir, name))
           env = [{~c"TECHAT_DATA", to_charlist(ctx.dir)}, {~c"LONG", to_charlist(long)}]
           opts = [:binary, :exit_status, :stderr_to_stdout, env: env, args: [ctl, "owner"]]
-          port = Port.open({:spawn_executable, sh}, opts)
+          port = open(sh, opts)
 
           if status == 143 do
             eventually(fn -> File.exists?(Path.join(ctx.dir, "ready")) end, 500, 10)
@@ -814,18 +860,6 @@ defmodule Techat.RestoreKilledTest do
   defp split_at_start(lines) do
     lines = Enum.reject(lines, &(&1 == ""))
     Enum.split(lines, Enum.find_index(lines, &(&1 == "child=$!")))
-  end
-
-  # How many stops a shell gets, and why when it is not all 2,000.
-  defp early_stops(shell) do
-    {version, 0} = System.cmd(shell, ["-c", ~s(echo "$BASH_VERSION")])
-
-    case String.trim(version) do
-      "5.2" <> _ -> {2000, nil}
-      "3." <> _ = bash -> {0, "not run, as it is bash #{bash} and the fault is bash 5.2's."}
-      "" -> {200, "200 and not 2,000, as it is not bash and the fault is bash 5.2's."}
-      bash -> {200, "200 and not 2,000, as it is bash #{bash} and the fault is bash 5.2's."}
-    end
   end
 
   defp as_sh(ctx, shell) do
@@ -890,7 +924,7 @@ defmodule Techat.RestoreKilledTest do
   end
 
   defp open_ctl(ctx, ctl, sh \\ "/bin/sh") do
-    Port.open({:spawn_executable, sh}, [
+    open(sh, [
       :binary,
       :exit_status,
       :stderr_to_stdout,
@@ -914,7 +948,7 @@ defmodule Techat.RestoreKilledTest do
         work = "Techat.Release.stoppable(fn -> {:ok, _} = #{restore(ctx)} end)"
         File.write!(code, code(n, work, ctx) <> "\nSystem.halt(100)")
 
-        Port.open({:spawn_executable, "/bin/sh"}, [
+        open("/bin/sh", [
           :binary,
           :exit_status,
           :stderr_to_stdout,
