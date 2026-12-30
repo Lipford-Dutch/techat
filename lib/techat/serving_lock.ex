@@ -29,7 +29,7 @@ defmodule Techat.ServingLock do
   @doc """
   Takes the lock on the data folder `dir` for the calling process:
   `{:ok, lock}`, to be let go with `Techat.FileLock.release/1`, or
-  `{:error, :busy | :unseen}` (`Techat.FileLock.take/1`).
+  `{:error, :busy | :unseen | sentence}` (`Techat.FileLock.take/1`).
   """
   def take(dir) do
     with refused when is_atom(refused) <- Techat.FileLock.take(path(dir)), do: {:error, refused}
@@ -61,6 +61,9 @@ defmodule Techat.ServingLock do
         {:stop,
          "a program that is paused or hung (a techatctl command, perhaps) is holding " <>
            "#{path(dir)}, so techat did not start. End that program, then start techat again."}
+
+      {:error, sentence} ->
+        {:stop, "#{sentence}, so techat did not start. Put that right, then start techat again."}
     end
   end
 

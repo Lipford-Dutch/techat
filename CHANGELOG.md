@@ -19,6 +19,7 @@ command before it starts again.
 ### Fixed
 
 - A restore has the data folder to itself. While it runs, the server does not start, and other `techatctl` commands, backups included, and a second restore are refused; while a command runs, a restore is refused. (#211)
+- When the server, a backup or a restore cannot lock the data folder, it says why. With a full disk it now says that the disk is full, not that another techat server is using the folder. (#219)
 - The desktop app accepts only its own launcher address for this system. Any other address on the launcher's host name is not opened, in the window or in the browser.
 - The desktop app takes an international server address only written out in full, such as `https://bücher.example`: no full-width letters or hidden characters in any part of it. A saved server whose address it no longer accepts stays in the list, marked to edit or remove, and is not opened. Every other saved server works as before. An address typed with another full stop, such as `。`, gets a hint to use a period.
 - A server the desktop app could not save is not left half added or edited. The list stays as it was, so you can try again.
