@@ -335,13 +335,16 @@ stops 'mkfifo /tmp/out && { sleep 600 </tmp/out & } && head -c 65536 /dev/zero >
 # A signal at any moment of the start counts: the VM loses one that comes
 # before it is ready, on Linux some 40 to 150 ms after the command began.
 began="$(date +%s)"
+# The script is run by the image's own sh (dash), and by bash as sh, as it is
+# on many systems.
 docker run --rm --tmpfs /data:uid=10001,mode=700 "$image" sh -c '
-  for command in "restore - --force" "owner --name N --email n@example.com"; do
+  mkdir /tmp/bash && ln -s /bin/bash /tmp/bash/sh
+  for sh in /bin/sh /tmp/bash/sh; do for command in "restore - --force" "owner --name N --email n@example.com"; do
     lost="" delay=0
     while [ "$delay" -le 500 ]; do
       mkfifo /tmp/in
       sleep 60 >/tmp/in & open=$!
-      techatctl $command </tmp/in >/tmp/out 2>&1 & pid=$!
+      "$sh" /app/bin/techatctl $command </tmp/in >/tmp/out 2>&1 & pid=$!
       sleep "$(printf "0.%03d" "$delay")"
       kill -TERM "$pid"
       { sleep 10; kill -KILL "$pid"; } 2>/dev/null & limit=$!
@@ -351,10 +354,33 @@ docker run --rm --tmpfs /data:uid=10001,mode=700 "$image" sh -c '
       [ "$st" = 143 ] || lost="$lost $delay ms (status $st),"
       delay=$((delay + 20))
     done
-    echo "$command:${lost:- none lost}"
-  done' >"$scratch/sweep.out" 2>&1 || fail "the stops could not be tried: $(cat "$scratch/sweep.out")"
-[ "$(grep -c ': none lost$' "$scratch/sweep.out")" = "2" ] || fail "stops were lost: $(cat "$scratch/sweep.out")"
-echo "   a stop 0 to 500 ms after the start, 26 of each of 2 commands: none lost ($(($(date +%s) - began)) s)"
+    echo "$sh, $command:${lost:- none lost}"
+  done; done' >"$scratch/sweep.out" 2>&1 || fail "the stops could not be tried: $(cat "$scratch/sweep.out")"
+[ "$(grep -c ': none lost$' "$scratch/sweep.out")" = "4" ] || fail "stops were lost: $(cat "$scratch/sweep.out")"
+echo "   a stop 0 to 500 ms after the start, 26 of each of 2 commands in 2 shells: none lost ($(($(date +%s) - began)) s)"
+# Started with one of the three closed: the status is the command's, and none is
+# still at work when the script has ended.
+docker run --rm --tmpfs /data:uid=10001,mode=700 "$image" sh -c '
+  mkdir /tmp/bash && ln -s /bin/bash /tmp/bash/sh
+  ctl=/app/bin/techatctl
+  echo "a long pass phrase" | "$ctl" owner --name N --email n@example.com && "$ctl" backup /tmp/b || exit
+  ended() {
+    st=$?
+    for of in /proc/[0-9]*/comm; do ! grep -qs beam "$of" || st="$st, still at work"; done
+    echo "$1: $st"
+  }
+  for sh in /bin/sh /tmp/bash/sh; do
+    "$sh" "$ctl" restore - --force </tmp/b 2>&-; ended "restore, no error output"
+    "$sh" "$ctl" restore - --force </tmp/b >&-; ended "restore, no output"
+    "$sh" "$ctl" restore - --force <&-; ended "restore, no input"
+    "$sh" "$ctl" owner --name N --email n@example.com <&-; ended "owner, no input"
+    "$sh" "$ctl" members list <&- 2>&-; ended "members, no input"
+    "$sh" "$ctl" backup - >&-; ended "backup, no output"
+  done' >"$scratch/closed.out" 2>&1 || fail "closed ends could not be tried: $(cat "$scratch/closed.out")"
+for want in "restore, no error output: 0" "restore, no output: 0" "restore, no input: 1" "owner, no input: 1" \
+  "members, no input: 0" "backup, no output: 1"; do
+  [ "$(grep -cxF "$want" "$scratch/closed.out")" = "2" ] || fail "not twice \"$want\": $(cat "$scratch/closed.out")"
+done
 # As a restore leaves it when killed once the database had moved out.
 compose run --rm -T --no-deps techat sh -c '
   kept=/data/before-restore-20260101T000000Z-00000000

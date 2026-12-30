@@ -505,20 +505,134 @@ defmodule Techat.RestoreKilledTest do
     assert_receive {^port, {:exit_status, 143}}, 5_000
   end
 
-  test "a stop at any moment of the start of a command counts", ctx do
-    {ctl, code} = techatctl(ctx)
+  # A system's `sh` may be any of these. On macOS the first bash is 3.2.
+  @shells ["/bin/bash", "/bin/dash", System.find_executable("bash")]
+          |> Enum.filter(&(&1 && File.exists?(&1)))
+          |> Enum.uniq_by(&File.stat!(&1).inode)
 
-    File.write!(code, """
-    Techat.Release.stoppable(fn -> IO.read(:stdio, :line) end, ["owner"])
-    """)
+  for shell <- @shells do
+    test "a stop at any moment of the start of a command counts (#{shell} as sh)", ctx do
+      {ctl, code} = techatctl(ctx)
+      sh = as_sh(ctx, unquote(shell))
 
-    for delay <- 0..600//40 do
-      port = open_ctl(ctx, ctl)
-      Process.sleep(delay)
-      signal(port)
-      assert_receive {^port, {:exit_status, status}}, 9_000, "lost after #{delay} ms"
-      assert {delay, status} == {delay, 143}
+      File.write!(code, """
+      Techat.Release.stoppable(fn -> IO.read(:stdio, :line) end, ["owner"])
+      """)
+
+      for delay <- 0..600//40 do
+        port = open_ctl(ctx, ctl, sh)
+        Process.sleep(delay)
+        signal(port)
+        assert_receive {^port, {:exit_status, status}}, 9_000, "lost after #{delay} ms"
+        assert {delay, status} == {delay, 143}
+      end
     end
+
+    # The shell itself may have something to say of the processes it started.
+    test "every stop ends, and only the command is heard (#{shell} as sh)", ctx do
+      ctl =
+        techatctl(ctx, """
+        if [ "${IGNORES:-}" ]; then trap '' TERM; touch "$TECHAT_DATA/ready"; exec sleep 600; fi
+        trap 'exit 101' TERM; touch "$TECHAT_DATA/ready"; while :; do sleep 0.05; done
+        """)
+
+      out = python(ctx, "stops_by_shell.py", [unquote(shell), ctl, "40"])
+      assert out == "quiet 0\nunread 0\nlast word 0\n"
+    end
+
+    test "what goes wrong is still said (#{shell} as sh)", ctx do
+      sh = as_sh(ctx, unquote(shell))
+      ctl = techatctl(ctx, "echo 'the command says why' >&2; exit 1")
+      run = &System.cmd(sh, [ctl, "owner"], env: [{"TECHAT_DATA", &1}], stderr_to_stdout: true)
+
+      assert run.(ctx.dir) == {"the command says why\n", 1}
+      assert {"TECHAT_DATA is not set" <> _, 1} = run.(nil)
+      File.rm!(Path.join(ctx.root, "bin/techat"))
+      # 127, or 1 from bash 3.2.
+      assert {out, status} = run.(ctx.dir)
+      assert status in [1, 127]
+      assert out =~ "bin/techat: "
+    end
+
+    # Closed by whoever started it, as in `techatctl ... 2>&-`.
+    test "a closed input or output changes nothing (#{shell} as sh)", ctx do
+      ctl =
+        techatctl(ctx, """
+        trap 'exit 101' TERM
+        echo out; echo err >&2; read -r _
+        touch "$TECHAT_DATA/ready"
+        for _ in 1 2 3 4 5 6 7 8 9 10 $ENDS; do sleep 0.05; done
+        exit "${ENDS:-100}"
+        """)
+
+      out = python(ctx, "closed_ends.py", [unquote(shell), ctl])
+
+      assert out ==
+               Enum.map_join(["0", "1", "2", "0 1 2"], fn fds ->
+                 "closed #{fds}: done 0, failed 3, stopped 143, left behind 0\n"
+               end)
+    end
+
+    test "a backup to a closed output is refused (#{shell} as sh)", ctx do
+      sh = as_sh(ctx, unquote(shell))
+      ctl = techatctl(ctx, "touch \"$TECHAT_DATA/began\"; exit 100")
+      env = [{"TECHAT_DATA", ctx.dir}]
+      args = ["-c", "exec \"$0\" \"$@\" >&-", sh, ctl, "backup"]
+
+      assert {"Standard output is closed" <> _, 1} =
+               System.cmd("/bin/sh", args ++ ["-"], env: env, stderr_to_stdout: true)
+
+      refute File.exists?(Path.join(ctx.dir, "began"))
+      assert {"", 0} = System.cmd("/bin/sh", args ++ ["file"], env: env, stderr_to_stdout: true)
+    end
+
+    # The rule at the top of the script. These end a shell, `set -e` or not.
+    test "the script outlasts the command, whatever fails in it (#{shell} as sh)", ctx do
+      ctl =
+        techatctl(ctx, """
+        trap 'touch "$TECHAT_DATA/ended"; exit 101' TERM
+        touch "$TECHAT_DATA/ready"
+        for _ in 1 2 3 4 5 6 7 8 9 10 $LONG; do sleep 0.05; done
+        touch "$TECHAT_DATA/ended"; exit 3
+        """)
+
+      sh = as_sh(ctx, unquote(shell))
+      {before, [started | rest]} = ctl |> File.read!() |> String.split("\n") |> split_at_start()
+      assert length(rest) >= 4
+
+      for fault <- [": >&77", ". /none", "x=$((1/0))"], at <- 0..(length(rest) - 1) do
+        lines = before ++ [started | List.insert_at(rest, at, fault)]
+        File.write!(ctl, Enum.join(lines, "\n"))
+
+        for {long, status} <- [{"", 3}, {String.duplicate("x ", 600), 143}] do
+          for name <- ["ready", "ended"], do: File.rm(Path.join(ctx.dir, name))
+          env = [{~c"TECHAT_DATA", to_charlist(ctx.dir)}, {~c"LONG", to_charlist(long)}]
+          opts = [:binary, :exit_status, :stderr_to_stdout, env: env, args: [ctl, "owner"]]
+          port = Port.open({:spawn_executable, sh}, opts)
+
+          if status == 143 do
+            eventually(fn -> File.exists?(Path.join(ctx.dir, "ready")) end, 500, 10)
+            signal(port)
+          end
+
+          assert_receive {^port, {:exit_status, got}}, 9_000, "#{fault} at #{at}"
+          assert {fault, at, got} == {fault, at, status}
+          assert File.exists?(Path.join(ctx.dir, "ended")), "left behind: #{fault} at #{at}"
+        end
+      end
+    end
+  end
+
+  defp split_at_start(lines) do
+    lines = Enum.reject(lines, &(&1 == ""))
+    Enum.split(lines, Enum.find_index(lines, &(&1 == "child=$!")))
+  end
+
+  defp as_sh(ctx, shell) do
+    sh = Path.join(ctx.root, "sh")
+    File.rm(sh)
+    File.ln_s!(shell, sh)
+    sh
   end
 
   test "a program that ignores the signal is ended all the same", ctx do
@@ -575,8 +689,8 @@ defmodule Techat.RestoreKilledTest do
     assert out == "status 143\nleft 0\n"
   end
 
-  defp open_ctl(ctx, ctl) do
-    Port.open({:spawn_executable, "/bin/sh"}, [
+  defp open_ctl(ctx, ctl, sh \\ "/bin/sh") do
+    Port.open({:spawn_executable, sh}, [
       :binary,
       :exit_status,
       :stderr_to_stdout,
@@ -592,7 +706,7 @@ defmodule Techat.RestoreKilledTest do
   end
 
   # Stopped after the nth move.
-  for signal <- ["TERM", "INT", "HUP"] do
+  for signal <- ["TERM", "INT", "HUP", "QUIT"] do
     test "techatctl restore ended by #{signal} does not exit 0, and does when it is done", ctx do
       {ctl, code} = techatctl(ctx)
 
