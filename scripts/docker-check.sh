@@ -332,6 +332,29 @@ stops 'mkfifo /tmp/in && { sleep 600 >/tmp/in & } && exec techatctl owner --name
 # The pipe is full before it writes, however small the backup is.
 stops 'mkfifo /tmp/out && { sleep 600 </tmp/out & } && head -c 65536 /dev/zero >/tmp/out && exec techatctl backup - >/tmp/out' \
   'ls /data/.backup-*/backup.tar.gz' "a backup nobody reads"
+# A signal at any moment of the start counts: the VM loses one that comes
+# before it is ready, on Linux some 40 to 150 ms after the command began.
+began="$(date +%s)"
+docker run --rm --tmpfs /data:uid=10001,mode=700 "$image" sh -c '
+  for command in "restore - --force" "owner --name N --email n@example.com"; do
+    lost="" delay=0
+    while [ "$delay" -le 500 ]; do
+      mkfifo /tmp/in
+      sleep 60 >/tmp/in & open=$!
+      techatctl $command </tmp/in >/tmp/out 2>&1 & pid=$!
+      sleep "$(printf "0.%03d" "$delay")"
+      kill -TERM "$pid"
+      { sleep 10; kill -KILL "$pid"; } 2>/dev/null & limit=$!
+      st=0; wait "$pid" || st=$?
+      kill "$limit" "$open" 2>/dev/null
+      rm /tmp/in
+      [ "$st" = 143 ] || lost="$lost $delay ms (status $st),"
+      delay=$((delay + 20))
+    done
+    echo "$command:${lost:- none lost}"
+  done' >"$scratch/sweep.out" 2>&1 || fail "the stops could not be tried: $(cat "$scratch/sweep.out")"
+[ "$(grep -c ': none lost$' "$scratch/sweep.out")" = "2" ] || fail "stops were lost: $(cat "$scratch/sweep.out")"
+echo "   a stop 0 to 500 ms after the start, 26 of each of 2 commands: none lost ($(($(date +%s) - began)) s)"
 # As a restore leaves it when killed once the database had moved out.
 compose run --rm -T --no-deps techat sh -c '
   kept=/data/before-restore-20260101T000000Z-00000000
@@ -502,14 +525,14 @@ for limit in size=3m size=30m,nr_inodes=60; do
     techatctl migrate >/dev/null || exit 9
     if [ "$FULL_OF" = bytes ]; then cat /dev/zero >/data/fill 2>/dev/null
     else i=0; while [ "$i" -lt 100 ] && touch "/data/f$i" 2>/dev/null; do i=$((i + 1)); done; fi
-    for command in "members list" "invite" "restore /none --force" "backup /tmp/b.tar.gz"; do
+    for command in "migrate" "members list" "invite" "restore /none --force" "backup /tmp/b.tar.gz"; do
       echo "== $command"; techatctl $command </dev/null; echo "status $?"
     done
     echo "== server"; exec /app/bin/server' >"$scratch/full.out" 2>&1 || st=$?
   [ "$st" = "1" ] || fail "techat on a full disk ($limit) exited $st: $(cat "$scratch/full.out")"
-  [ "$(grep -c 'the disk that holds /data.* is full' "$scratch/full.out")" = "5" ] ||
+  [ "$(grep -c 'the disk that holds /data.* is full' "$scratch/full.out")" = "6" ] ||
     fail "on a full disk ($limit) techat said: $(cat "$scratch/full.out")"
-  [ "$(grep -c '^status 1$' "$scratch/full.out")" = "4" ] || fail "a command on a full disk ($limit): $(cat "$scratch/full.out")"
+  [ "$(grep -c '^status 1$' "$scratch/full.out")" = "5" ] || fail "a command on a full disk ($limit): $(cat "$scratch/full.out")"
 done
 
 step "clean up"

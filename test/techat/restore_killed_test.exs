@@ -467,6 +467,109 @@ defmodule Techat.RestoreKilledTest do
     end
   end
 
+  # Like `techatctl(ctx)`, with a shell script in place of the VM.
+  defp techatctl(ctx, script) do
+    {ctl, _code} = techatctl(ctx)
+    File.write!(Path.join(ctx.root, "bin/techat"), "#!/bin/sh\n" <> script)
+    ctl
+  end
+
+  defp python(ctx, script, args) do
+    script = Path.expand("../support/#{script}", __DIR__)
+    env = [{"TECHAT_DATA", ctx.dir}]
+    {out, 0} = System.cmd("python3", [script | args], env: env, stderr_to_stdout: true)
+    out
+  end
+
+  # The shell reads what is typed while the job runs.
+  for shell <- ["bash", "zsh"], System.find_executable(shell) do
+    test "a command stopped in the background leaves #{shell} its terminal", ctx do
+      ctl = techatctl(ctx, "trap 'exit 101' TERM; echo ready >&2; while :; do sleep 0.1; done")
+      out = python(ctx, "background_job.py", [unquote(shell), ctl])
+      assert out =~ "job ended True\n"
+      assert out =~ "typed line ran True\n"
+      assert out =~ "other job runs True\n"
+    end
+  end
+
+  # As a VM does that has not set up its signals yet.
+  test "a signal the VM loses as it starts is sent again", ctx do
+    ctl =
+      techatctl(ctx, "trap '' TERM; echo paused here; sleep 1; trap 'exit 101' TERM; echo finished
+        while :; do sleep 0.1; done")
+
+    port = open_ctl(ctx, ctl)
+    assert next_line(port) == "paused here"
+    signal(port)
+    assert next_line(port) == "finished"
+    assert_receive {^port, {:exit_status, 143}}, 5_000
+  end
+
+  test "a stop at any moment of the start of a command counts", ctx do
+    {ctl, code} = techatctl(ctx)
+
+    File.write!(code, """
+    Techat.Release.stoppable(fn -> IO.read(:stdio, :line) end, ["owner"])
+    """)
+
+    for delay <- 0..600//40 do
+      port = open_ctl(ctx, ctl)
+      Process.sleep(delay)
+      signal(port)
+      assert_receive {^port, {:exit_status, status}}, 9_000, "lost after #{delay} ms"
+      assert {delay, status} == {delay, 143}
+    end
+  end
+
+  test "a program that ignores the signal is ended all the same", ctx do
+    port = open_ctl(ctx, techatctl(ctx, "trap '' TERM; echo paused here; exec sleep 600"))
+    assert next_line(port) == "paused here"
+    signal(port)
+    assert_receive {^port, {:exit_status, 143}}, 15_000
+    said = said(port)
+    assert said =~ "techatctl was stopped before it finished."
+    assert said =~ "techatctl restore --undo"
+  end
+
+  # What it says has nowhere to go: a pipe that is full and that nobody reads.
+  test "a command stops though nobody reads what it says", ctx do
+    {ctl, code} = techatctl(ctx)
+
+    File.write!(code, """
+    Techat.Release.stoppable(fn ->
+      File.write!(Path.join(System.fetch_env!("TECHAT_DATA"), "ready"), "")
+      IO.read(:stdio, :line)
+    end, ["restore"])
+    """)
+
+    out = python(ctx, "stuck_output.py", [Path.join(ctx.dir, "ready"), "/bin/sh", ctl, "restore"])
+    assert out == "status 143\n"
+
+    # Nor does the script itself, when it has the last word.
+    ctl = techatctl(ctx, "touch \"$TECHAT_DATA/ready2\"; exec sleep 600")
+
+    out =
+      python(ctx, "stuck_output.py", [Path.join(ctx.dir, "ready2"), "/bin/sh", ctl, "restore"])
+
+    assert out == "status 143\n"
+  end
+
+  defp open_ctl(ctx, ctl) do
+    Port.open({:spawn_executable, "/bin/sh"}, [
+      :binary,
+      :exit_status,
+      :stderr_to_stdout,
+      line: 1_000,
+      env: [{~c"TECHAT_DATA", to_charlist(ctx.dir)}],
+      args: [ctl, "restore", "any"]
+    ])
+  end
+
+  defp signal(port) do
+    {:os_pid, pid} = Port.info(port, :os_pid)
+    {_, 0} = System.cmd("kill", ["-TERM", to_string(pid)])
+  end
+
   # Stopped after the nth move.
   for signal <- ["TERM", "INT", "HUP"] do
     test "techatctl restore ended by #{signal} does not exit 0, and does when it is done", ctx do

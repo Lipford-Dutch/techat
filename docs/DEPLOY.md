@@ -636,7 +636,12 @@ While a restore runs, techat does not start and `techatctl` commands that
 open the database are refused; while such a command runs, a restore is. That
 includes a `restore -` that still waits for its input: it keeps the server and
 backups out until it gets that input or is stopped. So when the container
-keeps restarting and its log says "A restore is running", look for one.
+keeps restarting and its log says "A restore is running", look for one, and
+end it with `docker stop` and its name:
+
+```bash
+docker ps --no-trunc --format '{{.Names}}: {{.Command}}' | grep techatctl
+```
 
 A `techatctl` command that you stop (Ctrl-C, `docker stop`) ends within a few
 seconds, with status 143. A restore then says whether the folder is complete

@@ -63,8 +63,8 @@ defmodule Techat.Release do
     version                             the version of techat this is
   """
 
-  # How long a stopped command gets to end by itself.
-  @stop_ms 2_000
+  # How long a stopped command tries to say so: nobody may be reading.
+  @say_ms 1_000
 
   @doc """
   Runs one `techatctl` command from its arguments, prints, and exits: 0 when
@@ -72,22 +72,36 @@ defmodule Techat.Release do
   the usage on standard error when the command was not one it knows.
   """
   def main(args \\ System.argv()) do
-    {status, device, text} = stoppable(fn -> outcome(args) end, args)
+    # What it prints is part of the work: nobody may read that either.
+    status =
+      case stoppable(fn -> args |> outcome() |> say() end, args) do
+        {_, _, _} = failed -> say(failed)
+        status -> status
+      end
 
+    System.halt(exit_status(status))
+  end
+
+  defp say({status, device, text}) do
     if text != "", do: IO.puts(device, text)
-    # `techatctl` waits for the command and takes a plain 0 for one that ended
-    # without a word (stopped as the VM started, say).
-    done = System.get_env("TECHAT_CTL_DONE")
-    System.halt(if(status == 0 and done, do: String.to_integer(done), else: status))
+    status
+  end
+
+  # `techatctl` waits for the command and takes a plain 0 or 143 for one that
+  # ended without a word (stopped as the VM started, say), so a command that
+  # has said what it had to ends with another status there.
+  defp exit_status(status) do
+    if System.get_env("TECHAT_CTL"), do: %{0 => 100, 143 => 101}[status] || status, else: status
   end
 
   @doc false
   # Runs a command so that ending it (SIGTERM, and Ctrl-C through
   # `techatctl`) works at once and is not taken for success: the VM on its own
   # stops with status 0, and not while a read or a write waits. The work is a
-  # process of its own, gone before anything is said about what it left; one
-  # inside a system call that does not return goes with the VM, a moment
-  # later. Returns what `work` does, or halts.
+  # process of its own, gone before anything is said about what it left; a
+  # system call it is in goes with the VM, a moment later. Saying it has a
+  # time limit, or a full pipe nobody reads would hold the stop. Returns what
+  # `work` does, or halts.
   def stoppable(work, args \\ ["restore"]) do
     me = self()
     {pid, ref} = spawn_monitor(fn -> send(me, {:outcome, self(), work.()}) end)
@@ -97,16 +111,22 @@ defmodule Techat.Release do
         ended = Process.monitor(pid)
         Process.exit(pid, :kill)
 
+        receive do: ({:DOWN, ^ended, _, _, _} -> :ok)
+
+        {_, said} =
+          spawn_monitor(fn ->
+            parts = ["techatctl was stopped before it finished." | stopped(args)]
+            IO.puts(:stderr, Enum.join(parts, " "))
+          end)
+
         receive do
-          {:DOWN, ^ended, _, _, _} -> :ok
+          {:DOWN, ^said, _, _, _} -> :ok
         after
-          @stop_ms -> :ok
+          @say_ms -> :ok
         end
 
-        said = Enum.join(["techatctl was stopped before it finished." | stopped(args)], " ")
-        IO.puts(:stderr, said)
-        # Without waiting for what it has still to write: nobody may read it.
-        :erlang.halt(143, flush: false)
+        # Without waiting for what is still to be written.
+        :erlang.halt(exit_status(143), flush: false)
       end)
 
     receive do
@@ -120,7 +140,7 @@ defmodule Techat.Release do
         Process.sleep(:infinity)
 
       {:DOWN, ^ref, _, _, reason} ->
-        {1, :stderr, "The command failed: #{one_line(Exception.format_exit(reason))}"}
+        {1, :stderr, reason |> ended_by() |> failure()}
     end
   end
 
@@ -155,6 +175,16 @@ defmodule Techat.Release do
   rescue
     error -> {1, :stderr, failure(Exception.message(error))}
   end
+
+  # A process the work was linked to (Ecto runs migrations in one) took it
+  # along. The first line of an exit's text only says that it was an error.
+  defp ended_by({%{__exception__: true} = error, stack}) when is_list(stack),
+    do: Exception.message(error)
+
+  defp ended_by({reason, {module, _call, args}}) when is_atom(module) and is_list(args),
+    do: ended_by(reason)
+
+  defp ended_by(reason), do: Exception.format_exit(reason)
 
   @doc false
   # On a full disk the database fails in many ways, none of which says so.

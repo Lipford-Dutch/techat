@@ -13,7 +13,9 @@ defmodule Techat.Disk do
   def full?(dir) do
     probe = Path.join(dir, ".space-" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower))
     written = File.write(probe, :binary.copy("x", 4096), [:exclusive, :sync])
-    File.rm(probe)
+    # With what a techat killed at this point left: no more than 4 KB each.
+    # Not before, or the space that gives back would hide a full disk.
+    for path <- Path.wildcard(Path.join(dir, ".space-*"), match_dot: true), do: File.rm(path)
     written in [{:error, :enospc}, {:error, :edquot}]
   end
 end
