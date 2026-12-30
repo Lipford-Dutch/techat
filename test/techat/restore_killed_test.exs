@@ -530,6 +530,16 @@ defmodule Techat.RestoreKilledTest do
                {"No backup was made: standard output could not be written (enospc).\n", "1\n"}
     end
 
+    # Open already, and not to be opened again for writing (#241).
+    File.write!(Path.join(ctx.root, "not-ours"), "as it was")
+    File.chmod!(Path.join(ctx.root, "not-ours"), 0o400)
+
+    assert run.(~s(1<"$1/not-ours")) ==
+             {"No backup was made: standard output could not be opened (eacces); " <>
+                "give a file name instead.\n", "1\n"}
+
+    assert File.read!(Path.join(ctx.root, "not-ours")) == "as it was"
+
     # Nothing is left behind in the data folder.
     assert Path.wildcard(Path.join(ctx.dir, ".backup-*"), match_dot: true) == []
   end

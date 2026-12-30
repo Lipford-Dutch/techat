@@ -122,26 +122,17 @@ defmodule Techat.Backup do
   end
 
   defp deliver(archive, :stdout, _staging) do
-    {:ok, out} = File.open("/dev/stdout", [:write, :binary, :raw])
-
-    # `IO.binwrite/2` raises what this returns.
-    try do
-      archive
-      |> File.stream!(65_536)
-      |> Enum.reduce_while(:ok, fn part, :ok ->
-        case :file.write(out, part) do
-          :ok ->
-            {:cont, :ok}
-
-          {:error, :epipe} ->
-            {:halt, {:error, :not_read}}
-
-          {:error, reason} ->
-            {:halt, {:error, "standard output could not be written (#{reason})"}}
+    case File.open("/dev/stdout", [:write, :binary, :raw]) do
+      {:ok, out} ->
+        try do
+          write_out(archive, out)
+        after
+          File.close(out)
         end
-      end)
-    after
-      File.close(out)
+
+      # Such as a file the user may not write, or on Linux a socket.
+      {:error, reason} ->
+        {:error, "standard output could not be opened (#{reason}); give a file name instead"}
     end
   end
 
@@ -175,6 +166,24 @@ defmodule Techat.Backup do
           File.rm(partial)
         end
     end
+  end
+
+  # `IO.binwrite/2` raises what `:file.write/2` returns.
+  defp write_out(archive, out) do
+    archive
+    |> File.stream!(65_536)
+    |> Enum.reduce_while(:ok, fn part, :ok ->
+      case :file.write(out, part) do
+        :ok ->
+          {:cont, :ok}
+
+        {:error, :epipe} ->
+          {:halt, {:error, :not_read}}
+
+        {:error, reason} ->
+          {:halt, {:error, "standard output could not be written (#{reason})"}}
+      end
+    end)
   end
 
   defp link_or_rename(partial, target) do
