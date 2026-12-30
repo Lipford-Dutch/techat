@@ -170,6 +170,13 @@ pub fn validate_and_normalize_origin(raw: &str) -> Result<String, String> {
         .split_once("://")
         .map(|(_, rest)| rest.strip_suffix('/').unwrap_or(rest))
         .unwrap_or_default();
+    // The full stops the parser takes for a period.
+    if typed.contains(['。', '．', '｡']) {
+        return Err(
+            "Use a period (.) between the parts of the server name (for example, https://techat.example.org)."
+                .to_string(),
+        );
+    }
     if typed.is_empty()
         || typed.contains(['/', '\\', '@'])
         || trimmed.contains(char::is_control)
@@ -197,15 +204,21 @@ fn disguised_host(typed: &str, host: &Host<&str>) -> bool {
     match host {
         // The parser also takes 127.1, 0x7f000001 and 2130706433.
         Host::Ipv4(ip) => typed_host != ip.to_string(),
-        // Only upper case may differ, except in an international name, which
-        // the parser turns into its xn-- form. One with no such label was a
-        // plain name in look-alike characters.
+        // Only upper case may differ, except in an international label, which
+        // the parser turns into its xn-- form.
         Host::Domain(name) if typed_host.is_ascii() => !typed_host.eq_ignore_ascii_case(name),
-        Host::Domain(name) => {
-            typed_host.contains('%') || !name.split('.').any(|label| label.starts_with("xn--"))
-        }
+        Host::Domain(_) => typed_host.contains('%') || typed_host.chars().any(stands_for_ascii),
         Host::Ipv6(_) => false,
     }
+}
+
+/// Whether the parser takes `c` for plain ASCII characters or drops it: a
+/// full-width letter, a ligature, a soft hyphen, another kind of full stop.
+/// A letter of an international name makes its label an xn-- one instead.
+fn stands_for_ascii(c: char) -> bool {
+    !c.is_ascii()
+        && Url::parse(&format!("https://a{c}a"))
+            .is_ok_and(|url| url.host_str().is_some_and(|host| !host.starts_with("xn--")))
 }
 
 /// Extracts the canonical `scheme://host[:port]` origin from an http(s) URL.
@@ -224,18 +237,40 @@ pub fn canonical_http_origin(url: &Url) -> Option<String> {
     })
 }
 
-/// Returns true if `url` is one of Tauri's built-in bundled UI origins,
-/// which never have a port or credentials.
+/// Returns true if `url` is the app's own page, at the address Tauri serves it
+/// on this system.
+/// The empty page the window starts from counts as the app's own too.
 pub fn is_bundled_ui_url(url: &Url) -> bool {
-    if !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
-        return false;
+    if url.as_str() == "about:blank" {
+        return true;
     }
-    match url.scheme() {
-        "tauri" => url.host_str() == Some("localhost"),
-        "http" | "https" => url.host_str() == Some("tauri.localhost"),
-        "about" => url.as_str() == "about:blank",
-        _ => false,
-    }
+    is_launcher_on(cfg!(windows), url)
+}
+
+/// Whether `url` is where Tauri serves the launcher on Windows, or on every
+/// other system. That address never has a port or credentials.
+fn is_launcher_on(windows: bool, url: &Url) -> bool {
+    let launcher = if windows {
+        ("http", "tauri.localhost")
+    } else {
+        ("tauri", "localhost")
+    };
+    (url.scheme(), url.host_str().unwrap_or_default()) == launcher
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
+/// Whether `url` has the host name Tauri keeps for the launcher, on any system.
+fn is_reserved_host(url: &Url) -> bool {
+    url.host_str()
+        .is_some_and(|host| host.trim_end_matches('.') == "tauri.localhost")
+}
+
+/// Whether `url` may open in the system browser: `http` or `https`, without a
+/// user name or password, and not on the launcher's host name.
+pub fn may_open_in_browser(url: &Url) -> bool {
+    canonical_http_origin(url).is_some() && !is_reserved_host(url)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,7 +285,8 @@ pub enum NavigationDecision {
 /// which (wry 0.58 passes the address alone; on Windows, WebView2 asks only
 /// for the top page), so the rule is the same for both:
 ///
-/// - Built-in Tauri UI origins are always allowed so the launcher/switcher works.
+/// - The launcher's address on this system is always allowed so the launcher/switcher works.
+///   Any other address on its host name is blocked.
 /// - `http`/`https` URLs without embedded credentials matching `allowed_app_origin`
 ///   stay inside the webview.
 /// - Everything else is refused, and nothing is opened anywhere: a page (or
@@ -286,8 +322,12 @@ pub fn evaluate_new_window(target: &Url, allowed_app_origin: Option<&str>) -> Na
 }
 
 /// For an `http` or `https` address without a user name or password:
-/// whether it is on the server in use. None for anything else.
+/// whether it is on the server in use. None for anything else, and for the
+/// launcher's host name.
 fn web_target(target: &Url, allowed_app_origin: Option<&str>) -> Option<bool> {
+    if is_reserved_host(target) {
+        return None;
+    }
     let origin = canonical_http_origin(target)?;
     Some(allowed_app_origin == Some(origin.as_str()))
 }
@@ -413,10 +453,12 @@ fn normalize_profile_name(raw_name: &str, canonical_origin: &str) -> String {
 
 impl ProfileStore {
     pub fn load(path: &Path) -> Self {
-        let Ok(raw) = fs::read_to_string(path) else {
+        let Ok(raw) = fs::read(path) else {
             return Self::default();
         };
-        let Ok(mut store) = serde_json::from_str::<Self>(&raw) else {
+        let Ok(mut store) = serde_json::from_slice::<Self>(&raw) else {
+            // Kept beside it: the next save would write over the saved servers.
+            let _ = fs::copy(path, path.with_extension("json.bad"));
             return Self::default();
         };
 
@@ -582,14 +624,18 @@ impl ProfileStore {
         Ok(ServerProfile::from(&*rec))
     }
 
-    /// Removes a remote profile and saves the rest to `path`. When the save
-    /// fails the profile stays, so the caller can report it and try again.
-    pub fn remove_remote_and_save(&mut self, id: &str, path: &Path) -> Result<bool, String> {
+    /// Makes `change` and saves the list to `path`. When either fails nothing
+    /// has changed, so the caller can report it and try again.
+    pub fn change_and_save<T>(
+        &mut self,
+        path: &Path,
+        change: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
         let mut next = self.clone();
-        let was_active = next.remove_remote(id)?;
+        let result = change(&mut next)?;
         next.save(path)?;
         *self = next;
-        Ok(was_active)
+        Ok(result)
     }
 
     /// Removes a remote profile. Returns `Ok(true)` if the removed profile was active
@@ -717,35 +763,29 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rejects_invalid_or_unsafe_urls() {
-        let bad = [
-            "",
-            "   ",
-            "techat.example.org",
-            "http://techat.example.org",
-            "http://192.168.1.50:3000",
-            "javascript:alert(1)",
-            "file:///etc/passwd",
-            "data:text/html,<script>alert(1)</script>",
-            "ftp://techat.example.org",
-            "tauri://localhost",
-            "https://user:pass@techat.example.org",
-            "https://user@techat.example.org",
-            "https://techat.example.org/projects",
-            "https://techat.example.org/projects/1",
-            "https://techat.example.org/?next=/admin",
-            "https://techat.example.org/#section",
-            "http://localhost:3000/projects",
-            "http://127.0.0.1:3000?a=1",
-        ];
-        for input in bad {
-            assert!(
-                validate_and_normalize_origin(input).is_err(),
-                "expected '{input}' to be rejected"
-            );
-        }
-    }
+    /// Other spellings of 127.0.0.1 and of techat.example.org.
+    const DISGUISED_HOSTS: [&str; 19] = [
+        "https://127.1",
+        "https://127.0.1:8443",
+        "https://0x7f000001",
+        "https://0x7f.0.0.1",
+        "https://0177.0.0.1",
+        "https://2130706433",
+        "https://127.0.0.1.",
+        "https://%31%32%37.0.0.1",
+        "https://１２７.0.0.1",
+        "https://%74echat.example.org",
+        "https://techat%2Eexample.org",
+        "https://ｔechat.example.org",
+        "https://te\u{ad}chat.example.org",
+        // Beside, or inside, a genuine international name.
+        "https://ｔechat.bücher.example",
+        "https://te\u{ad}chat.bücher.example",
+        "https://bücher.ｔechat.example",
+        "https://techat。bücher.example",
+        "https://bü\u{ad}cher.example",
+        "https://büｃher.example",
+    ];
 
     #[test]
     fn rejects_disguised_and_reserved_origins() {
@@ -779,28 +819,14 @@ mod tests {
         }
     }
 
-    /// Other spellings of 127.0.0.1 and of techat.example.org.
-    const DISGUISED_HOSTS: [&str; 13] = [
-        "https://127.1",
-        "https://127.0.1:8443",
-        "https://0x7f000001",
-        "https://0x7f.0.0.1",
-        "https://0177.0.0.1",
-        "https://2130706433",
-        "https://127.0.0.1.",
-        "https://%31%32%37.0.0.1",
-        "https://１２７.0.0.1",
-        "https://%74echat.example.org",
-        "https://techat%2Eexample.org",
-        "https://ｔechat.example.org",
-        "https://te\u{ad}chat.example.org",
-    ];
-
     #[test]
     fn a_disguised_host_is_never_added_saved_over_another_or_loaded() {
         let mut store = ProfileStore::default();
         let good = store
-            .add_remote("Good", "https://chat.example.org")
+            .add_remote("Good", "https://team.example.org")
+            .unwrap();
+        let bucher = store
+            .add_remote("International", "https://team.bücher.example")
             .unwrap();
         for input in DISGUISED_HOSTS {
             assert!(store.add_remote("Bad", input).is_err(), "added {input}");
@@ -809,8 +835,11 @@ mod tests {
                 "edited to {input}"
             );
         }
-        assert_eq!(store.remote_profiles.len(), 1);
-        assert_eq!(store.remote_profiles[0].url, "https://chat.example.org");
+        let kept = store.remote_profiles.clone();
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].url, "https://team.example.org");
+        assert_eq!(kept[1].id, bucher.id);
+        assert_eq!(kept[1].url, "https://team.xn--bcher-kva.example");
 
         // The same addresses in a hand-edited file.
         for (i, input) in DISGUISED_HOSTS.iter().enumerate() {
@@ -824,10 +853,206 @@ mod tests {
         let path = temp_config_path("disguised");
         store.save(&path).unwrap();
         let loaded = ProfileStore::load(&path);
-        assert_eq!(loaded.remote_profiles.len(), 1);
-        assert_eq!(loaded.remote_profiles[0].id, good.id);
+        assert_eq!(loaded.remote_profiles, kept);
+        assert_eq!(loaded.rejected_profiles.len(), DISGUISED_HOSTS.len());
         assert_eq!(loaded.active_profile_id, LOCAL_PROFILE_ID);
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn ordinary_hosts_are_accepted_over_https() {
+        for (input, origin) in [
+            ("https://Techat.Example.ORG", "https://techat.example.org"),
+            ("https://techat.example.org.", "https://techat.example.org."),
+            ("https://127.0.0.1:8443", "https://127.0.0.1:8443"),
+            ("https://192.168.1.50", "https://192.168.1.50"),
+            ("https://bücher.example", "https://xn--bcher-kva.example"),
+            (
+                "https://BÜCHER.example:8443",
+                "https://xn--bcher-kva.example:8443",
+            ),
+            (
+                "https://Techat.Bücher.example",
+                "https://techat.xn--bcher-kva.example",
+            ),
+            // The same name typed as u and a combining mark.
+            (
+                "https://bu\u{308}cher.example",
+                "https://xn--bcher-kva.example",
+            ),
+            ("https://例え.テスト", "https://xn--r8jz45g.xn--zckzah"),
+            (
+                "https://xn--bcher-kva.example",
+                "https://xn--bcher-kva.example",
+            ),
+            ("https://[::1]", "https://[::1]"),
+            ("https://[2001:DB8::1]:8443/", "https://[2001:db8::1]:8443"),
+        ] {
+            assert_eq!(
+                validate_and_normalize_origin(input).as_deref(),
+                Ok(origin),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_full_stop_between_labels_gets_a_hint() {
+        for input in ["https://例え。jp", "https://例え．jp", "https://例え｡jp"] {
+            let error = validate_and_normalize_origin(input).unwrap_err();
+            assert!(error.contains("Use a period (.)"), "{input}: {error}");
+        }
+        assert_eq!(
+            validate_and_normalize_origin("https://例え.jp").as_deref(),
+            Ok("https://xn--r8jz45g.jp")
+        );
+        // Any other refusal keeps the general message.
+        let error = validate_and_normalize_origin("https://127.1").unwrap_err();
+        assert!(!error.contains("period"), "{error}");
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_saved_is_not_made() {
+        let path = temp_config_path("failed-change");
+        // A folder where the file goes makes the save fail.
+        fs::create_dir_all(path.join("keep")).unwrap();
+        let mut store = ProfileStore::default();
+        let id = store
+            .add_remote("Team", "https://techat.example.org")
+            .unwrap()
+            .id;
+        store.select_profile(&id).unwrap();
+        let before = store.clone();
+
+        type Change = fn(&mut ProfileStore, &str) -> Result<(), String>;
+        let changes: [Change; 3] = [
+            |s, _| s.add_remote("New", "https://new.example.org").map(drop),
+            |s, id| {
+                s.update_remote(id, "Renamed", "https://new.example.org")
+                    .map(drop)
+            },
+            |s, id| s.remove_remote(id).map(drop),
+        ];
+        for change in changes {
+            assert!(store.change_and_save(&path, |s| change(s, &id)).is_err());
+            assert_eq!(store, before);
+        }
+
+        // Once the list can be saved, the same change goes through.
+        fs::remove_dir_all(&path).unwrap();
+        assert_eq!(
+            store.change_and_save(&path, |s| s.remove_remote(&id)),
+            Ok(true)
+        );
+        assert!(ProfileStore::load(&path).find_profile(&id).is_none());
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_list_saved_by_v1_5_0_loads_and_saves_unchanged() {
+        // As v1.5.0 writes it: its field order, spacing and address spelling.
+        let saved = r#"{
+  "version": 1,
+  "active_profile_id": "remote-0000000000000002",
+  "remote_profiles": [
+    {
+      "id": "remote-0000000000000001",
+      "name": "Team",
+      "url": "https://techat.example.org"
+    },
+    {
+      "id": "remote-0000000000000002",
+      "name": "Port",
+      "url": "https://techat.example.org:8443"
+    },
+    {
+      "id": "remote-0000000000000003",
+      "name": "Dot",
+      "url": "https://techat.example.org."
+    },
+    {
+      "id": "remote-0000000000000004",
+      "name": "International",
+      "url": "https://xn--bcher-kva.example"
+    },
+    {
+      "id": "remote-0000000000000005",
+      "name": "IPv4",
+      "url": "https://192.168.1.50"
+    },
+    {
+      "id": "remote-0000000000000006",
+      "name": "IPv6",
+      "url": "https://[2001:db8::1]:8443"
+    },
+    {
+      "id": "remote-0000000000000007",
+      "name": "Dev",
+      "url": "http://localhost:3000"
+    },
+    {
+      "id": "remote-0000000000000008",
+      "name": "Dev by number",
+      "url": "http://127.0.0.1"
+    }
+  ]
+}"#;
+        let path = temp_config_path("v1.5.0");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, saved).unwrap();
+        let store = ProfileStore::load(&path);
+        assert_eq!(store.remote_profiles.len(), 8);
+        assert_eq!(
+            store.startup_profile().unwrap().id,
+            "remote-0000000000000002"
+        );
+        store.save(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_failed_save_leaves_no_file_behind() {
+        let path = temp_config_path("failed-save");
+        // A folder where the file goes makes the save fail.
+        fs::create_dir_all(path.join("keep")).unwrap();
+        assert!(ProfileStore::default().save(&path).is_err());
+        let left: Vec<_> = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["server-profiles.json"]);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn rejects_invalid_or_unsafe_urls() {
+        let bad = [
+            "",
+            "   ",
+            "techat.example.org",
+            "http://techat.example.org",
+            "http://192.168.1.50:3000",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,<script>alert(1)</script>",
+            "ftp://techat.example.org",
+            "tauri://localhost",
+            "https://user:pass@techat.example.org",
+            "https://user@techat.example.org",
+            "https://techat.example.org/projects",
+            "https://techat.example.org/projects/1",
+            "https://techat.example.org/?next=/admin",
+            "https://techat.example.org/#section",
+            "http://localhost:3000/projects",
+            "http://127.0.0.1:3000?a=1",
+        ];
+        for input in bad {
+            assert!(
+                validate_and_normalize_origin(input).is_err(),
+                "expected '{input}' to be rejected"
+            );
+        }
     }
 
     /// A list saved by a version that accepted `https://127.1`, in use.
@@ -931,53 +1156,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn ordinary_hosts_are_accepted_over_https() {
-        for (input, origin) in [
-            ("https://TeChat.Example.ORG", "https://techat.example.org"),
-            ("https://techat.example.org.", "https://techat.example.org."),
-            ("https://127.0.0.1:8443", "https://127.0.0.1:8443"),
-            ("https://192.168.1.50", "https://192.168.1.50"),
-            ("https://bücher.example", "https://xn--bcher-kva.example"),
-            (
-                "https://BÜCHER.example:8443",
-                "https://xn--bcher-kva.example:8443",
-            ),
-            (
-                "https://xn--bcher-kva.example",
-                "https://xn--bcher-kva.example",
-            ),
-            ("https://[::1]", "https://[::1]"),
-            ("https://[2001:DB8::1]:8443/", "https://[2001:db8::1]:8443"),
-        ] {
-            assert_eq!(
-                validate_and_normalize_origin(input).as_deref(),
-                Ok(origin),
-                "{input}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_bundled_page_has_no_port_or_credentials() {
-        for (url, bundled) in [
-            ("tauri://localhost/index.html", true),
-            ("http://tauri.localhost/index.html", true),
-            ("https://tauri.localhost/index.html", true),
-            ("http://tauri.localhost:8080/index.html", false),
-            ("https://tauri.localhost:8443/", false),
-            ("http://user@tauri.localhost/", false),
-            ("http://user:pw@tauri.localhost/", false),
-            ("tauri://localhost:1/", false),
-        ] {
-            assert_eq!(
-                is_bundled_ui_url(&Url::parse(url).unwrap()),
-                bundled,
-                "{url}"
-            );
-        }
-    }
-
     // Two elements with one id share the first one's handlers, and the
     // second does nothing: Download on the error page was such a button.
     #[test]
@@ -1006,28 +1184,6 @@ mod tests {
         let (_, failed) = remove.split_once("} catch (err) {").unwrap();
         let (failed, _) = failed.split_once('}').unwrap();
         assert!(failed.contains("showMessage(listError, err);"), "{failed}");
-    }
-
-    #[test]
-    fn a_failed_remove_keeps_the_server_for_another_try() {
-        let path = temp_config_path("failed-remove");
-        let dir = path.parent().unwrap();
-        // A folder where the file goes makes the save fail.
-        fs::create_dir_all(path.join("keep")).unwrap();
-        let mut store = ProfileStore::default();
-        let id = store
-            .add_remote("Team chat", "https://techat.example.org")
-            .unwrap()
-            .id;
-        store.select_profile(&id).unwrap();
-
-        assert!(store.remove_remote_and_save(&id, &path).is_err());
-        assert_eq!(store.active_profile().id, id);
-
-        fs::remove_dir_all(&path).unwrap();
-        assert_eq!(store.remove_remote_and_save(&id, &path), Ok(true));
-        assert!(ProfileStore::load(&path).find_profile(&id).is_none());
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[cfg(unix)]
@@ -1114,6 +1270,49 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_list_is_kept_beside_the_new_one() {
+        let path = temp_config_path("unreadable");
+        let kept = path.with_extension("json.bad");
+        let mut store = ProfileStore::default();
+        store
+            .add_remote("Team", "https://team.example.org")
+            .unwrap();
+        store.save(&path).unwrap();
+        let list = fs::read_to_string(&path).unwrap();
+
+        // A list the app can read stays as it is, with no copy.
+        assert_eq!(ProfileStore::load(&path).remote_profiles.len(), 1);
+        assert_eq!(fs::read_to_string(&path).unwrap(), list);
+        assert!(!kept.exists());
+
+        // Cut short, not text, not JSON, or a value of the wrong kind: the app
+        // starts with no saved servers. The copy is of the last list it could
+        // not read, byte for byte.
+        let half = &list.as_bytes()[..list.len() / 2];
+        let mut damaged = list.clone().into_bytes();
+        damaged[list.find("Team").unwrap()] = 0xff; // no longer UTF-8
+        let wrong_kind = br#"{"remote_profiles": "none"}"#;
+        for unreadable in [half, &damaged, b"", b"not a list", wrong_kind] {
+            fs::write(&path, unreadable).unwrap();
+            let mut started = ProfileStore::load(&path);
+            assert!(started.remote_profiles.is_empty(), "{unreadable:?}");
+            assert_eq!(started.active_profile_id, LOCAL_PROFILE_ID);
+            assert_eq!(fs::read(&path).unwrap(), unreadable);
+            assert_eq!(fs::read(&kept).unwrap(), unreadable);
+
+            // The next save writes a new list and leaves the copy alone.
+            started
+                .add_remote("New", "https://new.example.org")
+                .unwrap();
+            started.save(&path).unwrap();
+            assert_eq!(ProfileStore::load(&path).remote_profiles.len(), 1);
+            assert_eq!(fs::read(&kept).unwrap(), unreadable);
+        }
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
     fn corrupt_or_invalid_persisted_file_falls_back_safely() {
         let path = temp_config_path("corrupt");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1148,22 +1347,83 @@ mod tests {
         }
     }
 
+    /// The app's own page, as Tauri serves it on this system.
+    const LAUNCHER_PAGE: &str = if cfg!(windows) {
+        "http://tauri.localhost/index.html?view=switcher"
+    } else {
+        "tauri://localhost/index.html?view=switcher"
+    };
+
+    #[test]
+    fn the_launcher_has_one_address_on_each_system() {
+        for (input, on_windows, elsewhere) in [
+            ("tauri://localhost/index.html", false, true),
+            ("http://tauri.localhost/index.html", true, false),
+            ("https://tauri.localhost/index.html", false, false),
+            ("http://tauri.localhost:8080/index.html", false, false),
+            ("https://tauri.localhost:8443/", false, false),
+            ("http://tauri.localhost./", false, false),
+            ("http://user@tauri.localhost/", false, false),
+            ("http://user:pw@tauri.localhost/", false, false),
+            ("tauri://localhost:1/", false, false),
+            ("tauri://user@localhost/", false, false),
+            ("tauri://tauri.localhost/", false, false),
+            ("http://localhost/", false, false),
+        ] {
+            let url = Url::parse(input).unwrap();
+            assert_eq!(is_launcher_on(true, &url), on_windows, "{input}");
+            assert_eq!(is_launcher_on(false, &url), elsewhere, "{input}");
+        }
+        assert!(is_bundled_ui_url(&Url::parse(LAUNCHER_PAGE).unwrap()));
+    }
+
+    #[test]
+    fn any_other_address_like_the_launchers_opens_nowhere() {
+        let other_system = if cfg!(windows) {
+            "tauri://localhost/x"
+        } else {
+            "http://tauri.localhost/x"
+        };
+        for input in [
+            other_system,
+            "https://tauri.localhost/x",
+            "http://tauri.localhost:8080/",
+            "https://TAURI.localhost./",
+        ] {
+            let url = Url::parse(input).unwrap();
+            let own_origin = canonical_http_origin(&url);
+            for active in [None, Some("https://app.example.org"), own_origin.as_deref()] {
+                assert_eq!(
+                    evaluate_navigation(&url, active),
+                    NavigationDecision::Block,
+                    "{input}"
+                );
+                assert_eq!(
+                    evaluate_new_window(&url, active),
+                    NavigationDecision::Block,
+                    "{input}"
+                );
+            }
+            assert!(!may_open_in_browser(&url), "{input}");
+        }
+        for (input, opens) in [
+            ("https://example.org/a?b=1", true),
+            ("http://127.0.0.1:4000/", true),
+            ("https://user@example.org/", false),
+            ("mailto:sam@example.org", false),
+            ("file:///etc/passwd", false),
+        ] {
+            let url = Url::parse(input).unwrap();
+            assert_eq!(may_open_in_browser(&url), opens, "{input}");
+        }
+    }
+
     #[test]
     fn a_navigation_of_any_frame_stays_on_the_server_and_never_opens_outside() {
         let allowed = Some("https://techat.example.org");
 
         assert_eq!(
-            evaluate_navigation(
-                &Url::parse("tauri://localhost/index.html").unwrap(),
-                allowed
-            ),
-            NavigationDecision::AllowInWebview
-        );
-        assert_eq!(
-            evaluate_navigation(
-                &Url::parse("http://tauri.localhost/index.html").unwrap(),
-                allowed
-            ),
+            evaluate_navigation(&Url::parse(LAUNCHER_PAGE).unwrap(), allowed),
             NavigationDecision::AllowInWebview
         );
         assert_eq!(
@@ -1414,10 +1674,7 @@ mod tests {
     #[test]
     fn navigation_without_active_origin_keeps_only_bundled_ui() {
         assert_eq!(
-            evaluate_navigation(
-                &Url::parse("tauri://localhost/index.html?view=switcher").unwrap(),
-                None
-            ),
+            evaluate_navigation(&Url::parse(LAUNCHER_PAGE).unwrap(), None),
             NavigationDecision::AllowInWebview
         );
         assert_eq!(

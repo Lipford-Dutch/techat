@@ -40,6 +40,7 @@ shots="${BROWSER_CHECK_SCREENSHOTS:-$scratch/screenshots}"
 app_pid=""
 status=1
 cleanup() {
+  local code=$?
   stop_app
   if [ "$status" = 0 ] || [ "$shots" != "$scratch/screenshots" ] || [ ! -d "$shots" ]; then
     rm -rf "$scratch"
@@ -47,6 +48,10 @@ cleanup() {
     find "$scratch" -mindepth 1 -maxdepth 1 ! -name screenshots -exec rm -rf {} +
   fi
   if [ "$status" != 0 ] && [ -d "$shots" ]; then echo "browser-check: screenshots in $shots" >&2; fi
+  # The bash of macOS ends with 0 when a variable is not set and there is a
+  # trap, so only a run whose checks passed (status) has passed.
+  [ "$status" = 0 ] || [ "$code" -ne 0 ] || code=1
+  exit "$code"
 }
 trap cleanup EXIT
 

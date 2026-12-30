@@ -43,7 +43,15 @@ cleanup() {
   docker image rm -f "$image" >/dev/null 2>&1 || true
   rm -rf "$scratch"
 }
-trap cleanup EXIT
+# The bash of macOS ends with 0 when a variable is not set and there is a trap.
+# The trap is taken off at the end, so when it runs the check has not passed.
+stopped_early() {
+  local status=$?
+  cleanup
+  [ "$status" -ne 0 ] || status=1
+  exit "$status"
+}
+trap stopped_early EXIT
 # Any command that fails outside a check still says where.
 trap 'echo "docker-check: FAIL: the command at line $LINENO failed" >&2' ERR
 
