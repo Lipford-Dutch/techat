@@ -251,7 +251,7 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
   # Waits until the worker has nothing left to do.
   defp idle(ms \\ 20_000) do
     case :sys.get_state(Thumbnailer) do
-      %{running: nil, waiting: 0, unsettled: [], retry: nil, rescan: nil} -> :ok
+      %{running: nil, waiting: 0, unsettled: [], owed: [], retry: nil, rescan: nil} -> :ok
       state when ms <= 0 -> flunk("still busy: #{inspect(state)}")
       _ -> Process.sleep(10) && idle(ms - 10)
     end
@@ -579,6 +579,39 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
 
     assert %{owed: []} = :sys.get_state(Thumbnailer)
   end
+
+  test "a worker catching up with many images makes others and answers in between (#212)", ctx do
+    thumbnail_config(max_queue: 5, max_queue_per_member: 3, retry_ms: 60_000)
+    serve()
+    :sys.suspend(Thumbnailer)
+    messages = for _ <- 1..12, do: post(ctx, for(_ <- 1..5, do: image(:png, 16, 8)))
+    while_locked(ctx, fn -> :sys.resume(Thumbnailer) end, fn -> :sys.get_state(Thumbnailer) end)
+
+    owed = length(:sys.get_state(Thumbnailer).owed)
+    release_jobs = hold_jobs()
+    worker = Process.whereis(Thumbnailer)
+    :erlang.suspend_process(worker)
+    # The database is free. Asked twice, it still catches up only once.
+    send(Thumbnailer, :retry)
+    send(Thumbnailer, :look_again)
+    # Asks after each of the two.
+    asked = Task.async(fn -> :sys.get_state(Thumbnailer) end)
+    assert eventually(fn -> mailbox(worker) == 3 end, 1_000, 5)
+    :erlang.resume_process(worker)
+
+    state = Task.await(asked)
+    assert length(state.owed) == owed - 1
+    assert state.running != nil
+    assert_receive {:held, job, _id}
+    release_jobs.()
+    Process.exit(job, :kill)
+
+    idle()
+    outcomes = for message <- messages, outcome <- outcomes(rows(message)), do: outcome
+    assert Enum.frequencies(outcomes) == %{{"made", nil} => 59, {"none", "crashed"} => 1}
+  end
+
+  defp mailbox(pid), do: pid |> Process.info(:message_queue_len) |> elem(1)
 
   test "more images than one batch reads are all made (#208)", ctx do
     thumbnail_config(max_queue: 1)
@@ -1605,6 +1638,35 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       for message <- [last | messages], do: assert(outcomes(rows(message)) == [{"made", nil}])
     end
 
+    # It marks two for the first message: the one that found the database busy,
+    # and the first of those that waited behind it.
+    for {place, marked} <- [{"at its first image", 2}, {"part way", 20}] do
+      test "as it catches up with many images, #{place}, loses none of them (#212)", ctx do
+        thumbnail_config(max_queue: 5, max_queue_per_member: 3, retry_ms: 60_000)
+        serve()
+        release_jobs = hold_jobs()
+        :sys.suspend(Thumbnailer)
+        messages = for _ <- 1..12, do: post(ctx, for(_ <- 1..5, do: image(:png, 16, 8)))
+        look = fn -> :sys.get_state(Thumbnailer) end
+        while_locked(ctx, fn -> :sys.resume(Thumbnailer) end, look)
+        assert length(look.().owed) > unquote(marked) + 10
+
+        stop_after_marking(unquote(marked))
+        release_jobs.()
+
+        # The stop came before the rest were marked one by one.
+        refute_received {:marked, unquote(marked + 1)}
+        uploads = Enum.flat_map(messages, &rows/1)
+        assert Enum.uniq(outcomes(uploads)) == [{"none", "queue_full"}]
+
+        renders = watch_renders()
+        serve()
+        idle()
+        assert Enum.uniq(outcomes(Enum.flat_map(messages, &rows/1))) == [{"made", nil}]
+        assert Enum.sort(renders.()) == Enum.map(uploads, & &1.id)
+      end
+    end
+
     test "leaves what the server before it left, and what a worker died making", ctx do
       left = left_by_last_server(ctx)
 
@@ -1695,6 +1757,48 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
         assert outcomes([upload]) == [unquote(Macro.escape(first))]
       end
     end
+  end
+
+  # Has the worker catch up, and be told to stop as it marks its nth image.
+  # The test is sent `{:marked, i}` for each image it marks by itself.
+  defp stop_after_marking(n) do
+    test = self()
+    worker = Process.whereis(Thumbnailer)
+    count = :counters.new(1, [])
+    id = "stop-#{System.unique_integer()}"
+
+    :telemetry.attach(
+      id,
+      [:techat, :repo, :query],
+      fn _, _, %{query: query, params: params}, _ ->
+        # The stop's own update is for every row at once.
+        if self() == worker and query =~ ~r/^UPDATE "uploads".*"id" = \?/ and
+             "queue_full" in params do
+          :counters.add(count, 1, 1)
+          marked = :counters.get(count, 1)
+          send(test, {:marked, marked})
+          if marked == n, do: receive(do: (:go_on -> :ok))
+        end
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+    send(worker, :retry)
+    assert_receive {:marked, ^n}, 5_000
+
+    # Goes on once the stop is in its mailbox, ahead of its next image.
+    spawn_link(fn ->
+      told? = fn ->
+        {:messages, messages} = Process.info(worker, :messages)
+        Enum.any?(messages, &match?({:EXIT, _, :shutdown}, &1))
+      end
+
+      assert eventually(told?, 4_000, 1)
+      send(worker, :go_on)
+    end)
+
+    stop_supervised!(Thumbnailer)
   end
 
   # Holds the next render until the function returned is called.

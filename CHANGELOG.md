@@ -8,6 +8,7 @@ What changed in each version of techat. The version is in `VERSION`.
 
 - Any signal that would end `techatctl` now stops its command first, and a stop still works when the system cannot start another process.
 - A data folder whose name has brackets or braces works like any other.
+- When many images were posted while the database was busy, previews no longer pause while the server catches up with them. (#212)
 
 ## 1.5.2
 

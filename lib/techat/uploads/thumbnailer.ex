@@ -37,7 +37,9 @@ defmodule Techat.Uploads.Thumbnailer do
   The queue stays as short as ever. An image that finds it full meanwhile is
   kept in memory as its id alone, about 16 bytes, and marked `queue_full`
   once the database is free. That list has no cap: it grows by one id for
-  each such image until then.
+  each such image until then. The worker marks one for each message it sends
+  itself (`:catch_up`), so it makes thumbnails and answers in between however
+  long the list is.
 
   Any other database error (a full disk, a damaged file) may never clear, so
   it is logged and that outcome is dropped, so the queue goes on; the row
@@ -243,6 +245,9 @@ defmodule Techat.Uploads.Thumbnailer do
       # Images that found the queue full while the database was busy, still
       # to be marked so.
       owed: [],
+      # Whether a `:catch_up` for the next of those is on its way: only one
+      # ever is.
+      catching_up: false,
       # Whether a pass over the waiting rows is due; the newest upload when
       # the last pass began; and the last `pending` row this one may read.
       look: server != nil,
@@ -324,6 +329,9 @@ defmodule Techat.Uploads.Thumbnailer do
   # again, and the rest wait with it.
   def handle_info(:retry, state), do: {:noreply, go_on(%{state | retry: nil})}
 
+  def handle_info(:catch_up, state),
+    do: {:noreply, %{state | catching_up: false} |> catch_up() |> next()}
+
   # Rows an error left without an outcome. A pass under way ends first, or
   # rows that fail each time would keep it from the rest; with a retry
   # waiting, `go_on/1` leaves everything to that.
@@ -378,7 +386,23 @@ defmodule Techat.Uploads.Thumbnailer do
 
   # What the last server left first, then what is to be closed, then what
   # could not be saved, then the queue.
-  defp go_on(state), do: state |> mark_left() |> close() |> settle() |> next()
+  defp go_on(state), do: state |> mark_left() |> close() |> settle() |> catch_up() |> next()
+
+  # The next image that found the queue full while the database was busy. One
+  # the worker has by now, from a batch, gets its outcome from that.
+  defp catch_up(%{retry: nil, catching_up: false, owed: [id | owed]} = state) do
+    state = %{state | owed: owed}
+
+    state =
+      if has?(state, id),
+        do: state,
+        else: state |> rescan_from(id) |> settle({:save, id, {:error, :queue_full}}, nil)
+
+    if state.owed != [], do: send(self(), :catch_up)
+    %{state | catching_up: state.owed != []}
+  end
+
+  defp catch_up(state), do: state
 
   # An image the worker has, from a batch whose message came later, is not
   # queued twice: its outcome is still to be announced. One it is done with
@@ -598,10 +622,6 @@ defmodule Techat.Uploads.Thumbnailer do
         settle(%{state | unsettled: rest, delay: nil})
     end
   end
-
-  defp settle(%{retry: nil, owed: [id | owed]} = state),
-    do:
-      %{state | owed: owed} |> rescan_from(id) |> settle({:save, id, {:error, :queue_full}}, nil)
 
   defp settle(state), do: state
 
