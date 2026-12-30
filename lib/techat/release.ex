@@ -990,7 +990,7 @@ defmodule Techat.Release do
         {:ok, text}
 
       {:error, reason} ->
-        {:error, "Nothing was restored: #{reason}."}
+        {:error, "Nothing was restored: #{String.trim_trailing(reason, ".")}."}
     end
   end
 

@@ -19,15 +19,19 @@ defmodule Techat.SchemaCheck do
   @doc """
   `:ok` when the database at `path` (the data folder's own by default) is at
   or behind the newest migration this techat ships, or does not exist yet;
-  `{:error, sentence}` when it is ahead.
+  `{:error, sentence}` when it is ahead, or when this techat cannot use its
+  own migrations.
   """
   def check(path \\ nil) do
     path = path || Techat.Data.database_path!()
-    known = Database.latest_migration()
 
-    case database_version(path) do
-      version when is_integer(version) and version > known -> {:error, sentence(version, known)}
-      _ -> :ok
+    with :ok <- Database.migrations_found() do
+      known = Database.latest_migration()
+
+      case database_version(path) do
+        version when is_integer(version) and version > known -> {:error, sentence(version, known)}
+        _ -> :ok
+      end
     end
   end
 

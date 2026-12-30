@@ -65,10 +65,54 @@ defmodule Techat.Backup.Database do
 
   @doc "The versions of every migration this version of techat has."
   def migrations do
-    Application.app_dir(:techat, "priv/repo/migrations")
-    |> Techat.Data.find("[0-9]*.exs")
-    |> Enum.map(fn file -> file |> Path.basename() |> Integer.parse() |> elem(0) end)
+    for file <- migration_files(migrations_folder()),
+        do: file |> Path.basename() |> Integer.parse() |> elem(0)
   end
+
+  defp migrations_folder, do: Application.app_dir(:techat, "priv/repo/migrations")
+  defp migration_files(folder), do: Techat.Data.find(folder, "[0-9]*.exs")
+
+  @doc """
+  `:ok` when what Ecto would run is exactly the migrations in `folder` (this
+  techat's own by default), or `{:error, sentence}`. Asked before anything
+  opens the database.
+  """
+  def migrations_found(folder \\ migrations_folder()) do
+    own = migration_files(folder)
+
+    # As `Ecto.Migrator` looks them up.
+    ecto =
+      [as_pattern(folder), "**", "*.{ex,exs}"]
+      |> Path.join()
+      |> Path.wildcard()
+      |> Enum.filter(&(Path.basename(&1) =~ ~r/^[0-9]/))
+
+    cond do
+      own == [] ->
+        {:error,
+         "This install of techat is damaged: the database migrations that belong in " <>
+           "#{folder} are not there. Install techat again."}
+
+      Enum.sort(own) != Enum.sort(ecto) ->
+        {:error,
+         "This techat cannot use the database migrations in #{folder}, so it does not run. " <>
+           "If a folder in that path has an unusual character in its name, such as a " <>
+           "backslash, install techat in another one."}
+
+      true ->
+        :ok
+    end
+  end
+
+  @doc """
+  `folder` as a pattern for `Path.wildcard/1`, which is how Ecto reads it:
+  each character that means something in one is given as `[[]`, `[{]`, `[*]`
+  or `[?]`, which match just that character. Not as `\\[`: on Windows, where
+  the desktop app runs a server, `Path.join/1` makes every backslash a slash.
+  A backslash in the name itself cannot be given; `migrations_found/1` refuses
+  such a folder.
+  """
+  def as_pattern(folder), do: String.replace(folder, ["[", "{", "*", "?"], &"[#{&1}]")
 
   @doc """
   Checks that the file at `path` is a whole techat database this version
@@ -76,7 +120,8 @@ defmodule Techat.Backup.Database do
   this version knows. Returns `:ok` or `{:error, reason}`.
   """
   def check_techat(path) do
-    with true <-
+    with :ok <- migrations_found(),
+         true <-
            intact?(path) || {:error, "its database is damaged (SQLite's integrity check fails)"},
          {:ok, version} <- migrated_to(path) do
       cond do
@@ -206,34 +251,25 @@ defmodule Techat.Backup.Database do
 
   @doc """
   `Ecto.Migrator.run/3` for techat installed in any folder. Returns
-  `{:ok, versions_run}`, or `{:error, sentence}` when the database still
-  lacks a migration afterwards: a run that found nothing to do is no success
-  by itself.
-
-  Ecto reads the whole path of the migrations as a pattern, so each character
-  that means something in one is given as `[[]`, `[{]`, `[*]` or `[?]`, which
-  match just that character. Not as `\\[`: on Windows, where the desktop app
-  runs a server, `Path.join/1` makes every backslash a slash. No pattern
-  matches a backslash in the path; the check afterwards says so.
+  `{:ok, versions_run}`, or `{:error, sentence}` when `migrations_found/1`
+  refuses, and then nothing has run, or when the database still lacks a
+  migration afterwards: a run that found nothing to do is no success by itself.
   """
   def run_migrations(repo, direction, opts) do
-    folder = Ecto.Migrator.migrations_path(repo)
-    pattern = String.replace(folder, ["[", "{", "*", "?"], &"[#{&1}]")
-    ran = Ecto.Migrator.run(repo, pattern, direction, opts)
-    known = migrations()
+    with :ok <- migrations_found() do
+      ran = Ecto.Migrator.run(repo, as_pattern(migrations_folder()), direction, opts)
+      known = migrations()
 
-    case known -- Ecto.Migrator.migrated_versions(repo, opts) do
-      [] when known != [] -> {:ok, ran}
-      missing -> {:error, not_found(length(missing), length(known), folder)}
+      case known -- Ecto.Migrator.migrated_versions(repo, opts) do
+        [] ->
+          {:ok, ran}
+
+        missing ->
+          {:error,
+           "The database lacks #{length(missing)} of the #{length(known)} migrations of this " <>
+             "techat, also after they were run, so techat does not run on it."}
+      end
     end
-  end
-
-  defp not_found(missing, known, folder) do
-    which = if known == 0, do: "any", else: "#{missing}"
-
-    "This techat could not find #{which} of its #{if known > 0, do: "#{known} "}database " <>
-      "migrations in #{folder}, so it does not run on this data. If a folder in that path has " <>
-      "an unusual character in its name, such as a backslash, install techat in another one."
   end
 
   @doc """
