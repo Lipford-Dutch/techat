@@ -205,39 +205,61 @@ defmodule Techat.Backup.Database do
   end
 
   @doc """
-  `Ecto.Migrator.run/3` for techat installed in any folder. Ecto reads the
-  whole path of the migrations as a pattern, so a `[` or `{` in it is given
-  as `[[]` or `[{]`, which match just that character. Not as `\\[`: on
-  Windows, where the desktop app runs a server, `Path.join/1` makes every
-  backslash a slash.
+  `Ecto.Migrator.run/3` for techat installed in any folder. Returns
+  `{:ok, versions_run}`, or `{:error, sentence}` when the database still
+  lacks a migration afterwards: a run that found nothing to do is no success
+  by itself.
+
+  Ecto reads the whole path of the migrations as a pattern, so each character
+  that means something in one is given as `[[]`, `[{]`, `[*]` or `[?]`, which
+  match just that character. Not as `\\[`: on Windows, where the desktop app
+  runs a server, `Path.join/1` makes every backslash a slash. No pattern
+  matches a backslash in the path; the check afterwards says so.
   """
   def run_migrations(repo, direction, opts) do
-    path = repo |> Ecto.Migrator.migrations_path() |> String.replace(["[", "{"], &"[#{&1}]")
-    Ecto.Migrator.run(repo, path, direction, opts)
+    folder = Ecto.Migrator.migrations_path(repo)
+    pattern = String.replace(folder, ["[", "{", "*", "?"], &"[#{&1}]")
+    ran = Ecto.Migrator.run(repo, pattern, direction, opts)
+    known = migrations()
+
+    case known -- Ecto.Migrator.migrated_versions(repo, opts) do
+      [] when known != [] -> {:ok, ran}
+      missing -> {:error, not_found(length(missing), length(known), folder)}
+    end
+  end
+
+  defp not_found(missing, known, folder) do
+    which = if known == 0, do: "any", else: "#{missing}"
+
+    "This techat could not find #{which} of its #{if known > 0, do: "#{known} "}database " <>
+      "migrations in #{folder}, so it does not run on this data. If a folder in that path has " <>
+      "an unusual character in its name, such as a backslash, install techat in another one."
   end
 
   @doc """
   Brings the database at `path` up to this version's schema, then rebuilds
   the search index if it is empty while messages exist. Returns
-  `{:ok, migrations_run, messages_indexed}`.
+  `{:ok, migrations_run, messages_indexed}` or `{:error, sentence}`.
   """
   def migrate(path) do
     with_repo(path, fn pid ->
-      ran = run_migrations(Techat.Repo, :up, all: true, dynamic_repo: pid, log: false)
-      %{rows: [[fts]]} = Techat.Repo.query!("SELECT count(*) FROM messages_fts")
-      %{rows: [[messages]]} = Techat.Repo.query!("SELECT count(*) FROM messages")
+      with {:ok, ran} <-
+             run_migrations(Techat.Repo, :up, all: true, dynamic_repo: pid, log: false) do
+        %{rows: [[fts]]} = Techat.Repo.query!("SELECT count(*) FROM messages_fts")
+        %{rows: [[messages]]} = Techat.Repo.query!("SELECT count(*) FROM messages")
 
-      indexed =
-        if fts == 0 and messages > 0 do
-          {:ok, count} = Techat.Search.rebuild()
-          count
-        else
-          0
-        end
+        indexed =
+          if fts == 0 and messages > 0 do
+            {:ok, count} = Techat.Search.rebuild()
+            count
+          else
+            0
+          end
 
-      # Everything into the main file, so the file alone is the database.
-      Techat.Repo.query!("PRAGMA wal_checkpoint(TRUNCATE)")
-      {:ok, length(ran), indexed}
+        # Everything into the main file, so the file alone is the database.
+        Techat.Repo.query!("PRAGMA wal_checkpoint(TRUNCATE)")
+        {:ok, length(ran), indexed}
+      end
     end)
   end
 

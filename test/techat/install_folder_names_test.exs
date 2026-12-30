@@ -1,7 +1,8 @@
 defmodule Techat.InstallFolderNamesTest do
   @moduledoc """
   techat installed in a folder with brackets or braces in its name runs its
-  migrations and starts (#238).
+  migrations and starts (#238), and stops with a clear message if they could
+  not be found.
 
   Not `async`: it starts one Erlang VM after another.
   """
@@ -86,14 +87,89 @@ defmodule Techat.InstallFolderNamesTest do
     end
   end
 
-  test "an install uses its own migrations", ctx do
-    install(ctx, "r[e]l")
-    [first | others] = ctx |> install("rel") |> Path.join("*.exs") |> Path.wildcard()
-    assert first =~ "create_members"
-    Enum.each(others, &File.rm!/1)
+  for {folder, beside} <- [{"r[e]l", "rel"}, {"r{e,}l", "rel"}, {"j?l", "jel"}, {"k*l", "kel"}] do
+    test "an install in #{folder} uses its own migrations", ctx do
+      install(ctx, unquote(folder))
+      other = Path.join(install(ctx, unquote(beside)), "99991231000000_add_other.exs")
 
-    assert {_, 0} = run(ctx, "r[e]l", "migrated", ["migrate"])
-    assert migrated(ctx, "migrated") == Database.migrations()
+      File.write!(other, """
+      defmodule Techat.Repo.Migrations.AddOther do
+        use Ecto.Migration
+        def change, do: create(table(:other))
+      end
+      """)
+
+      used(ctx, "used")
+
+      for _start <- 1..2 do
+        assert {said, 0} = run(ctx, unquote(folder), "used", ["server"])
+        assert said =~ "/setup answered 200"
+        assert migrated(ctx, "used") == Database.migrations()
+      end
+    end
+  end
+
+  # Such as with a backslash in the folder's name.
+  describe "techat that cannot find its migrations" do
+    @said "of its #{length(Database.migrations())} database migrations"
+
+    setup ctx do
+      install(ctx, "back\\slash")
+      old = Path.join(ctx.root, "old")
+      File.mkdir_p!(old)
+
+      Database.with_repo(Path.join(old, "techat.db"), fn pid ->
+        to = Enum.at(Enum.sort(Database.migrations()), 23)
+        Ecto.Migrator.run(Techat.Repo, :up, to: to, dynamic_repo: pid, log: false)
+      end)
+
+      %{run: &run(ctx, "back\\slash", &1, &2), old: old}
+    end
+
+    for data <- ["new", "old"] do
+      test "does not run on a data folder that is #{data}", ctx do
+        before = data_of(ctx, unquote(data))
+
+        for args <- [["server"], ["members", "list"]] do
+          assert {said, 1} = ctx.run.(unquote(data), args)
+          assert said =~ "techat: refused: This techat could not find"
+          assert said =~ @said
+          refute said =~ "/setup answered"
+        end
+
+        assert {said, 1} = ctx.run.(unquote(data), ["migrate"])
+        assert said =~ @said
+        refute said =~ "Migrated."
+        assert data_of(ctx, unquote(data)) == before
+      end
+    end
+
+    test "restores nothing", ctx do
+      archive = Path.join(ctx.root, "old.tar.gz")
+      {:ok, _} = Backup.create(ctx.old, archive)
+      used(ctx, "used")
+
+      assert {"Nothing was restored: " <> said, 1} =
+               ctx.run.("used", ["restore", archive, "--force"])
+
+      assert said =~ @said
+      assert migrated(ctx, "used") == Database.migrations()
+      assert Path.wildcard(Path.join(ctx.root, "used/before-restore-*")) == []
+    end
+
+    test "says so when it has none at all", ctx do
+      File.rm_rf!(install(ctx, "none"))
+
+      assert {said, 1} = run(ctx, "none", "new", ["server"])
+      assert said =~ "techat: refused: This techat could not find any of its database migrations"
+      assert {said, 1} = run(ctx, "none", "new", ["migrate"])
+      assert said =~ "could not find any of its database migrations"
+      refute said =~ "Migrated."
+    end
+  end
+
+  defp data_of(ctx, data) do
+    if File.exists?(Path.join([ctx.root, data, "techat.db"])), do: migrated(ctx, data), else: []
   end
 
   # A data folder techat has run on. Returns its path.

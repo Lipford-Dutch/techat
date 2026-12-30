@@ -492,7 +492,8 @@ defmodule Techat.Backup do
   end
 
   defp migrate(db) do
-    Database.migrate(db)
+    with {:error, sentence} <- Database.migrate(db),
+         do: {:error, String.trim_trailing(sentence, ".")}
   rescue
     error ->
       {:error, "its database could not be brought up to date (#{Exception.message(error)})"}

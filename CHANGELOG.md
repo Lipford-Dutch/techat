@@ -42,7 +42,7 @@ paragraph above says what to do.
 - A server built from source in a terminal where `umask 077` was set starts and runs its commands. Before, the upgrade steps set it and left it on, and the next build could not read its own files.
 - Any signal that would end `techatctl` now stops its command first, and a stop still works when the system cannot start another process.
 - A data folder whose name has brackets or braces works like any other.
-- TeChat installed in a folder with brackets or braces in its name runs its migrations and starts. (#238)
+- TeChat installed in a folder with brackets or braces in its name runs its migrations and starts, and stops with a clear message if its migrations could not be found. (#238)
 - When many images were posted while the database was busy, previews no longer pause while the server catches up with them. (#212)
 - `techatctl backup -` says that the backup is not complete when whatever reads it stops before the end. Before, it said "Erlang error: :epipe". (#237)
 - A `techatctl` command stopped while the server's runtime was still starting ends with the status of a stop. Before, it could end with 134.
