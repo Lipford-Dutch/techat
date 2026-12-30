@@ -592,14 +592,20 @@ defmodule Techat.RestoreKilledTest do
       end
     end
 
-    # Without the change this is for, it fails where the shell is bash 5.2, as
-    # on Ubuntu 24.04. With the others it only guards.
+    # What this is for is a fault of bash 5.2, the `sh` of Ubuntu 24.04: without
+    # the change, 2,000 stops find it there. Another shell gets fewer stops, or
+    # none, and says so.
     test "a stop in the script's first milliseconds counts (#{shell} as sh)", ctx do
-      ctl =
-        techatctl(ctx, ~s(: >"$BEGAN"; trap 'exit 101' TERM; while :; do sleep 0.02; done))
+      {stops, why} = early_stops(unquote(shell))
+      if why, do: IO.puts("\nStops in the first milliseconds, #{unquote(shell)} as sh: #{why}")
 
-      out = python(ctx, "early_stops.py", [unquote(shell), ctl, "2000"])
-      assert out == "some came before the start\n"
+      if stops > 0 do
+        ctl =
+          techatctl(ctx, ~s(: >"$BEGAN"; trap 'exit 101' TERM; while :; do sleep 0.02; done))
+
+        out = python(ctx, "early_stops.py", [unquote(shell), ctl, "#{stops}"])
+        assert out == "some came before the start\n"
+      end
     end
 
     test "techatctl finds its folder however it is called (#{shell} as sh)", ctx do
@@ -808,6 +814,18 @@ defmodule Techat.RestoreKilledTest do
   defp split_at_start(lines) do
     lines = Enum.reject(lines, &(&1 == ""))
     Enum.split(lines, Enum.find_index(lines, &(&1 == "child=$!")))
+  end
+
+  # How many stops a shell gets, and why when it is not all 2,000.
+  defp early_stops(shell) do
+    {version, 0} = System.cmd(shell, ["-c", ~s(echo "$BASH_VERSION")])
+
+    case String.trim(version) do
+      "5.2" <> _ -> {2000, nil}
+      "3." <> _ = bash -> {0, "not run, as it is bash #{bash} and the fault is bash 5.2's."}
+      "" -> {200, "200 and not 2,000, as it is not bash and the fault is bash 5.2's."}
+      bash -> {200, "200 and not 2,000, as it is bash #{bash} and the fault is bash 5.2's."}
+    end
   end
 
   defp as_sh(ctx, shell) do
