@@ -338,7 +338,7 @@ defmodule Techat.Backup do
     file = Staging.private_file(staging, "backup.tar.gz")
     ceiling = opts[:max_bytes] || max_restore_bytes()
 
-    case File.copy(opts[:stdin] || "/dev/stdin", file, ceiling + 1) do
+    case copy_waiting(opts[:stdin] || "/dev/stdin", file, ceiling + 1) do
       {:ok, bytes} when bytes > ceiling ->
         {:error, "standard input holds more than the #{gb(ceiling)} TECHAT_MAX_RESTORE_GB allows"}
 
@@ -356,6 +356,30 @@ defmodule Techat.Backup do
   defp fetch(path, _staging, _opts) do
     path = Path.expand(path)
     if File.regular?(path), do: {:ok, path}, else: {:error, "#{path} is not a file"}
+  end
+
+  # Like `File.copy/3`, for input that may not have come yet. `File.copy/3`
+  # reads in the VM's one file server, and a process that reads by itself
+  # cannot be killed until something arrives. So another process reads, with
+  # files of its own: ending a restore that waits works at once, and what the
+  # folder holds can still be looked at (`Techat.Release.stoppable/1`).
+  defp copy_waiting(source, target, max) do
+    {_, ref} =
+      spawn_monitor(fn ->
+        copied =
+          with {:ok, from} <- File.open(source, [:read, :raw, :binary]),
+               {:ok, to} <- File.open(target, [:write, :raw, :binary]),
+               {:ok, bytes} <- File.copy(from, to, max),
+               :ok <- File.close(to),
+               do: {:ok, bytes}
+
+        exit({:copied, copied})
+      end)
+
+    receive do
+      {:DOWN, ^ref, _, _, {:copied, copied}} -> copied
+      {:DOWN, ^ref, _, _, reason} -> {:error, Exception.format_exit(reason)}
+    end
   end
 
   # Room left free on the data folder's file system after a restore.

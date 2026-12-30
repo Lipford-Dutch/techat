@@ -66,6 +66,17 @@ defmodule Techat.ReleaseTest do
     end
   end
 
+  test "a failure on a full disk is said to be that, and otherwise what it was" do
+    message = "no match of right hand side value:\n\n    {:error, :what}\n"
+
+    assert Release.failure(message, fn _ -> true end) ==
+             "The command failed: the disk that holds #{Techat.Data.dir!()} is full. " <>
+               "Free some space, then try again."
+
+    assert Release.failure("the database is odd\nmore", fn _ -> false end) ==
+             "The command failed: the database is odd"
+  end
+
   test "help prints the usage on standard output and exits 0" do
     assert {0, :stdio, "Usage: techatctl COMMAND" <> _} = Release.outcome(["help"])
   end
@@ -77,6 +88,30 @@ defmodule Techat.ReleaseTest do
     assert Mix.Project.config()[:version] == version
     assert Techat.Backup.Manifest.build([], %{}, 0)["version"] == version
     refute version == "0.1.0"
+  end
+
+  # As `migrate` does: Ecto runs migrations in a process of their own.
+  test "a failure in a process the command is linked to says what it was" do
+    ExUnit.CaptureLog.capture_log(fn ->
+      work = fn -> Task.await(Task.async(fn -> raise "the database is odd\nmore" end)) end
+
+      assert Release.stoppable(work, ["migrate"]) ==
+               {1, :stderr, "The command failed: the database is odd"}
+    end)
+  end
+
+  # The last two names read as patterns.
+  for name <- ["plain", "a[b]c", "q{x,y}"] do
+    test "looking whether the disk is full leaves nothing in a folder named #{name}" do
+      root = Path.join(System.tmp_dir!(), "techat-space-#{System.unique_integer([:positive])}")
+      dir = Path.join(root, unquote(name))
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(root) end)
+      File.write!(Path.join(dir, ".space-0011223344556677"), "x")
+      File.write!(Path.join(dir, "kept"), "x")
+      refute Techat.Disk.full?(dir)
+      assert File.ls!(dir) == ["kept"]
+    end
   end
 
   test "a failure is one plain sentence on standard error, exit 1" do

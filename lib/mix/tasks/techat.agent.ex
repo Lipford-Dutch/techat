@@ -69,4 +69,6 @@ defmodule Mix.Tasks.Techat.Agent do
   def finish({:note, text}), do: Mix.shell().error(text)
   def finish({:usage, text}), do: Mix.raise(text)
   def finish({:error, reason}), do: Mix.raise(reason)
+  # `Techat.Release.stoppable/2`, when a process it was linked to took it along.
+  def finish({1, :stderr, text}), do: Mix.raise(text)
 end

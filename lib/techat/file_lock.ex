@@ -189,12 +189,22 @@ defmodule Techat.FileLock do
     end
   end
 
-  defp sentence(path, "database or disk is full"),
-    do: "the disk that holds #{path} is full"
+  # What SQLite says when it cannot make a file or write to one, whatever the
+  # reason: a full disk is one.
+  @may_be_full [:database_open_failed, "unable to open database file", "disk I/O error"]
 
-  defp sentence(path, :database_open_failed),
-    do: "the lock file #{path} could not be opened (#{@owner})"
+  @doc false
+  def sentence(path, reason, full? \\ &Techat.Disk.full?/1) do
+    cond do
+      reason == "database or disk is full" or
+          (reason in @may_be_full and full?.(Path.dirname(path))) ->
+        "the disk that holds #{path} is full"
 
-  defp sentence(path, reason),
-    do: "the lock file #{path} could not be used (#{reason})"
+      reason == :database_open_failed ->
+        "the lock file #{path} could not be opened (#{@owner})"
+
+      true ->
+        "the lock file #{path} could not be used (#{reason})"
+    end
+  end
 end
