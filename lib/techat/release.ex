@@ -48,6 +48,7 @@ defmodule Techat.Release do
     restore FILE [--force] [--keep-connections]
                                         restore a backup (- for standard input); stop techat first.
                                         Outbound webhooks and push are paused afterwards unless --keep-connections
+    restore --undo                      put the data folder back after a restore that was killed part way
     outbound status | pause | resume    outbound webhooks and push notifications, and the instance id
     token add --owner EMAIL --name NAME [--scopes read,write,admin,start_agents]
                                         a personal access token; prints only the token
@@ -68,9 +69,60 @@ defmodule Techat.Release do
   the usage on standard error when the command was not one it knows.
   """
   def main(args \\ System.argv()) do
-    {status, device, text} = outcome(args)
+    {status, device, text} =
+      if match?(["restore" | _], args),
+        do: stoppable(fn -> outcome(args) end),
+        else: outcome(args)
+
     if text != "", do: IO.puts(device, text)
-    System.halt(status)
+    # `techatctl` waits for a restore and takes a plain 0 for one that ended
+    # without a word (stopped as the VM started, say).
+    done = System.get_env("TECHAT_CTL_DONE")
+    System.halt(if(status == 0 and done, do: String.to_integer(done), else: status))
+  end
+
+  @doc false
+  # Runs a restore, or the undoing of one, so that ending it (SIGTERM, and
+  # Ctrl-C through `techatctl`) is not taken for success: the VM on its own
+  # stops with status 0. The work is a process of its own, gone before
+  # anything is said about what it left. Returns what `work` does, or halts.
+  def stoppable(work) do
+    me = self()
+    {pid, ref} = spawn_monitor(fn -> send(me, {:outcome, self(), work.()}) end)
+
+    {:ok, trap} =
+      System.trap_signal(:sigterm, fn ->
+        ended = Process.monitor(pid)
+        Process.exit(pid, :kill)
+        receive do: ({:DOWN, ^ended, _, _, _} -> :ok)
+        IO.puts(:stderr, "techatctl was stopped before it finished. " <> stopped())
+        System.halt(143)
+      end)
+
+    receive do
+      {:outcome, ^pid, outcome} ->
+        System.untrap_signal(:sigterm, trap)
+        Process.demonitor(ref, [:flush])
+        outcome
+
+      {:DOWN, ^ref, _, _, :killed} ->
+        # The trap above ends the program.
+        Process.sleep(:infinity)
+
+      {:DOWN, ^ref, _, _, reason} ->
+        {1, :stderr, "The command failed: #{one_line(Exception.format_exit(reason))}"}
+    end
+  end
+
+  # The folder itself says how far it got (`Techat.Backup.Swap`).
+  defp stopped do
+    if Techat.Backup.Swap.interrupted(Techat.Data.dir!()) == [] do
+      "The data folder is complete: it holds what it held before or, if the restore " <>
+        "was just done, the restored data. To be sure, run the restore again."
+    else
+      "The restore did not finish and the data folder is not complete. Run " <>
+        "`techatctl restore --undo` to put it back as it was, or run the restore again."
+    end
   end
 
   @doc false
@@ -94,7 +146,7 @@ defmodule Techat.Release do
   def run(args) when is_list(args) do
     cond do
       Enum.any?(args, &(&1 in ["--help", "-h"])) -> usage()
-      opens_database?(args) -> with :ok <- Techat.SchemaCheck.check(), do: command(args)
+      opens_database?(args) -> with :ok <- database_to_open(), do: command(args)
       true -> command(args)
     end
   end
@@ -108,6 +160,13 @@ defmodule Techat.Release do
   # this build is still refused (`Techat.Backup.Database.check_techat/1`).
   defp opens_database?([first | _]), do: first not in ["help", "version", "restore", "backup"]
   defp opens_database?([]), do: false
+
+  # Nor may one be opened while a restore has moved only part of the files;
+  # `restore` and `backup` are the ways out of that too.
+  defp database_to_open do
+    with :ok <- Techat.Backup.unfinished_restore(Techat.Data.dir!()),
+         do: Techat.SchemaCheck.check()
+  end
 
   defp command(["owner" | args]) do
     with {:ok, %{name: name, email: email}} <- options(args, [:name, :email]),
@@ -179,6 +238,8 @@ defmodule Techat.Release do
   defp command(["push-keys"]), do: push_keys(false)
   defp command(["push-keys", "--rotate"]), do: push_keys(true)
   defp command(["backup", file]) when file != "", do: backup(file)
+
+  defp command(["restore", "--undo"]), do: undo_restore()
 
   defp command(["restore", file | flags]) when file != "" do
     if flags -- ["--force", "--keep-connections"] == [] and flags == Enum.uniq(flags),
@@ -326,12 +387,17 @@ defmodule Techat.Release do
   def migrate do
     Application.ensure_all_started(:ecto_sqlite3)
     Application.ensure_loaded(@app)
+    dir = Techat.Data.dir!()
 
-    for repo <- Application.fetch_env!(@app, :ecto_repos) do
-      {:ok, _, _} = Ecto.Migrator.with_repo(repo, &Ecto.Migrator.run(&1, :up, all: true))
-    end
+    Techat.RestoreLock.sharing(dir, fn ->
+      with :ok <- Techat.Backup.unfinished_restore(dir) do
+        for repo <- Application.fetch_env!(@app, :ecto_repos) do
+          {:ok, _, _} = Ecto.Migrator.with_repo(repo, &Ecto.Migrator.run(&1, :up, all: true))
+        end
 
-    {:ok, "Migrated."}
+        {:ok, "Migrated."}
+      end
+    end)
   end
 
   @doc """
@@ -864,6 +930,18 @@ defmodule Techat.Release do
 
       {:error, reason} ->
         {:error, "Nothing was restored: #{reason}."}
+    end
+  end
+
+  @doc """
+  Puts the data folder back as it was before a restore that was cut short
+  while it moved files (`Techat.Backup.undo/2`).
+  """
+  def undo_restore do
+    case Techat.Backup.undo(Techat.Data.dir!()) do
+      {:ok, []} -> {:ok, "No restore was cut short here, so there was nothing to undo."}
+      {:ok, messages} -> {:ok, Enum.join(messages, "\n")}
+      {:error, reason} -> {:error, "The restore was not undone: #{reason}."}
     end
   end
 

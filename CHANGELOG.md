@@ -4,8 +4,24 @@ What changed in each version of techat. The version is in `VERSION`.
 
 ## Unreleased
 
+If a restore is ever stopped part way, techat now waits for you to run one
+command before it starts again.
+
+### Added
+
+- `techatctl restore --undo` puts the data folder back as it was before a restore that was stopped or killed while it moved files. `docs/DEPLOY.md` has the steps, with Docker and without. (#211)
+
+### Changed
+
+- The server does not start on a data folder that a restore left part way. It says to run `techatctl restore --undo`, and a Docker container keeps restarting until you do. Running the restore again, or a backup, still puts the folder back first. (#211)
+- `techatctl restore` ends with a status other than 0 when it is stopped (Ctrl-C, `docker stop`), and says what to run. (#211)
+
 ### Fixed
 
+- A restore has the data folder to itself. While it runs, the server does not start, and other `techatctl` commands, backups included, and a second restore are refused; while a command runs, a restore is refused. (#211)
+- When the server, a backup or a restore cannot lock the data folder, it says why. With a full disk it now says that the disk is full, not that another techat server is using the folder. (#219)
+- The server, a backup or a restore that cannot use a lock file in the data folder, because it belongs to another user for example, does not go ahead, and names the file. (#211)
+- The server starts only with the key for signing cookies that is in the data folder. If that key is replaced while it starts, it stops and says to start it again. (#211)
 - The desktop app accepts only its own launcher address for this system. Any other address on the launcher's host name is not opened, in the window or in the browser.
 - The desktop app takes an international server address only written out in full, such as `https://bücher.example`: no full-width letters or hidden characters in any part of it. A saved server whose address it no longer accepts stays in the list, marked to edit or remove, and is not opened. Every other saved server works as before. An address typed with another full stop, such as `。`, gets a hint to use a period.
 - A server the desktop app could not save is not left half added or edited. The list stays as it was, so you can try again.

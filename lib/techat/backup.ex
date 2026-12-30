@@ -13,9 +13,15 @@ defmodule Techat.Backup do
   (`Techat.Backup.Staging`), removed when they end and, if they were killed,
   by the next backup, restore or server start. A restore checks and
   migrates everything there first and only then swaps it in by renames, so
-  a restore that fails at any step leaves the data folder as it was. One
-  killed during those renames is undone by the next server start, backup or
-  restore (`Techat.Backup.Swap`), before anything is removed.
+  a restore that fails at any step leaves the data folder as it was.
+
+  A restore has the data folder to itself from start to end: it holds the
+  server's lock (`Techat.ServingLock`) and one shared by all else that opens
+  the database, a backup included (`Techat.RestoreLock`). One killed during
+  those renames leaves a folder that is neither the old data nor the new: no
+  server and no command that opens the database starts on it
+  (`unfinished_restore/1`) until `undo/2`, a backup or another restore has
+  put it back (`Techat.Backup.Swap`).
   """
 
   alias Techat.Backup.{Archive, Database, Manifest, Staging, Swap}
@@ -41,7 +47,10 @@ defmodule Techat.Backup do
     db = Path.join(dir, @db)
 
     with {:ok, undone} <- undo_interrupted(dir),
-         {:ok, result} <- create_after_sweep(dir, db, target, Staging.sweep(dir), opts) do
+         {:ok, result} <-
+           Techat.RestoreLock.sharing(dir, fn ->
+             create_after_sweep(dir, db, target, Staging.sweep(dir), opts)
+           end) do
       {:ok, Map.put(result, :undone, undone)}
     end
   end
@@ -197,9 +206,11 @@ defmodule Techat.Backup do
   """
   def restore(source, dir, opts \\ []) do
     File.mkdir_p!(dir)
+    alone(dir, "restore", fn -> restore_alone(source, dir, opts) end)
+  end
 
-    with :ok <- not_serving(dir),
-         {:ok, undone} <- Swap.undo_interrupted(dir),
+  defp restore_alone(source, dir, opts) do
+    with {:ok, undone} <- undo_or_replace(dir, opts[:force]),
          swept = Staging.sweep(dir),
          {:ok, staging} <- Staging.open(dir, :restore) do
       try do
@@ -214,8 +225,9 @@ defmodule Techat.Backup do
              {:ok, manifest} <- verify(new, names),
              {:ok, ran, indexed} <- migrate(Path.join(new, @db)),
              {:ok, paused} <- pause_outbound(Path.join(new, @db), opts),
-             :ok <- not_serving(dir),
              {:ok, kept} <- swap(dir, staging, new, names, opts) do
+          Swap.retire(dir)
+
           {:ok,
            %{
              manifest: manifest,
@@ -233,16 +245,92 @@ defmodule Techat.Backup do
     end
   end
 
-  defp not_serving(dir) do
-    if Techat.ServingLock.held?(dir),
-      do: {:error, "techat is running on #{dir}; stop it first, then restore"},
-      else: :ok
+  # One cut short that cannot be undone is in nobody's way when `--force`
+  # replaces what the folder holds: until this restore is done, the folder
+  # still says that it is not complete.
+  defp undo_or_replace(dir, force) do
+    case Swap.undo_interrupted(dir) do
+      {:error, reason} when force == true ->
+        if Swap.in_use?(dir, Swap.interrupted(dir)), do: {:error, reason}, else: {:ok, []}
+
+      result ->
+        result
+    end
   end
 
-  # A running server has already undone one, or is the reason to leave it.
-  defp undo_interrupted(dir) do
-    if Techat.ServingLock.held?(dir), do: {:ok, []}, else: Swap.undo_interrupted(dir)
+  @doc """
+  Puts the data folder `dir` back as it was before a restore that was cut
+  short while it moved files. Returns `{:ok, messages}`, a sentence for each
+  it found and none when there was nothing to undo, or `{:error, reason}`.
+  Can be cut short itself, and run again.
+  """
+  def undo(dir, opts \\ []),
+    do: alone(dir, "undo the restore", fn -> Swap.undo_interrupted(dir, opts) end)
+
+  @doc """
+  `:ok`, or `{:error, sentence}` when the data folder `dir` is not to be
+  opened: a restore is running on it, or one was cut short while it moved
+  files. The sentence says what to do.
+  """
+  def unfinished_restore(dir) do
+    found = Swap.interrupted(dir)
+    lock = Techat.RestoreLock.state(dir)
+
+    cond do
+      match?({:error, _}, lock) ->
+        {:error,
+         "#{elem(lock, 1)}, so techat cannot tell whether a restore is running and nothing " <>
+           "was started. Put that right, then try again."}
+
+      lock == :held or Swap.in_use?(dir, found) ->
+        {:error,
+         "A restore is running on the data folder #{dir}. Wait until it has finished, then try again."}
+
+      found == [] ->
+        :ok
+
+      true ->
+        {:error,
+         "A restore was cut short while it moved files, so the data folder #{dir} is not complete " <>
+           "and nothing was started on it. Run `techatctl restore --undo` to put it back as it was " <>
+           "before that restore, then try again."}
+    end
   end
+
+  # Runs `fun` with the data folder to itself: no server and no command that
+  # opens the database is running, nor another restore, and none starts.
+  defp alone(dir, what, fun) do
+    with {:ok, restoring} <- Techat.RestoreLock.take(dir) do
+      try do
+        case Techat.ServingLock.take(dir) do
+          {:ok, serving} ->
+            try do
+              fun.()
+            after
+              Techat.FileLock.release(serving)
+            end
+
+          {:error, :busy} ->
+            {:error, "techat is running on #{dir}; stop it first, then #{what}"}
+
+          {:error, :unseen} ->
+            {:error,
+             "a program that is paused or hung is holding #{Techat.ServingLock.path(dir)}; " <>
+               "end that program, then #{what}"}
+
+          {:error, sentence} ->
+            {:error, "#{sentence}. Nothing was changed; put that right, then #{what}"}
+        end
+      after
+        Techat.FileLock.release(restoring)
+      end
+    end
+  end
+
+  # Takes the locks only when there is something to undo: a backup must not
+  # be the reason a server cannot start.
+  defp undo_interrupted(dir),
+    do: if(Swap.interrupted(dir) == [], do: {:ok, []}, else: undo(dir))
 
   # At most one byte past the ceiling is read: an archive larger than what
   # a restore may unpack must not fill the disk on its way in.

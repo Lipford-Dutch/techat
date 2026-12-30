@@ -5,7 +5,7 @@ defmodule Techat.BackupTest do
   use ExUnit.Case
 
   alias Techat.Backup
-  alias Techat.Backup.{Archive, Database, Staging}
+  alias Techat.Backup.{Archive, Database, Staging, Swap}
   alias Techat.Repo
 
   setup do
@@ -95,9 +95,11 @@ defmodule Techat.BackupTest do
   defp mode(path), do: Bitwise.band(File.lstat!(path).mode, 0o7777)
 
   # Every path under `dir` with its type, mode and checksum: what must not
-  # change when a restore is refused.
+  # change when a restore is refused. Not the empty files whose locks servers,
+  # restores and commands hold, made when they are not there.
   defp listing(dir) do
     Path.wildcard(Path.join(dir, "**"), match_dot: true)
+    |> Kernel.--([Techat.ServingLock.path(dir), Techat.RestoreLock.path(dir)])
     |> Enum.sort()
     |> Enum.map(fn path ->
       stat = File.lstat!(path)
@@ -274,13 +276,14 @@ defmodule Techat.BackupTest do
     defp wait_for_stale(dir, tries \\ 100) do
       :erlang.garbage_collect()
 
-      if Staging.stale(dir) == [] and tries > 0 do
+      if (Staging.stale(dir) == [] or Techat.RestoreLock.running?(dir) or
+            Techat.ServingLock.held?(dir)) and tries > 0 do
         Process.sleep(20)
         wait_for_stale(dir, tries - 1)
       end
     end
 
-    test "is undone by the next start, whichever rename it got to", ctx do
+    test "is undone whichever rename it got to", ctx do
       {owner, room, name} = seed(ctx)
       archive = Path.join(ctx.root, "backup.tar.gz")
       {:ok, _} = Backup.create(ctx.dir, archive)
@@ -298,10 +301,10 @@ defmodule Techat.BackupTest do
             # The sweep alone never removes what was replaced.
             assert [_] = Staging.sweep(ctx.dir)
 
-            assert {:ok, [message]} = Techat.Backup.Swap.undo_interrupted(ctx.dir)
+            assert {:ok, [message]} = Swap.undo_interrupted(ctx.dir)
             assert message =~ "put back as it was"
             assert data(ctx.dir) == before, "killed after rename #{n}"
-            assert Techat.Backup.Swap.undo_interrupted(ctx.dir) == {:ok, []}
+            assert Swap.undo_interrupted(ctx.dir) == {:ok, []}
           end
 
           killed?
@@ -320,7 +323,7 @@ defmodule Techat.BackupTest do
       assert kill_restore(archive, empty, 2) == :killed
       assert File.exists?(Path.join(empty, "techat.db"))
       wait_for_stale(empty)
-      assert {:ok, [_]} = Techat.Backup.Swap.undo_interrupted(empty)
+      assert {:ok, [_]} = Swap.undo_interrupted(empty)
       assert data(empty) == []
     end
 
@@ -350,12 +353,40 @@ defmodule Techat.BackupTest do
       archive = Path.join(ctx.root, "backup.tar.gz")
       {:ok, _} = Backup.create(ctx.dir, archive)
 
+      second = Path.join(ctx.root, "second.tar.gz")
+      steps = :counters.new(1, [])
+
       hook = fn _to ->
-        assert Techat.Backup.Swap.undo_interrupted(ctx.dir) == {:ok, []}
+        :counters.add(steps, 1, 1)
+        before = data(ctx.dir)
+        assert {:error, "another restore is running" <> _} = Backup.undo(ctx.dir)
+        assert {:error, "another restore is running" <> _} = Backup.restore(archive, ctx.dir)
+        assert {:error, "another restore is running" <> _} = Backup.create(ctx.dir, second)
+        assert {:error, "A restore is running" <> _} = Backup.unfinished_restore(ctx.dir)
+        assert {:error, "a restore is running" <> _} = Techat.RestoreLock.share(ctx.dir)
         assert Staging.sweep(ctx.dir) == []
+        # Nor does a server start, or get as far as making anything.
+        assert {:error, {reason, _}} = start_supervised({Techat.ServingLock, dir: ctx.dir})
+        assert reason =~ "a restore is running on the data folder"
+        assert data(ctx.dir) == before
       end
 
       assert {:ok, _} = Backup.restore(archive, ctx.dir, force: true, after_rename: hook)
+      assert :counters.get(steps, 1) == 8
+      assert Backup.unfinished_restore(ctx.dir) == :ok
+      refute Techat.ServingLock.held?(ctx.dir)
+    end
+
+    test "is seen in a data folder whose name reads as a pattern", ctx do
+      seed(ctx)
+      archive = Path.join(ctx.root, "backup.tar.gz")
+      {:ok, _} = Backup.create(ctx.dir, archive)
+      odd = Path.join(ctx.root, "chat [1] {a,b}*")
+      assert kill_restore(archive, odd, 1) == :killed
+      wait_for_stale(odd)
+      assert {:error, "A restore was cut short" <> _} = Backup.unfinished_restore(odd)
+      assert {:ok, [_]} = Backup.undo(odd)
+      assert data(odd) == []
     end
 
     test "a database made meanwhile is set aside, not deleted", ctx do
@@ -369,7 +400,7 @@ defmodule Techat.BackupTest do
       File.write!(ctx.db, "a new one")
       File.write!(ctx.db <> "-wal", "its log")
 
-      assert {:ok, [message]} = Techat.Backup.Swap.undo_interrupted(ctx.dir)
+      assert {:ok, [message]} = Swap.undo_interrupted(ctx.dir)
       assert data(ctx.dir) == before
       [aside] = Regex.run(~r{/\S+/unfinished-restore}, message)
       assert File.read!(Path.join(aside, "techat.db")) == "a new one"
@@ -384,28 +415,146 @@ defmodule Techat.BackupTest do
       for journal <- ["half a jour", ~s({"staging": ".restore-x", "out": ["../evil"], "in": []})] do
         File.write!(Path.join(kept, ".swap.json"), journal)
         before = listing(ctx.dir)
-        assert {:error, reason} = Techat.Backup.Swap.undo_interrupted(ctx.dir)
+        assert {:error, reason} = Swap.undo_interrupted(ctx.dir)
         assert reason =~ "cannot be read; what a restore replaced is in #{kept}"
         assert listing(ctx.dir) == before
       end
     end
 
-    test "by techat 1.0.0: what it replaced is never swept away", ctx do
+    test "by techat 1.5.1, still running, is seen by the lock it holds", ctx do
       seed(ctx)
-      stale = Path.join(ctx.dir, ".restore-0123456789abcdef")
-      File.mkdir_p!(Path.join(stale, "old"))
-      File.write!(Path.join(stale, ".lock"), "")
-      File.write!(Path.join([stale, "old", "techat.db"]), "the only copy")
+      staging = Path.join(ctx.dir, ".restore-0123456789abcdef")
+      kept = Path.join(ctx.dir, "before-restore-20261210T000000Z-00000000")
+      for dir <- [staging, kept], do: File.mkdir_p!(dir)
+      journal = ~s({"staging": ".restore-0123456789abcdef", "out": [], "in": []})
+      File.write!(Path.join(kept, ".swap.json"), journal)
+      {:ok, lock} = Techat.FileLock.take(Path.join(staging, ".lock"))
 
-      assert Staging.sweep(ctx.dir) == []
-      assert File.exists?(Path.join([stale, "old", "techat.db"]))
+      assert {:error, "A restore is running" <> _} = Backup.unfinished_restore(ctx.dir)
+      assert {:error, "a restore is still moving files" <> _} = Backup.undo(ctx.dir)
 
-      second = Path.join(ctx.root, "b.tar.gz")
-      assert {:ok, %{undone: [message], swept: [_]}} = Backup.create(ctx.dir, second)
-      [kept] = Path.wildcard(Path.join(ctx.dir, "before-restore-*"))
-      assert message =~ kept
-      assert File.read!(Path.join(kept, "techat.db")) == "the only copy"
-      refute File.exists?(stale)
+      assert {:error, "a restore is still moving files" <> _} =
+               Backup.restore("none", ctx.dir, force: true)
+
+      Techat.FileLock.release(lock)
+      assert {:error, "A restore was cut short" <> _} = Backup.unfinished_restore(ctx.dir)
+    end
+  end
+
+  describe "a restore by techat 1.0.0, killed while it moved files" do
+    # What 1.0.0 did: out into `old/`, in this order, then in from `new/`
+    # beside it, with no journal. `:killed` after `n` moves, `:finished`
+    # when there were fewer.
+    defp restore_1_0(archive, dir, n) do
+      staging = Path.join(dir, ".restore-0123456789abcdef")
+      [new, old] = for name <- ["new", "old"], do: Path.join(staging, name)
+      for path <- [new, old], do: File.mkdir_p!(path)
+      File.write!(Path.join(staging, ".lock"), "")
+      :ok = :erl_tar.extract(to_charlist(archive), [:compressed, cwd: to_charlist(new)])
+      File.mkdir_p!(Path.join(new, "uploads"))
+      keys = ["push_keys.json", "secret_key_base"]
+
+      out =
+        for name <- ["techat.db", "techat.db-wal", "techat.db-shm", "uploads" | keys],
+            name not in keys or File.exists?(Path.join(new, name)),
+            File.exists?(Path.join(dir, name)),
+            do: {Path.join(dir, name), Path.join(old, name)}
+
+      incoming =
+        for name <- ["techat.db", "uploads" | keys],
+            File.exists?(Path.join(new, name)),
+            do: {Path.join(new, name), Path.join(dir, name)}
+
+      moves = out ++ incoming
+      for {from, to} <- Enum.take(moves, n), do: File.rename!(from, to)
+      if n > length(moves), do: :finished, else: :killed
+    end
+
+    for {what, keys?, wal?} <- [
+          {"with keys", true, false},
+          {"without keys in the backup", false, false},
+          {"with a database left open", true, true}
+        ] do
+      test "is refused at every move and put back exactly, #{what}", ctx do
+        seed(ctx)
+        archive = Path.join(ctx.root, "backup.tar.gz")
+        keys = for name <- ["push_keys.json", "secret_key_base"], do: Path.join(ctx.dir, name)
+        aside = for path <- keys, do: {path, File.read!(path)}
+        for _ <- unquote(if keys?, do: [], else: [:once]), path <- keys, do: File.rm!(path)
+        {:ok, _} = Backup.create(ctx.dir, archive)
+        for {path, text} <- aside, do: File.write!(path, text <> " of now")
+        File.write!(ctx.db, "the database of now")
+
+        if unquote(wal?),
+          do: for(end_ <- ["-wal", "-shm"], do: File.write!(ctx.db <> end_, "its " <> end_))
+
+        before = data(ctx.dir)
+
+        killed =
+          Enum.take_while(1..20, fn n ->
+            if restore_1_0(archive, ctx.dir, n) == :killed do
+              assert {:error, "A restore was cut short" <> _} = Backup.unfinished_restore(ctx.dir)
+              assert Staging.sweep(ctx.dir) == []
+              assert {:ok, [message]} = Backup.undo(ctx.dir)
+              assert message =~ "put back as it was"
+              assert {n, data(ctx.dir)} == {n, before}
+              assert Backup.unfinished_restore(ctx.dir) == :ok
+              assert [_] = Staging.sweep(ctx.dir)
+            end
+          end)
+
+        assert length(killed) ==
+                 if(unquote(keys?), do: 8, else: 4) + if(unquote(wal?), do: 2, else: 0)
+      end
+    end
+
+    test "into an empty folder: refused until nothing of it is left in place", ctx do
+      seed(ctx)
+      archive = Path.join(ctx.root, "backup.tar.gz")
+      {:ok, _} = Backup.create(ctx.dir, archive)
+
+      for n <- 1..3 do
+        empty = Path.join(ctx.root, "empty#{n}")
+        assert restore_1_0(archive, empty, n) == :killed
+        assert {:error, "A restore was cut short" <> _} = Backup.unfinished_restore(empty)
+        assert Staging.sweep(empty) == []
+        assert {:ok, [_]} = Backup.undo(empty)
+        assert data(empty) == []
+      end
+
+      # All of it in place: only the working folder is left to remove.
+      whole = Path.join(ctx.root, "whole")
+      restore_1_0(archive, whole, 4)
+      assert Backup.unfinished_restore(whole) == :ok
+      assert [_] = Staging.sweep(whole)
+      assert length(bodies(Path.join(whole, "techat.db"))) == 3
+    end
+
+    test "that does not say how far it got is refused until a backup is restored", ctx do
+      seed(ctx)
+      archive = Path.join(ctx.root, "backup.tar.gz")
+      {:ok, _} = Backup.create(ctx.dir, archive)
+      restore_1_0(archive, ctx.dir, 1)
+      File.rm!(Path.join(ctx.dir, ".restore-0123456789abcdef/new/manifest.json"))
+      before = listing(ctx.dir)
+
+      for refused <- [Backup.undo(ctx.dir), Backup.restore(archive, ctx.dir)] do
+        assert {:error, reason} = refused
+
+        assert reason =~
+                 "Nothing was deleted; restore a backup with `techatctl restore FILE --force`"
+      end
+
+      # One that fails leaves it refused, as it was.
+      assert {:error, _} = Backup.restore(Path.join(ctx.root, "none"), ctx.dir, force: true)
+      assert listing(ctx.dir) == before
+      assert {:error, _} = Backup.unfinished_restore(ctx.dir)
+
+      assert {:ok, _} = Backup.restore(archive, ctx.dir, force: true)
+      assert Backup.unfinished_restore(ctx.dir) == :ok
+      assert length(bodies(ctx.db)) == 3
+      # What it had moved out is still there.
+      assert [_] = Path.wildcard(Path.join(ctx.dir, "before-restore-*/techat.db"))
     end
   end
 
@@ -419,7 +568,7 @@ defmodule Techat.BackupTest do
 
     # "uploads" is not there to move in.
     assert {:error, reason} =
-             Techat.Backup.Swap.run(ctx.dir, ".restore-x", new, ["techat.db", "uploads"], [
+             Swap.run(ctx.dir, ".restore-x", new, ["techat.db", "uploads"], [
                "techat.db",
                "uploads"
              ])
@@ -440,7 +589,7 @@ defmodule Techat.BackupTest do
              Backup.restore(:stdin, target, stdin: "/dev/zero", max_bytes: 5_000_000)
 
     assert reason == "standard input holds more than the 5 MB TECHAT_MAX_RESTORE_GB allows"
-    assert File.ls!(target) -- ["serving.lock"] == []
+    assert File.ls!(target) -- ["serving.lock", "restore.lock"] == []
 
     assert {:error, "nothing arrived on standard input"} =
              Backup.restore(:stdin, target, stdin: "/dev/null")
@@ -658,7 +807,8 @@ defmodule Techat.BackupTest do
       empty = Path.join(ctx.root, "fresh")
       assert {:ok, _} = Backup.restore(craft(ctx, entries), empty)
 
-      for path <- Path.wildcard(Path.join(empty, "**"), match_dot: true) do
+      for path <- Path.wildcard(Path.join(empty, "**"), match_dot: true),
+          path not in [Techat.ServingLock.path(empty), Techat.RestoreLock.path(empty)] do
         if File.dir?(path),
           do: assert(mode(path) in [0o700, 0o755], path),
           else: assert(mode(path) == 0o600, path)

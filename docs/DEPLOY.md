@@ -175,6 +175,7 @@ out of it):
 | `techatctl push-keys [--rotate]` | Prints the push public key; `--rotate` makes a new pair and removes every device, so each person turns notifications on again |
 | `techatctl backup FILE` | Backs up everything; `-` writes to standard output |
 | `techatctl restore FILE [--force] [--keep-connections]` | Restores a backup; `-` reads standard input. Stop techat first. Outbound webhooks and push notifications are paused afterwards unless `--keep-connections` |
+| `techatctl restore --undo` | Puts the data folder back as it was before a restore that was killed while it moved files ([Restore for real](#restore-for-real)) |
 | `techatctl outbound status \| pause \| resume` | The instance id, and whether outbound webhooks and push notifications are paused; pauses or resumes both |
 | `techatctl token add --owner EMAIL --name NAME [--scopes ...]` | Makes a personal access token and prints it, once; `token list`, `token rotate ID` and `token revoke ID` take `--owner EMAIL` too |
 | `techatctl connector add --owner EMAIL --name NAME` | Makes a connector token for that person and prints it, once, for a computer with no browser (`docs/CONNECTOR.md`); `connector list` (id, name, last check-in, machine) and `connector revoke ID` take `--owner EMAIL` too |
@@ -602,9 +603,50 @@ A file deleted in chat while a backup ran may be listed in the backup as
 missing (the backup says how many); its message shows the file as gone,
 as it would have a moment later anyway. A backup or restore that was killed
 leaves a working folder (`/data/.backup-…` or `/data/.restore-…`); the next
-backup, restore or start of techat removes it and says so. A restore killed
-while it was swapping files in is undone then too: the data folder goes back
-to what it held before, and the message says so. Run the restore again.
+backup, restore or start of techat removes it and says so.
+
+Keep the data folder on a local disk. techat relies on file locks to keep a
+server, a restore and commands apart, and many network drives do not keep
+those locks dependably.
+
+Run `techatctl` as the user the server runs as; the Docker image does. The
+lock files `serving.lock` and `restore.lock` in the data folder must belong
+to that user. The server makes them when it starts. If techat says that one
+is not writable or could not be opened, give it to that user with `chown`;
+with Docker:
+
+```bash
+docker compose run --rm -T -u 0 techat chown techat /data/restore.lock /data/serving.lock
+```
+
+While a restore runs, techat does not start and `techatctl` commands that
+open the database are refused; while such a command runs, a restore is. A
+restore that you stop (Ctrl-C, `docker stop`) ends with a status other than
+0 and says what to do.
+
+A restore stopped or killed while it was moving files leaves the data folder
+incomplete, and techat does not start on it. In Docker the container then
+restarts over and over (`docker compose ps` says "Restarting"), and
+`docker compose logs techat` repeats:
+
+```
+techat: refused: A restore was cut short while it moved files, so the data folder /data is not complete and nothing was started on it. Run `techatctl restore --undo` to put it back as it was before that restore, then try again.
+```
+
+Put the folder back as it was before that restore, and start techat. With
+Docker:
+
+```bash
+docker compose stop techat
+docker compose run --rm -T techat techatctl restore --undo
+docker compose up -d
+```
+
+Without Docker, stop techat, run `techatctl restore --undo` with the same
+`TECHAT_DATA`, and start it again. Nothing is deleted: what the restore had
+put in place so far moves to `unfinished-restore` in its
+`before-restore-<time>-<id>` folder. To go on with the restore instead, run
+it again with `--force`; it puts the folder back first.
 
 On a new machine, set up sections 1 and 2 first (without creating the
 owner), then restore with `--force`: the empty install's database is

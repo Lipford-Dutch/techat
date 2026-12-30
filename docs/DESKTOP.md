@@ -59,7 +59,7 @@ The **local workspace** is a techat server the app runs on your computer:
   release folder (`erts-*/bin/beam.smp` beside `bin/techat`), any copy of
   the app, from the disk image, `/Applications`, a moved app or an AppImage
   mount; and it has this data folder's `serving.lock` open, which only a
-  server running on it keeps open. On Windows, it is the `cmd.exe` running
+  server running on it, or a restore, keeps open. On Windows, it is the `cmd.exe` running
   this app's `bin\techat.bat start`, or a program inside this app's release
   folder. A process that only shares the number, calls itself the BEAM
   (argv[0]) or names the folder in its arguments is left alone. Only one

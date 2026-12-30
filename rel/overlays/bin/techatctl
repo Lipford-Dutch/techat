@@ -32,4 +32,37 @@ if [ -z "$(printf '%s' "${TECHAT_DATA:-}" | tr -d '[:space:]')" ]; then
   fi
 fi
 
-exec "$here/techat" eval 'Techat.Release.main()' "$@"
+if [ "${1:-}" != restore ]; then
+  exec "$here/techat" eval 'Techat.Release.main()' "$@"
+fi
+
+# A restore that is stopped must not look like one that worked, and the VM
+# alone ends with status 0 on SIGTERM and shows a menu on Ctrl-C. So this
+# waits for it: Ctrl-C and a closed terminal become SIGTERM, on which
+# Techat.Release says what was left and ends with 143; the VM itself ignores
+# Ctrl-C (+Bi); and it reports success as 100, so a 0 is one that never
+# got to say anything.
+export ELIXIR_ERL_OPTIONS="${ELIXIR_ERL_OPTIONS:-} +Bi" TECHAT_CTL_DONE=100
+child=''
+stop=false
+trap 'stop=true; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null || :' INT TERM HUP
+exec 3<&0
+"$here/techat" eval 'Techat.Release.main()' "$@" <&3 3<&- &
+child=$!
+exec 3<&-
+[ "$stop" = false ] || kill -TERM "$child" 2>/dev/null || :
+status=0
+wait "$child" || status=$?
+# A signal ends the wait, not the restore.
+while kill -0 "$child" 2>/dev/null; do
+  status=0
+  wait "$child" || status=$?
+done
+case "$status" in
+  100) exit 0 ;;
+  0)
+    echo "The restore was stopped before it finished. Run \`techatctl restore --undo\`, then the restore again." >&2
+    exit 143
+    ;;
+  *) exit "$status" ;;
+esac

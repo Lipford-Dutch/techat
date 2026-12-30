@@ -33,6 +33,10 @@ defmodule Techat.Backup.Staging do
             {:error,
              "a program that is paused or hung is holding the working folder #{path}. " <>
                "Nothing was changed; end that program, then try again"}
+
+          {:error, sentence} ->
+            File.rm_rf(path)
+            {:error, "#{sentence}. Nothing was changed; put that right, then try again"}
         end
 
       {output, _} ->
@@ -63,7 +67,7 @@ defmodule Techat.Backup.Staging do
   holds. Returns the names it removed.
   """
   def sweep(dir) do
-    for path <- stale(dir), not holds_replaced_data?(path) do
+    for path <- stale(dir), not unfinished_1_0?(path) do
       File.rm_rf!(path)
       Path.basename(path)
     end
@@ -85,14 +89,29 @@ defmodule Techat.Backup.Staging do
   end
 
   @doc """
-  True for a folder left by version 1.0.0 killed while it restored, which
-  holds in `old/` the data it was replacing. `Techat.Backup.Swap` moves
-  that to safety.
+  True for a folder left by version 1.0.0 killed while its restore moved
+  files. It kept what it replaced in `old/`, made just before the first
+  move; with nothing there to replace, the database was the first to leave
+  `new/` and other names are still in it. `Techat.Backup.Swap` undoes it.
   """
-  def holds_replaced_data?(path) do
+  def unfinished_1_0?(path) do
     case File.ls(Path.join(path, "old")) do
-      {:ok, names} -> names != []
-      {:error, _} -> false
+      {:ok, []} ->
+        left = names_in(Path.join(path, "new"))
+        "techat.db" not in left and left -- ["manifest.json"] != []
+
+      {:ok, _replaced} ->
+        true
+
+      {:error, _} ->
+        false
+    end
+  end
+
+  defp names_in(dir) do
+    case File.ls(dir) do
+      {:ok, names} -> names
+      {:error, _} -> []
     end
   end
 

@@ -18,6 +18,7 @@ done
 
 run_id="$$-$(date +%s)"
 project="techat-check-$run_id"
+cut_container="$project-cut"
 image="techat-check:$run_id"
 spare_volume="techat-check-spare-$run_id"
 spare_container="techat-check-spare-$run_id"
@@ -37,7 +38,7 @@ compose() { docker compose --progress quiet -p "$project" -f compose.yml "$@"; }
 
 cleanup() {
   compose down --volumes --remove-orphans >/dev/null 2>&1 || true
-  docker rm -f "$spare_container" >/dev/null 2>&1 || true
+  docker rm -f "$spare_container" "$cut_container" >/dev/null 2>&1 || true
   docker volume rm -f "$spare_volume" >/dev/null 2>&1 || true
   docker image rm -f "$image" >/dev/null 2>&1 || true
   rm -rf "$scratch"
@@ -283,6 +284,47 @@ compose run --rm -T --no-deps techat techatctl restore - --force <"$scratch/back
 grep -q "^Restored 2 members, 1 room, 1 message and 1 upload from a backup made by techat $version at " "$scratch/restore.out" ||
   fail "restore said: $(cat "$scratch/restore.out")"
 grep -q 'What it replaced is in /data/before-restore-' "$scratch/restore.out" || fail "restore kept no copy of what it replaced"
+compose start techat >/dev/null
+wait_healthy "$container"
+
+step "a restore ended part way: a status that says so, no start until restore --undo (#211)"
+compose stop techat >/dev/null
+# It waits for an archive that never comes, until it is told to stop.
+for signal in TERM INT; do
+  compose run -d -T --no-deps --name "$cut_container" techat sh -c \
+    'mkfifo /tmp/archive && { sleep 600 >/tmp/archive & } && exec techatctl restore - --force </tmp/archive' >/dev/null ||
+    fail "a restore could not be started"
+  tries=0
+  until docker exec "$cut_container" sh -c 'ls -d /data/.restore-*' >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 60 ] || fail "the restore never began: $(docker logs "$cut_container" 2>&1)"
+    sleep 0.5
+  done
+  # While it runs, no command opens the database.
+  docker exec "$cut_container" techatctl members list >"$scratch/cut.out" 2>&1 && fail "a command ran beside a restore"
+  grep -q 'A restore is running' "$scratch/cut.out" || fail "a command beside a restore said: $(cat "$scratch/cut.out")"
+  docker kill -s "$signal" "$cut_container" >/dev/null
+  st="$(docker wait "$cut_container")"
+  [ "$st" = "143" ] || fail "a restore ended by SIG$signal exited $st, not 143"
+  docker logs "$cut_container" 2>&1 | grep -q 'techatctl was stopped before it finished' ||
+    fail "a restore ended by SIG$signal said: $(docker logs "$cut_container" 2>&1)"
+  docker rm "$cut_container" >/dev/null
+done
+# As a restore leaves it when killed once the database had moved out.
+compose run --rm -T --no-deps techat sh -c '
+  kept=/data/before-restore-20260101T000000Z-00000000
+  mkdir "$kept" && mv /data/techat.db "$kept/" &&
+  echo "{\"staging\": \".restore-0000000000000000\", \"out\": [\"techat.db\"], \"in\": [\"techat.db\"]}" >"$kept/.swap.json"' ||
+  fail "a killed restore could not be set up"
+st=0
+compose run --rm -T --no-deps techat >"$scratch/refused.out" 2>&1 || st=$?
+[ "$st" = "1" ] || fail "techat on a half restored folder exited $st, not 1: $(cat "$scratch/refused.out")"
+grep -q '^techat: refused: A restore was cut short .*techatctl restore --undo' "$scratch/refused.out" ||
+  fail "techat on a half restored folder said: $(cat "$scratch/refused.out")"
+compose run --rm -T --no-deps techat sh -c '[ ! -e /data/techat.db ]' || fail "the refused start made a database"
+compose run --rm -T --no-deps techat techatctl restore --undo >"$scratch/restore.out" 2>&1 ||
+  fail "restore --undo failed: $(cat "$scratch/restore.out")"
+grep -q 'put back as it was' "$scratch/restore.out" || fail "restore --undo said: $(cat "$scratch/restore.out")"
 compose start techat >/dev/null
 wait_healthy "$container"
 

@@ -12,7 +12,7 @@ defmodule Techat.FileLockTest do
   import TechatWeb.ConnCase, only: [eventually: 3]
 
   alias Exqlite.Sqlite3
-  alias Techat.{FileLock, ServingLock}
+  alias Techat.{Backup, FileLock, RestoreLock, ServingLock}
 
   setup do
     path = Path.join(System.tmp_dir!(), "techat-lock-#{System.unique_integer([:positive])}")
@@ -167,5 +167,137 @@ defmodule Techat.FileLockTest do
     # It has touched nothing, and a restore is right that no server runs.
     refute_received :cleared
     refute ServingLock.held?(dir)
+  end
+
+  describe "a file that cannot be locked, though nobody holds it" do
+    # SQLite refuses it with an error other than "it is locked", as it does
+    # on a full disk, which a test cannot have everywhere.
+    defp unusable(path), do: File.write!(path, String.duplicate("not a database ", 100))
+
+    setup do
+      dir = Path.join(System.tmp_dir!(), "techat-unusable-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      %{dir: dir}
+    end
+
+    test "is not said to be held by someone", %{path: path} do
+      unusable(path)
+      reason = "the lock file #{path} could not be used (file is not a database)"
+
+      assert FileLock.take(path) == {:error, reason}
+      assert FileLock.take_alone(path) == {:error, reason}
+      assert FileLock.share(path) == {:error, reason}
+      assert FileLock.state(path) == {:error, reason}
+      # Nothing is removed as abandoned on such an answer.
+      assert FileLock.held?(path)
+    end
+
+    # SQLite says yes to every request on a file it can only read, and locks
+    # nothing.
+    test "nor is one this user cannot write taken for a lock", %{dir: dir} do
+      path = RestoreLock.path(dir)
+      File.write!(path, "")
+      File.chmod!(path, 0o444)
+      assert {:error, reason} = FileLock.take(path)
+      assert reason =~ "the lock file #{path} is not writable for this user"
+      assert FileLock.take_alone(path) == {:error, reason}
+
+      # Nor is another owner's lock on it taken for one's own.
+      File.chmod!(path, 0o644)
+      {:ok, theirs} = FileLock.take_alone(path)
+      File.chmod!(path, 0o444)
+      assert FileLock.take(path) == {:error, reason}
+      assert FileLock.take_alone(path) == {:error, reason}
+      FileLock.release(theirs)
+
+      # To share it, reading is enough, and that does keep a restore out.
+      {:ok, shared} = RestoreLock.share(dir)
+      File.chmod!(path, 0o644)
+      assert {:error, "a techatctl command is using" <> _} = RestoreLock.take(dir)
+      FileLock.release(shared)
+    end
+
+    test "a restore and a server do not go ahead on one they cannot write", %{dir: dir} do
+      for lock <- [RestoreLock.path(dir), ServingLock.path(dir)] do
+        File.write!(lock, "")
+        File.chmod!(lock, 0o444)
+        assert {:error, reason} = Backup.restore("no-such-file", dir)
+        assert reason =~ "the lock file #{lock} is not writable for this user"
+        assert reason =~ "Put that right" or reason =~ "put that right"
+        File.chmod!(lock, 0o644)
+      end
+
+      File.chmod!(ServingLock.path(dir), 0o444)
+      assert {:error, {reason, _}} = start_supervised({ServingLock, dir: dir})
+      assert reason =~ "the lock file #{ServingLock.path(dir)} is not writable for this user"
+    end
+
+    test "one this user cannot read is a sentence too, for all of them", %{dir: dir} do
+      path = RestoreLock.path(dir)
+      File.write!(path, "")
+      File.chmod!(path, 0o000)
+
+      for answer <- [
+            Backup.unfinished_restore(dir),
+            Backup.restore("no-such-file", dir),
+            Backup.create(dir, Path.join(dir, "backup.tar.gz")),
+            RestoreLock.share(dir)
+          ] do
+        assert {:error, sentence} = answer
+        assert sentence =~ "the lock file #{path} could not be opened"
+        refute sentence =~ "\n"
+      end
+    end
+
+    test "nor is one that cannot be opened", %{dir: dir} do
+      # A folder where the file should be.
+      reason =
+        "the lock file #{dir} could not be opened (it must belong to the user techat runs as; " <>
+          "chown gives it to them)"
+
+      assert FileLock.take(dir) == {:error, reason}
+      assert FileLock.take_alone(dir) == {:error, reason}
+      assert FileLock.share(dir) == {:error, reason}
+      assert FileLock.state(dir) == {:error, reason}
+    end
+
+    test "a server says so, and touches nothing", %{dir: dir} do
+      unusable(ServingLock.path(dir))
+      test = self()
+
+      assert {:error, {reason, _}} =
+               start_supervised({ServingLock, dir: dir, on_lock: fn -> send(test, :cleared) end})
+
+      assert reason ==
+               "the lock file #{ServingLock.path(dir)} could not be used (file is not a database), " <>
+                 "so techat did not start. Put that right, then start techat again."
+
+      refute_received :cleared
+    end
+
+    test "a restore says so, whichever lock it is", %{dir: dir} do
+      unusable(ServingLock.path(dir))
+      assert {:error, serving} = Backup.restore("no-such-file", dir)
+      assert serving =~ "serving.lock could not be used (file is not a database). Nothing was"
+
+      unusable(RestoreLock.path(dir))
+      assert {:error, restoring} = Backup.restore("no-such-file", dir)
+      assert restoring =~ "restore.lock could not be used (file is not a database), so nothing"
+    end
+
+    test "a backup, a command and a start say so of the restore's lock", %{dir: dir} do
+      unusable(RestoreLock.path(dir))
+
+      for answer <- [
+            Backup.create(dir, Path.join(dir, "backup.tar.gz")),
+            RestoreLock.share(dir),
+            Backup.unfinished_restore(dir)
+          ] do
+        assert {:error, sentence} = answer
+        assert sentence =~ "restore.lock could not be used (file is not a database)"
+        refute sentence =~ "restore is running on"
+      end
+    end
   end
 end
