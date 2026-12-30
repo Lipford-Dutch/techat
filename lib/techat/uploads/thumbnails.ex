@@ -34,8 +34,9 @@ defmodule Techat.Uploads.Thumbnails do
   - `timeout`, `crashed`: the work took too long and was stopped, or its
     process died;
   - `queue_full`, `interrupted`: the queue was full (the worker tries again
-    when it has nothing to do), or the server stopped with it queued (or
-    the worker died while making it);
+    when it has nothing to do, and a server told to stop leaves what it had
+    waiting so), or the server died with it queued (or the worker died while
+    making it);
   - `missing`: the row is there but its file is not on disk.
 
   Each of these is announced like a thumbnail made, so an open page shows
@@ -331,7 +332,7 @@ defmodule Techat.Uploads.Thumbnails do
 
   @doc false
   # Rows up to `last` a server's worker queued but never finished, at the
-  # server's next start: the server stopped with them queued. They are
+  # server's next start: the server died with them queued. They are
   # retried by the backfill.
   def mark_interrupted(last) do
     Repo.update_all(
@@ -343,12 +344,31 @@ defmodule Techat.Uploads.Thumbnails do
   end
 
   @doc false
+  # Rows after `after_id` still `pending` as a server stops, except those of
+  # `except`: the next one makes them, as it does those that found the queue
+  # full.
+  def put_back(after_id, except) do
+    Repo.update_all(
+      from(u in Upload,
+        where: u.thumbnail_status == "pending" and u.id > ^after_id and u.id not in ^except
+      ),
+      set: [thumbnail_status: "none", thumbnail_reason: "queue_full"]
+    )
+
+    :put_back
+  end
+
+  @doc false
   # What the worker needs to make one thumbnail, decided before libvips
   # sees anything: `{:render, path, size_shown, target, budget}` or
   # `{:none, reason}`. The size and the decoding facts are read again from
   # the file's own header. One marked `interrupted` is made only when the
   # backfill asks (`again?`): it may have brought a worker or a server down.
-  def plan(upload_id, again?) do
+  # For a server's worker (`server?`), one to be rendered says so on its row
+  # by the time this returns (`mark_being_made/1`). A command does not say
+  # so: a server that starts meanwhile would take the image for its own last
+  # run's, and set it aside while the command makes it.
+  def plan(upload_id, again?, server?) do
     with %Upload{} = upload <- Repo.get(Upload, upload_id) || {:none, :gone},
          true <- upload.thumbnail_status != "made" || {:none, :already_made},
          true <- unsettled?(upload, again?) || {:none, :settled},
@@ -360,8 +380,25 @@ defmodule Techat.Uploads.Thumbnails do
          true <- (is_integer(w) and is_integer(h)) || {:none, :too_large},
          true <- w * h <= budget_pixels() || {:none, :too_large},
          true <- fits_decode?(FileType.decoding(path), w, h) || {:none, :too_large} do
+      if server? and upload.thumbnail_reason == "queue_full", do: mark_being_made(upload_id)
       {:render, path, {w, h}, target_size(w, h), budget_pixels()}
     end
+  end
+
+  @doc false
+  # An image that found the queue full is `pending` again while it is made,
+  # as any other is. Should it bring the server down, the next start marks it
+  # `interrupted`, rather than make it again.
+  def mark_being_made(id) do
+    Repo.update_all(
+      from(u in Upload,
+        where: u.id == ^id and u.thumbnail_status == "none",
+        where: u.thumbnail_reason == "queue_full"
+      ),
+      set: [thumbnail_status: "pending", thumbnail_reason: nil]
+    )
+
+    :ok
   end
 
   defp unsettled?(%Upload{thumbnail_status: "none", thumbnail_reason: reason}, again?),

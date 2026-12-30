@@ -408,7 +408,8 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
   defp start_command, do: start_other(tool: true, serve: false)
 
   # Another VM: a command, or a whole server on a port of its own.
-  defp start_other(tool: tool?, serve: serve?) do
+  # `before` is code that VM runs before the app starts.
+  defp start_other([tool: tool?, serve: serve?], before \\ "") do
     paths = Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
     {:ok, peer, _} = :peer.start_link(%{connection: :standard_io, args: paths})
 
@@ -436,6 +437,8 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
 
     for {app, _} <- env, do: :peer.call(peer, :application, :load, [app])
     :ok = :peer.call(peer, :application, :set_env, [env])
+    {:ok, _} = :peer.call(peer, :application, :ensure_all_started, [:telemetry])
+    :peer.call(peer, Code, :eval_string, [before])
     {:ok, _} = :peer.call(peer, :application, :ensure_all_started, [:techat], 30_000)
     peer
   end
@@ -932,6 +935,78 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
       end
     end
 
+    # The whole VM ends as the image reaches libvips, as in a decoder's crash.
+    test "4. an image that brings the server down does so once, though it had found the queue full",
+         ctx do
+      [bad, good] = messages = for _ <- 1..2, do: left_by_last_server(ctx)
+      full = [thumbnail_status: "none", thumbnail_reason: "queue_full"]
+      Repo.update_all(Upload, set: full)
+      [%{id: bad_id}] = rows(bad)
+
+      dies = """
+      :telemetry.attach("dies", [:techat, :thumbnail, :render], fn _, _, %{upload_id: id}, _ ->
+        if id == #{bad_id}, do: :erlang.halt(9, flush: false)
+      end, nil)
+      """
+
+      Process.flag(:trap_exit, true)
+
+      # Its start, or what is asked of it, ends with it.
+      capture_log(fn ->
+        try do
+          server = start_other([tool: false, serve: true], dies)
+          ref = Process.monitor(server)
+          assert_receive {:DOWN, ^ref, _, _, _}, 10_000
+        catch
+          :exit, _ -> :died
+          :error, {:badmatch, _} -> :died
+        end
+      end)
+
+      dir = Techat.Data.dir!()
+      assert eventually(fn -> not Techat.ServingLock.held?(dir) end, 10_000, 20)
+      # It did reach the image, and only that one.
+      assert outcomes(rows(good)) == [{"none", "queue_full"}]
+
+      server = start_other([tool: false, serve: true], dies)
+
+      assert eventually(
+               fn ->
+                 Enum.map(messages, &outcomes(rows(&1))) ==
+                   [[{"none", "interrupted"}], [{"made", nil}]]
+               end,
+               10_000,
+               20
+             )
+
+      :peer.stop(server)
+      assert eventually(fn -> not Techat.ServingLock.held?(dir) end, 10_000, 20)
+    end
+
+    test "4. an image is not made while the database cannot say that it is", ctx do
+      thumbnail_config(auto: false)
+      [upload] = rows(message = post(ctx, [image(:png, 64, 32)]))
+      full = [thumbnail_status: "none", thumbnail_reason: "queue_full"]
+      Repo.update_all(Upload, set: full)
+      thumbnail_config(auto: true)
+      refuse_updates(upload)
+      renders = watch_renders()
+
+      log =
+        capture_log(fn ->
+          serve()
+          look()
+        end)
+
+      assert log =~ "disk is full"
+      assert renders.() == []
+      assert outcomes(rows(message)) == [{"none", "queue_full"}]
+      Repo.query!("DROP TRIGGER refuse")
+      look()
+      assert renders.() == [upload.id]
+      assert outcomes(rows(message)) == [{"made", nil}]
+    end
+
     test "4. nor once it is marked, by a message that comes late: only by the backfill", ctx do
       serve()
       renders = watch_renders()
@@ -1075,6 +1150,7 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     """)
 
     updates = [
+      {fn -> Thumbnails.mark_being_made(id) end, ["queue_full"]},
       {fn -> Thumbnails.mark_none(id, :queue_full, false) end, ["pending"]},
       {fn -> Thumbnails.mark_none(id, :queue_full, true) end, ["pending"]},
       {fn -> Thumbnails.mark_interrupted(id) end, ["pending"]},
@@ -1485,6 +1561,140 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     assert_receive {:DOWN, ^ref, _, _, _}
     wait_for_worker(worker)
     idle()
+  end
+
+  # A server that is told to stop (`terminate/2`), unlike one that dies.
+  describe "a normal stop" do
+    test "sets back the image being made, which the next start makes", ctx do
+      serve()
+      release_jobs = hold_jobs()
+      message = post(ctx, [image(:png, 64, 32)])
+      assert_receive {:held, job, _id}
+      ref = Process.monitor(job)
+
+      stop_supervised!(Thumbnailer)
+      # The image is let go of before its row says that it may be tried again.
+      assert_received {:DOWN, ^ref, _, _, :killed}
+      assert outcomes(rows(message)) == [{"none", "queue_full"}]
+
+      release_jobs.()
+      serve()
+      idle()
+      assert outcomes(rows(message)) == [{"made", nil}]
+    end
+
+    test "sets back every image waiting behind it (#228)", ctx do
+      thumbnail_config(max_queue: 3)
+      serve()
+      release_jobs = hold_jobs()
+      # More than the queue holds, and one it has not read the message about.
+      messages = for _ <- 1..6, do: post(ctx, [image(:png, 64, 32)])
+      assert_receive {:held, _job, _id}
+      :sys.get_state(Thumbnailer)
+      :sys.suspend(Thumbnailer)
+      last = post(ctx, [image(:png, 64, 32)])
+
+      stop_supervised!(Thumbnailer)
+      release_jobs.()
+
+      for message <- [last | messages],
+          do: assert(outcomes(rows(message)) == [{"none", "queue_full"}])
+
+      serve()
+      idle()
+      for message <- [last | messages], do: assert(outcomes(rows(message)) == [{"made", nil}])
+    end
+
+    test "leaves what the server before it left, and what a worker died making", ctx do
+      left = left_by_last_server(ctx)
+
+      # Neither can be marked before the stop.
+      Repo.query!("""
+      CREATE TRIGGER refuse BEFORE UPDATE ON uploads
+      WHEN NEW.thumbnail_reason = 'interrupted'
+      BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END
+      """)
+
+      capture_log(fn ->
+        serve()
+        idle()
+        release_jobs = hold_jobs()
+        died = post(ctx, [image(:png, 64, 32)])
+        assert_receive {:held, _job, id}
+        kill_worker()
+        release_jobs.()
+        assert [%{id: ^id}] = rows(died)
+        stop_supervised!(Thumbnailer)
+        assert outcomes(rows(left)) == [{"pending", nil}]
+        assert outcomes(rows(died)) == [{"pending", nil}]
+        Repo.query!("DROP TRIGGER refuse")
+        serve()
+        idle()
+        assert outcomes(rows(left)) == [{"none", "interrupted"}]
+        assert outcomes(rows(died)) == [{"none", "interrupted"}]
+      end)
+    end
+
+    test "leaves the row when the database refuses: the next start sets the image aside", ctx do
+      serve()
+      release_jobs = hold_jobs()
+      message = post(ctx, [image(:png, 64, 32)])
+      assert_receive {:held, _job, _id}
+      refuse_updates(hd(rows(message)))
+      assert capture_log(fn -> stop_supervised!(Thumbnailer) end) =~ "disk is full"
+      assert outcomes(rows(message)) == [{"pending", nil}]
+      Repo.query!("DROP TRIGGER refuse")
+      release_jobs.()
+      serve()
+      idle()
+      assert outcomes(rows(message)) == [{"none", "interrupted"}]
+    end
+
+    test "does not try again an image that took too long and could not be saved so", ctx do
+      thumbnail_config(timeout_ms: 300, retry_ms: 60_000)
+      serve()
+      hold_jobs()
+      [slow, behind] = for _ <- 1..2, do: post(ctx, [image(:png, 64, 32)])
+      assert_receive {:held, _job, _id}
+      while_locked(ctx, fn -> :ok end)
+      stop_supervised!(Thumbnailer)
+      assert outcomes(rows(slow)) == [{"pending", nil}]
+      assert outcomes(rows(behind)) == [{"none", "queue_full"}]
+    end
+
+    for {name, ending, first} <- [
+          {"stopped normally", ":init.stop()", {"made", nil}},
+          {"killed", ":erlang.halt(9, flush: false)", {"none", "interrupted"}}
+        ] do
+      test "of a whole server: one #{name} as it makes an image", ctx do
+        server =
+          start_other([tool: false, serve: true], """
+          :telemetry.attach("ends", [:techat, :thumbnail, :render], fn _, _, _, _ ->
+            spawn(fn -> #{unquote(ending)} end)
+            Process.sleep(:infinity)
+          end, nil)
+          """)
+
+        Process.flag(:trap_exit, true)
+        path = temp_file(image(:png, 64, 32), "one.png")
+        args = [ctx.scope, ctx.general, %{"body" => ""}, [path]]
+
+        capture_log(fn ->
+          try do
+            :peer.call(server, Chat, :create_message, args)
+          catch
+            :exit, _ -> :ended
+          end
+        end)
+
+        dir = Techat.Data.dir!()
+        assert eventually(fn -> not Techat.ServingLock.held?(dir) end, 20_000, 20)
+        serve()
+        idle()
+        assert [upload] = Repo.all(Upload)
+        assert outcomes([upload]) == [unquote(Macro.escape(first))]
+      end
+    end
   end
 
   # Holds the next render until the function returned is called.

@@ -71,7 +71,12 @@ defmodule Techat.Uploads.Thumbnailer do
   3. **`pending` rows up to the line are marked, never queued.** Until that
      has worked, every batch read from the database starts after the line.
      Then the line is dropped, for this worker and those after it, and older
-     rows that had found the queue full are made too.
+     rows that had found the queue full are made too. One of those that was
+     being made when the last server died is not among them: a server's
+     worker sets it to `pending` before libvips sees it, so it is marked. Nor
+     is one made while the database cannot save that. A backfill in another
+     VM does not do this, or a server starting meanwhile would mark an image
+     that is still being made.
   4. **Rows after the line are this worker's**, `pending` and `queue_full`
      alike. They are never marked for having been there at a start. A worker
      that replaces a dead one reads them back, whether or not a message about
@@ -82,6 +87,12 @@ defmodule Techat.Uploads.Thumbnailer do
      late message about it only has it announced, and a full queue does not
      turn it into `queue_full`. Nor is it made before the marking has worked,
      in this worker or a later one.
+     **A server told to stop** (`terminate/2`, for a shutdown only) sets
+     every row it has still `pending` to `queue_full`, the image being made
+     included, once that is let go of; the next start makes them. Those up
+     to the line, those to be marked `interrupted`, and one that crashed or
+     took too long are left. A server that dies, or whose database refuses
+     this, leaves every row `pending`, and the next start marks them.
   5. **No other VM looks for these rows once it has seen a server.** A worker
      in a VM that is not a server (a command, `mix run`, `iex -S mix`) has no
      line and never reads a `pending` row it was not given. The backfill asks
@@ -123,16 +134,16 @@ defmodule Techat.Uploads.Thumbnailer do
   Every change of a row's outcome, and the earlier ones it may replace. The
   `UPDATE` itself checks this, so it holds whatever its caller knew.
 
-  | Now | `queue_full` | `interrupted` | made, or another reason | by the backfill: made, or another reason |
-  |---|---|---|---|---|
-  | none yet (an old row) | no | yes | yes | yes |
-  | `pending` | yes | yes | yes | yes |
-  | `queue_full` | no | yes | yes | yes |
-  | `interrupted` | no | no | no | **yes** |
-  | made, or another reason | no | no | no | no |
+  | Now | `pending` | `queue_full` | `interrupted` | made, or another reason | by the backfill: made, or another reason |
+  |---|---|---|---|---|---|
+  | none yet (an old row) | no | no | yes | yes | yes |
+  | `pending` | no | yes, also as a server stops | yes | yes | yes |
+  | `queue_full` | as a server makes it | no | yes | yes | yes |
+  | `interrupted` | no | no | no | no | **yes** |
+  | made, or another reason | no | no | no | no | no |
 
   A server's start marks `interrupted` only what is `pending`. A new row is
-  `pending`, and nothing goes back to that. Whatever an update leaves alone
+  `pending`, and only `queue_full` goes back to that. Whatever an update leaves alone
   is announced as it is.
 
   Whatever the outcome, the message is sent out again, so an open page
@@ -325,6 +336,46 @@ defmodule Techat.Uploads.Thumbnailer do
   # its timer.
   def handle_info(_message, state), do: {:noreply, state, {:continue, :collect}}
 
+  # A server told to stop (rule 4). Nothing that dies comes by here, and
+  # neither does a worker that failed: its reason is another.
+  @impl true
+  def terminate(reason, %{server: server} = state) when server != nil do
+    if reason == :shutdown or match?({:shutdown, _}, reason), do: put_back(state)
+  end
+
+  def terminate(_reason, _state), do: :ok
+
+  defp put_back(state) do
+    failed =
+      for {{:save, id, {:error, why}}, _} <- state.unsettled, why in [:crashed, :timeout], do: id
+
+    stop_job(state.running)
+
+    with :put_back <-
+           safely(fn -> Thumbnails.put_back(line(state), failed ++ state.closing) end),
+         do: in_flight(state, 0)
+  end
+
+  # The image being made is let go of before its row says it may be tried
+  # again. A process killed inside libvips counts as gone at once, and libvips
+  # ends only when told to; the job may have sent the image just now.
+  defp stop_job(nil), do: :ok
+
+  defp stop_job(%{pid: pid} = job) do
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+
+    image =
+      receive do
+        {:thumbnail_evaluating, ^pid, image} -> image
+      after
+        0 -> job.image
+      end
+
+    if image, do: Vips.kill(image)
+  end
+
   # What the last server left first, then what is to be closed, then what
   # could not be saved, then the queue.
   defp go_on(state), do: state |> mark_left() |> close() |> settle() |> next()
@@ -404,7 +455,8 @@ defmodule Techat.Uploads.Thumbnailer do
   end
 
   # Starts the next job when none is running. What can be decided without
-  # libvips (a file gone, too much to decode) is decided here. With
+  # libvips (a file gone, too much to decode) is decided here, and that an
+  # image is being made is on its row before the job starts. With
   # nothing left, images that found the queue full are read back. While
   # the database is busy nothing starts.
   defp next(%{running: nil, retry: nil} = state) do
@@ -413,7 +465,7 @@ defmodule Techat.Uploads.Thumbnailer do
         rescan(state)
 
       {{id, from}, popped} ->
-        case safely(fn -> Thumbnails.plan(id, from != nil) end) do
+        case safely(fn -> Thumbnails.plan(id, from != nil, state.server != nil) end) do
           # Still first in its lane at the next try.
           :busy ->
             retry_later(state)
