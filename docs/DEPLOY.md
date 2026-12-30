@@ -605,6 +605,20 @@ as it would have a moment later anyway. A backup or restore that was killed
 leaves a working folder (`/data/.backup-…` or `/data/.restore-…`); the next
 backup, restore or start of techat removes it and says so.
 
+Keep the data folder on a local disk. techat relies on file locks to keep a
+server, a restore and commands apart, and many network drives do not keep
+those locks dependably.
+
+Run `techatctl` as the user the server runs as; the Docker image does. The
+lock files `serving.lock` and `restore.lock` in the data folder must belong
+to that user. The server makes them when it starts. If techat says that one
+is not writable or could not be opened, give it to that user with `chown`;
+with Docker:
+
+```bash
+docker compose run --rm -T -u 0 techat chown techat /data/restore.lock /data/serving.lock
+```
+
 While a restore runs, techat does not start and `techatctl` commands that
 open the database are refused; while such a command runs, a restore is. A
 restore that you stop (Ctrl-C, `docker stop`) ends with a status other than

@@ -161,8 +161,8 @@ defmodule Techat.Release do
   defp opens_database?([first | _]), do: first not in ["help", "version", "restore", "backup"]
   defp opens_database?([]), do: false
 
-  # Nor may one be opened, or made anew, while a restore has moved only part
-  # of the files; `restore` and `backup` are the ways out of that too.
+  # Nor may one be opened while a restore has moved only part of the files;
+  # `restore` and `backup` are the ways out of that too.
   defp database_to_open do
     with :ok <- Techat.Backup.unfinished_restore(Techat.Data.dir!()),
          do: Techat.SchemaCheck.check()

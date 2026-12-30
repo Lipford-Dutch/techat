@@ -203,10 +203,11 @@ if config_env() == :prod do
   config :techat, Techat.Repo, pool_size: whole_number.("POOL_SIZE", 5, 1, 100, 5)
 
   # The key that signs cookies. From SECRET_KEY_BASE when it is set (and
-  # then nothing is written); otherwise made once, on the first start, and
-  # kept in the data folder readable by its owner only, so an install needs
-  # no secret pasted in. Written to a temporary name and renamed, so a
-  # half-written file is never read as the key. Made by the server only.
+  # then nothing is written); otherwise the one kept in the data folder, so
+  # an install needs no secret pasted in. With none there, one is made here
+  # and written by the server's first start, once it has the folder to
+  # itself (`Techat.SecretKey`). A command (techatctl) serves no pages and
+  # signs no cookies: it writes none.
   secret_key_base =
     case System.get_env("SECRET_KEY_BASE", "") do
       "" when data_dir == nil ->
@@ -214,39 +215,14 @@ if config_env() == :prod do
 
       "" ->
         path = Path.join(Path.expand(data_dir), "secret_key_base")
+        config :techat, :secret_key_file, path
 
         case File.read(path) do
           {:ok, secret} ->
             String.trim(secret)
 
-          {:error, :enoent} when not is_binary(server?) ->
-            # A command (techatctl) serves no pages and signs no cookies:
-            # it leaves making the key to the server's first start.
-            Base.encode64(:crypto.strong_rand_bytes(48))
-
           {:error, :enoent} ->
-            File.mkdir_p!(Path.dirname(path))
-            secret = Base.encode64(:crypto.strong_rand_bytes(48))
-            temp = path <> ".tmp-" <> Base.encode16(:crypto.strong_rand_bytes(4))
-            File.write!(temp, "", [:exclusive])
-            File.chmod!(temp, 0o600)
-            File.write!(temp, secret)
-
-            # Never over one put there meanwhile: a restore may be bringing
-            # the install's own back. (Renamed where there are no hard links.)
-            case File.ln(temp, path) do
-              :ok ->
-                File.rm!(temp)
-                secret
-
-              {:error, :eexist} ->
-                File.rm!(temp)
-                String.trim(File.read!(path))
-
-              {:error, _no_links} ->
-                File.rename!(temp, path)
-                secret
-            end
+            Base.encode64(:crypto.strong_rand_bytes(48))
 
           {:error, reason} ->
             raise "#{path} cannot be read (#{reason}); it holds the key that signs cookies."

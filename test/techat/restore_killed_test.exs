@@ -191,6 +191,99 @@ defmodule Techat.RestoreKilledTest do
     assert holds(ctx.dir) == ["new"]
   end
 
+  # A server in its own process, as a release starts it: it reads its
+  # configuration, waits for a line, and starts.
+  defp server(ctx) do
+    {:ok, socket} = :gen_tcp.listen(0, [])
+    {:ok, port} = :inet.port(socket)
+    :gen_tcp.close(socket)
+
+    code = """
+    System.put_env(%{"TECHAT_DATA" => #{inspect(ctx.dir)}, "PHX_SERVER" => "true", "PORT" => "#{port}"})
+    System.delete_env("SECRET_KEY_BASE")
+    env = [techat: :erlang.binary_to_term(File.read!(#{inspect(ctx.env)}))]
+    config = Config.Reader.read!("config/runtime.exs", env: :prod)
+    for {k, v} <- Config.Reader.merge(env, config)[:techat], do: Application.put_env(:techat, k, v)
+    IO.puts("paused " <> System.pid())
+    IO.read(:line)
+    {:ok, _} = Application.ensure_all_started(:techat)
+    IO.puts("finished")
+    """
+
+    paths = Enum.flat_map(:code.get_path(), &["-pa", List.to_string(&1)])
+
+    port =
+      Port.open({:spawn_executable, System.find_executable("elixir")}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        line: 1_000,
+        args: paths ++ ["-e", code]
+      ])
+
+    "paused " <> _ = next_line(port)
+    port
+  end
+
+  # Lets it start; the lines it ends with when it refuses.
+  defp refused(port) do
+    Port.command(port, "\n")
+    assert_receive {^port, {:exit_status, 1}}, 60_000
+    lines(port)
+  end
+
+  defp lines(port) do
+    receive do
+      {^port, {:data, {_, line}}} -> [line | lines(port)]
+    after
+      0 -> []
+    end
+  end
+
+  test "a server that read its key before a restore finished does not start with it", ctx do
+    port = server(ctx)
+    assert {:ok, _} = Backup.restore(ctx.archive, ctx.dir, force: true)
+
+    assert [line] = Enum.filter(refused(port), &(&1 =~ "refused"))
+    assert line =~ "techat: refused: the key that signs cookies"
+    assert line =~ "Start techat again."
+    assert holds(ctx.dir) == ["new"]
+  end
+
+  test "a refused server writes nothing, wherever the restore was cut short", ctx do
+    for n <- 1..@moves do
+      File.rm_rf!(ctx.dir)
+      File.cp_r!(Path.join(ctx.root, "old"), ctx.dir)
+      assert end_with("KILL", n, restore(ctx), ctx) == :ended
+      before = tree(ctx.dir)
+      assert List.last(refused(server(ctx))) =~ "techat: refused: A restore was cut short"
+      assert {n, tree(ctx.dir)} == {n, before}
+    end
+  end
+
+  test "a lock file the server cannot use is one sentence and exit status 1", ctx do
+    for {lock, mode} <- [
+          {"restore.lock", 0o000},
+          {"serving.lock", 0o000},
+          {"serving.lock", 0o444}
+        ] do
+      path = Path.join(ctx.dir, lock)
+      File.write!(path, "")
+      File.chmod!(path, mode)
+      assert ["techat: refused: the lock file " <> said] = refused(server(ctx))
+      assert said =~ path
+      File.chmod!(path, 0o644)
+    end
+  end
+
+  defp tree(dir) do
+    for path <- Path.wildcard(Path.join(dir, "**"), match_dot: true),
+        File.regular?(path),
+        # A lock's own files say nothing about the data.
+        not (Path.basename(path) =~ ".lock"),
+        do: {path, File.read!(path)}
+  end
+
   test "undoing it, killed at any move, is finished by undoing again", ctx do
     assert end_with("KILL", @moves, restore(ctx), ctx) == :ended
     undo = "Techat.Backup.undo(#{inspect(ctx.dir)}, after_rename: hook)"
@@ -247,8 +340,6 @@ defmodule Techat.RestoreKilledTest do
   test "the key that signs cookies is the one on disk, after undoing and after finishing", ctx do
     for {n, which} <- Enum.map(1..@moves, &{&1, "old"}) ++ [{@moves + 1, "new"}] do
       ended = end_with("KILL", n, restore(ctx), ctx)
-      # What a start reads, or makes, before it is refused.
-      server_key(ctx.dir)
 
       if ended == :ended do
         assert {:error, _} = Backup.unfinished_restore(ctx.dir)
@@ -271,7 +362,9 @@ defmodule Techat.RestoreKilledTest do
 
     try do
       config = Config.Reader.read!("config/runtime.exs", env: :prod)
-      config[:techat][TechatWeb.Endpoint][:secret_key_base]
+      key = config[:techat][TechatWeb.Endpoint][:secret_key_base]
+      assert Techat.SecretKey.settle(config[:techat][:secret_key_file], key) == :ok
+      key
     after
       System.put_env(before)
     end

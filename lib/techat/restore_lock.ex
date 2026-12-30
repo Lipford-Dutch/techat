@@ -20,6 +20,12 @@ defmodule Techat.RestoreLock do
   @doc "The lock file in the data folder `dir`."
   def path(dir), do: Path.join(dir, @file_name)
 
+  @doc """
+  Makes the lock file in `dir` if there is none, so that it belongs to
+  whoever calls this. When it cannot, whoever needs it next says why.
+  """
+  def make(dir), do: if(not File.exists?(path(dir)), do: File.touch(path(dir)))
+
   @doc "True while a restore works on the data folder `dir`."
   def running?(dir), do: state(dir) == :held
 
@@ -63,7 +69,7 @@ defmodule Techat.RestoreLock do
   end
 
   defp cannot(sentence),
-    do: "#{sentence}, so nothing was started or changed. Put that right, then try again."
+    do: "#{sentence}, so nothing was started or changed. Put that right, then try again"
 
   @doc "Runs `fun` with the lock shared; `{:error, reason}` while a restore runs."
   def sharing(dir, fun) do

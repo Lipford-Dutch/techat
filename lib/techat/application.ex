@@ -132,7 +132,8 @@ defmodule Techat.Application do
   # (tests, `mix run`, a command) only makes sure the upload folder exists.
   defp serving_lock do
     [
-      {Techat.ServingLock, name: Techat.ServingLock, on_lock: &on_lock/0}
+      {Techat.ServingLock,
+       name: Techat.ServingLock, on_lock: &on_lock/0, on_refused: &refuse({:error, &1})}
     ]
   end
 
@@ -145,9 +146,13 @@ defmodule Techat.Application do
   # folder of a backup or restore that was killed. No restore moves files
   # from here on; one killed since the check in `start/2` is seen here.
   defp on_lock do
-    with {:error, sentence} <- Techat.Backup.unfinished_restore(Techat.Data.dir!()),
-         do: raise(sentence)
-
+    refuse(Techat.Backup.unfinished_restore(Techat.Data.dir!()))
+    # Read before the folder was the server's own; a restore may have
+    # finished in between.
+    refuse(Techat.SecretKey.settle())
+    # So that it belongs to the user the server runs as, whoever runs the
+    # first command.
+    Techat.RestoreLock.make(Techat.Data.dir!())
     Techat.Push.Keys.ensure!()
     Techat.Uploads.Storage.reset_pending!()
 

@@ -26,7 +26,9 @@ defmodule Techat.FileLock do
 
   Only SQLite's own "it is locked" means that someone holds it. Whatever else
   goes wrong, a full disk for one, is `{:error, sentence}`: nothing is held,
-  and the sentence says why.
+  and the sentence says why. That includes a file this user can only read:
+  SQLite then says yes to every request and locks nothing, so an owner checks
+  that it can write the file, and that its lock is seen, before it has one.
   """
 
   alias Exqlite.Sqlite3
@@ -37,6 +39,9 @@ defmodule Techat.FileLock do
   # wait can last longer.
   @rounds 20
   @round_ms 100
+
+  # What to do about a file of another user's.
+  @owner "it must belong to the user techat runs as; chown gives it to them"
 
   # Reads the file, which is what a lock held alone prevents.
   @read "SELECT count(*) FROM sqlite_master"
@@ -50,12 +55,14 @@ defmodule Techat.FileLock do
   def take(path) do
     opened(path, fn db ->
       # The mode keeps what it has locked after a transaction ends.
-      with :ok <- run(db, path, "PRAGMA busy_timeout = 0"),
+      with :ok <- writable(path),
+           :ok <- run(db, path, "PRAGMA busy_timeout = 0"),
            :ok <- run(db, path, "PRAGMA locking_mode = EXCLUSIVE"),
            :ok <- run(db, path, "BEGIN IMMEDIATE"),
            :ok <- run(db, path, "ROLLBACK"),
            :ok <- run(db, path, "PRAGMA busy_timeout = #{@round_ms}"),
-           do: shut_readers_out(db, path, @rounds)
+           :ok <- shut_readers_out(db, path, @rounds),
+           do: seen(path)
     end)
   end
 
@@ -94,9 +101,28 @@ defmodule Techat.FileLock do
   """
   def take_alone(path) do
     opened(path, fn db ->
-      with :ok <- run(db, path, "PRAGMA busy_timeout = 1000"),
-           do: run(db, path, "BEGIN EXCLUSIVE")
+      with :ok <- writable(path),
+           :ok <- run(db, path, "PRAGMA busy_timeout = 1000"),
+           :ok <- run(db, path, "BEGIN EXCLUSIVE"),
+           do: seen(path)
     end)
+  end
+
+  # Asked of the file itself: `seen/1` alone could take another owner's lock
+  # for this one.
+  defp writable(path) do
+    case File.stat(path) do
+      {:ok, %{access: access}} when access in [:write, :read_write] -> :ok
+      _ -> {:error, "the lock file #{path} is not writable for this user (#{@owner})"}
+    end
+  end
+
+  defp seen(path) do
+    case state(path) do
+      :held -> :ok
+      :free -> {:error, "the lock file #{path} does not keep a lock"}
+      {:error, sentence} -> {:error, sentence}
+    end
   end
 
   @doc "Lets go of a lock taken here, alone or shared."
@@ -167,7 +193,7 @@ defmodule Techat.FileLock do
     do: "the disk that holds #{path} is full"
 
   defp sentence(path, :database_open_failed),
-    do: "the lock file #{path} could not be opened"
+    do: "the lock file #{path} could not be opened (#{@owner})"
 
   defp sentence(path, reason),
     do: "the lock file #{path} could not be used (#{reason})"

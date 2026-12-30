@@ -16,7 +16,8 @@ defmodule Techat.ServingLock do
   @doc """
   Takes the lock on the data folder (`:dir`, by default `Techat.Data.dir!/0`),
   then runs `:on_lock`. Refuses to start while another server or a restore
-  holds it.
+  holds it, or when it cannot be taken; `:on_refused` is given the reason
+  first.
   """
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
 
@@ -48,24 +49,27 @@ defmodule Techat.ServingLock do
         if on_lock = opts[:on_lock], do: on_lock.()
         {:ok, lock}
 
-      {:error, :busy} ->
-        {:stop,
-         if(Techat.RestoreLock.running?(dir),
-           do:
-             "a restore is running on the data folder #{dir}; start techat when it has finished",
-           else: "another techat server is already using the data folder #{dir}"
-         )}
-
-      # Not served half held: a restore could not see this server.
-      {:error, :unseen} ->
-        {:stop,
-         "a program that is paused or hung (a techatctl command, perhaps) is holding " <>
-           "#{path(dir)}, so techat did not start. End that program, then start techat again."}
-
-      {:error, sentence} ->
-        {:stop, "#{sentence}, so techat did not start. Put that right, then start techat again."}
+      {:error, reason} ->
+        sentence = refusal(reason, dir)
+        if on_refused = opts[:on_refused], do: on_refused.(sentence)
+        {:stop, sentence}
     end
   end
+
+  defp refusal(:busy, dir) do
+    if Techat.RestoreLock.running?(dir),
+      do: "a restore is running on the data folder #{dir}; start techat when it has finished",
+      else: "another techat server is already using the data folder #{dir}"
+  end
+
+  # Not served half held: a restore could not see this server.
+  defp refusal(:unseen, dir) do
+    "a program that is paused or hung (a techatctl command, perhaps) is holding " <>
+      "#{path(dir)}, so techat did not start. End that program, then start techat again."
+  end
+
+  defp refusal(sentence, _dir),
+    do: "#{sentence}, so techat did not start. Put that right, then start techat again."
 
   @impl true
   def terminate(_reason, lock), do: Techat.FileLock.release(lock)

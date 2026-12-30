@@ -262,22 +262,39 @@ defmodule Techat.RuntimeConfigTest do
     assert config[:techat][Techat.Backup][:max_restore_gb] == 20
   end
 
-  test "the secret: made once by the server, 0600, kept; a command makes none", ctx do
+  test "the secret: written once, by the server that has the folder, 0600, and kept", ctx do
     env = %{"TECHAT_DATA" => ctx.data}
-    command = read(env)
-    refute File.exists?(Path.join(ctx.data, "secret_key_base"))
-    assert byte_size(endpoint(command)[:secret_key_base]) >= 64
+    path = Path.join(ctx.data, "secret_key_base")
+    File.mkdir_p!(ctx.data)
+
+    # Reading the configuration writes nothing, for a command or a server.
+    for env <- [env, Map.put(env, "PHX_SERVER", "true")] do
+      assert byte_size(endpoint(read(env))[:secret_key_base]) >= 64
+      assert File.ls!(ctx.data) == []
+    end
 
     first = read(Map.put(env, "PHX_SERVER", "true"))
-    path = Path.join(ctx.data, "secret_key_base")
+    assert first[:techat][:secret_key_file] == path
+    assert Techat.SecretKey.settle(path, endpoint(first)[:secret_key_base]) == :ok
+    assert File.ls!(ctx.data) == ["secret_key_base"]
     assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
     again = read(Map.put(env, "PHX_SERVER", "true"))
     assert endpoint(first)[:secret_key_base] == endpoint(again)[:secret_key_base]
+    assert Techat.SecretKey.settle(path, endpoint(again)[:secret_key_base]) == :ok
+
+    # Another one there by now is never replaced, nor served beside.
+    File.write!(path, @secret)
+
+    assert {:error, "the key that signs cookies" <> _} =
+             Techat.SecretKey.settle(path, endpoint(again)[:secret_key_base])
+
+    assert File.read!(path) == @secret
 
     # Given, it is used and nothing is written.
     File.rm!(path)
     given = read(Map.merge(env, %{"PHX_SERVER" => "true", "SECRET_KEY_BASE" => @secret}))
     assert endpoint(given)[:secret_key_base] == @secret
+    assert given[:techat][:secret_key_file] == nil
     refute File.exists?(path)
   end
 end
