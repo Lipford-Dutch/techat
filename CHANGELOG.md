@@ -27,6 +27,7 @@ command before it starts again.
 - A server the desktop app could not save is not left half added or edited. The list stays as it was, so you can try again.
 - When the desktop app cannot read its list of saved servers, it keeps a copy as `server-profiles.json.bad`, beside the list, before it starts a new one. Before, the next change to the list wrote over it. The copy is of the last list it could not read.
 - An image that brings the server down while its preview is made is not tried again at each start, also when it had waited because the queue was full. The next start sets it aside, and goes on with the others. `techatctl uploads thumbnails` tries it again. (#210)
+- Images still waiting for their preview when techat is stopped or restarted normally get it after the next start. Before, those already queued showed "No preview" until `techatctl uploads thumbnails` was run. (#228)
 
 ## 1.5.1
 

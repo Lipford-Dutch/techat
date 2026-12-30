@@ -87,6 +87,12 @@ defmodule Techat.Uploads.Thumbnailer do
      late message about it only has it announced, and a full queue does not
      turn it into `queue_full`. Nor is it made before the marking has worked,
      in this worker or a later one.
+     **A server told to stop** (`terminate/2`, for a shutdown only) sets
+     every row it has still `pending` to `queue_full`, the image being made
+     included, once that is let go of; the next start makes them. Those up
+     to the line, those to be marked `interrupted`, and one that crashed or
+     took too long are left. A server that dies, or whose database refuses
+     this, leaves every row `pending`, and the next start marks them.
   5. **No other VM looks for these rows once it has seen a server.** A worker
      in a VM that is not a server (a command, `mix run`, `iex -S mix`) has no
      line and never reads a `pending` row it was not given. The backfill asks
@@ -131,7 +137,7 @@ defmodule Techat.Uploads.Thumbnailer do
   | Now | `pending` | `queue_full` | `interrupted` | made, or another reason | by the backfill: made, or another reason |
   |---|---|---|---|---|---|
   | none yet (an old row) | no | no | yes | yes | yes |
-  | `pending` | no | yes | yes | yes | yes |
+  | `pending` | no | yes, also as a server stops | yes | yes | yes |
   | `queue_full` | as a server makes it | no | yes | yes | yes |
   | `interrupted` | no | no | no | no | **yes** |
   | made, or another reason | no | no | no | no | no |
@@ -329,6 +335,46 @@ defmodule Techat.Uploads.Thumbnailer do
   # A job that already finished (its exit, or an image it sent late), or
   # its timer.
   def handle_info(_message, state), do: {:noreply, state, {:continue, :collect}}
+
+  # A server told to stop (rule 4). Nothing that dies comes by here, and
+  # neither does a worker that failed: its reason is another.
+  @impl true
+  def terminate(reason, %{server: server} = state) when server != nil do
+    if reason == :shutdown or match?({:shutdown, _}, reason), do: put_back(state)
+  end
+
+  def terminate(_reason, _state), do: :ok
+
+  defp put_back(state) do
+    failed =
+      for {{:save, id, {:error, why}}, _} <- state.unsettled, why in [:crashed, :timeout], do: id
+
+    stop_job(state.running)
+
+    with :put_back <-
+           safely(fn -> Thumbnails.put_back(line(state), failed ++ state.closing) end),
+         do: in_flight(state, 0)
+  end
+
+  # The image being made is let go of before its row says it may be tried
+  # again. A process killed inside libvips counts as gone at once, and libvips
+  # ends only when told to; the job may have sent the image just now.
+  defp stop_job(nil), do: :ok
+
+  defp stop_job(%{pid: pid} = job) do
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+
+    image =
+      receive do
+        {:thumbnail_evaluating, ^pid, image} -> image
+      after
+        0 -> job.image
+      end
+
+    if image, do: Vips.kill(image)
+  end
 
   # What the last server left first, then what is to be closed, then what
   # could not be saved, then the queue.

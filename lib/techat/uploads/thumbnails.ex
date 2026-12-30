@@ -34,8 +34,9 @@ defmodule Techat.Uploads.Thumbnails do
   - `timeout`, `crashed`: the work took too long and was stopped, or its
     process died;
   - `queue_full`, `interrupted`: the queue was full (the worker tries again
-    when it has nothing to do), or the server stopped with it queued (or
-    the worker died while making it);
+    when it has nothing to do, and a server told to stop leaves what it had
+    waiting so), or the server died with it queued (or the worker died while
+    making it);
   - `missing`: the row is there but its file is not on disk.
 
   Each of these is announced like a thumbnail made, so an open page shows
@@ -331,7 +332,7 @@ defmodule Techat.Uploads.Thumbnails do
 
   @doc false
   # Rows up to `last` a server's worker queued but never finished, at the
-  # server's next start: the server stopped with them queued. They are
+  # server's next start: the server died with them queued. They are
   # retried by the backfill.
   def mark_interrupted(last) do
     Repo.update_all(
@@ -340,6 +341,21 @@ defmodule Techat.Uploads.Thumbnails do
     )
 
     :marked
+  end
+
+  @doc false
+  # Rows after `after_id` still `pending` as a server stops, except those of
+  # `except`: the next one makes them, as it does those that found the queue
+  # full.
+  def put_back(after_id, except) do
+    Repo.update_all(
+      from(u in Upload,
+        where: u.thumbnail_status == "pending" and u.id > ^after_id and u.id not in ^except
+      ),
+      set: [thumbnail_status: "none", thumbnail_reason: "queue_full"]
+    )
+
+    :put_back
   end
 
   @doc false

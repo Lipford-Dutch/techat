@@ -250,8 +250,9 @@ without fetching the original. It is null for a file that is not an
 image, while the thumbnail is still being made (a second or so after
 posting; ask for the file again), for an image over the server's pixel
 limit or one the server could not read, and for an image stored before
-thumbnails until the owner runs `techatctl uploads thumbnails`. The
-original is always at `url`.
+thumbnails, or set aside because techat crashed or was killed before it was
+made, until the owner runs `techatctl uploads thumbnails`. The original is
+always at `url`.
 
 ```bash
 curl -sS -o plan-thumb.webp "https://chat.example.com/api/files/4/thumbnail?token=SFMy..."

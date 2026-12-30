@@ -34,7 +34,7 @@ defmodule Techat.ThumbnailCase do
 
   def restart_worker do
     old = Process.whereis(Thumbnailer)
-    stop_supervised!(Thumbnailer)
+    lose_worker()
     new = start_supervised!(Thumbnailer)
     assert new != old
   end
@@ -46,7 +46,7 @@ defmodule Techat.ThumbnailCase do
   the last two.
   """
   def start_server(before_worker \\ fn -> :ok end) do
-    stop_supervised!(Thumbnailer)
+    if Process.whereis(Thumbnailer), do: lose_worker()
 
     if !Process.whereis(Techat.ServingLock),
       do: start_supervised!({Techat.ServingLock, name: Techat.ServingLock})
@@ -58,6 +58,14 @@ defmodule Techat.ThumbnailCase do
     :ignore = Thumbnailer.server_starting()
     before_worker.()
     start_supervised!(Thumbnailer)
+  end
+
+  # The worker is gone as if it had died: it does nothing about the images it
+  # had (`terminate/2` is for a server told to stop). Killed, the test's
+  # supervisor would start it again at once.
+  defp lose_worker do
+    :sys.replace_state(Thumbnailer, &%{&1 | server: nil})
+    stop_supervised!(Thumbnailer)
   end
 
   @doc """

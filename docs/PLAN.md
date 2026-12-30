@@ -1649,6 +1649,9 @@ Decided in M12 (2026-11-30):
     endpoint run; the rules are in `Techat.Uploads.Thumbnailer`. A
     server sets a `queue_full` row to `pending` before decoding it, so an
     image that brings the server down is set aside at the next start (#210). A
+    server told to stop sets every row still `pending` to `queue_full`, so
+    a restart costs no image its thumbnail (#228); one that would bring the
+    server down gets one more try when that stop lands while it is made. A
     thumbnail is sent `private, no-cache` with
     its stored name as ETag, so access is asked again on each use and a
     kept copy costs a 304. **Known risk, accepted for
