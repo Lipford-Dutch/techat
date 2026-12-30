@@ -426,9 +426,9 @@ changed, so the way back is the backup you took just before.
 
 ```bash
 cd techat
-umask 077                           # backups hold secrets: readable by you only
-mkdir -p backups
-docker compose exec -T techat techatctl backup - > backups/before-update.tar.gz
+# Backups hold secrets: umask 077 makes them readable by you only. Keep the
+# brackets: they end it here, so that the update below is not affected.
+(umask 077; mkdir -p backups; docker compose exec -T techat techatctl backup - > backups/before-update.tar.gz)
 ```
 
 It prints what it saved, for example `Backed up 6 members, 4 rooms, 312
@@ -469,7 +469,7 @@ With released images, set the version in `.env` and pull it instead of
 building:
 
 ```bash
-echo 'TECHAT_IMAGE=ghcr.io/lipford-dutch/techat:v1.5.2' >> .env
+echo 'TECHAT_IMAGE=ghcr.io/lipford-dutch/techat:v1.5.3' >> .env
 docker compose pull techat
 docker compose up -d
 ```
