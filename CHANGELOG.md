@@ -7,6 +7,7 @@ What changed in each version of techat. The version is in `VERSION`.
 ### Fixed
 
 - Any signal that would end `techatctl` now stops its command first, and a stop still works when the system cannot start another process.
+- A data folder whose name has brackets or braces works like any other.
 
 ## 1.5.2
 

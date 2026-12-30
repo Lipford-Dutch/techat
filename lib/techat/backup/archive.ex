@@ -96,8 +96,8 @@ defmodule Techat.Backup.Archive do
 
   # The bytes of every plain file under `dir`.
   defp written(dir) do
-    Path.join(dir, "**")
-    |> Path.wildcard(match_dot: true)
+    dir
+    |> Techat.Data.find("**")
     |> Enum.reduce(0, fn file, sum ->
       case File.lstat(file) do
         {:ok, %{type: :regular, size: size}} -> sum + size

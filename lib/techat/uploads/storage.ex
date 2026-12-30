@@ -117,8 +117,7 @@ defmodule Techat.Uploads.Storage do
     case File.lstat(path, time: :posix) do
       {:ok, %{type: :directory, mtime: mtime}} ->
         path
-        |> Path.join("*")
-        |> Path.wildcard(match_dot: true)
+        |> Techat.Data.find("*")
         |> Enum.map(&mtime/1)
         |> Enum.max(fn -> mtime end)
         |> max(mtime)
@@ -146,7 +145,8 @@ defmodule Techat.Uploads.Storage do
   def list_older_than(cutoff) do
     root = root()
 
-    Path.wildcard(Path.join(root, "*/*/*"), match_dot: true)
+    root
+    |> Techat.Data.find("*/*/*")
     |> Enum.flat_map(fn path ->
       case File.stat(path, time: :posix) do
         {:ok, %{type: :regular, mtime: mtime}} when mtime < cutoff ->

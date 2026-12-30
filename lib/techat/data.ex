@@ -20,6 +20,18 @@ defmodule Techat.Data do
   def database_path!, do: Path.join(dir!(), @db_file)
 
   @doc """
+  The files and folders under `dir` that match `pattern`, such as `"*/*"` or
+  `"**"`, hidden ones too, each with its whole path. For any folder whose path
+  somebody else chose: `Path.wildcard/2` on a joined path reads the brackets
+  and braces of the folder's own name as a pattern as well.
+  """
+  def find(dir, pattern) do
+    # With the folder as an argument of its own, Erlang takes it as it is.
+    for name <- :filelib.wildcard(String.to_charlist(pattern), String.to_charlist(dir)),
+        do: Path.join(dir, List.to_string(name))
+  end
+
+  @doc """
   Picks the data folder from the `TECHAT_DATA` value and the environment's
   default, as an absolute path. Raises when neither is set.
   """
