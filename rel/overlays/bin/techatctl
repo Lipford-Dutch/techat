@@ -8,18 +8,25 @@
 # from standard input, for `docker compose exec -T` from the host. Exit
 # status: 0 done, 1 failed (one sentence on standard error), 2 usage, 143
 # stopped before it finished.
+#
+# One rule holds for all of it: the script never exits while the command it
+# started is still running. So whatever can fail is done before the start,
+# nothing after it can end the script (`set +eu`), and if something does all the
+# same, the EXIT trap waits for the command and reports what became of it.
+#
+# TECHAT_CTL_DEBUG=1 shows what the shell itself says once the command runs.
 set -eu
 
 # First of all: in a container this may be process 1, to which a signal
 # without a trap does nothing.
-stop=false child='' stopping=''
-trap 'stop=true; [ -z "$child" ] || stop_child' INT TERM HUP
+stop=false child='' stopping='' status=''
+trap 'stop=true; [ -z "$child" ] || stop_child' INT TERM HUP QUIT
 # A VM that has only just started loses a signal, so it gets one until it has
 # ended. After 5 seconds nothing can come of it any more. Further signals
 # change nothing, or each would start those 5 seconds again. What this starts
 # from here on ignores them too, so it is ended with KILL.
 stop_child() {
-  trap '' INT TERM HUP
+  trap '' INT TERM HUP QUIT
   {
     tries=0
     while [ "$tries" -lt 25 ] && kill -TERM "$child"; do
@@ -30,6 +37,20 @@ stop_child() {
   } </dev/null >/dev/null 2>&1 3<&- 4>&- &
   stopping=$!
 }
+
+# Whoever starts this may have closed any of the three (`2>&-`), and what uses a
+# closed one fails. Standard error first: the other two checks need it. (To 4, as
+# bash does not look when a number is copied to itself.)
+(: >&2) || exec 2>/dev/null
+(: 4<&0) 2>/dev/null || exec </dev/null
+if ! (: 4>&1) 2>/dev/null; then
+  exec >/dev/null
+  # An archive written there would be lost, and reported as made.
+  if [ "${1:-} ${2:-}" = "backup -" ]; then
+    echo "Standard output is closed, so there is nowhere to write the backup." >&2
+    exit 1
+  fi
+fi
 
 here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
 # A command never starts the web server, even in the server's container.
@@ -63,23 +84,6 @@ fi
 # is done and 101 when it was stopped, so that a 0 or a 143 is a VM that never
 # got to say anything.
 export ELIXIR_ERL_OPTIONS="${ELIXIR_ERL_OPTIONS:-} +Bi" TECHAT_CTL=1
-exec 3<&0
-"$here/techat" eval 'Techat.Release.main()' "$@" <&3 3<&- &
-child=$!
-# From here on this script has one thing to say (`stopped`), on 4. The shell may
-# have more: bash tells of a job that was killed, and would wait for a reader.
-exec 3<&- 4>&2 2>/dev/null
-[ "$stop" = false ] || stop_child
-status=0
-wait "$child" 2>/dev/null || status=$?
-# A signal ends the wait, not the command.
-while kill -0 "$child" 2>/dev/null; do
-  status=0
-  wait "$child" 2>/dev/null || status=$?
-done
-[ -z "$stopping" ] || kill -KILL "$stopping" 2>/dev/null || :
-# It has ended: a signal has nothing left to stop.
-trap '' INT TERM HUP
 
 # Whether this is the job at the front of its terminal. In the background the
 # terminal is the shell's, which reads what is typed. The image has no `ps`,
@@ -93,16 +97,18 @@ in_front() {
     [ "$3" = "$6" ]
   else
     # shellcheck disable=SC2046
-    set -- $(ps -o pgid= -o tpgid= -p $$ 2>/dev/null)
+    set -- $(ps -o pgid= -o tpgid= -p $$)
     [ $# = 2 ] && [ "$1" = "$2" ]
   fi
 }
 # What was typed at a terminal and not read yet, half a password for one, must
 # not turn up at the shell's prompt.
-if [ "$stop" = true ] && [ -t 0 ] && in_front && tty_was="$(stty -g 2>/dev/null)"; then
-  stty -echo -icanon min 0 time 0 2>/dev/null && cat >/dev/null 2>&1 || :
-  stty "$tty_was" 2>/dev/null || :
-fi
+drop_typed() {
+  if [ "$stop" = true ] && [ -t 0 ] && in_front && tty_was="$(stty -g)"; then
+    stty -echo -icanon min 0 time 0 && cat >/dev/null
+    stty "$tty_was"
+  fi
+}
 
 # The last word, when the command could not have it. Nobody may read that.
 stopped() {
@@ -111,16 +117,55 @@ stopped() {
     [ "$1" != restore ] || echo "Run \`techatctl restore --undo\`, then the restore again."
   } >&4 &
   saying=$!
-  { sleep 1 || :; kill -KILL "$saying" || :; } </dev/null >/dev/null 2>&1 4>&- &
+  { sleep 1 || :; kill -KILL "$saying" || :; } </dev/null >/dev/null 2>&1 3<&- 4>&- &
   limit=$!
-  wait "$saying" 2>/dev/null || :
-  kill -KILL "$limit" 2>/dev/null || :
+  wait "$saying"
+  kill -KILL "$limit"
   exit 143
 }
-case "$status" in
-  100) exit 0 ;;
-  101) exit 143 ;;
-  0 | 143) stopped "${1:-}" ;;
-  137) [ "$stop" = false ] || stopped "${1:-}" ;;
-esac
-exit "$status"
+
+# Until the command has ended: a signal ends the wait, not the command.
+wait_for_it() {
+  while [ -n "$child" ]; do
+    wait "$child"
+    status=$?
+    kill -0 "$child" && continue
+    # It may have ended just as a signal did that: ask once more. A shell that
+    # has told its status already says 127.
+    wait "$child"
+    again=$?
+    [ "$again" = 127 ] || status=$again
+    child=''
+  done
+  [ -z "$stopping" ] || kill -KILL "$stopping"
+  stopping=''
+  # A signal has nothing left to stop.
+  trap '' INT TERM HUP QUIT
+}
+
+# Exits with what became of the command.
+answer() {
+  trap - EXIT
+  case "$status" in
+    100) exit 0 ;;
+    101) exit 143 ;;
+    0 | 143) stopped "$1" ;;
+    137) [ "$stop" = false ] || stopped "$1" ;;
+    "") echo "techatctl could not start the command." >&4; exit 1 ;;
+  esac
+  exit "$status"
+}
+
+# From here on this script has one thing to say (`stopped`), on 4. The shell may
+# have more: bash tells of a job that was killed, and would wait for a reader.
+exec 3<&0 4>&2
+[ -n "${TECHAT_CTL_DEBUG:-}" ] || exec 2>/dev/null
+command="${1:-}"
+set +eu
+trap 'wait_for_it; answer "$command"' EXIT
+"$here/techat" eval 'Techat.Release.main()' "$@" <&3 2>&4 3<&- 4>&- &
+child=$!
+[ "$stop" = false ] || stop_child
+wait_for_it
+drop_typed
+answer "$command"

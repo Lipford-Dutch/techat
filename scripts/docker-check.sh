@@ -358,6 +358,29 @@ docker run --rm --tmpfs /data:uid=10001,mode=700 "$image" sh -c '
   done; done' >"$scratch/sweep.out" 2>&1 || fail "the stops could not be tried: $(cat "$scratch/sweep.out")"
 [ "$(grep -c ': none lost$' "$scratch/sweep.out")" = "4" ] || fail "stops were lost: $(cat "$scratch/sweep.out")"
 echo "   a stop 0 to 500 ms after the start, 26 of each of 2 commands in 2 shells: none lost ($(($(date +%s) - began)) s)"
+# Started with one of the three closed: the status is the command's, and none is
+# still at work when the script has ended.
+docker run --rm --tmpfs /data:uid=10001,mode=700 "$image" sh -c '
+  mkdir /tmp/bash && ln -s /bin/bash /tmp/bash/sh
+  ctl=/app/bin/techatctl
+  echo "a long pass phrase" | "$ctl" owner --name N --email n@example.com && "$ctl" backup /tmp/b || exit
+  ended() {
+    st=$?
+    for of in /proc/[0-9]*/comm; do ! grep -qs beam "$of" || st="$st, still at work"; done
+    echo "$1: $st"
+  }
+  for sh in /bin/sh /tmp/bash/sh; do
+    "$sh" "$ctl" restore - --force </tmp/b 2>&-; ended "restore, no error output"
+    "$sh" "$ctl" restore - --force </tmp/b >&-; ended "restore, no output"
+    "$sh" "$ctl" restore - --force <&-; ended "restore, no input"
+    "$sh" "$ctl" owner --name N --email n@example.com <&-; ended "owner, no input"
+    "$sh" "$ctl" members list <&- 2>&-; ended "members, no input"
+    "$sh" "$ctl" backup - >&-; ended "backup, no output"
+  done' >"$scratch/closed.out" 2>&1 || fail "closed ends could not be tried: $(cat "$scratch/closed.out")"
+for want in "restore, no error output: 0" "restore, no output: 0" "restore, no input: 1" "owner, no input: 1" \
+  "members, no input: 0" "backup, no output: 1"; do
+  [ "$(grep -cxF "$want" "$scratch/closed.out")" = "2" ] || fail "not twice \"$want\": $(cat "$scratch/closed.out")"
+done
 # As a restore leaves it when killed once the database had moved out.
 compose run --rm -T --no-deps techat sh -c '
   kept=/data/before-restore-20260101T000000Z-00000000
