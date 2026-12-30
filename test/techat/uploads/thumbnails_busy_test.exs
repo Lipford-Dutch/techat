@@ -251,7 +251,7 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
   # Waits until the worker has nothing left to do.
   defp idle(ms \\ 20_000) do
     case :sys.get_state(Thumbnailer) do
-      %{running: nil, waiting: 0, unsettled: [], retry: nil, rescan: nil} -> :ok
+      %{running: nil, waiting: 0, unsettled: [], owed: [], retry: nil, rescan: nil} -> :ok
       state when ms <= 0 -> flunk("still busy: #{inspect(state)}")
       _ -> Process.sleep(10) && idle(ms - 10)
     end
@@ -579,6 +579,39 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
 
     assert %{owed: []} = :sys.get_state(Thumbnailer)
   end
+
+  test "a worker catching up with many images makes others and answers in between (#212)", ctx do
+    thumbnail_config(max_queue: 5, max_queue_per_member: 3, retry_ms: 60_000)
+    serve()
+    :sys.suspend(Thumbnailer)
+    messages = for _ <- 1..12, do: post(ctx, for(_ <- 1..5, do: image(:png, 16, 8)))
+    while_locked(ctx, fn -> :sys.resume(Thumbnailer) end, fn -> :sys.get_state(Thumbnailer) end)
+
+    owed = length(:sys.get_state(Thumbnailer).owed)
+    release_jobs = hold_jobs()
+    worker = Process.whereis(Thumbnailer)
+    :erlang.suspend_process(worker)
+    # The database is free. Asked twice, it still catches up only once.
+    send(Thumbnailer, :retry)
+    send(Thumbnailer, :look_again)
+    # Asks after each of the two.
+    asked = Task.async(fn -> :sys.get_state(Thumbnailer) end)
+    assert eventually(fn -> mailbox(worker) == 3 end, 1_000, 5)
+    :erlang.resume_process(worker)
+
+    state = Task.await(asked)
+    assert length(state.owed) == owed - 1
+    assert state.running != nil
+    assert_receive {:held, job, _id}
+    release_jobs.()
+    Process.exit(job, :kill)
+
+    idle()
+    outcomes = for message <- messages, outcome <- outcomes(rows(message)), do: outcome
+    assert Enum.frequencies(outcomes) == %{{"made", nil} => 59, {"none", "crashed"} => 1}
+  end
+
+  defp mailbox(pid), do: pid |> Process.info(:message_queue_len) |> elem(1)
 
   test "more images than one batch reads are all made (#208)", ctx do
     thumbnail_config(max_queue: 1)
