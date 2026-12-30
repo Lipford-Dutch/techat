@@ -382,20 +382,97 @@ defmodule Techat.RestoreKilledTest do
     end
   end
 
+  test "SIGTERM ends a restore that waits for its archive on standard input at once", ctx do
+    restore = "Techat.Backup.restore(:stdin, #{inspect(ctx.dir)}, force: true)"
+    # The input stays open, and nothing comes.
+    port = start(~s(exec "$@"), 0, "Techat.Release.stoppable(fn -> #{restore} end)", ctx)
+    assert eventually(fn -> Techat.ServingLock.held?(ctx.dir) end, 30_000, 20)
+
+    waiting = fn ->
+      Path.wildcard(Path.join(ctx.dir, ".restore-*/backup.tar.gz"), match_dot: true)
+    end
+
+    assert eventually(fn -> waiting.() != [] end, 30_000, 20)
+    {:os_pid, pid} = Port.info(port, :os_pid)
+    {_, 0} = System.cmd("kill", ["-TERM", "#{pid}"])
+
+    # Its input ends only with the port, which this test keeps open.
+    assert_receive {^port, {:exit_status, 143}}, 10_000
+    assert said(port) =~ "techatctl was stopped before it finished. The data folder is complete"
+    assert holds(ctx.dir) == ["old"]
+  end
+
+  # As a backup does whose reader has stopped reading: nothing but the end of
+  # the VM ends such a call.
+  test "SIGTERM ends a command inside a system call that does not return", ctx do
+    pipe = Path.join(ctx.root, "nobody-writes-#{System.unique_integer([:positive])}")
+    {_, 0} = System.cmd("mkfifo", [pipe])
+
+    wait = """
+    (IO.puts("paused " <> System.pid())
+    {:ok, file} = File.open(#{inspect(pipe)}, [:read, :write, :raw])
+    :file.read(file, 1))
+    """
+
+    call = "Techat.Release.stoppable(fn -> #{wait} end, [\"backup\", \"-\"])"
+    port = start(~s(exec "$@"), 0, call, ctx)
+    "paused " <> pid = next_line(port)
+    # It is in the call a moment after it says so.
+    Process.sleep(200)
+    {_, 0} = System.cmd("kill", ["-TERM", pid])
+    assert_receive {^port, {:exit_status, 143}}, 10_000
+
+    assert said(port) =~
+             "techatctl was stopped before it finished. Do not use what it wrote; run the backup again."
+  end
+
   # `techatctl` itself, with a `bin/techat` beside it that starts the VM as
-  # the release's does and stops after the nth move.
+  # the release's does, and the file of code that runs there.
+  defp techatctl(ctx) do
+    bin = Path.join(ctx.root, "bin")
+    File.mkdir_p!(bin)
+    ctl = Path.join(bin, "techatctl")
+    File.cp!("rel/overlays/bin/techatctl", ctl)
+    paths = Enum.map_join(:code.get_path(), " ", &"-pa '#{&1}'")
+    code = Path.join(bin, "code.exs")
+    elixir = System.find_executable("elixir")
+    File.write!(Path.join(bin, "techat"), "#!/bin/sh\nexec '#{elixir}' #{paths} '#{code}'\n")
+    File.chmod!(Path.join(bin, "techat"), 0o755)
+    {ctl, code}
+  end
+
+  # At a real terminal, as `owner` waits for a password.
+  for how <- ["ctrl-c", "term"] do
+    test "a command that waits for typing ends on #{how}, and what was typed is gone", ctx do
+      {ctl, code} = techatctl(ctx)
+
+      File.write!(code, """
+      Techat.Release.stoppable(fn ->
+        IO.puts("ready")
+        IO.read(:stdio, :line)
+      end, ["owner"])
+      """)
+
+      script = Path.expand("../support/at_a_terminal.py", __DIR__)
+      env = [{"TECHAT_DATA", ctx.dir}]
+      args = [script, unquote(how), "/bin/sh", ctl, "owner"]
+      {out, 0} = System.cmd("python3", args, env: env, stderr_to_stdout: true)
+      assert out =~ "status 143\n"
+      assert out =~ "techatctl was stopped before it finished."
+      refute out =~ "BREAK"
+      refute out =~ "half-a-secret"
+      # The terminal itself is as it was.
+      assert out =~ "as before True"
+      assert out =~ "left b''"
+    end
+  end
+
+  # Stopped after the nth move.
   for signal <- ["TERM", "INT", "HUP"] do
     test "techatctl restore ended by #{signal} does not exit 0, and does when it is done", ctx do
-      bin = Path.join(ctx.root, "bin")
-      File.mkdir_p!(bin)
-      File.cp!("rel/overlays/bin/techatctl", Path.join(bin, "techatctl"))
-      paths = Enum.map_join(:code.get_path(), " ", &"-pa '#{&1}'")
-      code = Path.join(bin, "code.exs")
-      elixir = System.find_executable("elixir")
-      File.write!(Path.join(bin, "techat"), "#!/bin/sh\nexec '#{elixir}' #{paths} '#{code}'\n")
-      File.chmod!(Path.join(bin, "techat"), 0o755)
+      {ctl, code} = techatctl(ctx)
 
-      ctl = fn n ->
+      start = fn n ->
         work = "Techat.Release.stoppable(fn -> {:ok, _} = #{restore(ctx)} end)"
         File.write!(code, code(n, work, ctx) <> "\nSystem.halt(100)")
 
@@ -405,11 +482,11 @@ defmodule Techat.RestoreKilledTest do
           :stderr_to_stdout,
           line: 1_000,
           env: [{~c"TECHAT_DATA", to_charlist(ctx.dir)}],
-          args: [Path.join(bin, "techatctl"), "restore", "any"]
+          args: [ctl, "restore", "any"]
         ])
       end
 
-      port = ctl.(4)
+      port = start.(4)
       assert "paused " <> _ = next_line(port)
       {:os_pid, pid} = Port.info(port, :os_pid)
       {_, 0} = System.cmd("kill", ["-#{unquote(signal)}", to_string(pid)])
@@ -417,7 +494,7 @@ defmodule Techat.RestoreKilledTest do
       assert said(port) =~ "Run `techatctl restore --undo`"
       assert {:ok, [_]} = Backup.undo(ctx.dir)
 
-      port = ctl.(@moves + 1)
+      port = start.(@moves + 1)
       assert next_line(port) == "finished"
       assert_receive {^port, {:exit_status, 0}}, 30_000
       assert holds(ctx.dir) == ["new"]

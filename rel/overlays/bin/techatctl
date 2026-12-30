@@ -6,7 +6,8 @@
 #
 # `backup -` writes the archive to standard output and `restore -` reads it
 # from standard input, for `docker compose exec -T` from the host. Exit
-# status: 0 done, 1 failed (one sentence on standard error), 2 usage.
+# status: 0 done, 1 failed (one sentence on standard error), 2 usage, 143
+# stopped before it finished.
 set -eu
 
 here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
@@ -32,16 +33,12 @@ if [ -z "$(printf '%s' "${TECHAT_DATA:-}" | tr -d '[:space:]')" ]; then
   fi
 fi
 
-if [ "${1:-}" != restore ]; then
-  exec "$here/techat" eval 'Techat.Release.main()' "$@"
-fi
-
-# A restore that is stopped must not look like one that worked, and the VM
-# alone ends with status 0 on SIGTERM and shows a menu on Ctrl-C. So this
-# waits for it: Ctrl-C and a closed terminal become SIGTERM, on which
-# Techat.Release says what was left and ends with 143; the VM itself ignores
-# Ctrl-C (+Bi); and it reports success as 100, so a 0 is one that never
-# got to say anything.
+# A command that is stopped must stop, and not look like one that worked. The
+# VM alone ends with status 0 on SIGTERM, shows a menu on Ctrl-C, and does
+# neither while a read or a write waits. So this waits for it: Ctrl-C and a
+# closed terminal become SIGTERM, on which Techat.Release says what was left
+# and ends with 143; the VM itself ignores Ctrl-C (+Bi); and it reports
+# success as 100, so a 0 is one that never got to say anything.
 export ELIXIR_ERL_OPTIONS="${ELIXIR_ERL_OPTIONS:-} +Bi" TECHAT_CTL_DONE=100
 child=''
 stop=false
@@ -53,15 +50,25 @@ exec 3<&-
 [ "$stop" = false ] || kill -TERM "$child" 2>/dev/null || :
 status=0
 wait "$child" || status=$?
-# A signal ends the wait, not the restore.
+# A signal ends the wait, not the command.
 while kill -0 "$child" 2>/dev/null; do
   status=0
   wait "$child" || status=$?
 done
+# What was typed at a terminal and not read yet, half a password for one, must
+# not turn up at the shell's prompt.
+if [ "$stop" = true ] && [ -t 0 ]; then
+  trap '' TTIN TTOU
+  if tty_was="$(stty -g 2>/dev/null)"; then
+    stty -echo -icanon min 0 time 0 2>/dev/null && cat >/dev/null 2>&1 || :
+    stty "$tty_was" 2>/dev/null || :
+  fi
+fi
 case "$status" in
   100) exit 0 ;;
   0)
-    echo "The restore was stopped before it finished. Run \`techatctl restore --undo\`, then the restore again." >&2
+    echo "techatctl was stopped before it finished." >&2
+    [ "${1:-}" != restore ] || echo "Run \`techatctl restore --undo\`, then the restore again." >&2
     exit 143
     ;;
   *) exit "$status" ;;

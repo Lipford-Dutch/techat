@@ -66,6 +66,17 @@ defmodule Techat.ReleaseTest do
     end
   end
 
+  test "a failure on a full disk is said to be that, and otherwise what it was" do
+    message = "no match of right hand side value:\n\n    {:error, :what}\n"
+
+    assert Release.failure(message, fn _ -> true end) ==
+             "The command failed: the disk that holds #{Techat.Data.dir!()} is full. " <>
+               "Free some space, then try again."
+
+    assert Release.failure("the database is odd\nmore", fn _ -> false end) ==
+             "The command failed: the database is odd"
+  end
+
   test "help prints the usage on standard output and exits 0" do
     assert {0, :stdio, "Usage: techatctl COMMAND" <> _} = Release.outcome(["help"])
   end

@@ -434,6 +434,12 @@ docker compose exec -T techat techatctl backup - > backups/before-update.tar.gz
 It prints what it saved, for example `Backed up 6 members, 4 rooms, 312
 messages and 9 uploads to standard output.`
 
+Run this, and every `techatctl` command, as the user the server runs as: with
+Docker as shown, never with `-u 0`; without Docker, not as root. A command
+run as root can leave a lock file that the server's user cannot use, and the
+next restore, or the server itself, is refused until you give it back
+([Restore for real](#restore-for-real) has the command).
+
 ### Update
 
 From a clone, update `main`, or check out a newer released tag, and
@@ -513,6 +519,13 @@ the database, made while techat keeps running, every uploaded file and its
 thumbnail, the push keys and the generated key, with a manifest of counts and checksums. It
 never holds the upload temp folder. **It holds the install's secrets**:
 keep backups where only you can read them, and copy them off the machine.
+
+Run it as the user the server runs as. `docker compose exec -T techat`, as in
+every command here, does that; do not add `-u 0`, and without Docker do not
+use `sudo` or root's crontab. A backup made as root can leave a lock file in
+the data folder that belongs to root. The next restore is then refused, and
+the server may be too, until you give the file back
+([Restore for real](#restore-for-real) has the command).
 
 Never back up by copying the volume's files while techat runs: a copy of a
 database being written can be broken.
@@ -616,13 +629,18 @@ is not writable or could not be opened, give it to that user with `chown`;
 with Docker:
 
 ```bash
-docker compose run --rm -T -u 0 techat chown techat /data/restore.lock /data/serving.lock
+docker compose run --rm -T -u 0 techat sh -c 'chown -h techat /data/*.lock'
 ```
 
 While a restore runs, techat does not start and `techatctl` commands that
-open the database are refused; while such a command runs, a restore is. A
-restore that you stop (Ctrl-C, `docker stop`) ends with a status other than
-0 and says what to do.
+open the database are refused; while such a command runs, a restore is. That
+includes a `restore -` that still waits for its input: it keeps the server and
+backups out until it gets that input or is stopped. So when the container
+keeps restarting and its log says "A restore is running", look for one.
+
+A `techatctl` command that you stop (Ctrl-C, `docker stop`) ends within a few
+seconds, with status 143. A restore then says whether the folder is complete
+and what to do.
 
 A restore stopped or killed while it was moving files leaves the data folder
 incomplete, and techat does not start on it. In Docker the container then

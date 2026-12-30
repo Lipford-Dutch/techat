@@ -262,6 +262,64 @@ defmodule Techat.FileLockTest do
       assert FileLock.state(dir) == {:error, reason}
     end
 
+    test "is said to be on a full disk only when the disk is full", %{path: path} do
+      full = "the disk that holds #{path} is full"
+
+      assert FileLock.sentence(path, "database or disk is full", fn _ -> flunk("asked") end) ==
+               full
+
+      for reason <- [:database_open_failed, "unable to open database file", "disk I/O error"] do
+        dir = Path.dirname(path)
+        assert FileLock.sentence(path, reason, fn ^dir -> true end) == full
+        assert FileLock.sentence(path, reason, fn ^dir -> false end) =~ "the lock file #{path}"
+        # This disk is not.
+        assert FileLock.sentence(path, reason) =~ "the lock file #{path}"
+      end
+
+      assert FileLock.sentence(path, "file is not a database", fn _ -> true end) =~
+               "not a database"
+    end
+
+    # Real volumes, which macOS lets anyone make. On Linux
+    # `scripts/docker-check.sh` fills a disk of its own.
+    if :os.type() == {:unix, :darwin} do
+      for fs <- ["APFS", "HFS+"] do
+        test "is on a full #{fs} volume, and says so", %{dir: dir} do
+          image = Path.join(dir, "small.dmg")
+          volume = Path.join(dir, "volume")
+          File.mkdir_p!(volume)
+          create = ["create", "-size", "20m", "-fs", unquote(fs), "-volname", "small", image]
+          {_, 0} = System.cmd("hdiutil", create, stderr_to_stdout: true)
+          attach = ["attach", "-nobrowse", "-mountpoint", volume, image]
+          {_, 0} = System.cmd("hdiutil", attach, stderr_to_stdout: true)
+          detach = ["detach", "-force", volume]
+          on_exit(fn -> System.cmd("hdiutil", detach, stderr_to_stdout: true) end)
+
+          for size <- [1_048_576, 65_536, 4_096, 1], do: fill(volume, size, 0)
+          path = RestoreLock.path(volume)
+
+          for answer <- [
+                FileLock.take_alone(path),
+                FileLock.take(ServingLock.path(volume)),
+                Backup.restore("no-such-file", volume)
+              ] do
+            assert {:error, reason} = answer
+            assert reason =~ "the disk that holds #{volume}"
+            assert reason =~ "is full"
+          end
+        end
+      end
+
+      defp fill(volume, size, n) do
+        data = :binary.copy("x", size)
+
+        case File.write(Path.join(volume, "fill-#{size}-#{n}"), data, [:sync]) do
+          :ok when n < 5_000 -> fill(volume, size, n + 1)
+          _ -> :ok
+        end
+      end
+    end
+
     test "a server says so, and touches nothing", %{dir: dir} do
       unusable(ServingLock.path(dir))
       test = self()

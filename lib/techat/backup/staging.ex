@@ -40,7 +40,12 @@ defmodule Techat.Backup.Staging do
         end
 
       {output, _} ->
-        {:error, "a private working folder could not be made in #{dir}: #{String.trim(output)}"}
+        {:error,
+         if(Techat.Disk.full?(dir),
+           do:
+             "the disk that holds #{dir} is full. Nothing was changed; put that right, then try again",
+           else: "a private working folder could not be made in #{dir}: #{String.trim(output)}"
+         )}
     end
   end
 

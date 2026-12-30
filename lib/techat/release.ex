@@ -63,30 +63,32 @@ defmodule Techat.Release do
     version                             the version of techat this is
   """
 
+  # How long a stopped command gets to end by itself.
+  @stop_ms 2_000
+
   @doc """
   Runs one `techatctl` command from its arguments, prints, and exits: 0 when
   it worked, 1 with one sentence on standard error when it failed, 2 with
   the usage on standard error when the command was not one it knows.
   """
   def main(args \\ System.argv()) do
-    {status, device, text} =
-      if match?(["restore" | _], args),
-        do: stoppable(fn -> outcome(args) end),
-        else: outcome(args)
+    {status, device, text} = stoppable(fn -> outcome(args) end, args)
 
     if text != "", do: IO.puts(device, text)
-    # `techatctl` waits for a restore and takes a plain 0 for one that ended
+    # `techatctl` waits for the command and takes a plain 0 for one that ended
     # without a word (stopped as the VM started, say).
     done = System.get_env("TECHAT_CTL_DONE")
     System.halt(if(status == 0 and done, do: String.to_integer(done), else: status))
   end
 
   @doc false
-  # Runs a restore, or the undoing of one, so that ending it (SIGTERM, and
-  # Ctrl-C through `techatctl`) is not taken for success: the VM on its own
-  # stops with status 0. The work is a process of its own, gone before
-  # anything is said about what it left. Returns what `work` does, or halts.
-  def stoppable(work) do
+  # Runs a command so that ending it (SIGTERM, and Ctrl-C through
+  # `techatctl`) works at once and is not taken for success: the VM on its own
+  # stops with status 0, and not while a read or a write waits. The work is a
+  # process of its own, gone before anything is said about what it left; one
+  # inside a system call that does not return goes with the VM, a moment
+  # later. Returns what `work` does, or halts.
+  def stoppable(work, args \\ ["restore"]) do
     me = self()
     {pid, ref} = spawn_monitor(fn -> send(me, {:outcome, self(), work.()}) end)
 
@@ -94,9 +96,17 @@ defmodule Techat.Release do
       System.trap_signal(:sigterm, fn ->
         ended = Process.monitor(pid)
         Process.exit(pid, :kill)
-        receive do: ({:DOWN, ^ended, _, _, _} -> :ok)
-        IO.puts(:stderr, "techatctl was stopped before it finished. " <> stopped())
-        System.halt(143)
+
+        receive do
+          {:DOWN, ^ended, _, _, _} -> :ok
+        after
+          @stop_ms -> :ok
+        end
+
+        said = Enum.join(["techatctl was stopped before it finished." | stopped(args)], " ")
+        IO.puts(:stderr, said)
+        # Without waiting for what it has still to write: nobody may read it.
+        :erlang.halt(143, flush: false)
       end)
 
     receive do
@@ -114,16 +124,23 @@ defmodule Techat.Release do
     end
   end
 
-  # The folder itself says how far it got (`Techat.Backup.Swap`).
-  defp stopped do
+  # The folder itself says how far a restore got (`Techat.Backup.Swap`).
+  defp stopped(["restore" | _]) do
     if Techat.Backup.Swap.interrupted(Techat.Data.dir!()) == [] do
-      "The data folder is complete: it holds what it held before or, if the restore " <>
-        "was just done, the restored data. To be sure, run the restore again."
+      [
+        "The data folder is complete: it holds what it held before or, if the restore " <>
+          "was just done, the restored data. To be sure, run the restore again."
+      ]
     else
-      "The restore did not finish and the data folder is not complete. Run " <>
-        "`techatctl restore --undo` to put it back as it was, or run the restore again."
+      [
+        "The restore did not finish and the data folder is not complete. Run " <>
+          "`techatctl restore --undo` to put it back as it was, or run the restore again."
+      ]
     end
   end
+
+  defp stopped(["backup" | _]), do: ["Do not use what it wrote; run the backup again."]
+  defp stopped(_args), do: []
 
   @doc false
   # What `main/1` prints, where, and its exit status. Nothing a command
@@ -136,7 +153,18 @@ defmodule Techat.Release do
       {:usage, text} -> {2, :stderr, text}
     end
   rescue
-    error -> {1, :stderr, "The command failed: #{one_line(Exception.message(error))}"}
+    error -> {1, :stderr, failure(Exception.message(error))}
+  end
+
+  @doc false
+  # On a full disk the database fails in many ways, none of which says so.
+  def failure(message, full? \\ &Techat.Disk.full?/1) do
+    dir = Techat.Data.dir!()
+
+    if full?.(dir),
+      do:
+        "The command failed: the disk that holds #{dir} is full. Free some space, then try again.",
+      else: "The command failed: #{one_line(message)}"
   end
 
   defp one_line(text),
@@ -415,7 +443,8 @@ defmodule Techat.Release do
       Logger.configure(level: :none)
 
       try do
-        {:ok, _} = Application.ensure_all_started(@app)
+        with {:error, {_app, reason}} <- Application.ensure_all_started(@app),
+             do: raise("techat could not start: #{one_line(Application.format_error(reason))}")
       after
         # Warnings and errors only from here: no query logs, which would
         # show what a command writes, passwords' hashes included.
