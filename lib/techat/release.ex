@@ -946,6 +946,10 @@ defmodule Techat.Release do
 
         if file == "-", do: {:note, text}, else: {:ok, text}
 
+      # Whatever read standard output ended first.
+      {:error, :not_read} ->
+        {:error, "The backup was not read to its end, so it is not complete."}
+
       {:error, reason} ->
         {:error, "No backup was made: #{reason}."}
     end
