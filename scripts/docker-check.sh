@@ -6,8 +6,8 @@
 #   bash scripts/docker-check.sh
 #
 # Everything it makes (a compose project, its container, volume, network
-# and image, plus one extra volume and container) has a name of its own and
-# is removed at the end, pass or fail. Bash 3.2 compatible.
+# and image, plus an extra image and extra volumes and containers) has a name
+# of its own and is removed at the end, pass or fail. Bash 3.2 compatible.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -22,6 +22,8 @@ cut_container="$project-cut"
 image="techat-check:$run_id"
 spare_volume="techat-check-spare-$run_id"
 spare_container="techat-check-spare-$run_id"
+# One name for the image, its container and its volume.
+private="techat-check-private-$run_id"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/techat-docker-check.XXXXXX")"
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
 base="http://127.0.0.1:$port"
@@ -38,9 +40,9 @@ compose() { docker compose --progress quiet -p "$project" -f compose.yml "$@"; }
 
 cleanup() {
   compose down --volumes --remove-orphans >/dev/null 2>&1 || true
-  docker rm -f "$spare_container" "$cut_container" >/dev/null 2>&1 || true
-  docker volume rm -f "$spare_volume" >/dev/null 2>&1 || true
-  docker image rm -f "$image" >/dev/null 2>&1 || true
+  docker rm -f "$spare_container" "$cut_container" "$private" >/dev/null 2>&1 || true
+  docker volume rm -f "$spare_volume" "$private" >/dev/null 2>&1 || true
+  docker image rm -f "$image" "$private" >/dev/null 2>&1 || true
   rm -rf "$scratch"
 }
 # The bash of macOS ends with 0 when a variable is not set and there is a trap.
@@ -541,6 +543,50 @@ docker exec "$spare_container" techat eval '
 want="$(ls priv/repo/migrations | sed -n 's/^\([0-9]*\)_.*/\1/p' | sort | tail -n 1)"
 [ "$(cat "$scratch/latest")" = "[[$want]]" ] || fail "the older database was migrated to $(cat "$scratch/latest"), not $want"
 docker exec "$spare_container" test -e /data/secret_key_base && fail "a secret file was written though SECRET_KEY_BASE was set"
+
+# built_private WHAT: builds the image from the copy in $scratch/private and
+# uses it, on an empty data folder and then on the same one in use.
+built_private() {
+  docker build --quiet --build-arg TECHAT_VERSION="$version" -t "$private" "$scratch/private" >/dev/null ||
+    fail "$1: the image did not build"
+  docker volume create "$private" >/dev/null
+  private_server "$1"
+  printf '%s\n' "$password" | private_ctl owner --name "Check Owner" --email owner@example.com >"$scratch/private.out" 2>&1 ||
+    fail "$1: techatctl owner said: $(cat "$scratch/private.out")"
+  private_ctl migrate >"$scratch/private.out" 2>&1 </dev/null || fail "$1: techatctl migrate said: $(cat "$scratch/private.out")"
+  private_ctl backup - >"$scratch/private.tar.gz" 2>"$scratch/private.out" </dev/null ||
+    fail "$1: techatctl backup said: $(cat "$scratch/private.out")"
+  tar -tzf "$scratch/private.tar.gz" | grep '^techat.db$' >/dev/null || fail "$1: the backup lacks the database"
+  docker rm -f "$private" >/dev/null
+  private_server "$1"
+  private_ctl members list </dev/null | grep "	Check Owner	" >/dev/null || fail "$1: the owner is gone after a new start"
+  [ "$(docker exec "$private" stat -c '%a %U' /data /data/secret_key_base | tr '\n' ' ')" = "700 techat 600 techat " ] ||
+    fail "$1: the data folder or the secret is not the app's alone"
+  # The app's user can read every file of the release and change none.
+  found="$(docker exec "$private" find /app ! -type l \( ! -readable -o -writable \) 2>&1)"
+  [ -z "$found" ] || fail "$1: the app's user cannot read, or can change: $found"
+  docker rm -f "$private" >/dev/null
+  docker volume rm "$private" >/dev/null
+  docker image rm -f "$private" >/dev/null
+}
+private_server() {
+  docker run -d --name "$private" -v "$private:/data" "$private" >/dev/null
+  sleep 3
+  [ "$(docker inspect -f '{{.State.Running}}' "$private")" = "true" ] ||
+    fail "$1: the server ended at once: $(docker logs "$private" 2>&1 | tail -n 5)"
+  wait_healthy "$private"
+}
+private_ctl() { docker exec -i "$private" techatctl "$@"; }
+
+step "built from a checkout updated under umask 077: the changed files are private, the folders are not"
+mkdir "$scratch/private"
+cp -R Dockerfile .dockerignore mix.exs mix.lock VERSION config lib priv assets rel "$scratch/private/"
+(cd "$scratch/private" && find config/runtime.exs lib priv assets rel -type f -exec chmod go-rwx {} +)
+built_private "after an update under umask 077"
+
+step "built from a checkout cloned under umask 077: every file and folder is private"
+chmod -R go-rwx "$scratch/private"
+built_private "after a clone under umask 077"
 
 step "a full disk: the server and every command say so in one sentence (#219)"
 # Out of bytes, and out of files: SQLite has other words for the second.
