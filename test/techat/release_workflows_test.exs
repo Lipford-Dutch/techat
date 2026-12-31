@@ -76,6 +76,20 @@ defmodule Techat.ReleaseWorkflowsTest do
     refute publish =~ ~r/go build|connector-build/
   end
 
+  test "release.yml publish and release-desktop.yml attach share a per-tag concurrency group" do
+    {release_jobs, _} = workflow("release.yml")
+    [_, publish] = Enum.find(release_jobs, &(hd(&1) == "  publish:\n"))
+
+    assert publish =~
+             ~r/^    concurrency:\n      group: release-publish-\$\{\{ github\.ref_name \}\}\n      cancel-in-progress: false\n/m
+
+    {desktop_jobs, _} = workflow("release-desktop.yml")
+    [_, attach] = Enum.find(desktop_jobs, &(hd(&1) == "  attach:\n"))
+
+    assert attach =~
+             ~r/^    concurrency:\n      group: release-publish-\$\{\{[^\n]+\}\}\n      cancel-in-progress: false\n/m
+  end
+
   test "connector-rehearse.sh passes only at its last line" do
     lines =
       @root

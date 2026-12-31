@@ -109,8 +109,10 @@ if [ "$releases" -eq 0 ]; then
   case "$TAG" in *-*) flags=(--prerelease) ;; esac
   # Draft first, so nobody sees an incomplete release if an upload or read-back
   # fails. Not Latest: the desktop files come later, and a person marks it once
-  # all of them are there (docs/PLAN.md). release-desktop.yml may make the
-  # release at the same moment; then this one fails and the release is there.
+  # all of them are there (docs/PLAN.md). release.yml's `publish` and
+  # release-desktop.yml's `attach` share a per-tag concurrency group so they do
+  # not create or edit the same release concurrently; keep the fallback check
+  # if `create` fails anyway.
   gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag --latest=false --title "$TAG" \
     --notes "techat $TAG. See docs/DEPLOY.md to install or update." ${flags[@]+"${flags[@]}"} || {
     ask || fail "GitHub did not say what is on the release of $TAG."
@@ -138,7 +140,7 @@ done
 case "$there" in
   "release true"*)
     gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest=false ||
-      fail "all files are on $TAG, but publishing the draft release failed. The release is still a draft: run the failed job again or publish it by hand (not marked Latest)."
+      fail "all files are on $TAG, but publishing the draft release could not be confirmed. Check the release state; if it is still a draft, run the failed job again or publish it by hand (not marked Latest)."
     ;;
 esac
 echo "connector-publish: ok, uploaded $uploaded of ${#all[@]} files to $TAG, and it has them all"

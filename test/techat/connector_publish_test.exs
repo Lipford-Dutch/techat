@@ -318,11 +318,11 @@ defmodule Techat.ConnectorPublishTest do
     refute draft?(ctx)
   end
 
-  test "a failed publish exits non-zero, says the release is still a draft, and a retry publishes it",
+  test "a failed publish exits non-zero, advises checking state, and a retry publishes it",
        ctx do
     assert {1, said, _} = publish(ctx, %{"FAIL" => "edit"})
-    assert said =~ "publishing the draft release failed"
-    assert said =~ "still a draft"
+    assert said =~ "publishing the draft release could not be confirmed"
+    assert said =~ "Check the release state"
     assert draft?(ctx)
 
     assert {0, said, [edit]} = publish(ctx)

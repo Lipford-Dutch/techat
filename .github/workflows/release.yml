@@ -165,6 +165,11 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write # make the release and upload; this job builds nothing
+    # Shares this per-tag group with release-desktop.yml's `attach` job so both
+    # never create or edit the same tag's release concurrently.
+    concurrency:
+      group: release-publish-${{ github.ref_name }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
