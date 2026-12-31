@@ -23,10 +23,13 @@ import sys
 import termios
 import time
 
+from leaves_nothing import end_session
+
 how, command = sys.argv[1], sys.argv[2:]
 
 # A process that leads its group already cannot begin a session.
 if pid := os.fork():
+    end_session(pid)
     sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) and 1)
 os.setsid()
 main, side = pty.openpty()

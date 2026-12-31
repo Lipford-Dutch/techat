@@ -30,11 +30,14 @@ os.symlink(shell, sh)
 def full_pipe():
     kept, full = os.pipe()
     os.set_blocking(full, False)
-    try:
-        while os.write(full, b"x"):
+    # By the page first: a byte at a time took most of the whole test's time.
+    for some in b"x" * 4096, b"x":
+        try:
+            while os.write(full, some):
+                pass
+        except BlockingIOError:
             pass
-    except BlockingIOError:
-        os.set_blocking(full, True)
+    os.set_blocking(full, True)
     return kept, full
 
 

@@ -17,12 +17,15 @@ import signal
 import sys
 import time
 
+from leaves_nothing import end_session
+
 shell, ctl = sys.argv[1:]
 plain = {"bash": ["--norc", "--noprofile", "-i"], "zsh": ["-f", "-i"]}[shell]
 pid, main = pty.fork()
 if pid == 0:
     os.environ["PS1"] = "$ "
     os.execvp(shell, [shell, *plain])
+end_session(pid)
 
 seen = b""
 
@@ -69,8 +72,3 @@ except OSError:
     pass
 print("typed line ran", bool(until(rb"sum=42", 5)))
 print("other job runs", runs(other))
-for left in (other, job, pid):
-    try:
-        os.kill(left, signal.SIGKILL)
-    except ProcessLookupError:
-        pass

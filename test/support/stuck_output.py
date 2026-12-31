@@ -10,10 +10,11 @@ again every quarter of a second until then. For test/techat/restore_killed_test.
 """
 
 import os
-import signal
 import subprocess
 import sys
 import time
+
+from leaves_nothing import end_session
 
 ready, command = sys.argv[1], sys.argv[2:]
 kept, full = os.pipe()
@@ -27,6 +28,7 @@ except BlockingIOError:
 child = subprocess.Popen(
     command, stdin=subprocess.PIPE, stdout=full, stderr=full, start_new_session=True
 )
+end_session(child.pid)
 end = time.time() + 30
 while not os.path.exists(ready):
     assert time.time() < end, "it never began"
@@ -41,7 +43,3 @@ print("status", "did not stop" if child.poll() is None else child.returncode)
 time.sleep(2)
 groups = subprocess.run(["ps", "-A", "-o", "pgid="], capture_output=True, text=True).stdout
 print("left", groups.split().count(str(child.pid)))
-try:
-    os.killpg(child.pid, signal.SIGKILL)
-except (ProcessLookupError, PermissionError):
-    pass
