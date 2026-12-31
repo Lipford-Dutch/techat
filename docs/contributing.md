@@ -85,7 +85,7 @@ pull request is out of draft:
 |---|---|---|
 | `CI` | `scripts/accept.sh` on Ubuntu: format, compile and tests with warnings as errors, the connector's tests, then the live checks | Every change (`main` requires it before a merge); not on a draft |
 | `Browser` | `scripts/browser-check.sh` in Chromium | Changes under `assets/`, `lib/techat_web/`, `scripts/browser*` or its workflow; not on a draft |
-| `Docker` | `scripts/docker-check.sh`: the image, compose, `techatctl`, backup and restore | Changes to the `Dockerfile`, `.dockerignore`, `compose.yml`, `mix.exs`, `mix.lock`, `VERSION`, `config/prod.exs`, `config/runtime.exs`, `rel/`, the release and backup code, the script or its workflow; not on a draft |
+| `Docker` | `scripts/docker-check.sh`: the image, compose, `techatctl`, backup and restore | Changes to the `Dockerfile`, `.dockerignore`, `compose.yml`, `mix.exs`, `mix.lock`, `VERSION`, `config/prod.exs`, `config/runtime.exs`, `rel/`, the release and backup code, the script or its workflow; not on a draft. Also `main` every Monday, without a cache, to notice a download that stopped working; when it fails it opens an issue |
 | `Docs` | `mkdocs build --strict` | Changes under `docs/`, to `mkdocs.yml`, `requirements-docs.txt`, `README.md` or its workflow |
 
 macOS is not run on pull requests. A maintainer starts `CI` by hand on a
