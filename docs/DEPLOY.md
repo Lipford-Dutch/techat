@@ -69,18 +69,24 @@ well as `linux/amd64`).
 
 ### Get techat
 
-Clone the repository. A fresh clone is on `main`, the newest code, and
-that is a fine place to stay. To run a released version instead, list the
-tags that exist and check one out:
+The first command asks GitHub which release is the latest. Git fetches
+that release. The “detached HEAD” message is expected. The warning that
+`refs/tags/<tag>` “is not a commit!” is harmless. On Windows, use
+Git Bash. Without Git, download **Source code (zip)** from the
+[latest release](https://github.com/Lipford-Dutch/techat/releases/latest)
+and unpack it. Rename the folder `techat` if you used a zip.
+For a zip, open that folder in your terminal and skip to [Start it](#start-it).
 
 ```bash
-git clone https://github.com/Lipford-Dutch/techat.git
+release=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/Lipford-Dutch/techat/releases/latest | sed -n 's|^.*/releases/tag/\(v[0-9][0-9.]*\)$|\1|p') && printf '%s\n' "$release"
+git clone --branch "${release:?No release found}" https://github.com/Lipford-Dutch/techat.git
 cd techat
-git tag --list 'v*'                 # the released versions; empty before the first release
-# git checkout <a tag from that list>   # optional: otherwise you stay on main
 ```
 
 ### Start it
+
+Choose one method. To build locally, run the commands below. The first
+build takes a few minutes.
 
 ```bash
 docker compose up -d --build
@@ -88,9 +94,19 @@ docker compose ps                   # wait for "healthy", about 30 seconds
 curl http://127.0.0.1:4000/healthz  # prints: ok
 ```
 
-`--build` builds the image from the code you checked out, which takes a few
-minutes the first time. (Once released images are published, you can run
-one instead of building: see [section 4](#4-update-and-roll-back).)
+To use a published image instead, set `TECHAT_IMAGE` in `.env` to
+`ghcr.io/lipford-dutch/techat:<tag>`. Replace `<tag>` with the release
+name, including the leading `v`. Use one line for this setting. Then run:
+
+```bash
+docker compose pull techat
+docker compose up -d --no-build
+docker compose ps
+curl http://127.0.0.1:4000/healthz
+```
+
+Wait for `healthy`. If the server was still starting, run the health check
+again and look for `ok`.
 
 That is a working install on this machine. Its data is in the Docker volume
 `techat_data`, which survives `docker compose down` and rebuilds (only
@@ -426,9 +442,10 @@ changed, so the way back is the backup you took just before.
 
 ```bash
 cd techat
-# Backups hold secrets: umask 077 makes them readable by you only. Keep the
-# brackets: they end it here, so that the update below is not affected.
-(umask 077; mkdir -p backups; docker compose exec -T techat techatctl backup - > backups/before-update.tar.gz)
+(
+  umask 077 && mkdir -p backups &&
+  docker compose exec -T techat techatctl backup - > backups/before-update.tar.gz
+)
 ```
 
 It prints what it saved, for example `Backed up 6 members, 4 rooms, 312
@@ -442,17 +459,67 @@ next restore, or the server itself, is refused until you give it back
 
 ### Update
 
-From a clone, update `main`, or check out a newer released tag, and
-rebuild:
+If you used a zip, skip to [Update from a zip](#update-from-a-zip).
+
+If you used Git, record your current commit for rollback.
 
 ```bash
-git rev-parse HEAD > backups/before-update.commit   # where you were, for a roll back
-git fetch --tags
-git tag --list 'v*'                 # what has been released
-git pull                            # on main; or: git checkout <the newer tag>
-docker compose up -d --build
-docker compose ps                   # "healthy" again
+git rev-parse HEAD > backups/before-update.commit
 ```
+
+If you used to update with `git pull`, your copy may be newer than the latest
+release. Check before switching so you never start an older version on
+updated data.
+
+```sh
+git fetch --tags
+release=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/Lipford-Dutch/techat/releases/latest | sed -n 's|^.*/releases/tag/\(v[0-9][0-9.]*\)$|\1|p') && printf '%s\n' "$release"
+git rev-list --count "refs/tags/$release..HEAD"
+```
+
+The second line prints the release name. If it prints nothing, check your
+connection and try again. Stop if any command reports an error.
+
+- **0**: go ahead with the update.
+- **Any higher number**: your copy has changes the release does not include,
+  so wait for the next release.
+
+Continue in the same terminal so Git uses the release you just checked.
+
+```sh
+git checkout "$release"
+```
+
+Continue at [Start the update](#start-the-update).
+
+#### Update from a zip
+
+Download **Source code (zip)** from the [latest release](https://github.com/Lipford-Dutch/techat/releases/latest).
+Keep the old folder. Your backups are there, and the nightly backup job
+still runs from there if you set it up. Unpack the new zip separately.
+Copy your `.env` if you use one. Keep the same Compose project name so
+the new version uses the same data volume. Open the new folder in your
+terminal.
+
+#### Start the update
+
+For a local build, run these commands in the updated folder:
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+For a published image, record the old `TECHAT_IMAGE` value first.
+Change its tag in `.env` to the release you just chose, then run:
+
+```bash
+docker compose pull techat
+docker compose up -d --no-build
+docker compose ps
+```
+
+Wait for `healthy` before signing in.
 
 The old container keeps serving until the new image is built, then is
 replaced; the migrations run as the new one starts.
@@ -463,15 +530,6 @@ them once the new version runs (it is safe while people use it):
 
 ```bash
 docker compose exec techat techatctl uploads thumbnails
-```
-
-With released images, set the version in `.env` and pull it instead of
-building:
-
-```bash
-echo 'TECHAT_IMAGE=ghcr.io/lipford-dutch/techat:v1.5.3' >> .env
-docker compose pull techat
-docker compose up -d
 ```
 
 ### Roll back
@@ -493,22 +551,19 @@ copies the migrated folder as it is, so you can keep what was written
 since the update before the restore replaces it; only a techat at least
 as new as that data can restore that copy (the old one refuses it).
 
+For Git, run `git checkout "$(cat backups/before-update.commit)"`. For a zip,
+return to the old folder. For a published image, restore the old
+`TECHAT_IMAGE` in `.env` and run `docker compose pull techat`.
+For a local build, run `docker compose build techat`. Then run:
+
 ```bash
-git checkout "$(cat backups/before-update.commit)"   # or set the old TECHAT_IMAGE in .env
-docker compose build techat         # skip with released images: docker compose pull techat
 docker compose stop techat
-docker compose run --rm -T techat techatctl restore - --force < backups/before-update.tar.gz
-docker compose up -d
+docker compose run --rm -T techat techatctl restore - --force < backups/before-update.tar.gz &&
+  docker compose up -d
 ```
 
-`restore` keeps what it replaced in `/data/before-restore-<time>-<id>/`
-inside the volume (see [Restore for real](#restore-for-real)). Once you are
-happy, remove those folders:
-
-```bash
-docker compose exec techat sh -c 'ls -d /data/before-restore-*'
-docker compose exec techat sh -c 'rm -rf /data/before-restore-*'
-```
+Check the restored messages and files. See [Restore for real](#restore-for-real)
+for where techat keeps the replaced data and when to remove it.
 
 ## 5. Back up on a schedule, and practise a restore
 
@@ -536,7 +591,7 @@ As the user who runs Docker, open the crontab with `crontab -e` and add
 (with your own path to the `techat` folder):
 
 ```
-15 3 * * * cd /home/you/techat && umask 077 && mkdir -p backups && docker compose exec -T techat techatctl backup - > backups/techat-$(date +\%F).tar.gz 2>> backups/backup.log && find backups -name 'techat-*.tar.gz' -mtime +14 -delete
+15 3 * * * cd /home/you/techat && (umask 077 && mkdir -p backups && docker compose exec -T techat techatctl backup - > backups/techat-$(date +\%F).tar.gz 2>> backups/backup.log) && find backups -name 'techat-*.tar.gz' -mtime +14 -delete
 ```
 
 That keeps two weeks of nightly backups, readable by you only. Copy the
@@ -581,28 +636,32 @@ machine, or to undo a mistake):
 ```bash
 cd techat
 docker compose stop techat
-docker compose run --rm -T techat techatctl restore - --force < backups/techat-2026-12-01.tar.gz
-docker compose up -d
+docker compose run --rm -T techat techatctl restore - --force < backups/techat-2026-12-01.tar.gz &&
+  docker compose up -d
 ```
 
-`restore` checks the whole file, and brings an older techat's database up
-to date, before changing anything in the data folder; if any step fails,
-the data folder is left exactly as it was. It refuses a file whose
-checksums do not match, that holds a link or a path outside the data
-folder, whose database is damaged or not techat's, or that was made by a
-newer techat. It refuses while techat is running (stop it first) and
-refuses to replace existing data without `--force`. What it replaces is
-moved to `/data/before-restore-<time>-<id>/`, never deleted. Restored files are
-readable by the techat user only.
+Stop if the restore fails. Read its output before restarting.
+If it says “Nothing was restored”, your data is as it was.
+`docker compose up -d` starts techat on it again.
 
-Each restore leaves its own `before-restore-<time>-<id>` folder in the data
-folder, and nothing removes them: the first line `restore` prints names the
-one it made. Once you have checked that the restore is right (sign in, look
-at recent messages and files), remove them:
+techat checks the archive and prepares the database before moving any
+files. If these checks fail, the original data stays in place. Restored
+files are readable only by the techat user. A restore
+requires a stopped server and `--force` to replace existing data.
+
+If the move is interrupted, leave the server stopped and follow the
+[recovery steps](#recover-an-interrupted-restore). `restore --undo` can
+finish putting back the original files after an interrupted move. It
+cannot reverse a completed restore.
+
+When techat replaces existing data, it prints the name of the folder
+where it kept the old files under `/data`. Sign in and check recent messages
+and attachments. Keep the old files until you have verified the restore.
+To remove just that copy, replace the example name below with the exact
+folder name from the restore output.
 
 ```bash
-docker compose exec techat sh -c 'ls -d /data/before-restore-*'
-docker compose exec techat sh -c 'rm -rf /data/before-restore-*'
+docker compose exec techat rm -r /data/before-restore-20261210T000000Z-00000000
 ```
 
 A restore pauses outbound webhooks and push notifications, so a restored
@@ -647,7 +706,12 @@ A `techatctl` command that you stop (Ctrl-C, `docker stop`) ends within a few
 seconds, with status 143. A restore then says whether the folder is complete
 and what to do.
 
-A restore stopped or killed while it was moving files leaves the data folder
+### Recover an interrupted restore
+
+`techatctl restore --undo` is available from 1.5.2. If you rolled back to
+1.5.1, that version puts the folder back itself when it starts.
+
+On 1.5.2 and later, a restore stopped while moving files leaves the data folder
 incomplete, and techat does not start on it. In Docker the container then
 restarts over and over (`docker compose ps` says "Restarting"), and
 `docker compose logs techat` repeats:
@@ -661,8 +725,8 @@ Docker:
 
 ```bash
 docker compose stop techat
-docker compose run --rm -T techat techatctl restore --undo
-docker compose up -d
+docker compose run --rm -T techat techatctl restore --undo &&
+  docker compose up -d
 ```
 
 Without Docker, stop techat, run `techatctl restore --undo` with the same

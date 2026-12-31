@@ -19,14 +19,21 @@ own machine, SQLite for storage, and no account at anyone else's service.
 
 ### With Docker
 
-You need Docker with Compose v2.
+You need Docker with Compose v2. The first command asks GitHub which release is the latest. Git fetches
+that release. The “detached HEAD” message is expected. The warning that
+`refs/tags/<tag>` “is not a commit!” is harmless. On Windows, use
+Git Bash. Without Git, download **Source code (zip)** from the
+[latest release](https://github.com/Lipford-Dutch/techat/releases/latest)
+and unpack it. Rename the folder `techat` and skip the Git commands if you used a zip.
 
 ```bash
-git clone https://github.com/Lipford-Dutch/techat.git
+release=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/Lipford-Dutch/techat/releases/latest | sed -n 's|^.*/releases/tag/\(v[0-9][0-9.]*\)$|\1|p') && printf '%s\n' "$release"
+git clone --branch "${release:?No release found}" https://github.com/Lipford-Dutch/techat.git
 cd techat
 docker compose up -d --build
 ```
 
+Run `docker compose logs techat | grep "setup code"` and use the newest code.
 Open http://localhost:4000 and create the owner, the first account, who
 invites everyone else. Everything techat stores is in the Docker volume
 `techat_data`. To put it on its own HTTPS address for your team, follow
@@ -40,7 +47,8 @@ library for thumbnails (libvips, through `vix`) arrives precompiled for
 Linux, macOS and Windows when `mix setup` fetches the dependencies.
 
 ```bash
-git clone https://github.com/Lipford-Dutch/techat.git
+release=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/Lipford-Dutch/techat/releases/latest | sed -n 's|^.*/releases/tag/\(v[0-9][0-9.]*\)$|\1|p') && printf '%s\n' "$release"
+git clone --branch "${release:?No release found}" https://github.com/Lipford-Dutch/techat.git
 cd techat
 mise install
 eval "$(mise activate bash)"
