@@ -52,7 +52,26 @@ defmodule Techat.Backup.Archive do
              do: {:ok, names, entries |> Enum.map(&elem(&1, 2)) |> Enum.sum()}
 
       {:error, _} ->
-        {:error, "it is not a techat backup (not a .tar.gz file)"}
+        {:error,
+         if(overwritten?(path),
+           do:
+             "the start of this backup was overwritten by the message techatctl printed, " <>
+               "because both were sent to the same file (`2>&1`). It cannot be repaired. " <>
+               "Use another backup",
+           else: "it is not a techat backup (not a .tar.gz file)"
+         )}
+    end
+  end
+
+  # What `backup - >file 2>&1` left on Linux up to 1.5.3: the message, then
+  # the rest of the archive. The message alone is a log.
+  defp overwritten?(path) do
+    case File.open(path, [:read, :binary], &IO.binread(&1, 4096)) do
+      {:ok, start} when is_binary(start) ->
+        start =~ ~r/\A([\t -~]+\n)*Backed up / and start =~ ~r/[^\t\n\r -~]/
+
+      _ ->
+        false
     end
   end
 

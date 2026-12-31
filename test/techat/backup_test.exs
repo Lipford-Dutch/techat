@@ -712,7 +712,31 @@ defmodule Techat.BackupTest do
     test "something that is not a backup", ctx do
       junk = Path.join(ctx.root, "junk.tar.gz")
       File.write!(junk, "not a tar file")
-      refused(ctx, junk, "not a techat backup")
+      refused(ctx, junk, "it is not a techat backup (not a .tar.gz file)")
+    end
+
+    # What `backup - >file 2>&1` left on Linux up to 1.5.3.
+    test "a backup whose start its own message overwrote, and says so (#247)", ctx do
+      said = "Backed up 6 members, 4 rooms, 312 messages and 9 uploads to standard output.\n"
+      swept = "Removed 1 working folder left by an interrupted backup or restore (.backup-1).\n"
+      whole = File.read!(craft(ctx, whole(ctx)))
+      file = Path.join(ctx.root, "cron.tar.gz")
+
+      for text <- [said, swept <> said] do
+        lost = byte_size(text)
+        File.write!(file, [text, binary_part(whole, lost, byte_size(whole) - lost)])
+
+        refused(
+          ctx,
+          file,
+          "the start of this backup was overwritten by the message techatctl printed, because " <>
+            "both were sent to the same file (`2>&1`). It cannot be repaired. Use another backup"
+        )
+      end
+
+      # A log of such messages is not a backup at all.
+      File.write!(file, String.duplicate(said, 100))
+      refused(ctx, file, "it is not a techat backup (not a .tar.gz file)")
     end
 
     test "a damaged database, even with a manifest that matches it", ctx do

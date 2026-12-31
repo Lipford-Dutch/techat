@@ -495,7 +495,10 @@ defmodule Techat.RestoreKilledTest do
     {ctl, code}
   end
 
-  test "a backup that is not read to its end says so, and one that is ends well (#237)", ctx do
+  # `techatctl backup -` with more in it than a pipe holds, or it would all be
+  # written before a reader leaves. Returns a function that runs it with its
+  # output going where the shell is told, and returns what it said and its status.
+  defp backup_to(ctx) do
     {ctl, code} = techatctl(ctx)
 
     File.write!(code, """
@@ -505,7 +508,6 @@ defmodule Techat.RestoreKilledTest do
     Techat.Release.main(["backup", "-"])
     """)
 
-    # More than a pipe holds, or it would all be written before anyone leaves.
     File.write!(Path.join(ctx.dir, "push_keys.json"), :crypto.strong_rand_bytes(1_000_000))
 
     run = fn then_to ->
@@ -517,31 +519,102 @@ defmodule Techat.RestoreKilledTest do
       {File.read!(Path.join(ctx.root, "said")), File.read!(Path.join(ctx.root, "status"))}
     end
 
+    {ctl, run}
+  end
+
+  defp whole_backup?(file) do
+    assert {:ok, names, _} = Backup.Archive.entries(file)
+    "push_keys.json" in names
+  end
+
+  test "a backup that is not read to its end says so, and one that is ends well (#237)", ctx do
+    {ctl, run} = backup_to(ctx)
+
     assert run.("| head -c 10 >/dev/null") ==
              {"The backup was not read to its end, so it is not complete.\n", "1\n"}
 
     assert {"Backed up " <> _, "0\n"} = run.(~s(| cat >"$1/read.tar.gz"))
-    assert {:ok, names, _} = Backup.Archive.entries(Path.join(ctx.root, "read.tar.gz"))
-    assert "push_keys.json" in names
+    assert whole_backup?(Path.join(ctx.root, "read.tar.gz"))
 
-    # Linux has a file that is always full.
+    # Linux has a file that is always full, and opens a pipe anew by its name,
+    # which can be refused (#241).
     if File.exists?("/dev/full") do
       assert run.(">/dev/full") ==
                {"No backup was made: standard output could not be written (enospc).\n", "1\n"}
+
+      script =
+        ~s(mkfifo "$1/pipe"; exec 5<>"$1/pipe"; chmod 400 "$1/pipe"; /bin/sh "$0" backup - 2>&1 >&5)
+
+      assert System.cmd("/bin/sh", ["-c", script, ctl, ctx.root], env: [{"TECHAT_DATA", ctx.dir}]) ==
+               {"No backup was made: standard output could not be opened (eacces); " <>
+                  "give a file name instead.\n", 1}
     end
-
-    # Open already, and not to be opened again for writing (#241).
-    File.write!(Path.join(ctx.root, "not-ours"), "as it was")
-    File.chmod!(Path.join(ctx.root, "not-ours"), 0o400)
-
-    assert run.(~s(1<"$1/not-ours")) ==
-             {"No backup was made: standard output could not be opened (eacces); " <>
-                "give a file name instead.\n", "1\n"}
-
-    assert File.read!(Path.join(ctx.root, "not-ours")) == "as it was"
 
     # Nothing is left behind in the data folder.
     assert Path.wildcard(Path.join(ctx.dir, ".backup-*"), match_dot: true) == []
+  end
+
+  # On Linux, opening a file by the name /dev/stdout begins it anew.
+  test "a backup goes into a file as the shell opened it (#247)", ctx do
+    {ctl, run} = backup_to(ctx)
+    file = Path.join(ctx.root, "file")
+
+    # What `Techat.Backup` calls for this is not documented in Erlang.
+    assert Code.ensure_loaded?(:prim_file)
+
+    assert function_exported?(:prim_file, :file_desc_to_ref, 2),
+           "this Erlang has no :prim_file.file_desc_to_ref/2; Techat.Backup needs another way"
+
+    assert {"Backed up " <> _, "0\n"} = run.(~s(>"$1/file"))
+    assert whole_backup?(file)
+
+    # After what it held.
+    File.write!(file, "as it was")
+    assert {"Backed up " <> _, "0\n"} = run.(~s(>>"$1/file"))
+    assert "as it was" <> archive = File.read!(file)
+    File.write!(file, archive)
+    assert whole_backup?(file)
+
+    # Between what else the shell sends there.
+    script = ~s({ echo before; /bin/sh "$0" backup - 2>/dev/null; echo after; } >"$1")
+    env = [env: [{"TECHAT_DATA", ctx.dir}]]
+    {"", 0} = System.cmd("/bin/sh", ["-c", script, ctl, file], env)
+    assert "before\n" <> rest = File.read!(file)
+    assert String.ends_with?(rest, "after\n")
+    File.write!(file, binary_part(rest, 0, byte_size(rest) - byte_size("after\n")))
+    assert whole_backup?(file)
+
+    # With its own message, which used to land on the start of the backup.
+    script = ~s(/bin/sh "$0" backup - >"$1" 2>&1)
+    {"", 0} = System.cmd("/bin/sh", ["-c", script, ctl, file], env)
+    assert File.read!(file) =~ "Backed up "
+    File.write!(Path.join(ctx.root, "new/push_keys.json"), "{}")
+    assert {:ok, _} = Backup.restore(file, Path.join(ctx.root, "new"), force: true)
+
+    assert File.read!(Path.join(ctx.root, "new/push_keys.json")) ==
+             File.read!(Path.join(ctx.dir, "push_keys.json"))
+
+    # Open for reading only, whether or not the user may write to it.
+    for mode <- [0o600, 0o400] do
+      File.rm(file)
+      File.write!(file, "as it was")
+      File.chmod!(file, mode)
+
+      assert run.(~s(1<"$1/file")) ==
+               {"No backup was made: standard output is open for reading only; " <>
+                  "give a file name instead.\n", "1\n"}
+
+      assert File.read!(file) == "as it was"
+    end
+
+    assert Path.wildcard(Path.join(ctx.dir, ".backup-*"), match_dot: true) == []
+  end
+
+  test "a backup into a pipe that does not wait for its reader is whole (#247)", ctx do
+    {ctl, _run} = backup_to(ctx)
+    file = Path.join(ctx.root, "read.tar.gz")
+    assert python(ctx, "slow_pipe.py", [file, "/bin/sh", ctl, "backup", "-"]) == "status 0\n"
+    assert whole_backup?(file)
   end
 
   # At a real terminal, as `owner` waits for a password.

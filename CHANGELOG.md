@@ -4,6 +4,13 @@ What changed in each version of techat. The version is in `VERSION`.
 
 ## Unreleased
 
+### Updating
+
+If you make backups with `backup - > file 2>&1` outside Docker on Linux,
+check one: `tar -tzf FILE` must list its files. If it does not, make a new
+backup now. `head -c 10 FILE` shows `Backed up ` instead of unreadable
+bytes.
+
 ### Added
 
 - A release lists the checksums of the desktop installers in `SHA256SUMS-desktop`.
@@ -14,6 +21,8 @@ What changed in each version of techat. The version is in `VERSION`.
 - TeChat does not start from a folder whose name has a backslash, and says to install it in another folder. (#238)
 - A `techatctl` command stopped on a Mac ends as a stop, also on a busy one.
 - `techatctl backup -` says so in a plain sentence when standard output cannot be opened. Before, it said "no match of right hand side value". (#241)
+- `techatctl backup -` outside Docker on Linux appends to the file when the shell said `>>`, and refuses an output it was only given for reading. A message sent to the same file (`2>&1`) no longer overwrites the start of the backup. (#247)
+- `techatctl restore` says so when a backup is one of those whose start was overwritten. (#247)
 
 ## 1.5.3
 

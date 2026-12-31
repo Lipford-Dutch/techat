@@ -122,7 +122,7 @@ defmodule Techat.Backup do
   end
 
   defp deliver(archive, :stdout, _staging) do
-    case File.open("/dev/stdout", [:write, :binary, :raw]) do
+    case standard_output() do
       {:ok, out} ->
         try do
           write_out(archive, out)
@@ -168,6 +168,20 @@ defmodule Techat.Backup do
     end
   end
 
+  # A file is written as the shell opened it: after what `>>` found in it, and
+  # sharing its position with whatever else goes there. On Linux, opening it by
+  # name would begin it anew. That is right for everything else: a pipe opened
+  # by name waits for a slow reader, also when the one given does not.
+  #
+  # The function is not documented; this is as in Erlang 29.1.3, whose own
+  # `application_controller` calls it. A port on descriptor 1 is documented, but
+  # does not tell when the last of what it was given could not be written.
+  defp standard_output do
+    if File.regular?("/dev/stdout"),
+      do: :prim_file.file_desc_to_ref(1, [:write, :binary, :raw]),
+      else: File.open("/dev/stdout", [:write, :binary, :raw])
+  end
+
   # `IO.binwrite/2` raises what `:file.write/2` returns.
   defp write_out(archive, out) do
     archive
@@ -179,6 +193,9 @@ defmodule Techat.Backup do
 
         {:error, :epipe} ->
           {:halt, {:error, :not_read}}
+
+        {:error, :ebadf} ->
+          {:halt, {:error, "standard output is open for reading only; give a file name instead"}}
 
         {:error, reason} ->
           {:halt, {:error, "standard output could not be written (#{reason})"}}
