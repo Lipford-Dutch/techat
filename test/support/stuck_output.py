@@ -10,11 +10,12 @@ again every quarter of a second until then. For test/techat/restore_killed_test.
 """
 
 import os
+import signal
 import subprocess
 import sys
 import time
 
-from leaves_nothing import end_session
+from leaves_nothing import end_session, running
 
 ready, command = sys.argv[1], sys.argv[2:]
 kept, full = os.pipe()
@@ -35,11 +36,12 @@ while not os.path.exists(ready):
     time.sleep(0.05)
 time.sleep(0.3)
 end = time.time() + 10
-while child.poll() is None and time.time() < end:
-    child.terminate()
+# `child.terminate()` would collect it, see leaves_nothing.py.
+while child.pid in running(child.pid) and time.time() < end:
+    os.kill(child.pid, signal.SIGTERM)
     time.sleep(0.25)
-print("status", "did not stop" if child.poll() is None else child.returncode)
 # A process that waits for this time is let go of by now.
 time.sleep(2)
-groups = subprocess.run(["ps", "-A", "-o", "pgid="], capture_output=True, text=True).stdout
-print("left", groups.split().count(str(child.pid)))
+left = running(child.pid)
+print("status", "did not stop" if child.pid in left else child.wait())
+print("left", len(left))
