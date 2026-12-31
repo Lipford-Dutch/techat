@@ -14,7 +14,7 @@ on:
 # A release is made without being marked Latest: a person does that once all of
 # its files are there and opened (docs/PLAN.md, "Cutting a release").
 permissions:
-  contents: write
+  contents: read
 
 env:
   RELEASE_TAG: ${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
@@ -108,10 +108,9 @@ jobs:
           tauri build --bundles app -- --locked
           bash ../scripts/desktop-package.sh package desktop/src-tauri/target/release/bundle/macos/techat.app
 
-      - name: Sign, Apple-notarize, staple DMG & upload
+      - name: Sign, Apple-notarize & staple DMG
         id: dmg
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -222,25 +221,12 @@ jobs:
           bash scripts/desktop-package.sh package "$OUT_DMG"
           echo "file=$OUT_DMG" >> "$GITHUB_OUTPUT"
 
-          if [ -n "$TAG" ]; then
-            # Once more: building took a while, and a tag can be moved.
-            bash scripts/desktop-package.sh tag "$TAG"
-            if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              gh release upload "$TAG" "$OUT_DMG" -R "$GITHUB_REPOSITORY" --clobber
-            else
-              # A pre-release tag (v1.3.0-rc1) makes a pre-release, as release.yml does.
-              PRE=()
-              case "$TAG" in *-*) PRE=(--prerelease) ;; esac
-              gh release create "$TAG" "$OUT_DMG" -R "$GITHUB_REPOSITORY" --title "techat $TAG" --latest=false --generate-notes ${PRE[@]+"${PRE[@]}"} ||
-                gh release upload "$TAG" "$OUT_DMG" -R "$GITHUB_REPOSITORY" --clobber
-            fi
-          fi
-
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v7
         with:
           name: techat-macos
           path: ${{ steps.dmg.outputs.file }}
+          if-no-files-found: error
 
   build-windows:
     needs: tests
@@ -377,18 +363,13 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
 
-      # The file that is uploaded, as it now is. And the tag once more:
-      # building took a while, and a tag can be moved.
-      - name: Check the signed installer and the tag
+      # The file that is uploaded, as it now is.
+      - name: Check the signed installer
         shell: bash
-        run: |
-          bash scripts/desktop-package.sh package "dist/$SETUP"
-          bash scripts/desktop-package.sh tag "$RELEASE_TAG"
+        run: bash scripts/desktop-package.sh package "dist/$SETUP"
 
-      - name: Verify signature & upload to GitHub Release
+      - name: Verify signature
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if ($env:RELEASE_TAG -or "${{ steps.check-azure.outputs.enabled }}" -eq "true") {
             $sig = Get-AuthenticodeSignature "dist\$env:SETUP"
@@ -397,30 +378,13 @@ jobs:
               throw "Authenticode signature verification failed: $($sig.Status)"
             }
           }
-          $tag = $env:RELEASE_TAG
-          if ($tag) {
-            gh release view $tag -R $env:GITHUB_REPOSITORY 2>$null | Out-Null
-            if ($LASTEXITCODE -eq 0) {
-              gh release upload $tag "dist\$env:SETUP" -R $env:GITHUB_REPOSITORY --clobber
-            } else {
-              # A pre-release tag (v1.3.0-rc1) makes a pre-release, as release.yml does.
-              $pre = @()
-              if ($tag -like "*-*") { $pre = @("--prerelease") }
-              gh release create $tag "dist\$env:SETUP" -R $env:GITHUB_REPOSITORY --title "techat $tag" --latest=false --generate-notes @pre
-              if ($LASTEXITCODE -ne 0) {
-                gh release upload $tag "dist\$env:SETUP" -R $env:GITHUB_REPOSITORY --clobber
-              }
-            }
-            if ($LASTEXITCODE -ne 0) {
-              throw "Failed to attach Windows installer to release $tag"
-            }
-          }
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v7
         with:
           name: techat-windows
           path: dist/${{ env.SETUP }}
+          if-no-files-found: error
 
   build-linux:
     needs: tests
@@ -519,10 +483,8 @@ jobs:
             "$BUNDLE/deb/techat_${VERSION}_amd64.deb" \
             "$BUNDLE/appimage/techat_${VERSION}_amd64.AppImage"
 
-      - name: Package & upload Linux builds
+      - name: Package Linux builds
         id: linux
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           TAG="$RELEASE_TAG"
@@ -542,20 +504,6 @@ jobs:
           bash scripts/desktop-package.sh package "$DEB"
           { echo "image=$IMAGE"; echo "deb=$DEB"; } >> "$GITHUB_OUTPUT"
 
-          if [ -n "$TAG" ]; then
-            # Once more: building took a while, and a tag can be moved.
-            bash scripts/desktop-package.sh tag "$TAG"
-            if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              gh release upload "$TAG" "$IMAGE" "$DEB" -R "$GITHUB_REPOSITORY" --clobber
-            else
-              # A pre-release tag (v1.3.0-rc1) makes a pre-release, as release.yml does.
-              PRE=()
-              case "$TAG" in *-*) PRE=(--prerelease) ;; esac
-              gh release create "$TAG" "$IMAGE" "$DEB" -R "$GITHUB_REPOSITORY" --title "techat $TAG" --latest=false --generate-notes ${PRE[@]+"${PRE[@]}"} ||
-                gh release upload "$TAG" "$IMAGE" "$DEB" -R "$GITHUB_REPOSITORY" --clobber
-            fi
-          fi
-
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v7
         with:
@@ -563,12 +511,20 @@ jobs:
           path: |
             ${{ steps.linux.outputs.image }}
             ${{ steps.linux.outputs.deb }}
+          if-no-files-found: error
 
-  # Its own file: SHA256SUMS is release.yml's, which may be running too.
-  checksums:
+  # The only job that touches the release, and only when every build is done: it
+  # then has all of the desktop files or none. One at a time for a tag, so that
+  # the tag's own run and one started by hand cannot mix their files.
+  attach:
     needs: [build-macos, build-windows, build-linux]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
+    permissions:
+      contents: write # attach the files to the release
+    concurrency:
+      group: desktop-attach-${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || github.run_id }}
+      cancel-in-progress: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -579,21 +535,14 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: List the checksums & upload
+      - name: List the checksums & attach everything to the release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          (cd dist && sha256sum Techat-* > SHA256SUMS-desktop && cat SHA256SUMS-desktop)
-          [ "$(wc -l < dist/SHA256SUMS-desktop)" -eq 4 ] ||
-            { echo "::error::There should be four desktop files." >&2; exit 1; }
-          if [ -n "$RELEASE_TAG" ]; then
-            bash scripts/desktop-package.sh tag "$RELEASE_TAG"
-            gh release upload "$RELEASE_TAG" dist/SHA256SUMS-desktop -R "$GITHUB_REPOSITORY" --clobber
-          fi
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/desktop-attach.sh "$RELEASE_TAG" dist
 
       - name: Upload the checksums artifact
         uses: actions/upload-artifact@v7
         with:
           name: desktop-checksums
           path: dist/SHA256SUMS-desktop
+          if-no-files-found: error
