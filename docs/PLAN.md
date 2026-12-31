@@ -1711,10 +1711,17 @@ Nothing is open.
   (`gh workflow run release-desktop.yml --ref main`) and read `build-linux` by
   name: it installs and starts the Linux packages in plain containers. Pull
   requests do not do that, so a change that breaks a package shows only there.
-  Before announcing the release, read its desktop run by job name, `checksums`
-  included. A release without all four desktop files, or without
-  `SHA256SUMS-desktop`, is not finished, and its page does not say so;
-  `gh run rerun RUN --failed` adds what is missing.
+  Before announcing the release, check that all three desktop builds and
+  `attach` passed. Only `attach` writes to the release. It uploads the four
+  installers, reads them back, checks them and uploads `SHA256SUMS-desktop`
+  last. On failure it tries to remove the list first, then the installers.
+  If cleanup fails, follow the instructions in the job log.
+  Without the list the desktop files are incomplete. A cancelled run can
+  leave installers there. Use `gh run rerun RUN --failed` to remove those
+  files and try again. Anyone who downloaded one before the list appeared
+  should check it against the final list and download it again if it differs.
+  With the list present, another run checks the published files and changes
+  nothing. A bad installer needs a new version.
   **Nobody runs `release.yml` or `release-desktop.yml` again for v1.5.4 or an
   older tag**, and nobody reruns their old runs: neither by hand
   (`gh workflow run release.yml --ref v1.5.4 -f tag=v1.5.4`) nor with a Re-run
@@ -1741,8 +1748,6 @@ Nothing is open.
   complete second run builds the same Linux and macOS files again, byte for
   byte, but never the same Windows ones, which carry the time they were
   signed, so it stops. The answer to a bad file is a new version.
-  The desktop files do not have this rule yet (#257). Nobody runs
-  `release-desktop.yml` again for a release that is marked Latest.
 - **A dry run of `release.yml`**: `gh workflow run release.yml --ref BRANCH`. It
   tests, builds and signs, and asks GitHub about the newest release what
   `publish` would ask. On a branch or tag that has this version of the workflow

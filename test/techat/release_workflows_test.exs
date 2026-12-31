@@ -9,19 +9,30 @@ defmodule Techat.ReleaseWorkflowsTest do
       for dir <- [".github/workflows/*.yml", "scripts/*.sh"],
           path <- Path.wildcard(Path.join(@root, dir), match_dot: true),
           line <- path |> File.read!() |> String.replace("\\\n", " ") |> String.split("\n"),
-          line =~ ~r/^\s*[^#\s].*gh release create|^\s*gh release create/,
+          not String.starts_with?(String.trim_leading(line), "#"),
+          line =~ ~r/\bgh release create\b|^\s*release create\b/,
           do: {Path.basename(path), line}
 
     assert Enum.frequencies_by(made, &elem(&1, 0)) ==
-             %{"connector-publish.sh" => 1, "release-desktop.yml" => 3}
+             %{"connector-publish.sh" => 1, "desktop-attach.sh" => 1}
 
     for {name, line} <- made, do: assert(line =~ " --latest=false ", "#{name}: #{line}")
   end
 
-  test "in release.yml only `publish` may write to the release, and it builds nothing" do
+  test "only attach can write to the desktop release" do
+    {jobs, writes} = workflow("release-desktop.yml")
+    assert writes == [{"attach", "contents: write"}]
+
+    for [name, job] <- jobs do
+      refute job =~ "gh release create"
+      assert job =~ "bash scripts/desktop-attach.sh" == (name == "  attach:\n")
+    end
+  end
+
+  defp workflow(file) do
     [top, jobs] =
       @root
-      |> Path.join(".github/workflows/release.yml")
+      |> Path.join(".github/workflows/#{file}")
       |> File.read!()
       |> String.split("\njobs:\n")
 
@@ -29,16 +40,23 @@ defmodule Techat.ReleaseWorkflowsTest do
     refute top =~ ~r/: write\b|write-all/
 
     # Each job's name, then its text.
-    jobs = Regex.split(~r/^  ([a-z-]+):\n/m, jobs, include_captures: true, trim: true)
+    jobs =
+      Regex.split(~r/^  ([a-z-]+):\n/m, jobs, include_captures: true, trim: true)
+      |> Enum.chunk_every(2)
 
     writes =
-      for [name, text] <- Enum.chunk_every(jobs, 2),
+      for [name, text] <- jobs,
           [_, what] <- Regex.scan(~r/^\s+([a-z-]+: write|permissions: \S+)/m, text),
           do: {name |> String.trim() |> String.trim(":"), what}
 
+    {jobs, writes}
+  end
+
+  test "in release.yml only `publish` may write to the release, and it builds nothing" do
+    {jobs, writes} = workflow("release.yml")
     assert writes == [{"publish", "contents: write"}, {"image", "packages: write"}]
 
-    [_, publish] = Enum.find(Enum.chunk_every(jobs, 2), &(hd(&1) == "  publish:\n"))
+    [_, publish] = Enum.find(jobs, &(hd(&1) == "  publish:\n"))
     assert publish =~ "if: github.event_name == 'push'\n"
     assert publish =~ "run: bash scripts/connector-publish.sh files\n"
     refute publish =~ ~r/go build|connector-build/

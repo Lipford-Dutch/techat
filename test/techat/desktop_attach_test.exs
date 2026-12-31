@@ -20,7 +20,7 @@ defmodule Techat.DesktopAttachTest do
   shift 5
   [ -d "$RELEASE" ] || [ "$command" = create ] || exit 1
   case "$command" in
-    view) ls "$RELEASE" ;;
+    view) [ "$FAIL2" != view ] || [ ! -s "$ASKED" ] || exit 1; ls "$RELEASE" ;;
     create) echo "create $tag $*" >>"$ASKED"; mkdir "$RELEASE" ;;
     upload)
       for file in "$@"; do
@@ -105,7 +105,11 @@ defmodule Techat.DesktopAttachTest do
   end
 
   test "a release that is not there yet is made, a pre-release for such a tag", ctx do
-    assert {0, _, ["create v1.0.0 --verify-tag --title techat v1.0.0 --generate-notes" | _]} =
+    assert {0, _,
+            [
+              "create v1.0.0 --verify-tag --latest=false --title techat v1.0.0 --generate-notes"
+              | _
+            ]} =
              attach(ctx, "v1.0.0")
 
     File.rm_rf!(ctx.release)
@@ -117,7 +121,9 @@ defmodule Techat.DesktopAttachTest do
     end
 
     assert {0, _, ["create v1.0.0-rc1 " <> rest | _]} = attach(ctx, "v1.0.0-rc1")
-    assert rest =~ "--prerelease"
+
+    assert rest ==
+             "--verify-tag --latest=false --title techat v1.0.0-rc1 --generate-notes --prerelease"
   end
 
   test "nothing is attached without all four, without a tag or for a moved one", ctx do
@@ -182,6 +188,26 @@ defmodule Techat.DesktopAttachTest do
     # And that is what it takes.
     assert {0, _, _} = attach(ctx, "v1.0.0")
     assert on_release(ctx) == Enum.sort(["SHA256SUMS", @sums | @files])
+  end
+
+  test "cleanup after a failed view skips a list it never sent", ctx do
+    File.mkdir!(ctx.release)
+    env = %{"FAIL" => "upload " <> List.last(@files), "FAIL2" => "view"}
+    assert {1, said, asked} = attach(ctx, "v1.0.0", env)
+    refute said =~ "Delete #{@sums}"
+    refute "delete #{@sums}" in asked
+    assert on_release(ctx) == []
+  end
+
+  test "dots in the tag match only dots on the release", ctx do
+    File.mkdir!(ctx.release)
+    other = String.replace(hd(@files), "v1.0.0", "v1x0x0")
+    path = Path.join(ctx.release, other)
+    File.write!(path, "unrelated")
+
+    assert {0, _, asked} = attach(ctx, "v1.0.0")
+    assert asked == Enum.map(@files ++ [@sums], &"upload #{&1}")
+    assert File.read!(path) == "unrelated"
   end
 
   test "what a killed run left is removed before the files are attached", ctx do

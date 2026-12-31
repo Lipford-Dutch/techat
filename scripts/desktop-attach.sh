@@ -52,7 +52,7 @@ pre=()
 # A pre-release tag (v1.3.0-rc1) makes a pre-release, as release.yml does.
 case "$tag" in *-*) pre=(--prerelease) ;; esac
 release view >/dev/null 2>&1 ||
-  release create --verify-tag --title "techat $tag" --generate-notes ${pre[@]+"${pre[@]}"} ||
+  release create --verify-tag --latest=false --title "techat $tag" --generate-notes ${pre[@]+"${pre[@]}"} ||
   release view >/dev/null
 
 back="$(mktemp -d)"
@@ -70,7 +70,7 @@ matches() { # LIST
 }
 
 there="$(release view --json assets --jq '.assets[].name')"
-on_it() { grep -qx "$1" <<<"$there"; }
+on_it() { grep -Fqx "$1" <<<"$there"; }
 if on_it "$sums"; then
   if ! { read_back "$sums" "${files[@]}" && matches "$back/$sums"; }; then
     fail "$tag has $sums already, but its desktop files are not all there or do not match it. Nothing was changed. Look at what is on the release before you do anything."
@@ -84,6 +84,7 @@ if on_it "$sums"; then
 fi
 
 listed="$(cd "$folder" && pwd)/$sums"
+sent=""
 attach() {
   local file
   # No list, so these are what a run that was cancelled or killed left behind.
@@ -93,12 +94,13 @@ attach() {
   done
   (cd "$folder" && release upload "${files[@]}") &&
     read_back "${files[@]}" && matches "$listed" &&
+    sent="$sums" &&
     (cd "$folder" && release upload "$sums") &&
     read_back "$sums" && cmp "$back/$sums" "$listed"
 }
 if ! attach; then
   rm -rf "$back"
-  there="$(release view --json assets --jq '.assets[].name')" || there="$(printf '%s\n' "$sums" "${files[@]}")"
+  there="$(release view --json assets --jq '.assets[].name')" || there="$(printf '%s\n' ${sent:+"$sent"} "${files[@]}")"
   # The list first, and nothing else while it is there: a release that has it
   # counts as finished.
   if on_it "$sums" && ! release delete-asset "$sums" --yes; then
