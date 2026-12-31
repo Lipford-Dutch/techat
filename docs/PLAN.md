@@ -1708,3 +1708,7 @@ Nothing is open.
   The tag's own runs leave out the acceptance on macOS. So before tagging, start
   CI by hand on that commit (`gh workflow run CI --ref main`) and read that
   `accept (macos-latest)` passed for it.
+  Before announcing the release, read its desktop run by job name, `checksums`
+  included. A release without all four desktop files, or without
+  `SHA256SUMS-desktop`, is not finished, and its page does not say so;
+  `gh run rerun RUN --failed` adds what is missing.
