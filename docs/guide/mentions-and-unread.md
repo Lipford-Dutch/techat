@@ -54,7 +54,12 @@ bold, with a number after its name: "3", "99+" past 99, and
 starting with `@` when some of them mention you ("@2"). Screen readers hear it
 in words ("3 unread, 1 mentioning you").
 
-What counts:
+The bell in a room changes what counts. **Mentions only** counts just
+mentions and **Muted** leaves the room out of the count.
+[Choose alerts for one room](notifications.md#choose-alerts-for-one-room)
+explains what still sends a notification.
+
+With the default setting:
 
 - Messages by other people. Your own never count.
 - Removed messages do not.
