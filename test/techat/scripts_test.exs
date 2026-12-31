@@ -11,6 +11,7 @@ defmodule Techat.ScriptsTest do
   @passes %{
     "accept.sh" => "finished=yes",
     "browser-check.sh" => "status=0",
+    "connector-rehearse.sh" => "finished=yes",
     "desktop-package-test.sh" => "finished=yes",
     "docker-check.sh" => "cleanup\ntrap - EXIT",
     "release-tag-test.sh" => "finished=yes"

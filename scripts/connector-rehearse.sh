@@ -8,11 +8,21 @@
 set -euo pipefail
 
 fail() { echo "connector-rehearse: $*" >&2; exit 1; }
+work="$(mktemp -d "${TMPDIR:-/tmp}/techat-rehearse.XXXXXX")"
+# The bash of macOS ends with 0 when a variable is not set and there is a trap,
+# so only a script that got to its last line has passed.
+finished=""
+cleanup() {
+  local status=$?
+  rm -rf "$work"
+  [ -n "$finished" ] || [ "$status" -ne 0 ] || status=1
+  exit "$status"
+}
+trap cleanup EXIT
+
 folder="$1"
 : "${GITHUB_REPOSITORY:?}"
 publish="$(cd "$(dirname "$0")" && pwd)/connector-publish.sh"
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
 
 TAG="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft | not)][0].tag_name')"
 # Found another way than connector-publish.sh does. An annotated tag has a
@@ -38,3 +48,4 @@ grep -q 'are published already and differ:.*windows-amd64.zip.*windows-arm64.zip
 echo "== Latest"
 echo "GitHub says Latest is $(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)."
 echo "connector-rehearse: ok, nothing was uploaded or changed"
+finished=yes
