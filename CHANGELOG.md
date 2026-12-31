@@ -2,9 +2,14 @@
 
 What changed in each version of techat. The version is in `VERSION`.
 
-## Unreleased
+## 1.5.4
 
-### Updating
+Released 2026-12-31.
+
+### Upgrading from 1.5.3
+
+Nobody is signed out, there is no database migration, and no setting is
+new. Update as `docs/DEPLOY.md` says.
 
 If you make backups with `backup - > file 2>&1` outside Docker on Linux,
 check one: `tar -tzf FILE` must list its files. If it does not, make a new
@@ -15,6 +20,16 @@ If you make backups with `backup - >> file`, the file holds every one of
 them. `restore` now stops and lists them, and takes the one you choose with
 `--backup N`. Outside Docker on Linux, versions up to 1.5.3 kept only the
 newest in such a file. Better, write each backup to a file of its own.
+
+Before 1.5.4, `restore` took the first backup in such a file, the oldest,
+and did not say that there were others. If you restored from a file made
+with `>>`, check that you got the data you meant: the restore printed when
+its backup was made.
+
+### Upgrading from 1.5.2 or 1.5.1
+
+Follow the steps under 1.5.3 below, to this version instead. What is said
+here about backup files applies to you too.
 
 ### Added
 

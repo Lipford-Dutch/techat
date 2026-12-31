@@ -584,12 +584,12 @@ If a restore was interrupted, finish or undo it with the version you run now bef
 Whether you need a restore depends on whether the database changed
 between the two versions.
 
-- **Between 1.4.0, 1.5.0, 1.5.1, 1.5.2 and 1.5.3** it did not. Start the
+- **Between 1.4.0, 1.5.0, 1.5.1, 1.5.2, 1.5.3 and 1.5.4** it did not. Start the
   old version without restoring. You keep messages and files added since
   the update.
 - **1.1.0, 1.2.0, 1.3.0 and 1.4.0 each changed it.** To go back to a
   version before one of these, restore.
-- **For releases after 1.5.3**, read the [release notes](changelog.md)
+- **For releases after 1.5.4**, read the [release notes](changelog.md)
   of every release after the version you want to return to, up to the one
   you run now. Go back without a restore only if each says there is no
   database migration.
