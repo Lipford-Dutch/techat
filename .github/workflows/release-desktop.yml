@@ -34,7 +34,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # First: the app's version (tauri.conf.json, Cargo.toml) must be
       # VERSION's, and the tag's when one is released, which must be this commit.
@@ -60,7 +60,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Mix & Cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             deps
@@ -237,7 +237,7 @@ jobs:
           fi
 
       - name: Upload macOS artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: techat-macos
           path: ${{ steps.dmg.outputs.file }}
@@ -253,7 +253,7 @@ jobs:
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # First: the app's version (tauri.conf.json, Cargo.toml) must be
       # VERSION's, and the tag's when one is released, which must be this commit.
@@ -279,7 +279,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Mix & Cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             deps
@@ -417,7 +417,7 @@ jobs:
           }
 
       - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: techat-windows
           path: dist/${{ env.SETUP }}
@@ -428,7 +428,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # First: the app's version (tauri.conf.json, Cargo.toml) must be
       # VERSION's, and the tag's when one is released, which must be this commit.
@@ -459,7 +459,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Mix & Cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             deps
@@ -557,7 +557,7 @@ jobs:
           fi
 
       - name: Upload Linux artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: techat-linux
           path: |
@@ -571,9 +571,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: techat-*
           merge-multiple: true
@@ -593,7 +593,7 @@ jobs:
           fi
 
       - name: Upload the checksums artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: desktop-checksums
           path: dist/SHA256SUMS-desktop
