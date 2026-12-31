@@ -170,6 +170,8 @@ Choose the command for your install. For example, to list members:
   Without `PHX_HOST` the link says `localhost` and works only on that machine.
   For `bin/techatctl backup -`, send the backup to a new file with `>`,
   or into a pipe. Do not use `>>`: on Linux it replaces what the file holds.
+  Do not add `2>&1` either: the summary line then overwrites the start of
+  the backup. Send messages to another file, for example `2>> backup.log`.
 
 For other commands, replace `members list` with the words after
 `techatctl` in the table.
@@ -568,20 +570,30 @@ lacks those database changes refuses that copy (“it was made by a newer
 version of techat”). Only a version that knows all its database changes
 can restore it.
 
-If you start an older version (1.2.0 or later) on data a newer one has
-changed, it stops without changing anything and says:
+If you start an older version (1.2.0 or later) on a database a newer
+version has migrated, techat refuses to start and leaves the data alone.
+In Docker the container keeps restarting. `docker compose ps` shows
+`Restarting`. Run `docker compose logs techat` to see the message.
+Here is what 1.3.0 prints on data from 1.5.3:
 
 ```
-This data folder was last opened by a newer techat (its database is at 20261221180000, this techat knows up to 20261130113622). Install that version or newer, or restore a backup taken before the update; `techatctl backup` still works here, to keep a copy of this folder first.
+This data folder was last opened by a newer techat (its database is at 20261222160000, this techat knows up to 20261222120000). Install that version or newer, or restore a backup taken before the update; `techatctl backup` still works here, to keep a copy of this folder first.
 ```
 
 The numbers are the newest database change each version knows. Restore
 the backup as below, or start the newer version again. To keep a copy of
-the current data first, run
-`docker compose run --rm -T techat techatctl backup - > backups/after-update.tar.gz`
-with the same `TECHAT_IMAGE` setting you started it with. 1.0.0 and 1.1.0
-do not check this, so never start them on data from a later version
-without restoring.
+the current data first, use the same `TECHAT_IMAGE` setting you started
+it with. Choose a new file name if `after-update.tar.gz` already exists.
+
+```bash
+(
+  umask 077 && mkdir -p backups &&
+  docker compose run --rm -T techat techatctl backup - > backups/after-update.tar.gz
+)
+```
+
+Versions 1.0.0 and 1.1.0 do not check the database version, so never
+start them on data from a later version without restoring.
 
 Going back from 1.5.3 without a restore was tested with 1.5.2 and 1.4.0
 built from source, and with a kept 1.5.2 image. The 1.4.0 test used a
