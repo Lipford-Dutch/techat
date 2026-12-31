@@ -4,6 +4,10 @@ What changed in each version of techat. The version is in `VERSION`.
 
 ## Unreleased
 
+### Added
+
+- A release lists the checksums of the desktop installers in `SHA256SUMS-desktop`.
+
 ### Fixed
 
 - TeChat installed in a folder with brackets or braces in its name runs its migrations and starts, and stops with a clear message if its migrations could not be found. (#238)

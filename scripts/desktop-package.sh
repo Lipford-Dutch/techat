@@ -2,8 +2,9 @@
 # desktop-package.sh: what release-desktop.yml packs and publishes is this
 # version's. The build cache brings back what earlier versions built, so:
 #
-#   tag TAG        the commit checked out is the one TAG names. Nothing to
-#                  check when TAG is empty: a dry run.
+#   tag TAG        the commit checked out is the one TAG names. First, and
+#                  again just before anything is uploaded. Nothing to check
+#                  when TAG is empty: a dry run.
 #   clean          removes the server releases, techat's own compiled code and
 #                  the installers it brought back. After the cache step and
 #                  before the build, on every run: a cache is not saved again
@@ -54,8 +55,9 @@ clean() {
     if [ -e "$folder" ]; then
       echo "desktop-package: removing $folder, which the cache brought back:"
       find "$folder" -name 'techat-[0-9]*' -o -name 'techat_*' -o -type d -name '*.app' -prune
-      # Not everything lets itself be changed, a link on Windows for one. What
-      # counts is that it is gone.
+      # On Windows this ended with an error, and no message, on techat's
+      # compiled code: most likely at the `priv` link in it, though that is
+      # not proven. What counts is that the folder is gone.
       chmod -R u+w "$folder" 2>/dev/null || :
       rm -rf "$folder"
       [ ! -e "$folder" ] || fail "$folder could not be removed."

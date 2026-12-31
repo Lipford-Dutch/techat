@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag to attach desktop builds to (e.g. v1.0.0; leave blank for dry-run artifacts only)"
+        description: "The tag to attach the builds to, like v1.0.0. Start the run on that same tag. Blank: a run on a branch attaches nothing (a dry run), a run on a version tag attaches to that tag."
         required: false
         default: ""
 
@@ -215,6 +215,8 @@ jobs:
           echo "file=$OUT_DMG" >> "$GITHUB_OUTPUT"
 
           if [ -n "$TAG" ]; then
+            # Once more: building took a while, and a tag can be moved.
+            bash scripts/desktop-package.sh tag "$TAG"
             if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               gh release upload "$TAG" "$OUT_DMG" -R "$GITHUB_REPOSITORY" --clobber
             else
@@ -361,10 +363,13 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
 
-      # The file that is uploaded, as it now is.
-      - name: Check the signed installer
+      # The file that is uploaded, as it now is. And the tag once more:
+      # building took a while, and a tag can be moved.
+      - name: Check the signed installer and the tag
         shell: bash
-        run: bash scripts/desktop-package.sh package "dist/$SETUP"
+        run: |
+          bash scripts/desktop-package.sh package "dist/$SETUP"
+          bash scripts/desktop-package.sh tag "$RELEASE_TAG"
 
       - name: Verify signature & upload to GitHub Release
         shell: pwsh
@@ -506,6 +511,8 @@ jobs:
           { echo "image=$IMAGE"; echo "deb=$DEB"; } >> "$GITHUB_OUTPUT"
 
           if [ -n "$TAG" ]; then
+            # Once more: building took a while, and a tag can be moved.
+            bash scripts/desktop-package.sh tag "$TAG"
             if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               gh release upload "$TAG" "$IMAGE" "$DEB" -R "$GITHUB_REPOSITORY" --clobber
             else
@@ -524,3 +531,37 @@ jobs:
           path: |
             ${{ steps.linux.outputs.image }}
             ${{ steps.linux.outputs.deb }}
+
+  # Its own file: SHA256SUMS is release.yml's, which may be running too.
+  checksums:
+    needs: [build-macos, build-windows, build-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: techat-*
+          merge-multiple: true
+          path: dist
+
+      - name: List the checksums & upload
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum Techat-* > SHA256SUMS-desktop && cat SHA256SUMS-desktop)
+          [ "$(wc -l < dist/SHA256SUMS-desktop)" -eq 4 ] ||
+            { echo "::error::There should be four desktop files." >&2; exit 1; }
+          if [ -n "$RELEASE_TAG" ]; then
+            bash scripts/desktop-package.sh tag "$RELEASE_TAG"
+            gh release upload "$RELEASE_TAG" dist/SHA256SUMS-desktop -R "$GITHUB_REPOSITORY" --clobber
+          fi
+
+      - name: Upload the checksums artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-checksums
+          path: dist/SHA256SUMS-desktop
