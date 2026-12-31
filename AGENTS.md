@@ -109,7 +109,7 @@ mix techat.uploads.thumbnails         # thumbnails for images stored before they
 mix techat.connector add --owner E --name N   # a connector token; prints only the token; also list | revoke ID, each with --owner E
 mix techat.setup_code                 # a new one-time code for /setup while there is no owner; prints it first
 mix techat.backup FILE                # a backup of the data folder, while the app runs
-mix techat.restore FILE [--force] [--keep-connections]   # restore one; stop the server first; pauses outbound webhooks
+mix techat.restore FILE [--force] [--keep-connections] [--backup N]   # restore one; stop the server first; pauses outbound webhooks
 mix techat.restore --undo             # put the data folder back after a restore that was killed; no server starts until then
 docker compose up -d --build          # the Docker image on http://localhost:4000
 docker compose exec techat techatctl help   # the same commands in the release

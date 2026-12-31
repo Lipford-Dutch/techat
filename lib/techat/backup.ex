@@ -24,7 +24,7 @@ defmodule Techat.Backup do
   put it back (`Techat.Backup.Swap`).
   """
 
-  alias Techat.Backup.{Archive, Database, Manifest, Staging, Swap}
+  alias Techat.Backup.{Archive, Database, Manifest, Parts, Staging, Swap}
 
   @db "techat.db"
   # Kept as they are when an archive does not hold them.
@@ -170,8 +170,9 @@ defmodule Techat.Backup do
 
   # A file is written as the shell opened it: after what `>>` found in it, and
   # sharing its position with whatever else goes there. On Linux, opening it by
-  # name would begin it anew. That is right for everything else: a pipe opened
-  # by name waits for a slow reader, also when the one given does not.
+  # name would begin it anew. That is right for everything else: on Linux a pipe
+  # opened by name waits for a slow reader, also when the one given does not.
+  # macOS gives the same one again, and a write it does not take is an error.
   #
   # The function is not documented; this is as in Erlang 29.1.3, whose own
   # `application_controller` calls it. A port on descriptor 1 is documented, but
@@ -238,6 +239,8 @@ defmodule Techat.Backup do
   `before-restore-<time>/` in the folder, and the restored files move in.
   The restored database has outbound webhooks and push paused
   (`Techat.Instance.pause_outbound/1`) unless `keep_connections: true`.
+  A file with more than one backup in it (`Techat.Backup.Parts`) is refused
+  unless `backup: n` says which.
   Restored files are readable by their owner only, whatever modes the
   archive gave them.
 
@@ -253,7 +256,8 @@ defmodule Techat.Backup do
          swept = Staging.sweep(dir),
          {:ok, staging} <- Staging.open(dir, :restore) do
       try do
-        with {:ok, archive} <- fetch(source, staging, opts),
+        with {:ok, file} <- fetch(source, staging, opts),
+             {:ok, archive, note} <- choose(file, staging, opts[:backup]),
              {:ok, names, bytes} <- Archive.entries(archive),
              :ok <- empty_or_forced(dir, opts[:force]),
              :ok <- fits(bytes, dir, opts),
@@ -264,6 +268,7 @@ defmodule Techat.Backup do
              {:ok, manifest} <- verify(new, names),
              {:ok, ran, indexed} <- migrate(Path.join(new, @db)),
              {:ok, paused} <- pause_outbound(Path.join(new, @db), opts),
+             _ = note && IO.puts(:stderr, note),
              {:ok, kept} <- swap(dir, staging, new, names, opts) do
           Swap.retire(dir)
 
@@ -388,7 +393,7 @@ defmodule Techat.Backup do
         {:error, "nothing arrived on standard input"}
 
       {:error, reason} ->
-        {:error, "standard input could not be read (#{reason})"}
+        {:error, disk_full(reason, staging) || "standard input could not be read (#{reason})"}
     end
   end
 
@@ -396,6 +401,100 @@ defmodule Techat.Backup do
     path = Path.expand(path)
     if File.regular?(path), do: {:ok, path}, else: {:error, "#{path} is not a file"}
   end
+
+  # Of a file with more than one backup, the one asked for. None is chosen for
+  # the person: only they know which one they want. With it, what to say before
+  # it is restored, or nil.
+  defp choose(file, staging, number) do
+    {parts, rest} = Parts.list(file)
+
+    cond do
+      # Nothing to choose from, or not a backup at all: that is said where the
+      # file is read.
+      number in [nil, 1] and match?([_], parts) and rest == :end ->
+        {:ok, file, nil}
+
+      # One with a damaged end can be whole in what counts: its files, which are
+      # checked. Whether more backups follow cannot be seen then.
+      number in [nil, 1] and parts == [] ->
+        {:ok, file,
+         "The end of this backup is damaged, so whatever the file holds after it cannot be " <>
+           "told apart from a file somebody posted and is not offered."}
+
+      parts == [] ->
+        {:error,
+         "there is no backup #{number} to restore in this file: it does not begin with a backup, " <>
+           "or with one that is damaged"}
+
+      number == nil ->
+        {:error,
+         "this file holds #{listed(parts)}.#{no_more(parts, rest)} Choose one with --backup, " <>
+           "for example --backup #{length(parts)}#{if match?([_, _ | _], parts), do: " for the last"}"}
+
+      part = Enum.at(parts, number - 1) ->
+        copy_out(file, part, staging)
+
+      true ->
+        reason = "there is no backup #{number} to restore in this file. It holds #{listed(parts)}"
+        {:error, String.trim_trailing("#{reason}.#{no_more(parts, rest)}", ".")}
+    end
+  end
+
+  defp copy_out(file, part, staging) do
+    archive = Staging.private_file(staging, "chosen.tar.gz")
+
+    case Parts.copy(file, part, archive) do
+      :ok ->
+        # What came from a pipe is in the way now; a file stays as it was.
+        if Path.dirname(file) == staging.path, do: File.rm!(file)
+        {:ok, archive, nil}
+
+      {:error, reason} ->
+        {:error,
+         disk_full(reason, staging) ||
+           "the backup could not be copied out of the file (#{reason})"}
+    end
+  end
+
+  # All of a few; the first and the last five of many.
+  defp listed(parts) do
+    lines = for {part, n} <- Enum.with_index(parts, 1), do: "#{n} from #{made_at(part.made_at)}"
+
+    shown =
+      case length(lines) - 6 do
+        more when more > 0 -> [hd(lines), "…"] ++ Enum.take(lines, -5)
+        _ -> lines
+      end
+
+    many =
+      if match?([_], parts),
+        do: "1 whole backup",
+        else: "#{length(parts)} backups, one after the other"
+
+    "#{many}: #{Enum.join(shown, ", ")} (UTC)"
+  end
+
+  defp no_more(_parts, :end), do: ""
+
+  defp no_more(parts, :damaged) do
+    " After backup #{length(parts)} the file is damaged. What follows cannot be told apart " <>
+      "from a file somebody posted, so it is not offered."
+  end
+
+  defp no_more(parts, :more), do: " Only the first #{length(parts)} are looked at."
+
+  defp made_at(text) do
+    case text && DateTime.from_iso8601(text) do
+      {:ok, at, _} -> Calendar.strftime(at, "%Y-%m-%d %H:%M")
+      _ -> "an unknown time"
+    end
+  end
+
+  defp disk_full(reason, staging) when reason in [:enospc, :edquot] do
+    "the disk that holds #{Path.dirname(staging.path)} is full. Free some space, then try again"
+  end
+
+  defp disk_full(_reason, _staging), do: nil
 
   # Like `File.copy/3`, for input that may not have come yet. `File.copy/3`
   # reads in the VM's one file server, and a process that reads by itself

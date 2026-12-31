@@ -6,6 +6,7 @@ defmodule Mix.Tasks.Techat.Restore do
       mix techat.restore techat-2026-12-01.tar.gz
       mix techat.restore techat-2026-12-01.tar.gz --force
       mix techat.restore techat-2026-12-01.tar.gz --keep-connections
+      mix techat.restore techat.tar.gz --backup 2
       mix techat.restore --undo
 
   It checks the whole archive before it changes anything and refuses one
@@ -17,10 +18,15 @@ defmodule Mix.Tasks.Techat.Restore do
   notifications are paused until an owner resumes them, unless `--keep-connections`. In a
   release: `techatctl restore`.
 
+  A file with several backups in it, one after the other, is refused with a
+  list of them; `--backup N` says which.
+
   A restore that was killed while it moved files leaves a data folder no
   server starts on; `--undo` puts it back as it was before that restore.
   """
   use Mix.Task
+
+  @usage "Usage: mix techat.restore FILE [--force] [--keep-connections] [--backup N]"
 
   @impl Mix.Task
   def run(["--undo"]) do
@@ -28,17 +34,22 @@ defmodule Mix.Tasks.Techat.Restore do
     Mix.Tasks.Techat.Agent.finish(Techat.Release.stoppable(&Techat.Release.undo_restore/0))
   end
 
+  def run(["--undo" | _]), do: Mix.raise(@usage)
+
   def run([file | flags]) do
-    if flags -- ["--force", "--keep-connections"] != [] do
-      Mix.raise("Usage: mix techat.restore FILE [--force] [--keep-connections]")
-    end
+    opts =
+      case Techat.Release.restore_options(flags) do
+        {:ok, opts} -> opts
+        {:error, sentence} -> Mix.raise(sentence)
+        :error -> Mix.raise(@usage)
+      end
 
     Mix.Task.run("app.config")
 
-    fn -> Techat.Release.restore(file, "--force" in flags, "--keep-connections" in flags) end
+    fn -> Techat.Release.restore(file, opts) end
     |> Techat.Release.stoppable()
     |> Mix.Tasks.Techat.Agent.finish()
   end
 
-  def run(_args), do: Mix.raise("Usage: mix techat.restore FILE [--force] [--keep-connections]")
+  def run(_args), do: Mix.raise(@usage)
 end

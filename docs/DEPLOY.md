@@ -169,9 +169,10 @@ Choose the command for your install. For example, to list members:
   a link made from the server's [address settings](CONFIG.md#the-address).
   Without `PHX_HOST` the link says `localhost` and works only on that machine.
   For `bin/techatctl backup -`, send the backup to a new file with `>`,
-  or into a pipe. Do not use `>>`: on Linux it replaces what the file holds.
-  Do not add `2>&1` either: the summary line then overwrites the start of
-  the backup. Send messages to another file, for example `2>> backup.log`.
+  or into a pipe, and its messages to another file, for example
+  `2>> backup.log`. On Linux, versions up to 1.5.3 replace what the file holds
+  when you use `>>`, and with `2>&1` their summary line overwrites the start of
+  the backup.
 
 For other commands, replace `members list` with the words after
 `techatctl` in the table.
@@ -193,7 +194,7 @@ For other commands, replace `members list` with the words after
 | `techatctl uploads thumbnails` | Makes thumbnails, one at a time, for images attached before techat made them and for images set aside after a crash: techat does not try those again by itself, and they show "No preview" until you run this. It works while techat runs; with techat stopped, it also makes those still waiting. Says how many it made and, of the rest, how many were too large, not an image it makes a thumbnail of, missing their file, or failed. Running it again makes only what is missing |
 | `techatctl push-keys [--rotate]` | Prints the push public key; `--rotate` makes a new pair and removes every device, so each person turns notifications on again |
 | `techatctl backup FILE` | Backs up everything; `-` writes to standard output |
-| `techatctl restore FILE [--force] [--keep-connections]` | Restores a backup; `-` reads standard input. Stop techat first. Outbound webhooks and push notifications are paused afterwards unless `--keep-connections` |
+| `techatctl restore FILE [--force] [--keep-connections] [--backup N]` | Restores a backup; `-` reads standard input. Stop techat first. `--backup` says which one, when the file holds several. Outbound webhooks and push notifications are paused afterwards unless `--keep-connections` |
 | `techatctl restore --undo` | Puts the data folder back as it was before a restore that was killed while it moved files ([Restore for real](#restore-for-real)) |
 | `techatctl outbound status \| pause \| resume` | The instance id, and whether outbound webhooks and push notifications are paused; pauses or resumes both |
 | `techatctl token add --owner EMAIL --name NAME [--scopes ...]` | Makes a personal access token and prints it, once; `token list`, `token rotate ID` and `token revoke ID` take `--owner EMAIL` too |
@@ -753,6 +754,21 @@ techat checks the archive and prepares the database before moving any
 files. If these checks fail, the original data stays in place. Restored
 files are readable only by the techat user. A restore
 requires a stopped server and `--force` to replace existing data.
+
+Write each backup to a file of its own, with the date in its name, as the
+[nightly job](#every-night) does. If backups were added to one file with `>>`,
+the restore stops and lists them with their times, in the order they were
+added. Say which one you want with `--backup` (from 1.5.4):
+
+```bash
+docker compose run --rm -T techat techatctl restore - --force --backup 3 < backups/techat.tar.gz
+```
+
+If one of them is cut short or damaged, neither it nor anything after it is
+offered, and the restore says after which backup that is. Restore the last one
+before the damage. With one dated file for each backup, a damaged one leaves
+the others usable. Between two backups, only the lines of text that commands
+print may stand.
 
 If the move is interrupted, leave the server stopped and follow the
 [recovery steps](#recover-an-interrupted-restore). `restore --undo` can

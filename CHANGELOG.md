@@ -11,13 +11,15 @@ check one: `tar -tzf FILE` must list its files. If it does not, make a new
 backup now. `head -c 10 FILE` shows `Backed up ` instead of unreadable
 bytes.
 
-If you make backups with `backup - >> file` outside Docker on Linux, change
-it to a new file each time. The file now keeps every backup, and `restore`
-reads only the first one in it.
+If you make backups with `backup - >> file`, the file holds every one of
+them. `restore` now stops and lists them, and takes the one you choose with
+`--backup N`. Outside Docker on Linux, versions up to 1.5.3 kept only the
+newest in such a file. Better, write each backup to a file of its own.
 
 ### Added
 
 - A release lists the checksums of the desktop installers in `SHA256SUMS-desktop`.
+- `techatctl restore` says so when a file holds more than one backup, and lists them. `--backup N` restores the one you choose.
 
 ### Fixed
 

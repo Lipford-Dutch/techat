@@ -625,6 +625,26 @@ for limit in size=3m size=30m,nr_inodes=60; do
   [ "$(grep -c '^status 1$' "$scratch/full.out")" = "5" ] || fail "a command on a full disk ($limit): $(cat "$scratch/full.out")"
 done
 
+step "a disk that fills during a restore: said in one sentence, nothing changed, nothing left behind"
+# Two backups of 2 MB in one file, and 1 MB of room: too little for what
+# arrives on standard input, and for the one that is copied out of the file.
+docker run --rm --tmpfs "/data:uid=10001,mode=700,size=16m" "$image" sh -c '
+  techatctl migrate >/dev/null || exit 9
+  head -c 2000000 /dev/urandom >/data/push_keys.json
+  { techatctl backup - && techatctl backup -; } >/tmp/two 2>/dev/null || exit 8
+  cat /dev/zero >/data/fill 2>/dev/null
+  truncate -s "-1000000" /data/fill
+  sums() { find /data -type f ! -name "*.lock" -exec sha256sum {} + | sort; }
+  before="$(sums)"
+  techatctl restore - --force --backup 2 </tmp/two; echo "status $?"
+  techatctl restore /tmp/two --force --backup 2; echo "status $?"
+  [ "$before" = "$(sums)" ] || echo "the data changed: $before, and now $(sums)"
+  ls -A /data | grep "^\.restore-" || echo "nothing left"' >"$scratch/fills.out" 2>&1 ||
+  fail "a disk that fills during a restore: $(cat "$scratch/fills.out")"
+full="Nothing was restored: the disk that holds /data is full. Free some space, then try again."
+[ "$(cat "$scratch/fills.out")" = "$(printf '%s\nstatus 1\n%s\nstatus 1\nnothing left' "$full" "$full")" ] ||
+  fail "a disk that fills during a restore: $(cat "$scratch/fills.out")"
+
 step "clean up"
 cleanup
 trap - EXIT
