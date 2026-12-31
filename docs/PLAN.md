@@ -1440,6 +1440,7 @@ Decided in M12 (2026-11-30):
     (run by `accept.sh`) checks it against a scratch repository. Before
     this, the image job had no check and always moved `latest`, so a
     branch name or an older tag started by hand replaced it.
+    Since #272 a run by hand publishes nothing.
 142. **Restore prints only its own lines.** A backup's database is a
     `VACUUM INTO` copy, in rollback-journal mode; the restore's pool of two
     connections both tried to switch it to WAL as they connected, and the
@@ -1717,8 +1718,37 @@ Nothing is open.
   `SHA256SUMS-desktop`, is not finished, and its page does not say so;
   `gh run rerun RUN --failed` adds what is missing.
   **Nobody runs `release.yml` or `release-desktop.yml` again for v1.5.4 or an
-  older tag**, and nobody reruns their old runs. A run for a tag uses the
-  workflow as it was at that tag.
+  older tag**, and nobody reruns their old runs: neither by hand
+  (`gh workflow run release.yml --ref v1.5.4 -f tag=v1.5.4`) nor with a Re-run
+  button. A run for a tag uses the workflow as it was at that tag, so what
+  follows is not in it.
+- **Marking it Latest.** Both release workflows make the release without the
+  Latest mark: until its desktop files are there it is not whole, and the
+  desktop app's update check and the install commands in `README.md` and
+  `docs/DEPLOY.md` go by that mark. When all twelve files are there (the
+  connector's six and `SHA256SUMS`, the four desktop files and
+  `SHA256SUMS-desktop`), open the desktop files, then run
+  `gh release edit vX.Y.Z --latest`. Never for a pre-release. Until then
+  everybody is led to the version before, which is whole.
+- **The image's `latest` tag does not wait for that.** It moves when the image
+  is pushed, and the image is whole by then. Look at this again on the day the
+  image is made public (#280): `latest` should then move only when a person
+  marks the release.
+- **Published files of the connector are never replaced.** `release.yml` builds
+  them in a job that can only read. Its `publish` job uploads what is missing,
+  leaves what is there and the same, and stops before any upload when a file
+  differs, when an earlier upload of one did not finish, or when the tag was
+  moved (`scripts/connector-publish.sh`). When it failed, use
+  **Re-run failed jobs**: that takes the files that were built first. A
+  complete second run builds the same Linux and macOS files again, byte for
+  byte, but never the same Windows ones, which carry the time they were
+  signed, so it stops. The answer to a bad file is a new version.
+  The desktop files do not have this rule yet (#257). Nobody runs
+  `release-desktop.yml` again for a release that is marked Latest.
+- **A dry run of `release.yml`**: `gh workflow run release.yml --ref BRANCH`. It
+  tests, builds and signs, and asks GitHub about the newest release what
+  `publish` would ask. On a branch or tag that has this version of the workflow
+  it publishes nothing.
 - **The Linux systems the desktop app is started on** stand at the top of
   `scripts/desktop-start-check.sh`. Twice a year, when a new Ubuntu is out
   (April and October), put its name there, start a dry run of

@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# connector-publish.sh [--dry-run] FOLDER: puts the connector's files and their
+# SHA256SUMS on the release of TAG, and never replaces one that is there. The
+# `publish` job of release.yml runs it, with TAG, SHA (the commit that was
+# built), GITHUB_REPOSITORY and GH_TOKEN set.
+#
+#   - A file that is missing goes up. One that is there and the same is left.
+#   - When one is there and differs, or its upload did not finish, it stops and
+#     uploads nothing.
+#   - It stops when TAG no longer names the commit that was built.
+#   - It never deletes, and never uses `gh release upload --clobber`.
+#
+# With --dry-run it asks GitHub the same questions, says what it would do and
+# changes nothing. Runs under bash 3.2.
+set -euo pipefail
+export LC_ALL=C # the same order of files everywhere
+
+fail() { echo "connector-publish: $*" >&2; exit 1; }
+dry=""
+if [ "${1:-}" = --dry-run ]; then
+  dry=yes
+  shift
+fi
+[ $# -eq 1 ] || fail "give it the folder with the connector's files."
+folder="$1"
+: "${TAG:?}" "${SHA:?}" "${GITHUB_REPOSITORY:?}"
+
+sums=SHA256SUMS
+files=(techat-connector-darwin-amd64 techat-connector-darwin-arm64
+  techat-connector-linux-amd64 techat-connector-linux-arm64
+  techat-connector-windows-amd64.zip techat-connector-windows-arm64.zip)
+# The list goes last.
+all=("${files[@]}" "$sums")
+
+found="$(cd "$folder" && printf '%s\n' * | sort)"
+[ "$found" = "$(printf '%s\n' "${all[@]}" | sort)" ] ||
+  fail "$folder should hold the six files of the connector and $sums, but holds: ${found//$'\n'/ }. Nothing was uploaded."
+[ "$(cut -c 67- "$folder/$sums" | sort)" = "$(printf '%s\n' "${files[@]}")" ] ||
+  fail "$sums does not list the six files. Nothing was uploaded."
+(cd "$folder" && shasum -a 256 -c "$sums" >/dev/null) ||
+  fail "$sums is not of these files. Nothing was uploaded."
+
+named="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)" ||
+  fail "GitHub did not say which commit $TAG is. Nothing was uploaded."
+[ "$named" = "$SHA" ] || fail "$TAG is commit $named now, but $SHA was built. Nothing was uploaded."
+
+# One line for each release of the tag, drafts too, and one for each file on
+# it. Asked as a list, so that a question GitHub does not answer is an error
+# and never "there is no release".
+ask() {
+  # shellcheck disable=SC2016 # $ENV is jq's
+  there="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '
+    .[] | select(.tag_name == $ENV.TAG)
+    | "release \(.draft)", (.assets[] | "asset \(.state) \(.digest) \(.name)")')" ||
+    fail "GitHub did not say what is on the release of $TAG."
+  releases="$(grep -c '^release ' <<<"$there" || :)"
+  [ "$releases" -le 1 ] || fail "$TAG has $releases releases."
+}
+
+# Fills `missing` with what is not there yet, `differ` with what differs, and
+# `unfinished` with what GitHub says did not arrive whole.
+compare() {
+  local file line ours
+  missing=()
+  differ=""
+  unfinished=""
+  for file in "${all[@]}"; do
+    ours="$(shasum -a 256 "$folder/$file" | cut -c 1-64)"
+    line="$(awk -v file="$file" '$1 == "asset" && $4 == file' <<<"$there")"
+    case "$line" in
+      "") missing+=("$file") ;;
+      "asset uploaded sha256:$ours $file") echo "$file is there already, and the same" ;;
+      "asset uploaded "*)
+        differ="$differ $file"
+        echo "$file is there already, and differs: $line, but this one is sha256:$ours"
+        ;;
+      *)
+        unfinished="$unfinished $file"
+        echo "$file is there, but its upload did not finish: $line"
+        ;;
+    esac
+  done
+}
+
+ask
+compare
+[ -z "$differ" ] ||
+  fail "these files of $TAG are published already and differ:$differ. A published file is never replaced: release a new version. Nothing was uploaded."
+[ -z "$unfinished" ] ||
+  fail "the upload of these files to $TAG did not finish:$unfinished. Delete each by hand (gh release delete-asset $TAG FILE), then run the failed job again. Nothing was uploaded."
+
+if [ -n "$dry" ]; then
+  [ "$releases" -eq 1 ] || echo "would make the release $TAG, not marked Latest"
+  echo "connector-publish: would upload ${#missing[@]} of ${#all[@]} files to $TAG. Nothing was changed."
+  exit 0
+fi
+
+if [ "$releases" -eq 0 ]; then
+  flags=()
+  case "$TAG" in *-*) flags=(--prerelease) ;; esac
+  # Not Latest: the desktop files come later, and a person marks it once all of
+  # them are there (docs/PLAN.md). release-desktop.yml may make the release at
+  # the same moment; then this one fails and the release is there.
+  gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "$TAG" \
+    --notes "techat $TAG. See docs/DEPLOY.md to install or update." ${flags[@]+"${flags[@]}"} || {
+    ask
+    [ "$releases" -eq 1 ] || fail "the release $TAG could not be made. Nothing was uploaded."
+  }
+fi
+if [ "${#missing[@]}" -gt 0 ]; then
+  (cd "$folder" && gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "${missing[@]}") ||
+    fail "not every file could be uploaded to $TAG. Run the failed job again: it uploads only what is missing."
+fi
+
+uploaded="${#missing[@]}"
+ask
+compare >/dev/null
+[ "${#missing[@]}" -eq 0 ] && [ -z "$differ$unfinished" ] ||
+  fail "after the upload, $TAG does not have every file as it was built. Look at the release before you do anything."
+echo "connector-publish: ok, uploaded $uploaded of ${#all[@]} files to $TAG, and it has them all"
+case "$there" in
+  "release true"*) echo "connector-publish: the release $TAG is a draft, which only its owners see. Publish it by hand." ;;
+esac
