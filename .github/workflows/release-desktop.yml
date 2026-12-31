@@ -505,6 +505,17 @@ jobs:
           chmod -R u+w src-tauri/resources src-tauri/target 2>/dev/null || true
           tauri build --bundles deb,appimage -- --locked
 
+      # Before anything is uploaded. This machine has every library already;
+      # plain containers do not.
+      - name: Install and start both packages on the systems we name
+        shell: bash
+        run: |
+          BUNDLE="desktop/src-tauri/target/release/bundle"
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          bash scripts/desktop-start-check.sh \
+            "$BUNDLE/deb/techat_${VERSION}_amd64.deb" \
+            "$BUNDLE/appimage/techat_${VERSION}_amd64.AppImage"
+
       - name: Package & upload Linux builds
         id: linux
         env:

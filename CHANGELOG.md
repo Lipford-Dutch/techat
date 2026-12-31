@@ -2,6 +2,17 @@
 
 What changed in each version of techat. The version is in `VERSION`.
 
+## Unreleased
+
+### Updating
+
+The desktop app's `.deb` no longer installs on Ubuntu 22.04. It needs
+Ubuntu 24.04 or newer, or Debian 13.
+
+### Fixed
+
+- The desktop app's `.deb` starts on Ubuntu 26.10: it now asks for OpenSSL 3, which that system does not have by itself. (#279)
+
 ## 1.5.4
 
 Released 2026-12-31.

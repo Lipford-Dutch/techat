@@ -9,6 +9,14 @@ Choose the installer for your computer from the
 There are installers for macOS on Apple silicon, Windows x64 and Linux
 amd64 (.deb and AppImage). There is no installer for Intel Macs.
 
+The .deb is for Ubuntu 24.04 or newer and Debian 13. We start each version
+on Ubuntu 24.04, Ubuntu 26.10 and Debian 13 before it is released. Install
+it with `sudo apt install ./FILE.deb`, which also installs what it needs.
+It does not install on Ubuntu 22.04, whose system library is too old for it.
+
+The AppImage installs nothing. It needs Ubuntu 24.04, or another Linux
+desktop with glibc 2.39 or newer.
+
 From 1.5.4, download `SHA256SUMS-desktop` from the same release to check
 your installer. Find its filename in the list and compare the SHA-256
 checksum beside it with the one for your download. If they differ, do
