@@ -26,16 +26,13 @@ defmodule Techat.Accounts.Agents do
   @doc """
   Adds an agent owned by the acting person, with its first token. Returns
   `{:ok, agent, token}`; the token is shown once and never again.
-  `{:error, :too_fast}` past the rate in `Techat.Chat.ActionLimiter`
-  (adding agents and making tokens share it).
   """
   def add_agent(%Scope{} = scope, attrs) do
     changeset =
       Member.agent_changeset(%Member{kind: "agent", owner_id: scope.member.id}, attrs)
 
     with true <- acting_person?(scope) || {:error, :not_found},
-         true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)},
-         :ok <- Techat.Chat.ActionLimiter.hit(:agent, scope.member.id) do
+         true <- changeset.valid? || {:error, Map.put(changeset, :action, :insert)} do
       Repo.transact(fn ->
         # Checked again under the write lock: a person made a guest a
         # moment ago adds no agent (`Techat.Accounts.Admin.make_guest/3`).
@@ -283,8 +280,7 @@ defmodule Techat.Accounts.Agents do
   # (`Techat.RoomAlerts`), so it is never given a token of its own.
   defp issue_token(scope, id, name, mode) do
     with {:ok, agent} <- own_active(scope, id),
-         true <- not alert_agent?(agent.id) || {:error, :not_found},
-         :ok <- Techat.Chat.ActionLimiter.hit(:agent, scope.member.id) do
+         true <- not alert_agent?(agent.id) || {:error, :not_found} do
       Repo.transact(fn ->
         if mode == :replace do
           Repo.delete_all(from t in agent_tokens(agent.id), where: t.name == ^name)

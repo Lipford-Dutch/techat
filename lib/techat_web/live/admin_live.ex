@@ -881,9 +881,6 @@ defmodule TechatWeb.AdminLive do
 
         {:noreply, put_flash(socket, :error, "The endpoint was not made. #{message}")}
 
-      {:error, :too_fast} ->
-        {:noreply, put_flash(socket, :error, "You are adding agents too fast. Wait a minute.")}
-
       {:error, _} ->
         {:noreply,
          put_flash(socket, :error, "Choose a room you can post in, then make the endpoint.")}
