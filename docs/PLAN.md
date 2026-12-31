@@ -1712,3 +1712,13 @@ Nothing is open.
   included. A release without all four desktop files, or without
   `SHA256SUMS-desktop`, is not finished, and its page does not say so;
   `gh run rerun RUN --failed` adds what is missing.
+  **Nobody runs `release.yml` or `release-desktop.yml` again for v1.5.4 or an
+  older tag**, and nobody reruns their old runs. A run for a tag uses the
+  workflow as it was at that tag, and those replace files that people may
+  have downloaded.
+- **The Linux systems the desktop app is started on** stand at the top of
+  `scripts/desktop-start-check.sh`. Twice a year, when a new Ubuntu is out
+  (April and October), put its name there, start a dry run of
+  `release-desktop.yml`, and change the names in `docs/DESKTOP.md` too. It is
+  a fixed name so that a release does not fail because Ubuntu published
+  something that day.
