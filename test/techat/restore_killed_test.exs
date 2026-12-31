@@ -655,13 +655,18 @@ defmodule Techat.RestoreKilledTest do
 
     # What this is for is a fault of bash 5.2, the `sh` of Ubuntu 24.04: without
     # the change, 2,000 stops find it there. Another shell gets fewer stops, and
-    # says so, or none, and the test is skipped.
+    # says so. Bash 3 is where the script hands itself over to dash, which every
+    # macOS techat supports has; with no dash it gets none and is skipped.
     {version, 0} = System.cmd(shell, ["-c", ~s(echo "$BASH_VERSION")])
 
+    version = String.trim(version)
+    bash3_to_dash? = String.starts_with?(version, "3.") and File.exists?("/bin/dash")
+
     {stops, why} =
-      case String.trim(version) do
+      case version do
         "5.2" <> _ -> {2000, nil}
-        "3." <> _ = bash -> {0, "not run, as it is bash #{bash}"}
+        bash when bash3_to_dash? -> {200, "200 and not 2,000, as bash #{bash} hands over to dash"}
+        "3." <> _ = bash -> {0, "not run, as it is bash #{bash} and there is no /bin/dash"}
         "" -> {200, "200 and not 2,000, as it is not bash"}
         bash -> {200, "200 and not 2,000, as it is bash #{bash}"}
       end
@@ -681,6 +686,15 @@ defmodule Techat.RestoreKilledTest do
       ctl = techatctl(ctx, ~s(: >"$BEGAN"; trap 'exit 101' TERM; while :; do sleep 0.02; done))
       out = python(ctx, "early_stops.py", [unquote(shell), ctl, unquote("#{stops}")])
       assert out == "some came before the start\n"
+    end
+
+    if bash3_to_dash? do
+      test "techatctl hands itself over to dash (#{shell} as sh)", ctx do
+        ctl = techatctl(ctx, "ps -o args= -p $PPID; exit 100")
+        env = [{"TECHAT_DATA", ctx.dir}]
+        sh = as_sh(ctx, unquote(shell))
+        assert System.cmd(sh, [ctl, "migrate"], env: env) == {"/bin/dash #{ctl} migrate\n", 0}
+      end
     end
 
     test "techatctl finds its folder however it is called (#{shell} as sh)", ctx do

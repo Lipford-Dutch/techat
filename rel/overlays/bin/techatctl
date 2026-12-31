@@ -24,6 +24,13 @@
 #
 # TECHAT_CTL_DEBUG=1 shows what the shell itself says once the command runs.
 # With it, a stop can wait for as long as nobody reads standard error.
+# The `sh` of a Mac is bash 3.2, an old one that can miss a stop. So there this
+# hands itself over to dash, which macOS has too, as the same process. Not when
+# `sh` found this file through the PATH: then $0 does not say where it is.
+# shellcheck disable=SC3028
+case "${BASH_VERSINFO:-}" in
+  3) if [ -x /bin/dash ] && [ -f "$0" ]; then exec /bin/dash "$0" "$@"; fi ;;
+esac
 set -eu
 
 # First of all: in a container this may be process 1, to which a signal
