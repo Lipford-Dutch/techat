@@ -52,7 +52,29 @@ defmodule Techat.Backup.Archive do
              do: {:ok, names, entries |> Enum.map(&elem(&1, 2)) |> Enum.sum()}
 
       {:error, _} ->
-        {:error, "it is not a techat backup (not a .tar.gz file)"}
+        {:error,
+         if(overwritten?(path),
+           do:
+             "the start of this backup was overwritten by the message techatctl printed, " <>
+               "because both were sent to the same file (`2>&1`). It cannot be repaired. " <>
+               "Use another backup",
+           else: "it is not a techat backup (not a .tar.gz file)"
+         )}
+    end
+  end
+
+  # What `backup - >file 2>&1` left on Linux up to 1.5.3: the message, then the
+  # rest of the archive. Not the message alone, which is a log, nor with a whole
+  # archive after it, whose first two bytes are always these.
+  defp overwritten?(path) do
+    with {:ok, start} when is_binary(start) <-
+           File.open(path, [:read, :binary], &IO.binread(&1, 4096)),
+         [text] <- Regex.run(~r/\A(?:[\t -~]+\n)+/, start),
+         rest = binary_part(start, byte_size(text), byte_size(start) - byte_size(text)) do
+      text =~ ~r/^Backed up /m and rest =~ ~r/[\x00-\x08\x0E-\x1F]/ and
+        not String.starts_with?(rest, <<0x1F, 0x8B>>)
+    else
+      _ -> false
     end
   end
 
