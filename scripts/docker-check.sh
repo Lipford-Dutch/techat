@@ -96,7 +96,13 @@ sign_in() {
 version="$(tr -d '[:space:]' < VERSION)"
 
 step "build the image (techat $version)"
-compose build --quiet --build-arg TECHAT_VERSION="$version" techat
+# Quiet, unless it fails: then with what the failing step said, such as the
+# download that did not work.
+docker compose --progress plain -p "$project" -f compose.yml \
+  build --build-arg TECHAT_VERSION="$version" techat >"$scratch/build.log" 2>&1 || {
+  tail -n 60 "$scratch/build.log" >&2
+  fail "the image could not be built"
+}
 size="$(docker image inspect -f '{{.Size}}' "$image")"
 echo "image $image: $((size / 1000000)) MB"
 label="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")"

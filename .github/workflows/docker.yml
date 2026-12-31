@@ -2,8 +2,13 @@ name: Docker
 
 # scripts/docker-check.sh: builds the image and runs it with compose.yml as
 # an operator would. Only on ready pull requests that change the image, the
-# release or the check itself, and when started by hand
-# (`gh workflow run Docker --ref <branch>`). Ubuntu only.
+# release or the check itself, when started by hand
+# (`gh workflow run Docker --ref <branch>`), and on main every week. Ubuntu
+# only.
+#
+# The weekly run is there for what the build downloads. It keeps no cache, so
+# it is red when a download has stopped working, before someone who builds
+# techat from source finds out. Do not give this workflow a cache (#258).
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -23,6 +28,9 @@ on:
       - scripts/docker-check.sh
       - .github/workflows/docker.yml
   workflow_dispatch:
+  schedule:
+    # Mondays, 06:17 UTC.
+    - cron: "17 6 * * 1"
 
 concurrency:
   group: docker-${{ github.event.pull_request.number || github.ref }}
