@@ -236,8 +236,8 @@ defmodule Techat.Uploads.Thumbnails do
   defp tried_path, do: Path.join(Techat.Data.dir!(), "thumbnails-tried")
 
   # Whatever is in the file, it must not stop the command: only ids there can
-  # be, and few enough for one query. 1,000 images that each ended a run are far
-  # more than there will be, and one left out is only tried in its usual place.
+  # be, and few enough for one query. The image that ended the previous run
+  # is written last, so keep the newest 1,000.
   defp tried do
     path = tried_path()
 
@@ -252,7 +252,7 @@ defmodule Techat.Uploads.Thumbnails do
         uniq: true,
         do: id
       )
-      |> Enum.take(1_000)
+      |> Enum.take(-1_000)
     else
       {:ok, %{type: :directory}} ->
         IO.puts(
