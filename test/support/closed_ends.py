@@ -16,6 +16,8 @@ import sys
 import tempfile
 import time
 
+from leaves_nothing import end_session
+
 shell, ctl = sys.argv[1:]
 root = tempfile.mkdtemp()
 sh = os.path.join(root, "sh")
@@ -35,6 +37,7 @@ def run(fds, ends="", stop=False):
         start_new_session=True,
         preexec_fn=lambda: [os.close(fd) for fd in fds],
     )
+    end_session(child.pid)
     if stop:
         until = time.time() + 10
         while not os.path.exists(os.path.join(data, "ready")) and time.time() < until:

@@ -600,12 +600,62 @@ defmodule Techat.RestoreKilledTest do
   end
 
   defp python(ctx, script, args) do
-    script = Path.expand("../support/#{script}", __DIR__)
-    # Its own files go into the test's folder too.
-    env = [{~c"TECHAT_DATA", to_charlist(ctx.dir)}, {~c"TMPDIR", to_charlist(ctx.root)}]
-    opts = [:binary, :exit_status, :stderr_to_stdout, env: env, args: [script | args]]
-    assert {out, 0} = "python3" |> System.find_executable() |> open(opts) |> all()
+    assert {out, 0} = ctx |> open_python(script, args) |> all()
     out
+  end
+
+  defp open_python(ctx, script, args) do
+    script = Path.expand("../support/#{script}", __DIR__)
+    # Its own files go into the test's folder too, and none beside the script.
+    env = [
+      {~c"TECHAT_DATA", to_charlist(ctx.dir)},
+      {~c"TMPDIR", to_charlist(ctx.root)},
+      {~c"PYTHONDONTWRITEBYTECODE", ~c"1"}
+    ]
+
+    opts = [:binary, :exit_status, :stderr_to_stdout, env: env, args: [script | args]]
+    "python3" |> System.find_executable() |> open(opts)
+  end
+
+  # These give the command a session of its own, which `end_group/1` does not
+  # reach. The command here goes on until it is killed.
+  for {script, before, rest} <- [
+        {"at_a_terminal.py", ["term", "/bin/sh"], ["owner"]},
+        {"background_job.py", ["bash"], []},
+        {"closed_ends.py", ["/bin/sh"], []},
+        {"stuck_output.py", ["never", "/bin/sh"], ["owner"]}
+      ] do
+    test "what #{script} started ends with it, also when it is killed", ctx do
+      goes_on = Path.join(ctx.root, "goes_on")
+
+      File.write!(goes_on, """
+      trap '' HUP INT PIPE TERM; touch '#{ctx.root}/running'; echo ready
+      while :; do sleep 0.1; done
+      """)
+
+      port = open_python(ctx, unquote(script), unquote(before) ++ [goes_on | unquote(rest)])
+      {:os_pid, pid} = Port.info(port, :os_pid)
+      assert eventually(fn -> File.exists?(Path.join(ctx.root, "running")) end, 10_000, 20)
+      started = started_by(pid)
+      assert started != []
+      end_group(pid)
+      left = fn -> for {process, _} <- processes(), process in started, do: process end
+      assert eventually(fn -> left.() == [] end, 8_000, 50), "still running: #{inspect(left.())}"
+    end
+  end
+
+  # Every process that runs, and the one that started it.
+  defp processes do
+    {all, 0} = System.cmd("ps", ~w(-A -o pid= -o ppid= -o stat=))
+
+    for line <- String.split(all, "\n", trim: true),
+        [pid, parent, stat] = String.split(line),
+        not String.starts_with?(stat, "Z"),
+        do: {String.to_integer(pid), String.to_integer(parent)}
+  end
+
+  defp started_by(pid, all \\ processes()) do
+    for {child, ^pid} <- all, one <- [child | started_by(child, all)], do: one
   end
 
   # All that `port` says, and the status it ends with.
