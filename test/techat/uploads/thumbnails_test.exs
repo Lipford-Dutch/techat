@@ -808,6 +808,20 @@ defmodule Techat.Uploads.ThumbnailsTest do
       File.write!(path <> ".new", "1\n2")
     end
 
+    test "the image that ended the last run is known, however many there were before it (#229)",
+         ctx do
+      images = from(u in Upload, where: u.message_id == ^ctx.message.id)
+      last = Repo.aggregate(images, :max, :id)
+      Repo.update_all(from(u in Upload, where: u.id == ^last), set: [id: 50_000])
+      path = Path.join(Techat.Data.dir!(), "thumbnails-tried")
+      on_exit(fn -> File.rm(path) end)
+      File.write!(path, Enum.map(Enum.concat(10_001..11_000, [50_000]), &"#{&1}\n"))
+
+      again = fn upload -> send(self(), {:again, upload.id}) end
+      assert {:ok, %{made: 4}} = Thumbnails.backfill(fn _ -> :ok end, again)
+      assert_received {:again, 50_000}
+    end
+
     test "a link at the name of thumbnails-tried is replaced, not followed (#229)" do
       path = Path.join(Techat.Data.dir!(), "thumbnails-tried")
       other = Path.join(Techat.Data.dir!(), "other")

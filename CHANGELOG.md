@@ -11,6 +11,7 @@ Ubuntu 24.04 or newer, or Debian 13.
 
 ### Fixed
 
+- The previews command remembers the newest images it could not make. (#229)
 - The desktop app's `.deb` starts on Ubuntu 26.10: it now asks for OpenSSL 3, which that system does not have by itself. (#279)
 
 ## 1.5.4
