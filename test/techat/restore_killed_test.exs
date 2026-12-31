@@ -66,12 +66,41 @@ defmodule Techat.RestoreKilledTest do
     port = Port.open({:spawn_executable, program}, opts)
 
     with {:os_pid, pid} <- Port.info(port, :os_pid) do
-      on_exit(fn ->
-        System.cmd("/bin/sh", ["-c", "kill -KILL -- -#{pid}"], stderr_to_stdout: true)
-      end)
+      on_exit(fn -> end_group(pid) end)
     end
 
     port
+  end
+
+  # Ends a program and what it started, and fails when something still runs.
+  # Dash takes no `--` after `-KILL`, and bash 3.2 needs one after `-s KILL`.
+  # What it answers says too little: it is an error too when all had ended.
+  defp end_group(pid) do
+    {said, _} = System.cmd("/bin/sh", ["-c", "kill -s KILL -- -#{pid}"], stderr_to_stdout: true)
+
+    assert eventually(fn -> running(pid) == [] end, 5_000, 100),
+           "still running in group #{pid}: #{inspect(running(pid))}; kill said: #{said}"
+  end
+
+  # The processes in a group, without those that have ended and that nobody has
+  # asked about yet.
+  defp running(group) do
+    {all, 0} = System.cmd("ps", ~w(-A -o pgid= -o stat= -o pid= -o args=))
+
+    for line <- String.split(all, "\n", trim: true),
+        [pgid, stat, process] = String.split(line, ~r/\s+/, trim: true, parts: 3),
+        pgid == to_string(group) and not String.starts_with?(stat, "Z"),
+        do: process
+  end
+
+  test "what a test leaves running ends with it, and what that started" do
+    script = "sleep 600 & echo paused $!; wait"
+    port = open("/bin/sh", [:binary, :exit_status, line: 100, args: ["-c", script]])
+    {:os_pid, pid} = Port.info(port, :os_pid)
+    "paused " <> _ = next_line(port)
+    assert length(running(pid)) == 2
+    end_group(pid)
+    assert_receive {^port, {:exit_status, 137}}, 5_000
   end
 
   defp name_room(db, name) do
