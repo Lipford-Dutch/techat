@@ -4,19 +4,33 @@ defmodule Techat.ReleaseWorkflowsTest do
 
   @root Path.expand("../..", __DIR__)
 
-  test "whatever makes a release does not mark it Latest" do
-    made =
+  test "whatever makes or publishes a release does not mark it Latest" do
+    lines =
       for dir <- [".github/workflows/*.yml", "scripts/*.sh"],
           path <- Path.wildcard(Path.join(@root, dir), match_dot: true),
           line <- path |> File.read!() |> String.replace("\\\n", " ") |> String.split("\n"),
           not String.starts_with?(String.trim_leading(line), "#"),
-          line =~ ~r/\bgh release create\b|^\s*release create\b/,
           do: {Path.basename(path), line}
+
+    made =
+      for {name, line} <- lines,
+          line =~ ~r/\bgh release create\b|^\s*release create\b/,
+          do: {name, line}
 
     assert Enum.frequencies_by(made, &elem(&1, 0)) ==
              %{"connector-publish.sh" => 1, "desktop-attach.sh" => 1}
 
-    for {name, line} <- made, do: assert(line =~ " --latest=false ", "#{name}: #{line}")
+    for {name, line} <- made, do: assert(line =~ ~r/ --latest=false(\s|$)/, "#{name}: #{line}")
+
+    published =
+      for {name, line} <- lines,
+          line =~ ~r/(\bgh release edit\b|^\s*release edit\b).*--draft=false/,
+          do: {name, line}
+
+    assert Enum.frequencies_by(published, &elem(&1, 0)) == %{"connector-publish.sh" => 1}
+
+    for {name, line} <- published,
+        do: assert(line =~ ~r/ --latest=false(\s|$)/, "#{name}: #{line}")
   end
 
   test "only attach can write to the desktop release" do

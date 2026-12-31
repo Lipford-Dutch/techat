@@ -93,7 +93,13 @@ compare
   fail "the upload of these files to $TAG did not finish:$unfinished. Delete each by hand (gh release delete-asset $TAG FILE), then run the failed job again. Nothing was uploaded."
 
 if [ -n "$dry" ]; then
-  [ "$releases" -eq 1 ] || echo "would make the release $TAG, not marked Latest"
+  if [ "$releases" -eq 0 ]; then
+    echo "would make the draft release $TAG, and publish it not marked Latest once its files are read back"
+  else
+    case "$there" in
+      "release true"*) echo "would publish the draft release $TAG, not marked Latest, once its files are read back" ;;
+    esac
+  fi
   echo "connector-publish: would upload ${#missing[@]} of ${#all[@]} files to $TAG. Nothing was changed."
   exit 0
 fi
@@ -101,10 +107,11 @@ fi
 if [ "$releases" -eq 0 ]; then
   flags=()
   case "$TAG" in *-*) flags=(--prerelease) ;; esac
-  # Not Latest: the desktop files come later, and a person marks it once all of
-  # them are there (docs/PLAN.md). release-desktop.yml may make the release at
-  # the same moment; then this one fails and the release is there.
-  gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "$TAG" \
+  # Draft first, so nobody sees an incomplete release if an upload or read-back
+  # fails. Not Latest: the desktop files come later, and a person marks it once
+  # all of them are there (docs/PLAN.md). release-desktop.yml may make the
+  # release at the same moment; then this one fails and the release is there.
+  gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag --latest=false --title "$TAG" \
     --notes "techat $TAG. See docs/DEPLOY.md to install or update." ${flags[@]+"${flags[@]}"} || {
     ask || fail "GitHub did not say what is on the release of $TAG."
     [ "$releases" -eq 1 ] || fail "the release $TAG could not be made. Nothing was uploaded."
@@ -128,7 +135,10 @@ for look in 1 2 3 4 5 6; do
     fail "after the upload, $TAG does not have every file as it was built. Look at the release before you do anything."
   sleep 5
 done
-echo "connector-publish: ok, uploaded $uploaded of ${#all[@]} files to $TAG, and it has them all"
 case "$there" in
-  "release true"*) echo "connector-publish: the release $TAG is a draft, which only its owners see. Publish it by hand." ;;
+  "release true"*)
+    gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest=false ||
+      fail "all files are on $TAG, but publishing the draft release failed. The release is still a draft: run the failed job again or publish it by hand (not marked Latest)."
+    ;;
 esac
+echo "connector-publish: ok, uploaded $uploaded of ${#all[@]} files to $TAG, and it has them all"
