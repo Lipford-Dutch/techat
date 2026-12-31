@@ -17,7 +17,7 @@ It does not install on Ubuntu 22.04, whose system library is too old for it.
 The AppImage installs nothing. It needs Ubuntu 24.04, or another Linux
 desktop with glibc 2.39 or newer.
 
-From 1.5.4, download `SHA256SUMS-desktop` from the same release to check
+Download `SHA256SUMS-desktop` from the same release to check
 your installer. Find its filename in the list and compare the SHA-256
 checksum beside it with the one for your download. If they differ, do
 not run the installer.
@@ -389,8 +389,11 @@ every pull request that changes `desktop/`. The release workflow
 (`release-desktop.yml`) first checks that `tauri.conf.json` and
 `Cargo.toml` carry the version in `VERSION`, and the tag's
 (`scripts/desktop-version-check.sh`), and publishes a pre-release for a tag
-such as `v1.3.0-rc1`. From 1.5.4, the last job adds the checksums of the
-desktop files in `SHA256SUMS-desktop`.
+such as `v1.3.0-rc1`. Once all three builds pass, `attach` runs
+`scripts/desktop-attach.sh` to upload the four installers, read them back
+and check them before adding `SHA256SUMS-desktop`. When the list is already
+there, the job checks the published files and leaves them unchanged.
+Without a tag the job only lists checksums.
 
 ## Build it yourself
 
