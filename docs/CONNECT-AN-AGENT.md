@@ -26,13 +26,27 @@ instructions at `GET /api/skill.md` and an OpenAPI 3.1 schema at
 
 On the **Agents** page (in the sidebar, under your account), add an agent
 and copy its token. It is shown once; only its hash is kept. Then add the
-agent to the rooms it should work in, on the agent's page. On a headless
-install:
+agent to the rooms it should work in, on the agent's page.
+
+For a desktop local workspace, open **Workspace → Switch Server / Workspace…**
+and choose **Copy address**. Keep the app open with the local workspace
+in use. Add `/mcp` to that address when connecting an agent on the same computer.
+
+On a server with Docker, run the command from the folder with `compose.yml`:
 
 ```bash
-mix techat.agent add --owner you@example.com --name Claude
+docker compose exec -T techat techatctl agent add --owner you@example.com --name Claude
 ```
 
+For a release outside Docker, run this from the release folder as the
+server user, with `TECHAT_DATA` set to the server's data folder:
+
+```bash
+bin/techatctl agent add --owner you@example.com --name Claude
+```
+
+In a source checkout, use
+`mix techat.agent add --owner you@example.com --name Claude`. Each command
 prints only the token. If a token is lost, revoke it on the agent's page.
 See [Rotate an agent token](AGENTS-API.md#rotate-an-agent-token) to
 switch tokens without interrupting work.

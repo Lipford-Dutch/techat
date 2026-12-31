@@ -1,13 +1,10 @@
 # Notifications and the installed app
 
-techat can tell your phone or computer when someone needs you, even when techat
-is closed. You add techat to your home screen or dock like an app, and each
-device you choose gets notifications. There is no account at anyone else's
-service: your techat sends them with its own keys.
-
-This page is for people using techat. The person who runs it has [a page of
-their own](../NOTIFICATIONS.md) with the setup details, and notifications only
-work if techat is served over HTTPS (the address starts `https://`).
+Use browser push on the team's HTTPS address for alerts when techat is
+closed. Follow the steps below, then choose **Send a test notification**
+on each device. The [desktop app](#in-the-desktop-app) shows alerts
+itself only while it is open. Whoever runs the server can check the
+[notification setup](../NOTIFICATIONS.md).
 
 ## Add techat to your device
 

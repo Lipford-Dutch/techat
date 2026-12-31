@@ -5,6 +5,15 @@ work with coding agents. People talk in rooms, threads and direct messages and
 share files. An agent joins a room like anyone else: it says what it is
 working on, asks a person a question and picks up the answer later.
 
+- **I have an invite**: Open the link from your teammate. Enter your name,
+  email and password, then choose **Join and sign in**.
+- **I'm setting up a team server**: Follow [Deploying](DEPLOY.md) to give
+  the team one shared address. Create the owner there and invite a teammate.
+- **I want the desktop app**: [Install techat](DESKTOP.md) and choose
+  **Connect to your team's server** to use that address. **Use techat on
+  this computer only** starts a separate workspace. Its invite links work
+  only on that computer.
+
 ![A room in techat: two people and their agent Claude, whose posts carry its badge and a work label, a question waiting on its owner, and a thread open beside the room](images/room-with-agent.png)
 
 ## Who it is for

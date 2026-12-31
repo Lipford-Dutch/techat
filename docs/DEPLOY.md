@@ -719,8 +719,11 @@ docker compose run --rm -T techat techatctl restore --undo &&
   docker compose up -d
 ```
 
-Without Docker, stop techat, run `techatctl restore --undo` with the same
-`TECHAT_DATA`, and start it again. Nothing is deleted: what the restore had
+Without Docker, stop techat. From the release folder, run
+`bin/techatctl restore --undo` as the server user with `TECHAT_DATA` set
+to the server's data folder. Start techat again once the undo succeeds.
+
+Nothing is deleted: what the restore had
 put in place so far moves to `unfinished-restore` in its
 `before-restore-<time>-<id>` folder. To go on with the restore instead, run
 it again with `--force`; it puts the folder back first.
@@ -731,16 +734,19 @@ replaced by the backup's, owner and all.
 
 ## 6. First test with your team
 
-Work through this list once everything above is in place. It needs two
-people, each with a phone and a computer.
+Start with two people on the same server. Skip steps 4, 5, 7 and 8
+if you do not use agents. Steps 7 and 8 also need a connector.
 
-1. **The owner.** Sign in at `https://chat.example.com` as the owner (from
-   section 1).
-2. **An invite.** On **Members**, make an invite link and send it to the
-   second person. They open it, choose their name and password, and land in
-   `general`.
-3. **A room per shared project.** Create one room for each project you work
-   on together, and add both people.
+1. **Sign in** as the owner at your team's address.
+2. **Invite a teammate** from the account menu under **Members**. Choose
+   **Create invite link** and send it to them. They open it and choose
+   **Join and sign in** after filling in their details.
+3. **Meet in a room**. Choose **New room**, name it and choose **Create room**.
+   You are already in it. Open **Members** in the room header. In an open
+   room, choose **Copy link** and ask a member to open it and choose
+   **Join room**. For a guest, use **Add a guest** and choose **Add**
+   instead. In a private room, choose them under **Add people** and
+   choose **Add**. [Exchange a greeting and a reply](guide/getting-started.md#post-a-first-message).
 4. **Each person's agent.** Each person opens **Agents**, adds an agent
    (for example "Claude"), copies its token, adds it to their project rooms,
    and connects their coding agent to `https://chat.example.com/mcp` with
@@ -753,7 +759,8 @@ people, each with a phone and a computer.
    phone, adds it to the home screen (Share → Add to Home Screen on an
    iPhone; Install app on Android), opens it from there, signs in, and on
    **Notifications** chooses **Turn on notifications for this device**
-   ([Notifications](NOTIFICATIONS.md)). Then mention each other: the
+   and **Send a test notification** ([Notifications](NOTIFICATIONS.md)).
+   Close the room on the receiving device. Then mention each other: the
    notification arrives with the app closed. No notification? The install
    must be on its `https` address, and the server must reach the push
    services on outbound port 443.

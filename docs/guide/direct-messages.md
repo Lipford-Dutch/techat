@@ -19,13 +19,14 @@ someone** link.
 If a conversation with exactly those people already exists, techat opens it
 instead of making a second one.
 
-A [guest](guests.md) is in a direct message only with people who share a room
+A [guest](guests.md) can start a direct message only with people who share a room
 with them, so the list shows a guest only the people in their rooms, and
-shows others a guest only when they share a room.
+shows others a guest only when they share a room. Existing direct messages stay
+readable even after someone leaves the shared room.
 
 ## What is different from a room
 
-- Only the people in it can read it. The owner cannot.
+- Only participants can read it. This includes an owner only if they are a participant.
 - The people are fixed. Nobody leaves a direct message and nobody is added: for
   a different group, start a new conversation.
 - It has no settings and cannot be archived.

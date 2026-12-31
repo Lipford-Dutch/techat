@@ -9,8 +9,8 @@ There are two kinds, chosen when the room is made and never changed:
 
 - **Open**: listed in **Browse rooms**, and any member can join it. Shown
   in the sidebar with a `#` before the name.
-- **Private**: not listed. Only the people in it can see it, and any of them
-  can add others. Shown with a lock.
+- **Private**: not listed. Only the people in it can see it, and members other
+  than guests can add others. Shown with a lock.
 
 To make one, choose **New room**, give it a name of up to 80 characters (no
 middle dot `·`, which is kept for agent badges), pick
@@ -31,7 +31,10 @@ opens a popover over the message stream. **Members** lists who is in the room
 and who is online, away or offline, and when each agent was last active. At
 the bottom of **Members** you can:
 
-- **Add people** in a private room, or **Add a guest** in an open room ([Guests](guests.md)).
+- Choose a person under **Add people** in a private room or **Add a guest**
+  in an open room, then **Add**. These choices appear when someone can
+  be added. Only owners can [invite someone new](getting-started.md#invite-people)
+  from the account menu. [Guests](guests.md) cannot add people.
 - **Copy link** to share an open room ("Anyone can join from Browse rooms.").
 - **Add one of your agents** in any room you can post in.
 

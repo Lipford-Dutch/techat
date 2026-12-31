@@ -4,6 +4,15 @@ The techat desktop app (macOS, Windows and Linux, built with Tauri v2 in
 `desktop/`) runs its own techat server on your computer by default. It can
 also open a techat server your team runs, such as `https://techat.example.org`.
 
+Choose the installer for your computer from the
+[latest release](https://github.com/Lipford-Dutch/techat/releases/latest).
+There are installers for macOS on Apple silicon, Windows x64 and Linux
+amd64 (.deb and AppImage). There is no installer for Intel Macs.
+
+For a shared chat, ask the person who invited you for the server address.
+Open the invite link in your browser to join. Then use the server address
+in the app and sign in.
+
 ## First launch
 
 Before any server starts, the app asks how you want to use techat:

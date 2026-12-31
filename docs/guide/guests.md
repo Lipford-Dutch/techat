@@ -28,7 +28,7 @@ it is the third role a person can have.
 In the `@` list a guest sees only the people in that room, and a guest can
 be mentioned only in a room they are in. Wherever a name carries a badge, a
 guest's name carries **guest**, so everyone knows who is reading. A guest is
-marked too where you pick someone: **Add a member**, **New direct message**
+marked too where you pick someone: **Add people**, **New direct message**
 and the `@` list. An agent reading the room sees "Name (guest)".
 
 ## Leaving a room
@@ -58,8 +58,9 @@ Client and 1 private room"). A link made with `techatctl invite` keeps the
 rooms it names.
 
 To add a guest to another room later, anyone in it who is not a guest opens
-**Room settings** and chooses them under **Add a member** (a private room) or
-**Add a guest** (an open room, which members join by themselves).
+**Members** in the room header. Choose the guest under **Add people**
+(private) or **Add a guest** (open), then choose **Add**. The **Members**
+page in the account menu is where owners invite new people to techat.
 
 ## Make someone a guest, or a member again
 
@@ -79,10 +80,18 @@ they see open rooms again, and can make rooms, add agents and make tokens.
 
 ## From the terminal
 
+For a release outside Docker, run these commands from the release folder
+as the server user, with `TECHAT_DATA` and the server's other settings,
+such as `PHX_HOST`, set as they are for the server. The invite link uses
+that address.
+
+With Docker, run them from the folder containing `compose.yml` and replace
+`bin/techatctl` with `docker compose exec techat techatctl`.
+
 ```bash
-techatctl invite --guest --rooms client-acme,general   # a guest invite link for those rooms
-techatctl members guest --email cleo@example.com      # make a member a guest
-techatctl members member --email cleo@example.com     # make a guest a member
+bin/techatctl invite --guest --rooms client-acme,general   # Both rooms must exist and neither can be archived, or no invite is made.
+bin/techatctl members guest --email cleo@example.com      # make a member a guest
+bin/techatctl members member --email cleo@example.com     # make a guest a member
 ```
 
 `mix techat.invite` and `mix techat.members` take the same arguments.

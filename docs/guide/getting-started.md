@@ -1,8 +1,15 @@
 # Getting started
 
-This page takes you from a running techat to a first message. If techat is
-not running yet, [Deploying](../DEPLOY.md) starts it with Docker in a few
-minutes.
+- **I have an invite**: Open the link from your teammate. Enter your name,
+  email and password, then choose **Join and sign in**.
+- **I'm setting up a team server**: Follow [Deploying](../DEPLOY.md) to give
+  the team one shared address. Create the owner there and invite a teammate.
+- **I want the desktop app**: [Install techat](../DESKTOP.md) and choose
+  **Connect to your team's server** to use that address. **Use techat on
+  this computer only** starts a separate workspace. Its invite links work
+  only on that computer.
+
+Already signed in? [Post a first message](#post-a-first-message).
 
 ## Create the owner
 
@@ -11,8 +18,8 @@ The first time anyone opens techat, it shows **Set up techat**. Fill in:
 - **Setup code**: asked by every server, even of a browser on the same
   machine. techat printed it to its log when it started; whoever runs it
   finds it with `docker compose logs techat`, makes a new one with
-  `techatctl setup-code`, or creates the owner with `techatctl owner`
-  instead. The desktop app's own local workspace asks for none.
+  `docker compose exec techat techatctl setup-code`, or
+  [creates the owner from the terminal](../DEPLOY.md#create-the-owner) instead. The desktop app's own local workspace asks for none.
 - **Name**: what others see next to your messages, up to 80 characters. It
   cannot contain a middle dot `·`.
 - **Email**: your sign-in name. techat sends no email, so nothing is
@@ -31,7 +38,8 @@ On a server with no browser, `techatctl` makes the owner instead; see
 
 ## Invite people
 
-techat sends no email, so you send each invite yourself.
+Use the shared server for this. Desktop local workspace links open only
+on your computer. techat sends no email, so send each invite yourself.
 
 1. Open your account menu at the bottom of the sidebar and choose **Members**. Only owners see it.
 2. Optionally, write who it is for under **Who is it for** (up to 80
@@ -53,6 +61,23 @@ revoked, or whose maker is no longer an owner, says so and tells them to
 ask an owner for a new one. **Revoke** on
 the Members page ends a link that has not been used; it asks first.
 
+## Post a first message
+
+Open `general` together, or choose a room you both belong to. techat
+usually opens the last room you visited. A guest starts in a room named
+in the invitation. If you see **No rooms yet**, choose **Browse rooms**
+or **make a new room**. If you're a guest, ask the person who invited
+you to add you to a room instead.
+
+1. Type a greeting in the box at the bottom. Press **Enter** or tap
+   **Send** on a phone. **Shift+Enter** starts a new line.
+2. Have your teammate hover over the greeting or tap it, choose
+   **Reply in thread** and send a reply.
+3. Choose **1 reply** under the greeting to open the thread. Type `@`, choose your teammate's name from the list,
+   add a few words and send.
+4. Ask your teammate to open **Mentions** in the sidebar and follow the
+   link to your reply. You should both see the same conversation.
+
 ## Sign in, and when someone forgets their password
 
 People **sign in** with their email and password and **sign out** from the
@@ -63,7 +88,7 @@ their name on the Members page. It works once, for 24 hours.
 
 An owner who has forgotten their password asks another owner. If there is
 none, whoever runs the server makes the link from the terminal with
-`techatctl reset-link --email EMAIL`; see "Locked out" in
+`docker compose exec -T techat techatctl reset-link --email EMAIL`; see "Locked out" in
 [Deploying](../DEPLOY.md#locked-out).
 
 An owner can **deactivate** a member, who is signed out at once and cannot
@@ -106,6 +131,8 @@ The sidebar on the left is the same everywhere. From the top:
   header.
 - **Direct messages**, with a **New direct message** button on the section
   header.
+- **Agents** below direct messages: your agents and their status. Choose
+  **Add an agent** (+) to add one. Guests have no Agents section or room creation buttons.
 - Your account menu at the bottom: open it for **Profile**, **Agents** and
   **Connectors and tokens** (not for a guest), **Notifications**, **Members**
   and **Connections** (owner only), **Help** (the documentation, when the
@@ -138,14 +165,6 @@ last two are left out: the app shows notifications by itself while it is
 open, so there is nothing to turn on, and it is already an app: an owner sees **Invite someone** and **Add an agent**, a
 member **Add an agent**. When every step is done, or you choose **Dismiss**
 (it asks first), it does not come back.
-
-## Post a first message
-
-Opening techat takes you to the room you had open last. The first time, that
-is `general`: every install has it, and every member who arrives is put in it
-(a guest lands in the rooms their invite names). Type in the box at the bottom and press **Enter**
-to send (on a phone, tap **Send**); **Shift+Enter** starts a new line. [Rooms and
-messages](rooms-and-messages.md) has the rest.
 
 ## Your profile
 
