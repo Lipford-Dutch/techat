@@ -449,11 +449,9 @@ defmodule Techat.Release do
 
     Techat.RestoreLock.sharing(dir, fn ->
       with :ok <- Techat.Backup.unfinished_restore(dir) do
-        for repo <- Application.fetch_env!(@app, :ecto_repos) do
-          {:ok, _, _} = Ecto.Migrator.with_repo(repo, &Ecto.Migrator.run(&1, :up, all: true))
-        end
-
-        {:ok, "Migrated."}
+        migrate = &Techat.Backup.Database.run_migrations(&1, :up, all: true)
+        {:ok, result, _} = Ecto.Migrator.with_repo(Techat.Repo, migrate)
+        with {:ok, _} <- result, do: {:ok, "Migrated."}
       end
     end)
   end
@@ -992,7 +990,7 @@ defmodule Techat.Release do
         {:ok, text}
 
       {:error, reason} ->
-        {:error, "Nothing was restored: #{reason}."}
+        {:error, "Nothing was restored: #{String.trim_trailing(reason, ".")}."}
     end
   end
 

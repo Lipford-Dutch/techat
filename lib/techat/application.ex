@@ -46,7 +46,9 @@ defmodule Techat.Application do
           TechatWeb.Telemetry,
           Techat.Repo,
           {Ecto.Migrator,
-           repos: Application.fetch_env!(:techat, :ecto_repos), skip: skip_migrations?()},
+           repos: Application.fetch_env!(:techat, :ecto_repos),
+           skip: skip_migrations?(),
+           migrator: &refuse(Techat.Backup.Database.run_migrations(&1, &2, &3))},
           # One-shot startup sweep before Techat.Webhooks.Tasks begins work.
           %{
             id: :fail_interrupted_webhooks,

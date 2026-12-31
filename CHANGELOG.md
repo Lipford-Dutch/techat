@@ -4,6 +4,11 @@ What changed in each version of techat. The version is in `VERSION`.
 
 ## Unreleased
 
+### Fixed
+
+- TeChat installed in a folder with brackets or braces in its name runs its migrations and starts, and stops with a clear message if its migrations could not be found. (#238)
+- TeChat does not start from a folder whose name has a backslash, and says to install it in another folder. (#238)
+
 ## 1.5.3
 
 Released 2026-12-30.
