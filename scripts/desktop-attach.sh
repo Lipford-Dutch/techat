@@ -70,7 +70,8 @@ matches() { # LIST
 }
 
 there="$(release view --json assets --jq '.assets[].name')"
-if grep -qx "$sums" <<<"$there"; then
+on_it() { grep -qx "$1" <<<"$there"; }
+if on_it "$sums"; then
   if ! { read_back "$sums" "${files[@]}" && matches "$back/$sums"; }; then
     fail "$tag has $sums already, but its desktop files are not all there or do not match it. Nothing was changed. Look at what is on the release before you do anything."
   fi
@@ -84,7 +85,13 @@ fi
 
 listed="$(cd "$folder" && pwd)/$sums"
 attach() {
-  (cd "$folder" && release upload "${files[@]}" --clobber) &&
+  local file
+  # No list, so these are what a run that was cancelled or killed left behind.
+  # Never `upload --clobber`: without it, gh refuses to replace a file.
+  for file in "${files[@]}"; do
+    if on_it "$file"; then release delete-asset "$file" --yes || return 1; fi
+  done
+  (cd "$folder" && release upload "${files[@]}") &&
     read_back "${files[@]}" && matches "$listed" &&
     (cd "$folder" && release upload "$sums") &&
     read_back "$sums" && cmp "$back/$sums" "$listed"
@@ -92,7 +99,6 @@ attach() {
 if ! attach; then
   rm -rf "$back"
   there="$(release view --json assets --jq '.assets[].name')" || there="$(printf '%s\n' "$sums" "${files[@]}")"
-  on_it() { grep -qx "$1" <<<"$there"; }
   # The list first, and nothing else while it is there: a release that has it
   # counts as finished.
   if on_it "$sums" && ! release delete-asset "$sums" --yes; then
