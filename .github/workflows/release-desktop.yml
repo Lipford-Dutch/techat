@@ -42,6 +42,12 @@ jobs:
           bash scripts/desktop-version-check.sh "$RELEASE_TAG"
           bash scripts/desktop-package.sh tag "$RELEASE_TAG"
 
+      # Without a tag the step above asks for none. So that a dry run on this
+      # system shows that the lookup works before a release needs it:
+      - name: Check the tag lookup, on GitHub too
+        shell: bash
+        run: bash scripts/desktop-package-test.sh --github
+
       - name: Setup Erlang/OTP & Elixir
         uses: erlef/setup-beam@v1
         with:
@@ -255,6 +261,12 @@ jobs:
           bash scripts/desktop-version-check.sh "$RELEASE_TAG"
           bash scripts/desktop-package.sh tag "$RELEASE_TAG"
 
+      # Without a tag the step above asks for none. So that a dry run on this
+      # system shows that the lookup works before a release needs it:
+      - name: Check the tag lookup, on GitHub too
+        shell: bash
+        run: bash scripts/desktop-package-test.sh --github
+
       - name: Setup Erlang/OTP & Elixir
         uses: erlef/setup-beam@v1
         with:
@@ -422,6 +434,12 @@ jobs:
         run: |
           bash scripts/desktop-version-check.sh "$RELEASE_TAG"
           bash scripts/desktop-package.sh tag "$RELEASE_TAG"
+
+      # Without a tag the step above asks for none. So that a dry run on this
+      # system shows that the lookup works before a release needs it:
+      - name: Check the tag lookup, on GitHub too
+        shell: bash
+        run: bash scripts/desktop-package-test.sh --github
 
       - name: Install Linux Tauri dependencies
         run: |

@@ -4,6 +4,10 @@
 # run has: the tag's own commit passes, another commit, a missing tag and a tag
 # that was moved are refused, no tag is a dry run, and the clone keeps the
 # history it had.
+#
+# With --github it asks GitHub too, from this checkout, for a tag that exists:
+# the lookup a release makes, on the system it makes it on. The release
+# workflow does that on every run, on Linux, macOS and Windows.
 set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/desktop-package.sh"
@@ -33,10 +37,14 @@ origin="$root/origin"
 git init -q -b main "$origin"
 git -C "$origin" config user.email test@example.com
 git -C "$origin" config user.name test
+git -C "$origin" config core.autocrlf false
 git -C "$origin" config commit.gpgsign false
 git -C "$origin" config tag.gpgsign false
 mkdir "$origin/scripts"
 cp "$script" "$origin/scripts/"
+url="file://$origin"
+# Git on Windows wants the drive's name.
+if command -v cygpath >/dev/null; then url="file:///$(cygpath -m "$origin")"; fi
 for version in 1.0.0 1.1.0 1.2.0; do
   echo "$version" > "$origin/VERSION"
   git -C "$origin" add .
@@ -55,7 +63,7 @@ for clone in whole some shallow; do
   depth=()
   [ "$clone" != some ] || depth=(--depth 2)
   [ "$clone" != shallow ] || depth=(--depth 1)
-  git clone -q ${depth[@]+"${depth[@]}"} "file://$origin" "$root/$clone"
+  git clone -q -c core.autocrlf=false ${depth[@]+"${depth[@]}"} "$url" "$root/$clone"
   before="$(commits "$clone")"
   check "$clone: its own tag" ok "$(try "$clone" v1.2.0)"
   check "$clone: its own tag, not annotated" ok "$(try "$clone" v1.2.0-plain)"
@@ -71,6 +79,15 @@ git -C "$origin" tag -f -a -m moved v1.2.0 >/dev/null
 for clone in whole some shallow; do
   check "$clone: a tag that was moved" refused "$(try "$clone" v1.2.0)"
 done
+
+if [ "${1:-}" = --github ]; then
+  said="$(bash "$script" tag v1.5.3 2>&1)" && said="passed: $said"
+  check "GitHub: v1.5.3 is another commit" \
+    "desktop-package: this is commit $(git -C "${script%/*}" rev-parse HEAD), but v1.5.3 is 2242233e1498d3cd3f9112e09a8dac71313656e3; start the run on the tag." \
+    "$said"
+  check "GitHub: v0.0.0 is no tag" "desktop-package: there is no tag v0.0.0." \
+    "$(bash "$script" tag v0.0.0 2>&1 || :)"
+fi
 
 [ "$failures" -eq 0 ] || { echo "desktop-package-test: $failures failed" >&2; exit 1; }
 echo "desktop-package-test: ok"
