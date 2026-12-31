@@ -565,6 +565,18 @@ built_private() {
   # The app's user can read every file of the release and change none.
   found="$(docker exec "$private" find /app ! -type l \( ! -readable -o -writable \) 2>&1)"
   [ -z "$found" ] || fail "$1: the app's user cannot read, or can change: $found"
+  # And run every script, also from a shell in the container.
+  found="$(docker exec "$private" find /app/bin -type f ! -name '*.bat' ! -executable 2>&1)"
+  [ -z "$found" ] || fail "$1: the app's user cannot run: $found"
+  docker rm -f "$private" >/dev/null
+  docker volume rm "$private" >/dev/null
+  # The backup, into a new data folder.
+  docker volume create "$private" >/dev/null
+  docker run --rm -i -v "$private:/data" "$private" techatctl restore - \
+    <"$scratch/private.tar.gz" >"$scratch/private.out" 2>&1 ||
+    fail "$1: techatctl restore said: $(cat "$scratch/private.out")"
+  private_server "$1, restored"
+  private_ctl members list </dev/null | grep "	Check Owner	" >/dev/null || fail "$1: the restored data has no owner"
   docker rm -f "$private" >/dev/null
   docker volume rm "$private" >/dev/null
   docker image rm -f "$private" >/dev/null
