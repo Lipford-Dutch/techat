@@ -78,6 +78,7 @@ From the [release folder](DEPLOY.md#techatctl), run
 For other actions, replace `add` and its arguments with
 `list --owner EMAIL`, `rotate ID --owner EMAIL` or `revoke ID --owner EMAIL`.
 Both `add` and `rotate` print only the token.
+In Docker, replace `bin/techatctl` with `docker compose exec -T techat techatctl`.
 
 A token carries scopes, and a call outside them answers 403
 `insufficient_scope` with

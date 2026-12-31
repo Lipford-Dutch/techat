@@ -165,8 +165,11 @@ Choose the command for your install. For example, to list members:
   [restore steps](#restore-for-real) instead.
 - **Release outside Docker**: in the release folder, run
   `bin/techatctl members list` as the server user. Use the same environment
-  as the server, including `TECHAT_DATA`. Invite and password reset links
-  use the server's [address settings](CONFIG.md#the-address).
+  as the server, including `TECHAT_DATA`. `invite` and `reset-link` print
+  a link made from the server's [address settings](CONFIG.md#the-address).
+  Without `PHX_HOST` the link says `localhost` and works only on that machine.
+  For `bin/techatctl backup -`, send the backup to a new file with `>`,
+  or into a pipe. Do not use `>>`: on Linux it replaces what the file holds.
 
 For other commands, replace `members list` with the words after
 `techatctl` in the table.
@@ -447,9 +450,8 @@ docker run --rm --entrypoint cat techat:before-update /app/releases/start_erl.da
 ```
 
 The second number is the techat version. Check that it is the version
-you want to keep. In a test with 1.5.2 the image showed about 237 MB.
-It used about 102 MB of its own with shared system layers, or 120 to
-134 MB when the base image changed.
+you want to keep. Docker lists the image at about 237 MB. In our tests,
+102 to 134 MB of that was its own. The rest was shared with other images.
 
 ### Back up before updating
 
@@ -544,19 +546,46 @@ docker compose exec techat techatctl uploads thumbnails
 
 ### Roll back
 
-Check the [release notes](changelog.md) for **every** release after the
-version you want to return to, up to and including the one you run now.
+If a restore was interrupted, finish or undo it with the version you run now before you go back.
 
-- If each says there was no database migration, start the old version
-  without restoring. You keep messages and files added since the update.
-- Otherwise, restore the backup you made before updating. **This replaces
-  everything written since that backup.** Save a separate backup of the
-  current data first if you need to keep it. A copy made after a migration
-  needs a version that knows that migration.
+Whether you need a restore depends on whether the database changed
+between the two versions.
 
-Going back from 1.5.3 without a restore was tested with 1.5.2 and 1.4.0.
-Both kept the messages and image, and people stayed signed in. The 1.4.0
-test used a newer build tool to build the image.
+- **Between 1.4.0, 1.5.0, 1.5.1, 1.5.2 and 1.5.3** it did not. Start the
+  old version without restoring. You keep messages and files added since
+  the update.
+- **1.1.0, 1.2.0, 1.3.0 and 1.4.0 each changed it.** To go back to a
+  version before one of these, restore.
+- **For releases after 1.5.3**, read the [release notes](changelog.md)
+  of every release after the version you want to return to, up to the one
+  you run now. Go back without a restore only if each says there is no
+  database migration.
+
+To restore, use the backup you made before updating. **This replaces
+everything written since that backup.** If you need to keep that, back up
+the current data first, under another file name. An older version that
+lacks those database changes refuses that copy (“it was made by a newer
+version of techat”). Only a version that knows all its database changes
+can restore it.
+
+If you start an older version (1.2.0 or later) on data a newer one has
+changed, it stops without changing anything and says:
+
+```
+This data folder was last opened by a newer techat (its database is at 20261221180000, this techat knows up to 20261130113622). Install that version or newer, or restore a backup taken before the update; `techatctl backup` still works here, to keep a copy of this folder first.
+```
+
+The numbers are the newest database change each version knows. Restore
+the backup as below, or start the newer version again. To keep a copy of
+the current data first, run
+`docker compose run --rm -T techat techatctl backup - > backups/after-update.tar.gz`
+with the same `TECHAT_IMAGE` setting you started it with. 1.0.0 and 1.1.0
+do not check this, so never start them on data from a later version
+without restoring.
+
+Going back from 1.5.3 without a restore was tested with 1.5.2 and 1.4.0
+built from source, and with a kept 1.5.2 image. The 1.4.0 test used a
+newer build tool to build the image.
 
 #### Use the image you kept
 
@@ -599,9 +628,9 @@ and no longer need the old image, remove its name with
 
 #### Rebuild the old version if you did not keep an image
 
-For versions before 1.5.0, use the image you kept. A fresh build from
-source no longer works for 1.4.0, and earlier versions use the same
-build tool.
+This works for 1.5.0 and later. 1.4.0 no longer builds from source, and
+earlier versions use the same build tool. If you have no image of them,
+go back to 1.5.0 instead. It uses the same database as 1.4.0.
 
 For Git, run `git checkout "$(cat backups/before-update.commit)"`. For a zip,
 return to the old folder. If you are rebuilding 1.5.1 or 1.5.2 after an
