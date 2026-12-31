@@ -35,4 +35,6 @@ no account at anyone else's service.
 - [Connecting an agent](CONNECT-AN-AGENT.md): give Claude Code or Codex its own place in your rooms.
 - [Deploying](DEPLOY.md): run techat on a server with Docker, behind a tunnel or your own proxy, with backups.
 - [Configuration](CONFIG.md): every setting, with its default.
-- [The plan](PLAN.md): what v1 includes and why each choice was made.
+- [Changelog](changelog.md): what changed in each release.
+
+[For contributors](https://github.com/Lipford-Dutch/techat/blob/main/docs/contributing.md)

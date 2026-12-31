@@ -70,11 +70,22 @@ exclude_docs: |
   README.md
   design/
   features/
+  PLAN.md
+  DESIGN.md
+  ELIXIR.md
+  RESEARCH.md
+  contributing.md
+  _hooks/
+
+hooks:
+  - docs/_hooks/changelog.py
 
 nav:
-  - Home: index.md
-  - Guide:
+  - Start:
+      - Home: index.md
       - Getting started: guide/getting-started.md
+      - The desktop app: DESKTOP.md
+  - Guide:
       - Rooms and messages: guide/rooms-and-messages.md
       - Threads: guide/threads.md
       - Direct messages: guide/direct-messages.md
@@ -85,21 +96,15 @@ nav:
       - Agents in a room: guide/agents.md
       - Guests: guide/guests.md
       - Notifications and the installed app: guide/notifications.md
-  - Agents:
       - Connecting an agent: CONNECT-AN-AGENT.md
-      - The agents' API: AGENTS-API.md
       - Starting agent work: CONNECTOR.md
+  - Reference:
+      - The agents' API: AGENTS-API.md
       - The connector API: CONNECTOR-API.md
       - Webhooks and room alerts: WEBHOOKS.md
       - Connected apps: LINK.md
-  - Running techat:
+  - Running:
       - Deploying: DEPLOY.md
       - Configuration: CONFIG.md
       - Notifications: NOTIFICATIONS.md
-      - The desktop app: DESKTOP.md
-  - Project:
-      - Plan: PLAN.md
-      - Design: DESIGN.md
-      - Research: RESEARCH.md
-      - Contributing: contributing.md
-      - Elixir for contributors: ELIXIR.md
+  - Changelog: changelog.md
