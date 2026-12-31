@@ -751,6 +751,92 @@ defmodule Techat.Uploads.ThumbnailsTest do
       assert {:ok, %{made: 3, failed: 0, not_image: 1, too_large: 1}} = Thumbnails.backfill()
     end
 
+    test "the release command names an image an earlier run ended with (#229)", ctx do
+      [first | _] =
+        Repo.all(from(u in Upload, where: u.message_id == ^ctx.message.id, order_by: u.id))
+
+      # A name may hold what a terminal would act on.
+      Repo.update_all(from(u in Upload, where: u.id == ^first.id),
+        set: [original_name: "a\e[2Jb.png"]
+      )
+
+      File.write!(Path.join(Techat.Data.dir!(), "thumbnails-tried"), "#{first.id}\nnonsense\n")
+
+      said =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          assert {:ok, "Made 4 thumbnails." <> _} = Techat.Release.thumbnail_uploads()
+        end)
+
+      assert said ==
+               "The others are done. Now \"a\\e[2Jb.png\" (upload #{first.id}) again: " <>
+                 "an earlier run ended while it made this preview.\n"
+
+      refute File.exists?(Path.join(Techat.Data.dir!(), "thumbnails-tried"))
+    end
+
+    # Each used to end every run, or could: what the file holds, or what is in
+    # its place.
+    for {what, make} <- [
+          {"a number too large for the database", &__MODULE__.too_large/1},
+          {"more ids than one query takes", &__MODULE__.too_many/1},
+          {"bytes that are no text", &__MODULE__.no_text/1},
+          {"what a command left that was stopped as it replaced it", &__MODULE__.left_over/1}
+        ] do
+      test "thumbnails-tried with #{what} stops nothing (#229)" do
+        path = Path.join(Techat.Data.dir!(), "thumbnails-tried")
+        unquote(make).(path)
+        assert {{:ok, %{made: 4}}, ""} = backfill_said()
+        for left <- [path, path <> ".new"], do: File.rm(left)
+      end
+    end
+
+    def too_large(path) do
+      numbers = [2 ** 63, -(2 ** 63), String.duplicate("9", 30), 0, -1]
+      File.write!(path, Enum.map(numbers, &"#{&1}\n"))
+    end
+
+    def too_many(path) do
+      # As many as there are uploads, or they would be left out as no ids.
+      Repo.update_all(from(u in Upload, where: u.id == ^Thumbnails.last_id()), set: [id: 50_000])
+      File.write!(path, Enum.map(1..40_000, &"#{&1}\n"))
+    end
+
+    def no_text(path), do: File.write!(path, <<0xFF, 0, 0xC3, "\n", 0xFE, "1\n">>)
+
+    def left_over(path) do
+      File.write!(path, "1\n")
+      File.write!(path <> ".new", "1\n2")
+    end
+
+    test "a link at the name of thumbnails-tried is replaced, not followed (#229)" do
+      path = Path.join(Techat.Data.dir!(), "thumbnails-tried")
+      other = Path.join(Techat.Data.dir!(), "other")
+      on_exit(fn -> for left <- [path, path <> ".new", other], do: File.rm(left) end)
+      File.write!(other, "as it was")
+      for name <- [path, path <> ".new"], do: File.ln_s!(other, name)
+
+      assert {{:ok, %{made: 4}}, ""} = backfill_said()
+      assert File.read!(other) == "as it was"
+      assert {:error, :enoent} = File.lstat(path)
+      assert {:error, :enoent} = File.lstat(path <> ".new")
+    end
+
+    test "a folder at the name of thumbnails-tried is said once and stops nothing (#229)" do
+      path = Path.join(Techat.Data.dir!(), "thumbnails-tried")
+      on_exit(fn -> File.rm_rf!(path) end)
+      File.mkdir!(path)
+
+      assert {{:ok, %{made: 4}}, said} = backfill_said()
+
+      assert said ==
+               "#{path} is a folder, so an image that ends this command cannot be remembered. " <>
+                 "Remove that folder.\n"
+    end
+
+    defp backfill_said do
+      ExUnit.CaptureIO.with_io(:stderr, fn -> Thumbnails.backfill() end)
+    end
+
     test "the release command says what it did" do
       assert {:ok, text} = Techat.Release.thumbnail_uploads()
 

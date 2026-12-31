@@ -27,6 +27,7 @@ reads only the first one in it.
 - `techatctl backup -` says so in a plain sentence when standard output cannot be opened. Before, it said "no match of right hand side value". (#241)
 - `techatctl backup -` outside Docker on Linux appends to the file when the shell said `>>`, and refuses an output it was only given for reading. A message sent to the same file (`2>&1`) no longer overwrites the start of the backup. (#247)
 - `techatctl restore` says so when a backup is one of those whose start was overwritten. (#247)
+- `techatctl uploads thumbnails` gets past an image that ends it: the next run makes the others first, then names that image and tries it again. Before, every run ended at the same image. (#229)
 
 ## 1.5.3
 
