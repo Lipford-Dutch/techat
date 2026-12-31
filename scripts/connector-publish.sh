@@ -35,6 +35,9 @@ all=("${files[@]}" "$sums")
 found="$(cd "$folder" && printf '%s\n' * | sort)"
 [ "$found" = "$(printf '%s\n' "${all[@]}" | sort)" ] ||
   fail "$folder should hold the six files of the connector and $sums, but holds: ${found//$'\n'/ }. Nothing was uploaded."
+for file in "${files[@]}"; do
+  [ -s "$folder/$file" ] || fail "$file is empty. Nothing was uploaded."
+done
 [ "$(cut -c 67- "$folder/$sums" | sort)" = "$(printf '%s\n' "${files[@]}")" ] ||
   fail "$sums does not list the six files. Nothing was uploaded."
 (cd "$folder" && shasum -a 256 -c "$sums" >/dev/null) ||
@@ -52,7 +55,7 @@ ask() {
   there="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '
     .[] | select(.tag_name == $ENV.TAG)
     | "release \(.draft)", (.assets[] | "asset \(.state) \(.digest) \(.name)")')" ||
-    fail "GitHub did not say what is on the release of $TAG."
+    return 1
   releases="$(grep -c '^release ' <<<"$there" || :)"
   [ "$releases" -le 1 ] || fail "$TAG has $releases releases."
 }
@@ -82,7 +85,7 @@ compare() {
   done
 }
 
-ask
+ask || fail "GitHub did not say what is on the release of $TAG."
 compare
 [ -z "$differ" ] ||
   fail "these files of $TAG are published already and differ:$differ. A published file is never replaced: release a new version. Nothing was uploaded."
@@ -103,7 +106,7 @@ if [ "$releases" -eq 0 ]; then
   # the same moment; then this one fails and the release is there.
   gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "$TAG" \
     --notes "techat $TAG. See docs/DEPLOY.md to install or update." ${flags[@]+"${flags[@]}"} || {
-    ask
+    ask || fail "GitHub did not say what is on the release of $TAG."
     [ "$releases" -eq 1 ] || fail "the release $TAG could not be made. Nothing was uploaded."
   }
 fi
@@ -113,10 +116,18 @@ if [ "${#missing[@]}" -gt 0 ]; then
 fi
 
 uploaded="${#missing[@]}"
-ask
-compare >/dev/null
-[ "${#missing[@]}" -eq 0 ] && [ -z "$differ$unfinished" ] ||
-  fail "after the upload, $TAG does not have every file as it was built. Look at the release before you do anything."
+# GitHub may take a moment to list all the files. Ask again, never upload again.
+for look in 1 2 3 4 5 6; do
+  if ask; then
+    compare >/dev/null
+    if [ "${#missing[@]}" -eq 0 ] && [ -z "$differ$unfinished" ]; then
+      break
+    fi
+  fi
+  [ "$look" -lt 6 ] ||
+    fail "after the upload, $TAG does not have every file as it was built. Look at the release before you do anything."
+  sleep 5
+done
 echo "connector-publish: ok, uploaded $uploaded of ${#all[@]} files to $TAG, and it has them all"
 case "$there" in
   "release true"*) echo "connector-publish: the release $TAG is a draft, which only its owners see. Publish it by hand." ;;

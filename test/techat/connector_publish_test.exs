@@ -24,6 +24,12 @@ defmodule Techat.ConnectorPublishTest do
     "api --paginate")
       [ "$FAIL" != list ] || { echo "release false"; exit 1; }
       [ -d "$RELEASE" ] || exit 0
+      if [ -n "$LATE" ] && [ -f "$RELEASE/SHA256SUMS" ]; then
+        case "$(cat "$ASKED.looks" 2>/dev/null)" in
+          "") echo 1 >"$ASKED.looks"; echo "HTTP 502" >&2; exit 1 ;;
+          1) echo 2 >"$ASKED.looks"; echo "release $DRAFT"; exit 0 ;;
+        esac
+      fi
       echo "release $DRAFT"
       [ "$TWICE" = "" ] || echo "release true"
       cd "$RELEASE"
@@ -61,6 +67,8 @@ defmodule Techat.ConnectorPublishTest do
     for dir <- ~w(bin files), do: File.mkdir_p!(Path.join(root, dir))
     File.write!(Path.join(root, "bin/gh"), @gh)
     File.chmod!(Path.join(root, "bin/gh"), 0o755)
+    File.write!(Path.join(root, "bin/sleep"), "#!/bin/sh\nexit 0\n")
+    File.chmod!(Path.join(root, "bin/sleep"), 0o755)
     ctx = %{root: root, files: Path.join(root, "files"), release: Path.join(root, "release")}
     build(ctx, "first ")
     ctx
@@ -69,9 +77,16 @@ defmodule Techat.ConnectorPublishTest do
   defp build(ctx, text) do
     for file <- @files, do: File.write!(Path.join(ctx.files, file), text <> file)
 
+    checksums(ctx)
+  end
+
+  defp checksums(ctx) do
     sums =
       for file <- @files do
-        sum = :crypto.hash(:sha256, text <> file) |> Base.encode16(case: :lower)
+        sum =
+          :crypto.hash(:sha256, File.read!(Path.join(ctx.files, file)))
+          |> Base.encode16(case: :lower)
+
         "#{sum}  #{file}\n"
       end
 
@@ -101,6 +116,7 @@ defmodule Techat.ConnectorPublishTest do
           "TWICE" => "",
           "FAIL" => "",
           "BROKEN" => "",
+          "LATE" => "",
           "SPOIL" => "",
           "RACE" => ""
         },
@@ -184,6 +200,30 @@ defmodule Techat.ConnectorPublishTest do
     File.write!(Path.join(ctx.release, hd(@files)), "other")
     assert {1, said, []} = publish(ctx, %{"BROKEN" => "SHA256SUMS"})
     assert said |> String.split("\n", trim: true) |> List.last() =~ "release a new version"
+  end
+
+  test "after uploading, asks again after an error and an incomplete list, without uploading twice",
+       ctx do
+    assert {0, said, [_create | uploaded]} = publish(ctx, %{"LATE" => "yes"})
+    assert said =~ "HTTP 502"
+    assert said =~ "uploaded 7 of 7 files"
+    assert uploaded == uploads(@all)
+  end
+
+  test "the final check counts an unfinished upload even when its digest matches", ctx do
+    assert {1, said, [_create | uploaded]} = publish(ctx, %{"BROKEN" => "SHA256SUMS"})
+    assert uploaded == uploads(@all)
+    assert said =~ "does not have every file as it was built"
+  end
+
+  test "an empty connector stops before creating a release, even with a matching checksum", ctx do
+    file = List.last(@files)
+    File.write!(Path.join(ctx.files, file), "")
+    checksums(ctx)
+
+    assert {1, said, []} = publish(ctx)
+    assert said =~ "#{file} is empty"
+    refute File.exists?(ctx.release)
   end
 
   test "a file that arrives different is said", ctx do
