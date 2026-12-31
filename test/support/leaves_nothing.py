@@ -3,7 +3,11 @@
 A helper that gives its command a session of its own calls `end_session(id)`
 with that session's id. The test ends the helper's own group, which that session
 is not in. So another process waits for the helper's end, a KILL included, and
-then ends every process of those sessions. For the scripts beside this one.
+then ends every process of those sessions.
+
+Once a command is collected and nothing of its session runs, the system may give
+that number to somebody else. So a helper collects its command only after
+`running(id)` has found nothing left. For the scripts beside this one.
 """
 
 import os
@@ -31,18 +35,31 @@ def end_session(session):
     os.write(_line, f"{session}\n".encode())
 
 
+def running(session):
+    """The processes of the session that run. With none, it is off the list."""
+    left = [*_members({session})]
+    if not left:
+        os.write(_line, f"-{session}\n".encode())
+    return left
+
+
 def _members(sessions):
     listed = subprocess.run(["ps", "-A", "-o", "pid=,stat="], capture_output=True, text=True)
     for pid, stat in (line.split()[:2] for line in listed.stdout.splitlines()):
+        pid = int(pid)
         try:
-            if not stat.startswith("Z") and os.getsid(int(pid)) in sessions:
-                yield int(pid)
+            # The leader counts by its number: it may not have begun the session yet.
+            if not stat.startswith("Z") and (pid in sessions or os.getsid(pid) in sessions):
+                yield pid
         except OSError:
             pass
 
 
 def _wait_and_end():
-    sessions = {int(line) for line in os.fdopen(0)}
+    sessions = set()
+    for line in os.fdopen(0):
+        # A number with a minus is a session that is over.
+        (sessions.discard if line[0] == "-" else sessions.add)(abs(int(line)))
     until = time.time() + 10
     # Again, for what one of them started just before it ended.
     while (left := [*_members(sessions)]) and time.time() < until:
