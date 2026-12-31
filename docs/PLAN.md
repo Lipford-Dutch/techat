@@ -1709,10 +1709,19 @@ Nothing is open.
   The tag's own runs leave out the acceptance on macOS. So before tagging, start
   CI by hand on that commit (`gh workflow run CI --ref main`) and read that
   `accept (macos-latest)` passed for it.
+  Also before tagging, run the desktop workflow on it
+  (`gh workflow run release-desktop.yml --ref main`) and read `build-linux` by
+  name: it installs and starts the Linux packages in plain containers. Pull
+  requests do not do that, so a change that breaks a package shows only there.
   Before announcing the release, read its desktop run by job name, `checksums`
   included. A release without all four desktop files, or without
   `SHA256SUMS-desktop`, is not finished, and its page does not say so;
   `gh run rerun RUN --failed` adds what is missing.
+  **Nobody runs `release.yml` or `release-desktop.yml` again for v1.5.4 or an
+  older tag**, and nobody reruns their old runs: neither by hand
+  (`gh workflow run release.yml --ref v1.5.4 -f tag=v1.5.4`) nor with a Re-run
+  button. A run for a tag uses the workflow as it was at that tag, so what
+  follows is not in it.
 - **Marking it Latest.** Both release workflows make the release without the
   Latest mark: until its desktop files are there it is not whole, and the
   desktop app's update check and the install commands in `README.md` and
@@ -1725,21 +1734,24 @@ Nothing is open.
   is pushed, and the image is whole by then. Look at this again on the day the
   image is made public (#280): `latest` should then move only when a person
   marks the release.
-- **Published files of the connector are never replaced.** `release.yml` builds the connector in
-  a job that can only read. Its `publish` job uploads what is missing, leaves
-  what is there and the same, and stops before any upload when a file differs
-  or the tag was moved (`scripts/connector-publish.sh`). When it failed, use
+- **Published files of the connector are never replaced.** `release.yml` builds
+  them in a job that can only read. Its `publish` job uploads what is missing,
+  leaves what is there and the same, and stops before any upload when a file
+  differs, when an earlier upload of one did not finish, or when the tag was
+  moved (`scripts/connector-publish.sh`). When it failed, use
   **Re-run failed jobs**: that takes the files that were built first. A
   complete second run builds the same Linux and macOS files again, byte for
   byte, but never the same Windows ones, which carry the time they were
   signed, so it stops. The answer to a bad file is a new version.
-  **Nobody runs a release workflow for v1.5.4 or an older tag**, neither with
-  `gh workflow run release.yml --ref v1.5.4 -f tag=v1.5.4` nor with a Re-run
-  button. A run for a tag uses that tag's own files, so these rules are not in
-  it.
   The desktop files do not have this rule yet (#257). Nobody runs
   `release-desktop.yml` again for a release that is marked Latest.
 - **A dry run of `release.yml`**: `gh workflow run release.yml --ref BRANCH`. It
   tests, builds and signs, and asks GitHub about the newest release what
-  `publish` would ask. On a branch or tag that has this version of the workflow it
-  publishes nothing.
+  `publish` would ask. On a branch or tag that has this version of the workflow
+  it publishes nothing.
+- **The Linux systems the desktop app is started on** stand at the top of
+  `scripts/desktop-start-check.sh`. Twice a year, when a new Ubuntu is out
+  (April and October), put its name there, start a dry run of
+  `release-desktop.yml`, and change the names in `docs/DESKTOP.md` too. It is
+  a fixed name so that a release does not fail because Ubuntu published
+  something that day.

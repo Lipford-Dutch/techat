@@ -37,6 +37,16 @@
     ],
     "resources": [
       "resources/**/*"
-    ]
+    ],
+    "linux": {
+      "deb": {
+        "depends": [
+          "libc6 (>= 2.39)",
+          "libssl3t64 | libssl3",
+          "libstdc++6",
+          "libtinfo6"
+        ]
+      }
+    }
   }
 }
