@@ -39,12 +39,13 @@ names() {
 
 # A run by hand builds the commit it was started on, whatever tag it is given.
 tag() { # TAG
-  local tagged depth=""
+  local tagged
   [ -n "$1" ] || return 0
-  # In a whole clone, --depth would cut off the history before the tag.
-  [ "$(git rev-parse --is-shallow-repository)" = false ] || depth="--depth=1"
-  git fetch --quiet $depth origin "+refs/tags/$1:refs/tags/$1" || fail "there is no tag $1."
-  tagged="$(git rev-parse "refs/tags/$1^{commit}")"
+  # Asked, not fetched: that would change the history this clone has. For an
+  # annotated tag the second line, NAME^{}, is the commit.
+  tagged="$(git ls-remote origin "refs/tags/$1" "refs/tags/$1^{}")" || fail "the tags could not be read."
+  tagged="$(awk -v tag="refs/tags/$1" '$2 == tag || $2 == tag "^{}" { id = $1 } END { print id }' <<<"$tagged")"
+  [ -n "$tagged" ] || fail "there is no tag $1."
   [ "$tagged" = "$(git rev-parse HEAD)" ] ||
     fail "this is commit $(git rev-parse HEAD), but $1 is $tagged; start the run on the tag."
 }
