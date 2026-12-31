@@ -45,8 +45,9 @@ defmodule Techat.Release do
     uploads thumbnails                  make thumbnails for images stored before they existed
     push-keys [--rotate]                print the push public key, or make a new pair
     backup FILE                         back up the data folder to FILE (- for standard output)
-    restore FILE [--force] [--keep-connections]
+    restore FILE [--force] [--keep-connections] [--backup N]
                                         restore a backup (- for standard input); stop techat first.
+                                        --backup says which, when the file holds more than one
                                         Outbound webhooks and push are paused afterwards unless --keep-connections
     restore --undo                      put the data folder back after a restore that was killed part way
     outbound status | pause | resume    outbound webhooks and push notifications, and the instance id
@@ -299,10 +300,14 @@ defmodule Techat.Release do
 
   defp command(["restore", "--undo"]), do: undo_restore()
 
+  defp command(["restore", "--undo" | _]), do: usage()
+
   defp command(["restore", file | flags]) when file != "" do
-    if flags -- ["--force", "--keep-connections"] == [] and flags == Enum.uniq(flags),
-      do: restore(file, "--force" in flags, "--keep-connections" in flags),
-      else: usage()
+    case restore_options(flags) do
+      {:ok, opts} -> restore(file, opts)
+      {:error, sentence} -> {:usage, sentence}
+      :error -> usage()
+    end
   end
 
   defp command(["outbound", "status"]), do: outbound(:status)
@@ -430,6 +435,33 @@ defmodule Techat.Release do
         usage()
     end
   end
+
+  @doc false
+  # What `restore FILE` is told, each at most once: `{:ok, opts}`, a sentence
+  # about a number that is none, or `:error`.
+  def restore_options(flags, opts \\ [])
+  def restore_options([], opts), do: {:ok, opts}
+
+  def restore_options([flag | rest], opts) when flag in ["--force", "--keep-connections"] do
+    key = if flag == "--force", do: :force, else: :keep_connections
+    if opts[key], do: :error, else: restore_options(rest, [{key, true} | opts])
+  end
+
+  def restore_options(["--backup", text | rest], opts) do
+    case {opts[:backup], Integer.parse(text)} do
+      {nil, {n, ""}} when n > 0 ->
+        restore_options(rest, [{:backup, n} | opts])
+
+      {nil, _} ->
+        {:error,
+         "--backup takes the number of a backup in the file, 1 for the first; it was #{inspect(text)}."}
+
+      _ ->
+        :error
+    end
+  end
+
+  def restore_options(_flags, _opts), do: :error
 
   defp read_password do
     case IO.read(:stdio, :line) do
@@ -966,12 +998,11 @@ defmodule Techat.Release do
 
   @doc """
   Restores the backup `file`, or standard input for `-`, into the data
-  folder. Outbound webhooks and push are paused in the restored copy unless
-  `keep_connections`.
+  folder. The options are those of `Techat.Backup.restore/3`: outbound webhooks
+  and push are paused in the restored copy unless `keep_connections`.
   """
-  def restore(file, force, keep_connections \\ false) do
+  def restore(file, opts \\ []) do
     source = if file == "-", do: :stdin, else: file
-    opts = [force: force, keep_connections: keep_connections]
 
     case Techat.Backup.restore(source, Techat.Data.dir!(), opts) do
       {:ok, %{manifest: manifest, kept: kept} = summary} ->

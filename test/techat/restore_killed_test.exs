@@ -610,6 +610,75 @@ defmodule Techat.RestoreKilledTest do
     assert Path.wildcard(Path.join(ctx.dir, ".backup-*"), match_dot: true) == []
   end
 
+  test "of two backups that `>>` put in one file, `restore` takes the one it is told", ctx do
+    {ctl, _run} = backup_to(ctx)
+    code = Path.join(ctx.root, "bin/code.exs")
+    file = Path.join(ctx.root, "all.tar.gz")
+    env = [env: [{"TECHAT_DATA", ctx.dir}]]
+
+    # The message goes there too, as it does from many a crontab.
+    for day <- ["one", "two"] do
+      File.write!(Path.join(ctx.dir, "secret_key_base"), day)
+      script = ~s(/bin/sh "$0" backup - >>"$1" 2>&1)
+      assert {"", 0} = System.cmd("/bin/sh", ["-c", script, ctl, file], env)
+    end
+
+    File.write!(Path.join(ctx.dir, "secret_key_base"), "now")
+    backup = File.read!(code)
+
+    restore = fn flags ->
+      args = inspect(["restore", "-", "--force" | flags])
+      File.write!(code, String.replace(backup, ~s(["backup", "-"]), args))
+      script = ~s(/bin/sh "$0" restore - <"$1" 2>&1)
+      {said, status} = System.cmd("/bin/sh", ["-c", script, ctl, file], env)
+      {said, status, File.read!(Path.join(ctx.dir, "secret_key_base"))}
+    end
+
+    assert {"Nothing was restored: this file holds 2 backups" <> rest, 1, "now"} = restore.([])
+    assert rest =~ "--backup 2 for the last"
+    assert {"Restored " <> _, 0, "one"} = restore.(["--backup", "1"])
+    assert {"Restored " <> _, 0, "two"} = restore.(["--backup", "2"])
+  end
+
+  # A limit on how large a file may get stops a write as a full disk does.
+  # `scripts/docker-check.sh` has a disk that is really full.
+  test "a restore that cannot write what it reads changes nothing and leaves nothing", ctx do
+    {ctl, run} = backup_to(ctx)
+    file = Path.join(ctx.root, "all.tar.gz")
+    for _ <- 1..2, do: assert({_, "0\n"} = run.(~s(>>"$1/all.tar.gz")))
+    code = Path.join(ctx.root, "bin/code.exs")
+    backup = File.read!(code)
+
+    look = fn ->
+      for path <- Path.wildcard(Path.join(ctx.dir, "**"), match_dot: true),
+          File.regular?(path) and Path.extname(path) != ".lock",
+          do: {path, File.read!(path)}
+    end
+
+    before = look.()
+
+    # In blocks of 512 or 1,024 bytes, by the shell: less than one backup.
+    for {args, said} <- [
+          {["-"], "standard input could not be read (efbig)"},
+          {["-", "--backup", "2"], "standard input could not be read (efbig)"},
+          {[file, "--backup", "2"], "the backup could not be copied out of the file (efbig)"}
+        ] do
+      File.write!(
+        code,
+        String.replace(backup, ~s(["backup", "-"]), inspect(["restore" | args] ++ ["--force"]))
+      )
+
+      script = ~s(trap '' XFSZ; ulimit -f 600; /bin/sh "$0" restore - <"$1" 2>&1)
+      env = [env: [{"TECHAT_DATA", ctx.dir}]]
+
+      assert System.cmd("/bin/sh", ["-c", script, ctl, file], env) ==
+               {"Nothing was restored: #{said}.\n", 1}
+
+      assert look.() == before
+      assert Path.wildcard(Path.join(ctx.dir, ".restore-*"), match_dot: true) == []
+    end
+  end
+
   # What is right differs by system. Linux opens a pipe anew by its name, and
   # that one waits, so the backup is whole. macOS gives the same one again, which
   # does not wait: a write is refused with `eagain`, and the backup fails and

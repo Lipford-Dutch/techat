@@ -621,6 +621,359 @@ defmodule Techat.BackupTest do
     assert {:ok, _} = Backup.restore(archive, ctx.dir, force: true)
   end
 
+  # What `backup - >>file` leaves when it is run more than once.
+  describe "a file with more than one backup" do
+    setup ctx do
+      {owner, _room, _name} = seed(ctx)
+
+      # Each with other data, and more of it than is read at once.
+      backups =
+        for day <- ["day one", "day two", "day three"] do
+          File.write!(Path.join(ctx.dir, "secret_key_base"), day)
+          File.write!(Path.join(ctx.dir, "push_keys.json"), :crypto.strong_rand_bytes(200_000))
+          archive = Path.join(ctx.root, "#{day}.tar.gz")
+          {:ok, _} = Backup.create(ctx.dir, archive)
+          File.read!(archive)
+        end
+
+      %{owner: owner, backups: backups, all: Path.join(ctx.root, "all.tar.gz")}
+    end
+
+    @posted "ab/cd/" <> String.duplicate("cd", 16)
+    @at "20\\d\\d-\\d\\d-\\d\\d \\d\\d:\\d\\d"
+
+    defp day(dir), do: File.read!(Path.join(dir, "secret_key_base"))
+
+    test "is refused with a list, and --backup says which", ctx do
+      said = "Backed up 1 member, 1 room, 3 messages and 1 upload to standard output.\n"
+
+      for between <- ["", said] do
+        File.write!(ctx.all, Enum.map(ctx.backups, &[&1, between]))
+
+        assert {:error, reason} = Backup.restore(ctx.all, ctx.dir, force: true)
+
+        assert reason =~
+                 ~r/\Athis file holds 3 backups, one after the other: 1 from #{@at}, 2 from #{@at}, 3 from #{@at} \(UTC\)\. Choose one with --backup, for example --backup 3 for the last\z/
+
+        assert day(ctx.dir) == "day three"
+
+        for {want, n} <- Enum.with_index(["day one", "day two", "day three"], 1) do
+          target = Path.join(ctx.root, "to-#{n}-#{byte_size(between)}")
+          assert {:ok, _} = Backup.restore(ctx.all, target, backup: n)
+          assert day(target) == want
+          # The copy it made is gone.
+          assert Archive.entries(ctx.all) |> elem(0) == :ok
+          assert Path.wildcard(Path.join(target, ".restore-*"), match_dot: true) == []
+        end
+      end
+
+      assert {:error, "there is no backup 4 to restore in this file. It holds 3 backups" <> _} =
+               Backup.restore(ctx.all, ctx.dir, force: true, backup: 4)
+    end
+
+    test "is read from a pipe too, with the other options beside it", ctx do
+      File.write!(ctx.all, ctx.backups)
+
+      assert {:error, "this file holds 3 backups" <> _} =
+               Backup.restore(:stdin, ctx.dir, stdin: ctx.all, force: true)
+
+      assert {:ok, summary} =
+               Backup.restore(:stdin, ctx.dir,
+                 stdin: ctx.all,
+                 force: true,
+                 keep_connections: true,
+                 backup: 2
+               )
+
+      refute summary.outbound_paused
+      assert day(ctx.dir) == "day two"
+      assert {:ok, []} = Backup.undo(ctx.dir)
+    end
+
+    @no_more "the file is damaged. What follows cannot be told apart from a file " <>
+               "somebody posted, so it is not offered."
+
+    # Every `--backup` but the ones in `offered` is refused, and so is none.
+    defp only(ctx, bytes, offered) do
+      File.write!(ctx.all, bytes)
+      File.write!(Path.join(ctx.dir, "secret_key_base"), "now")
+
+      for n <- [nil | [1, 2, 3, 4, 12, 13]] -- offered do
+        assert {:error, reason} = Backup.restore(ctx.all, ctx.dir, force: true, backup: n)
+        assert day(ctx.dir) == "now"
+        reason
+      end
+    end
+
+    test "nothing is offered from where the file is damaged", ctx do
+      [one, two, three] = ctx.backups
+      cut = binary_part(two, 0, 100_000)
+
+      for rest <- [[cut], [cut, three], ["\0\n", two], ["no end of line", two, three]] do
+        [reason | others] = only(ctx, [one | rest], [1])
+
+        assert reason =~
+                 ~r/\Athis file holds 1 whole backup: 1 from #{@at} \(UTC\)\. After backup 1 #{@no_more} Choose one with --backup, for example --backup 1\z/
+
+        for said <- others do
+          assert said =~ ~r/\Athere is no backup \d+ to restore in this file\. It holds 1 whole/
+          assert said =~ "After backup 1 " <> String.trim_trailing(@no_more, ".")
+        end
+
+        assert {:ok, _} = Backup.restore(ctx.all, ctx.dir, force: true, backup: 1)
+        assert day(ctx.dir) == "day one"
+      end
+
+      [reason | _] = only(ctx, [one, two, cut, three], [1, 2])
+      assert reason =~ "holds 2 backups, one after the other: 1 from "
+
+      assert reason =~
+               "After backup 2 #{@no_more} Choose one with --backup, for example --backup 2"
+
+      # And nothing at all when it is the first.
+      only(ctx, [cut, three], [])
+      only(ctx, ["a line\n", one, two], [])
+    end
+
+    # What cannot be packed any smaller stands in an archive as it is, in pieces.
+    # Here the whole archive does, so the posted backup is found in one piece.
+    test "nothing that stands inside a damaged backup is offered", ctx do
+      small = Path.join(ctx.root, "small")
+      File.mkdir_p!(small)
+      {:ok, _, _} = Database.migrate(Path.join(small, "techat.db"))
+      File.write!(Path.join(small, "secret_key_base"), "posted")
+      {:ok, _} = Backup.create(small, small <> ".tar.gz")
+      posted = File.read!(small <> ".tar.gz")
+
+      bytes = for n <- 1..12, do: [:crypto.strong_rand_bytes(20_000 + n * 1_000), posted]
+      upload(ctx_dir: ctx.dir, db: ctx.db, owner: ctx.owner, name: @posted, bytes: bytes)
+      {:ok, _} = Backup.create(ctx.dir, ctx.all)
+
+      as_it_is = fn tar ->
+        z = :zlib.open()
+        :ok = :zlib.deflateInit(z, :none, :deflated, 31, 8, :default)
+        IO.iodata_to_binary(:zlib.deflate(z, tar, :finish))
+      end
+
+      outer = ctx.all |> File.read!() |> :zlib.gunzip() |> as_it_is.()
+
+      [{inside, _} | _] = :binary.matches(outer, posted)
+      size = byte_size(outer)
+
+      flip = fn at ->
+        <<before::binary-size(^at), byte, rest::binary>> = outer
+        [before, Bitwise.bxor(byte, 1), rest]
+      end
+
+      message = "Backed up 1 member, 1 room, 3 messages and 1 upload to standard output.\n"
+      overwritten = [message, binary_part(outer, byte_size(message), size - byte_size(message))]
+
+      damaged = [
+        binary_part(outer, 0, size - 1_000),
+        flip.(0),
+        flip.(200),
+        flip.(inside - 1),
+        overwritten,
+        # Its start is gone, up to the posted one or to just before it.
+        [message, binary_part(outer, inside, size - inside)],
+        [message, binary_part(outer, inside - 1, size - inside + 1)]
+      ]
+
+      [one | _] = ctx.backups
+
+      for bytes <- damaged do
+        only(ctx, bytes, [])
+        only(ctx, [bytes, one], [])
+      end
+
+      # The last but one cannot be told from a backup that follows a message.
+      for bytes <- List.delete_at(damaged, -2) do
+        [reason | _] = only(ctx, [one, message, bytes], [1])
+        assert reason =~ "holds 1 whole backup: 1 from "
+        only(ctx, [one, bytes, one], [1])
+      end
+
+      # Its checksum alone is damaged. What it holds is checked too, so it can be
+      # restored itself, and nothing else. That is said, and nothing changes in
+      # what a file says that has only one.
+      note =
+        "The end of this backup is damaged, so whatever the file holds after it cannot be " <>
+          "told apart from a file somebody posted and is not offered.\n"
+
+      # The nothing that ends a tar is long here, so that what reads it is done
+      # before it comes to the checksum.
+      wrong_end = fn archive ->
+        bytes = as_it_is.([:zlib.gunzip(archive), <<0::size(8 * 500_000)>>])
+        size = byte_size(bytes) - 5
+        <<before::binary-size(^size), byte, rest::binary>> = bytes
+        [before, Bitwise.bxor(byte, 1), rest]
+      end
+
+      for {bytes, holds, said} <- [
+            {[wrong_end.(outer), one], "day three", note},
+            {[wrong_end.(one), message, outer], "day one", note},
+            {wrong_end.(one), "day one", ""}
+          ] do
+        only(ctx, bytes, [nil, 1])
+
+        for flags <- [[], [backup: 1]] do
+          File.write!(Path.join(ctx.dir, "secret_key_base"), "now")
+
+          assert ExUnit.CaptureIO.capture_io(:stderr, fn ->
+                   assert {:ok, _} = Backup.restore(ctx.all, ctx.dir, [force: true] ++ flags)
+                 end) == said
+
+          assert day(ctx.dir) == holds
+        end
+      end
+
+      # Whole, it counts as one, and the next is found.
+      File.write!(ctx.all, [outer, message, one])
+
+      assert {:error, "this file holds 2 backups" <> _} =
+               Backup.restore(ctx.all, ctx.dir, force: true)
+
+      assert {:ok, _} = Backup.restore(ctx.all, ctx.dir, force: true, backup: 2)
+      assert day(ctx.dir) == "day one"
+    end
+
+    test "only lines of text may stand between two", ctx do
+      [one, two, _] = ctx.backups
+      alias Techat.Backup.Parts
+
+      found = fn between ->
+        File.write!(ctx.all, [one, between, two])
+        {parts, rest} = Parts.list(ctx.all)
+        {length(parts), rest}
+      end
+
+      line = &(String.duplicate("a", &1) <> "\n")
+
+      for text <- [
+            "",
+            "\n",
+            "\ta line – of UTF-8\r\n\nand another\n",
+            line.(1_000),
+            # 65,536 bytes.
+            [List.duplicate(line.(999), 65), line.(535)]
+          ],
+          do: assert(found.(text) == {2, :end})
+
+      for other <- [
+            "no end of line",
+            "a line\nno end of line",
+            line.(1_001),
+            [List.duplicate(line.(999), 65), line.(536)],
+            "a\0b\n",
+            "\e[1mbold\n",
+            "a\rb\n",
+            <<0x1F, 0x8B, ?\n>>,
+            <<0xE9, ?\n>>,
+            "\u0085\n"
+          ],
+          do: assert(found.(other) == {1, :damaged})
+    end
+
+    test "of very many, only the first are looked at", ctx do
+      # The same one, so each ends as the next one does.
+      tar = :zlib.gzip("manifest.json\0")
+      File.write!(ctx.all, List.duplicate(tar, 10_002))
+      assert {:error, reason} = Backup.restore(ctx.all, ctx.dir, force: true)
+      assert reason =~ "holds 10000 backups"
+      assert reason =~ "(UTC). Only the first 10000 are looked at. Choose one"
+
+      # Many that begin like one and are none.
+      File.write!(ctx.all, List.duplicate(<<0x1F, 0x8B, 8>>, 1_000_000))
+
+      assert {:error, "it is not a techat backup" <> _} =
+               Backup.restore(ctx.all, ctx.dir, force: true)
+    end
+
+    test "a backup somebody posted in the chat does not count", ctx do
+      [one, two, _] = ctx.backups
+      upload(ctx_dir: ctx.dir, db: ctx.db, owner: ctx.owner, name: @posted, bytes: two)
+
+      # Such that the archive holds its first bytes as they are: random ones
+      # around them cannot be packed any smaller, so they are not packed.
+      {whole, posted} =
+        Enum.find_value(0..20, fn n ->
+          posted = :crypto.strong_rand_bytes(100_000 + n * 1_000) <> two
+          write_upload(ctx.dir, @posted, posted)
+          archive = Path.join(ctx.root, "with-one-inside-#{n}.tar.gz")
+          {:ok, _} = Backup.create(ctx.dir, archive)
+          whole = File.read!(archive)
+          if :binary.match(whole, binary_part(two, 0, 1_000)) != :nomatch, do: {whole, posted}
+        end)
+
+      archive = Path.join(ctx.root, "with-one-inside.tar.gz")
+      File.write!(archive, whole)
+      target = Path.join(ctx.root, "target")
+      assert {:ok, _} = Backup.restore(archive, target, [])
+      assert File.read!(Path.join([target, "uploads", @posted])) == posted
+
+      File.write!(ctx.all, [whole, one])
+
+      assert {:error, "this file holds 2 backups" <> _} =
+               Backup.restore(ctx.all, target, force: true)
+
+      assert {:ok, _} = Backup.restore(ctx.all, target, force: true, backup: 2)
+      assert day(target) == "day one"
+    end
+
+    test "--backup on a file with one backup, and on none", ctx do
+      [one | _] = ctx.backups
+      File.write!(ctx.all, one)
+
+      assert {:error, reason} = Backup.restore(ctx.all, ctx.dir, force: true, backup: 2)
+
+      assert reason =~
+               ~r/\Athere is no backup 2 to restore in this file\. It holds 1 whole backup: 1 from #{@at} \(UTC\)\z/
+
+      assert {:ok, _} = Backup.restore(ctx.all, ctx.dir, force: true, backup: 1)
+      assert day(ctx.dir) == "day one"
+
+      File.write!(ctx.all, "not a backup")
+
+      assert {:error, "it is not a techat backup" <> _} =
+               Backup.restore(ctx.all, ctx.dir, force: true, backup: 1)
+    end
+
+    test "of many, the first and the last five are listed", ctx do
+      [one | _] = ctx.backups
+      File.write!(ctx.all, List.duplicate(one, 9))
+      assert {:error, reason} = Backup.restore(ctx.all, ctx.dir, force: true)
+
+      assert reason =~
+               ~r/9 backups, one after the other: 1 from #{@at}, …, 5 from .*, 9 from #{@at} \(UTC\)/
+
+      refute reason =~ "4 from"
+    end
+
+    test "the command's options", _ctx do
+      alias Techat.Release
+
+      assert Release.restore_options(["--backup", "2", "--force", "--keep-connections"]) ==
+               {:ok, [keep_connections: true, force: true, backup: 2]}
+
+      for text <- ["x", "0", "-1", "2x", ""] do
+        assert {:usage, sentence} = Release.run(["restore", "file", "--backup", text])
+
+        assert sentence =~
+                 "--backup takes the number of a backup in the file, 1 for the first; it was"
+      end
+
+      for flags <- [
+            ["--backup"],
+            ["--backup", "1", "--backup", "2"],
+            ["--force", "--force"],
+            ["--last"]
+          ],
+          do: assert({:usage, "Usage: " <> _} = Release.run(["restore", "file" | flags]))
+
+      assert {:usage, "Usage: " <> _} = Release.run(["restore", "--undo", "--backup", "2"])
+    end
+  end
+
   describe "a damaged or crafted archive is refused and the data folder does not change" do
     setup ctx do
       seed(ctx)
