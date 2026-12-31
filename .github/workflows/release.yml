@@ -12,9 +12,12 @@ name: Release
 # A published file is never replaced (scripts/connector-publish.sh), and the
 # release is not marked Latest: a person does that (docs/PLAN.md).
 #
-# Started by hand it is a dry run, on whatever it is started: it tests, builds
-# and signs the connector, and then asks GitHub about the newest release what
-# `publish` would ask, and publishes nothing.
+# Started by hand, on a branch or tag that has this version of the workflow, it
+# is a dry run: it tests, builds and signs the connector, and then asks GitHub
+# about the newest release what `publish` would ask, and publishes nothing.
+#
+# Never run it for v1.5.4 or an older tag, by hand or with a Re-run button: a
+# run for a tag uses that tag's own files, not these (docs/PLAN.md).
 on:
   push:
     tags: ["v*"]

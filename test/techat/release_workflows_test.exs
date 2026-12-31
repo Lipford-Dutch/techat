@@ -1,0 +1,58 @@
+defmodule Techat.ReleaseWorkflowsTest do
+  # What no dry run of the release workflows shows: these parts run on a tag.
+  use ExUnit.Case, async: true
+
+  @root Path.expand("../..", __DIR__)
+
+  test "whatever makes a release does not mark it Latest" do
+    made =
+      for dir <- [".github/workflows/*.yml", "scripts/*.sh"],
+          path <- Path.wildcard(Path.join(@root, dir), match_dot: true),
+          line <- path |> File.read!() |> String.replace("\\\n", " ") |> String.split("\n"),
+          line =~ ~r/^\s*[^#\s].*gh release create|^\s*gh release create/,
+          do: {Path.basename(path), line}
+
+    assert Enum.frequencies_by(made, &elem(&1, 0)) ==
+             %{"connector-publish.sh" => 1, "release-desktop.yml" => 3}
+
+    for {name, line} <- made, do: assert(line =~ " --latest=false ", "#{name}: #{line}")
+  end
+
+  test "in release.yml only `publish` may write to the release, and it builds nothing" do
+    [top, jobs] =
+      @root
+      |> Path.join(".github/workflows/release.yml")
+      |> File.read!()
+      |> String.split("\njobs:\n")
+
+    assert top =~ ~r/^permissions:\n  contents: read\n/m
+    refute top =~ ~r/: write\b|write-all/
+
+    # Each job's name, then its text.
+    jobs = Regex.split(~r/^  ([a-z-]+):\n/m, jobs, include_captures: true, trim: true)
+
+    writes =
+      for [name, text] <- Enum.chunk_every(jobs, 2),
+          [_, what] <- Regex.scan(~r/^\s+([a-z-]+: write|permissions: \S+)/m, text),
+          do: {name |> String.trim() |> String.trim(":"), what}
+
+    assert writes == [{"publish", "contents: write"}, {"image", "packages: write"}]
+
+    [_, publish] = Enum.find(Enum.chunk_every(jobs, 2), &(hd(&1) == "  publish:\n"))
+    assert publish =~ "if: github.event_name == 'push'\n"
+    assert publish =~ "run: bash scripts/connector-publish.sh files\n"
+    refute publish =~ ~r/go build|connector-build/
+  end
+
+  test "connector-rehearse.sh passes only at its last line" do
+    lines =
+      @root
+      |> Path.join("scripts/connector-rehearse.sh")
+      |> File.read!()
+      |> String.split("\n", trim: true)
+
+    assert "trap cleanup EXIT" in lines
+    assert List.last(lines) == "finished=yes"
+    assert Enum.count(lines, &(&1 =~ "finished=yes")) == 1
+  end
+end

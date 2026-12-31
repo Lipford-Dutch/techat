@@ -46,6 +46,8 @@ grep -q 'are published already and differ:.*windows-amd64.zip.*windows-arm64.zip
   fail "they were refused for another reason."
 
 echo "== Latest"
-echo "GitHub says Latest is $(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)."
+latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" ||
+  fail "GitHub did not say which release is Latest."
+echo "GitHub says Latest is $latest."
 echo "connector-rehearse: ok, nothing was uploaded or changed"
 finished=yes

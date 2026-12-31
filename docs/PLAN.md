@@ -1725,7 +1725,7 @@ Nothing is open.
   is pushed, and the image is whole by then. Look at this again on the day the
   image is made public (#280): `latest` should then move only when a person
   marks the release.
-- **Published files are never replaced.** `release.yml` builds the connector in
+- **Published files of the connector are never replaced.** `release.yml` builds the connector in
   a job that can only read. Its `publish` job uploads what is missing, leaves
   what is there and the same, and stops before any upload when a file differs
   or the tag was moved (`scripts/connector-publish.sh`). When it failed, use
@@ -1733,6 +1733,13 @@ Nothing is open.
   complete second run builds the same Linux and macOS files again, byte for
   byte, but never the same Windows ones, which carry the time they were
   signed, so it stops. The answer to a bad file is a new version.
+  **Nobody runs a release workflow for v1.5.4 or an older tag**, neither with
+  `gh workflow run release.yml --ref v1.5.4 -f tag=v1.5.4` nor with a Re-run
+  button. A run for a tag uses that tag's own files, so these rules are not in
+  it.
+  The desktop files do not have this rule yet (#257). Nobody runs
+  `release-desktop.yml` again for a release that is marked Latest.
 - **A dry run of `release.yml`**: `gh workflow run release.yml --ref BRANCH`. It
   tests, builds and signs, and asks GitHub about the newest release what
-  `publish` would ask. It publishes nothing, whatever it is started on.
+  `publish` would ask. On a branch or tag that has this version of the workflow it
+  publishes nothing.

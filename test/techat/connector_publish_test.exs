@@ -16,6 +16,10 @@ defmodule Techat.ConnectorPublishTest do
   @gh """
   #!/bin/bash
   case "$1 $2" in
+    # What only connector-rehearse.sh asks.
+    "api repos/"*"/releases?per_page=100") echo "$TAG" ;;
+    "api repos/"*/releases/latest) [ "$FAIL" != latest ] || exit 1; echo "$TAG" ;;
+    "release download") mkdir "$7"; cp "$RELEASE"/* "$7/" ;;
     "api repos/"*) [ "$FAIL" != commit ] || exit 1; echo "$NAMED" ;;
     "api --paginate")
       [ "$FAIL" != list ] || { echo "release false"; exit 1; }
@@ -74,7 +78,12 @@ defmodule Techat.ConnectorPublishTest do
     File.write!(Path.join(ctx.files, "SHA256SUMS"), sums)
   end
 
-  defp publish(ctx, env \\ %{}, args \\ []) do
+  defp publish(ctx, env \\ %{}, args \\ []), do: run(ctx, @script, env, args)
+
+  defp rehearse(ctx, env \\ %{}),
+    do: run(ctx, Path.expand("../connector-rehearse.sh", @script), env, [])
+
+  defp run(ctx, script, env, args) do
     asked = Path.join(ctx.root, "asked")
     File.write!(asked, "")
 
@@ -99,7 +108,7 @@ defmodule Techat.ConnectorPublishTest do
       )
 
     {said, status} =
-      System.cmd("/bin/bash", [@script | args] ++ [ctx.files], env: env, stderr_to_stdout: true)
+      System.cmd("/bin/bash", [script | args] ++ [ctx.files], env: env, stderr_to_stdout: true)
 
     {status, said, asked |> File.read!() |> String.split("\n", trim: true)}
   end
@@ -165,7 +174,16 @@ defmodule Techat.ConnectorPublishTest do
   test "an upload that GitHub says did not finish is named, not deleted", ctx do
     assert {0, _, _} = publish(ctx)
     assert {1, said, []} = publish(ctx, %{"BROKEN" => "SHA256SUMS"})
-    assert said =~ "gh release delete-asset v1.0.0 SHA256SUMS"
+    # The last line is the one that is read.
+    last = said |> String.split("\n", trim: true) |> List.last()
+    assert last =~ "did not finish: SHA256SUMS. Delete each by hand"
+    assert last =~ "then run the failed job again"
+    refute said =~ "new version"
+
+    # When another differs too, a new version is the only way.
+    File.write!(Path.join(ctx.release, hd(@files)), "other")
+    assert {1, said, []} = publish(ctx, %{"BROKEN" => "SHA256SUMS"})
+    assert said |> String.split("\n", trim: true) |> List.last() =~ "release a new version"
   end
 
   test "a file that arrives different is said", ctx do
@@ -216,5 +234,33 @@ defmodule Techat.ConnectorPublishTest do
     assert said =~ "would upload 0 of 7 files"
     build(ctx, "second ")
     assert {1, _, []} = publish(ctx, %{}, ["--dry-run"])
+  end
+
+  describe "connector-rehearse.sh" do
+    setup ctx do
+      git = Path.join(ctx.root, "bin/git")
+      File.write!(git, "#!/bin/sh\nprintf 'abc\\trefs/tags/v1.0.0\\n'\n")
+      File.chmod!(git, 0o755)
+      assert {0, _, _} = publish(ctx)
+      build(ctx, "second ")
+      ctx
+    end
+
+    test "is ok when the release's files are left alone and this build's refused", ctx do
+      assert {0, said, []} = rehearse(ctx)
+      assert said =~ "would upload 0 of 7 files"
+      assert said =~ "GitHub says Latest is v1.0.0."
+      assert said =~ "connector-rehearse: ok"
+    end
+
+    test "is red when this build's files would not be refused, or GitHub does not answer", ctx do
+      assert {1, said, []} = rehearse(ctx, %{"FAIL" => "latest"})
+      assert said =~ "did not say which release is Latest"
+      refute said =~ "connector-rehearse: ok"
+      assert {1, _, []} = rehearse(ctx, %{"FAIL" => "list"})
+      build(ctx, "first ")
+      assert {1, said, []} = rehearse(ctx)
+      assert said =~ "other files were not refused"
+    end
   end
 end

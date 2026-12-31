@@ -5,7 +5,8 @@
 # built), GITHUB_REPOSITORY and GH_TOKEN set.
 #
 #   - A file that is missing goes up. One that is there and the same is left.
-#   - When one is there and differs, it stops and uploads nothing.
+#   - When one is there and differs, or its upload did not finish, it stops and
+#     uploads nothing.
 #   - It stops when TAG no longer names the commit that was built.
 #   - It never deletes, and never uses `gh release upload --clobber`.
 #
@@ -56,11 +57,13 @@ ask() {
   [ "$releases" -le 1 ] || fail "$TAG has $releases releases."
 }
 
-# Fills `missing` with what is not there yet, and `differ` with what differs.
+# Fills `missing` with what is not there yet, `differ` with what differs, and
+# `unfinished` with what GitHub says did not arrive whole.
 compare() {
   local file line ours
   missing=()
   differ=""
+  unfinished=""
   for file in "${all[@]}"; do
     ours="$(shasum -a 256 "$folder/$file" | cut -c 1-64)"
     line="$(awk -v file="$file" '$1 == "asset" && $4 == file' <<<"$there")"
@@ -72,8 +75,8 @@ compare() {
         echo "$file is there already, and differs: $line, but this one is sha256:$ours"
         ;;
       *)
-        differ="$differ $file"
-        echo "$file is there, but its upload did not finish: $line. Delete that one by hand and run the failed job again: gh release delete-asset $TAG $file"
+        unfinished="$unfinished $file"
+        echo "$file is there, but its upload did not finish: $line"
         ;;
     esac
   done
@@ -83,6 +86,8 @@ ask
 compare
 [ -z "$differ" ] ||
   fail "these files of $TAG are published already and differ:$differ. A published file is never replaced: release a new version. Nothing was uploaded."
+[ -z "$unfinished" ] ||
+  fail "the upload of these files to $TAG did not finish:$unfinished. Delete each by hand (gh release delete-asset $TAG FILE), then run the failed job again. Nothing was uploaded."
 
 if [ -n "$dry" ]; then
   [ "$releases" -eq 1 ] || echo "would make the release $TAG, not marked Latest"
@@ -110,7 +115,7 @@ fi
 uploaded="${#missing[@]}"
 ask
 compare >/dev/null
-[ "${#missing[@]}" -eq 0 ] && [ -z "$differ" ] ||
+[ "${#missing[@]}" -eq 0 ] && [ -z "$differ$unfinished" ] ||
   fail "after the upload, $TAG does not have every file as it was built. Look at the release before you do anything."
 echo "connector-publish: ok, uploaded $uploaded of ${#all[@]} files to $TAG, and it has them all"
 case "$there" in
