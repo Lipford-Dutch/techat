@@ -235,19 +235,53 @@ defmodule Techat.Uploads.Thumbnails do
 
   defp tried_path, do: Path.join(Techat.Data.dir!(), "thumbnails-tried")
 
+  # Whatever is in the file, it must not stop the command: only ids there can
+  # be, and few enough for one query. 1,000 images that each ended a run are far
+  # more than there will be, and one left out is only tried in its usual place.
   defp tried do
-    case File.read(tried_path()) do
-      {:ok, text} ->
-        for line <- String.split(text), {id, ""} <- [Integer.parse(line)], uniq: true, do: id
+    path = tried_path()
 
-      {:error, _} ->
+    with {:ok, %{type: :regular}} <- File.lstat(path),
+         {:ok, {:ok, text}} <- File.open(path, [:read, :raw, :binary], &:file.read(&1, 65_536)) do
+      last = last_id()
+
+      for(
+        line <- String.split(text, "\n"),
+        {id, ""} <- [Integer.parse(line)],
+        id in 1..last//1,
+        uniq: true,
+        do: id
+      )
+      |> Enum.take(1_000)
+    else
+      {:ok, %{type: :directory}} ->
+        IO.puts(
+          :stderr,
+          "#{path} is a folder, so an image that ends this command cannot be remembered. " <>
+            "Remove that folder."
+        )
+
+        []
+
+      _ ->
         []
     end
   end
 
+  # The file is replaced whole, so a stopped command cannot leave half of one.
   # One that cannot be written (a full disk) is no reason to stop.
   defp note_tried([]), do: File.rm(tried_path())
-  defp note_tried(ids), do: File.write(tried_path(), Enum.map(ids, &"#{&1}\n"))
+
+  defp note_tried(ids) do
+    new = tried_path() <> ".new"
+    # What a command stopped at this point left.
+    File.rm(new)
+
+    with :ok <- File.write(new, Enum.map(ids, &"#{&1}\n"), [:exclusive]),
+         :ok <- File.rename(new, tried_path()),
+         do: :ok,
+         else: (_ -> File.rm(new))
+  end
 
   # A file libvips reads as another size than its header says is not the
   # image it claims to be: not one techat makes a thumbnail of, and never
