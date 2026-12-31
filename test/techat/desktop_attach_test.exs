@@ -165,6 +165,14 @@ defmodule Techat.DesktopAttachTest do
     assert {1, said, _} = attach(ctx, "v1.0.0", env)
     assert said =~ "these may still be on it: #{hd(@files)}. Run this job again."
 
+    # While the list is there, the release counts as finished: nothing else goes.
+    env = %{"SPOIL" => @sums, "FAIL2" => "delete " <> @sums}
+    assert {1, said, asked} = attach(ctx, "v1.0.0", env)
+    assert said =~ "so nothing else was removed. Do not use its desktop files. Delete #{@sums}"
+    assert Enum.filter(asked, &(&1 =~ "delete")) == ["delete " <> @sums]
+    assert on_release(ctx) == Enum.sort(["SHA256SUMS", @sums | @files])
+    File.rm!(Path.join(ctx.release, @sums))
+
     # And that is what it takes.
     assert {0, _, _} = attach(ctx, "v1.0.0")
     assert on_release(ctx) == Enum.sort(["SHA256SUMS", @sums | @files])
@@ -176,8 +184,23 @@ defmodule Techat.DesktopAttachTest do
     File.write!(Path.join([ctx.root, "dist", file]), "second")
 
     assert {0, said, []} = attach(ctx, "v1.0.0")
-    assert said =~ "nothing was changed"
+    assert said =~ "Nothing was changed, and the files of this build were not used."
     assert File.read!(Path.join(ctx.release, file)) == "first " <> file
+    # What the workflow keeps is the release's list, not one of this build.
+    list = File.read!(Path.join(ctx.release, @sums))
+    assert said =~ list
+    assert File.read!(Path.join([ctx.root, "dist", @sums])) == list
+
+    # A list without one of the four, with one twice, or with another file.
+    [one | rest] = String.split(list, "\n", trim: true)
+
+    for lines <- [rest, [one, one | rest], [one, one | tl(rest)], [one <> "x" | rest]] do
+      File.write!(Path.join(ctx.release, @sums), Enum.map(lines, &(&1 <> "\n")))
+      assert {1, said, []} = attach(ctx, "v1.0.0")
+      assert said =~ "do not match it. Nothing was changed."
+    end
+
+    File.write!(Path.join(ctx.release, @sums), list)
 
     File.write!(Path.join(ctx.release, file), "something else")
     assert {1, said, []} = attach(ctx, "v1.0.0")
