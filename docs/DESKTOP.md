@@ -376,7 +376,8 @@ every pull request that changes `desktop/`. The release workflow
 (`release-desktop.yml`) first checks that `tauri.conf.json` and
 `Cargo.toml` carry the version in `VERSION`, and the tag's
 (`scripts/desktop-version-check.sh`), and publishes a pre-release for a tag
-such as `v1.3.0-rc1`.
+such as `v1.3.0-rc1`. The last job adds `SHA256SUMS-desktop`, the checksums
+of the desktop files.
 
 ## Build it yourself
 

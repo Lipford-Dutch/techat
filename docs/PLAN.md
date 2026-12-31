@@ -1705,3 +1705,10 @@ Nothing is open.
   (`git tag v1.1.0 && git push origin v1.1.0`). The release workflow
   refuses a tag that does not match `VERSION` at that commit, and moves the
   image's `latest` only when the tag is the highest release (decision 141).
+  The tag's own runs leave out the acceptance on macOS. So before tagging, start
+  CI by hand on that commit (`gh workflow run CI --ref main`) and read that
+  `accept (macos-latest)` passed for it.
+  Before announcing the release, read its desktop run by job name, `checksums`
+  included. A release without all four desktop files, or without
+  `SHA256SUMS-desktop`, is not finished, and its page does not say so;
+  `gh run rerun RUN --failed` adds what is missing.
