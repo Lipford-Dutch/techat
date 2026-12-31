@@ -2,8 +2,16 @@ name: Docker
 
 # scripts/docker-check.sh: builds the image and runs it with compose.yml as
 # an operator would. Only on ready pull requests that change the image, the
-# release or the check itself, and when started by hand
-# (`gh workflow run Docker --ref <branch>`). Ubuntu only.
+# release or the check itself, when started by hand
+# (`gh workflow run Docker --ref <branch>`), and on main every week. Ubuntu
+# only.
+#
+# The weekly run is there for what the build downloads. It keeps no cache, so
+# it is red when a download has stopped working, before someone who builds
+# techat from source finds out. Do not give this workflow a cache (#258).
+# When it is red it opens an issue, or adds to the one that is open. GitHub
+# turns a schedule off after 60 days without activity in the repository; a
+# commit turns it on again.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -23,9 +31,13 @@ on:
       - scripts/docker-check.sh
       - .github/workflows/docker.yml
   workflow_dispatch:
+  schedule:
+    # Mondays, 06:17 UTC.
+    - cron: "17 6 * * 1"
 
 concurrency:
-  group: docker-${{ github.event.pull_request.number || github.ref }}
+  # The weekly run is by itself, so that one started by hand does not end it.
+  group: docker-${{ github.event_name == 'schedule' && 'weekly' || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -34,9 +46,44 @@ permissions:
 jobs:
   docker-check:
     name: docker-check
-    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
+    # Only a pull request can be a draft.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
+    outputs:
+      said: ${{ steps.said.outputs.said }}
     steps:
       - uses: actions/checkout@v7
-      - run: bash scripts/docker-check.sh
+      # Bash named here stops on a failure in front of the pipe too. The step
+      # has the time limit: past it the job has failed, not been cancelled.
+      - run: bash scripts/docker-check.sh 2>&1 | tee "$RUNNER_TEMP/docker-check.log"
+        shell: bash
+        timeout-minutes: 30
+      - id: said
+        if: failure() && github.event_name == 'schedule'
+        run: |
+          end="end-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          {
+            echo "said<<$end"
+            tail -n 60 "$RUNNER_TEMP/docker-check.log" | cut -c1-500
+            echo "$end"
+          } >>"$GITHUB_OUTPUT"
+
+  # A job of its own, so the build never holds a token that can write.
+  weekly-build-failed:
+    name: open an issue
+    needs: docker-check
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/weekly-build-failed.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SAID: ${{ needs.docker-check.outputs.said }}

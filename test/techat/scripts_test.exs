@@ -42,6 +42,63 @@ defmodule Techat.ScriptsTest do
     assert_passes_only_with(job, last, "\n}\nm12_checks &\nwait $!")
   end
 
+  # `gh` is a stand-in that writes down what it is asked; nothing is sent.
+  describe "weekly-build-failed.sh" do
+    test "opens an issue with the run and the end of the log" do
+      assert {0, [list, create]} = weekly("", "couldn't fetch it\n```\n$(touch x) `y` @someone")
+      assert list =~ "issue|list|--state|open|--author|app/github-actions|"
+
+      assert create ==
+               "issue|create|--title|The weekly image build failed|--body|" <>
+                 "The weekly build of the image from source failed: https://example.com/runs/1\n\n" <>
+                 "The end of its log:\n\n" <>
+                 "    couldn't fetch it\n    ```\n    $(touch x) `y` @someone|"
+    end
+
+    test "adds a comment to the one that is open" do
+      assert {0, [_list, comment]} = weekly("12", "")
+
+      assert comment ==
+               "issue|comment|12|--body|" <>
+                 "The weekly build of the image from source failed: https://example.com/runs/1\n\n" <>
+                 "Its log is there.|"
+    end
+
+    test "is red when GitHub cannot be asked, and opens nothing" do
+      assert {1, [_list]} = weekly("fail", "x")
+    end
+  end
+
+  defp weekly(open, said) do
+    dir = Path.join(System.tmp_dir!(), "techat-scripts-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(dir) end)
+    File.mkdir_p!(dir)
+    gh = Path.join(dir, "gh")
+
+    File.write!(gh, """
+    #!/bin/sh
+    { printf '%s|' "$@"; printf '\\0'; } >>"$ASKED"
+    [ "$2" != list ] || { [ "$OPEN" != fail ] || exit 1; echo "$OPEN"; }
+    """)
+
+    File.chmod!(gh, 0o755)
+    asked = Path.join(dir, "asked")
+
+    {_, status} =
+      System.cmd("/bin/bash", [Path.join(@scripts, "weekly-build-failed.sh")],
+        env: [
+          {"PATH", "#{dir}:#{System.get_env("PATH")}"},
+          {"ASKED", asked},
+          {"OPEN", open},
+          {"SAID", said},
+          {"RUN_URL", "https://example.com/runs/1"}
+        ],
+        stderr_to_stdout: true
+      )
+
+    {status, asked |> File.read!() |> String.split("\0", trim: true)}
+  end
+
   defp assert_passes_only_with(head, pass, rest \\ "") do
     {output, status} = run(head, ~s(: "$never_set") <> rest)
     assert output =~ "never_set: unbound variable"
