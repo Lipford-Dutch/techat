@@ -63,15 +63,18 @@ defmodule Techat.Backup.Archive do
     end
   end
 
-  # What `backup - >file 2>&1` left on Linux up to 1.5.3: the message, then
-  # the rest of the archive. The message alone is a log.
+  # What `backup - >file 2>&1` left on Linux up to 1.5.3: the message, then the
+  # rest of the archive. Not the message alone, which is a log, nor with a whole
+  # archive after it, whose first two bytes are always these.
   defp overwritten?(path) do
-    case File.open(path, [:read, :binary], &IO.binread(&1, 4096)) do
-      {:ok, start} when is_binary(start) ->
-        start =~ ~r/\A([\t -~]+\n)*Backed up / and start =~ ~r/[^\t\n\r -~]/
-
-      _ ->
-        false
+    with {:ok, start} when is_binary(start) <-
+           File.open(path, [:read, :binary], &IO.binread(&1, 4096)),
+         [text] <- Regex.run(~r/\A(?:[\t -~]+\n)+/, start),
+         rest = binary_part(start, byte_size(text), byte_size(start) - byte_size(text)) do
+      text =~ ~r/^Backed up /m and rest =~ ~r/[\x00-\x08\x0E-\x1F]/ and
+        not String.starts_with?(rest, <<0x1F, 0x8B>>)
+    else
+      _ -> false
     end
   end
 

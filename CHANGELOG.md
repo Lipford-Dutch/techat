@@ -11,6 +11,10 @@ check one: `tar -tzf FILE` must list its files. If it does not, make a new
 backup now. `head -c 10 FILE` shows `Backed up ` instead of unreadable
 bytes.
 
+If you make backups with `backup - >> file` outside Docker on Linux, change
+it to a new file each time. The file now keeps every backup, and `restore`
+reads only the first one in it.
+
 ### Added
 
 - A release lists the checksums of the desktop installers in `SHA256SUMS-desktop`.

@@ -734,9 +734,18 @@ defmodule Techat.BackupTest do
         )
       end
 
-      # A log of such messages is not a backup at all.
-      File.write!(file, String.duplicate(said, 100))
-      refused(ctx, file, "it is not a techat backup (not a .tar.gz file)")
+      # A log of such messages is no backup, nor is one with a whole backup after it.
+      accented = "Backed up 1 member, 1 room, 0 messages and 0 uploads to /b/é.tar.gz.\n"
+
+      for other <- [
+            String.duplicate(said, 100),
+            said <> accented,
+            [said, whole],
+            [accented, whole]
+          ] do
+        File.write!(file, other)
+        refused(ctx, file, "it is not a techat backup (not a .tar.gz file)")
+      end
     end
 
     test "a damaged database, even with a manifest that matches it", ctx do
