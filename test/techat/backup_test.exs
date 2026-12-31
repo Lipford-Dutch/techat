@@ -837,6 +837,63 @@ defmodule Techat.BackupTest do
       assert day(ctx.dir) == "day one"
     end
 
+    # A gzip stream ends with eight bytes: the checksum and the length of what it
+    # holds. A field in its header may have any bytes, so also those, and after
+    # them what looks like a backup.
+    test "a backup ends where its stream does, not where the same bytes stand before", ctx do
+      alias Techat.Backup.Parts
+      [one | _] = ctx.backups
+
+      # A small one, so that all of it is read at once.
+      File.write!(Path.join(ctx.dir, "push_keys.json"), "{}")
+      File.write!(Path.join(ctx.dir, "secret_key_base"), "small")
+      small = Path.join(ctx.root, "small.tar.gz")
+      {:ok, _} = Backup.create(ctx.dir, small)
+      tar = small |> File.read!() |> :zlib.gunzip()
+
+      # The same backup with bytes after its files, which nothing reads, as a
+      # stream without its end, and that end.
+      stream = fn more ->
+        held = tar <> more
+        z = :zlib.open()
+        :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+        packed = :zlib.deflate(z, held, :finish)
+        ending = <<:erlang.crc32(held)::little-32, byte_size(held)::little-32>>
+        field = ending <> :zlib.gzip("manifest.json\0")
+        header = <<0x1F, 0x8B, 8, 4, 0::48, byte_size(field)::little-16>>
+        {IO.iodata_to_binary([header, field, packed]), ending}
+      end
+
+      {cut, ending} = stream.("")
+      size = byte_size(cut) + 8
+      assert size < 65_536
+      File.write!(ctx.all, [cut, ending, one])
+      assert {[%{at: 0, size: ^size}, %{at: ^size}], :end} = Parts.list(ctx.all)
+
+      for {n, holds} <- [{1, "small"}, {2, "day one"}] do
+        assert {:ok, _} = Backup.restore(ctx.all, ctx.dir, force: true, backup: n)
+        assert day(ctx.dir) == holds
+      end
+
+      # Now without its end, and as long as what is read of a file at once: all
+      # it holds has come out by then, and the stream has not ended.
+      random = :crypto.strong_rand_bytes(65_536)
+
+      cut =
+        Enum.reduce_while(1..20, 65_536 - byte_size(cut), fn _, length ->
+          {cut, _} = stream.(binary_part(random, 0, length))
+          over = byte_size(cut) - 65_536
+          if over == 0, do: {:halt, cut}, else: {:cont, length - over}
+        end)
+
+      assert byte_size(cut) == 65_536
+
+      for more <- ["", one] do
+        only(ctx, [cut, more], [nil, 1])
+        assert Parts.list(ctx.all) == {[], :damaged}
+      end
+    end
+
     test "only lines of text may stand between two", ctx do
       [one, two, _] = ctx.backups
       alias Techat.Backup.Parts
