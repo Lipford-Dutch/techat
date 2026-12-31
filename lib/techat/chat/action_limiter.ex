@@ -3,8 +3,7 @@ defmodule Techat.Chat.ActionLimiter do
   How often one member may do the small things a page can repeat in a loop:
   say they are typing (at most 10 in any 10 seconds, across all their
   windows), look up members for `@` completion (30 in any 10 seconds) and
-  start or reopen a direct message (at most 20 in any 60 seconds), and add
-  an agent or make it a new token (`agent`, at most 20 in any 60 seconds),
+  start or reopen a direct message (at most 20 in any 60 seconds),
   ask an agent to start work (`work`, 20 in 60 seconds), make a
   connector token (`connector`, 20 in 60 seconds), make a personal access
   token (`token`, 20 in 60 seconds) and turn notifications
@@ -29,7 +28,6 @@ defmodule Techat.Chat.ActionLimiter do
     typing: {10, 10},
     search: {30, 10},
     direct: {20, 60},
-    agent: {20, 60},
     work: {20, 60},
     connector: {20, 60},
     token: {20, 60},
