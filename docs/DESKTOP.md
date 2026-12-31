@@ -9,6 +9,11 @@ Choose the installer for your computer from the
 There are installers for macOS on Apple silicon, Windows x64 and Linux
 amd64 (.deb and AppImage). There is no installer for Intel Macs.
 
+From 1.5.4, download `SHA256SUMS-desktop` from the same release to check
+your installer. Find its filename in the list and compare the SHA-256
+checksum beside it with the one for your download. If they differ, do
+not run the installer.
+
 For a shared chat, ask the person who invited you for the server address.
 Open the invite link in your browser to join. Then use the server address
 in the app and sign in.
@@ -376,8 +381,8 @@ every pull request that changes `desktop/`. The release workflow
 (`release-desktop.yml`) first checks that `tauri.conf.json` and
 `Cargo.toml` carry the version in `VERSION`, and the tag's
 (`scripts/desktop-version-check.sh`), and publishes a pre-release for a tag
-such as `v1.3.0-rc1`. The last job adds `SHA256SUMS-desktop`, the checksums
-of the desktop files.
+such as `v1.3.0-rc1`. From 1.5.4, the last job adds the checksums of the
+desktop files in `SHA256SUMS-desktop`.
 
 ## Build it yourself
 
