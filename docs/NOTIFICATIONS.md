@@ -142,9 +142,11 @@ address. techat sends nothing else to anyone.
 - The key pair (VAPID, P-256) is made on the first start and kept in
   `push_keys.json` in the data folder, mode 0600. Back it up with the
   database: without it, every device must turn notifications on again.
-- `techatctl push-keys` prints the public key (from a source checkout,
-  `mix techat.push.keys`). With `--rotate` it makes a new pair and removes every device (they were subscribed
-  with the old key); each person turns notifications on again.
+- To print the public key, run `docker compose exec techat techatctl push-keys`
+  in Docker, `bin/techatctl push-keys` in the [release folder](DEPLOY.md#techatctl)
+  or `mix techat.push.keys` in a source checkout. Adding `--rotate` makes
+  a new pair and removes every device subscribed with the old key.
+  Each person must turn notifications on again.
 - A device the push service reports gone (404 or 410), or whose keys cannot
   be used, is removed at once; a device that keeps failing otherwise is
   removed after a week. A device goes with its sign-in, which ends after 30

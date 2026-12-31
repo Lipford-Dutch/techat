@@ -157,9 +157,22 @@ say which lines to set. After changing `.env`, apply it with
 
 ### techatctl
 
-Every operator task runs inside the container, with
-`docker compose exec techat techatctl ...` (add `-T` when you pipe into or
-out of it):
+Choose the command for your install. For example, to list members:
+
+- **Docker**: in the folder with `compose.yml`, run
+  `docker compose exec techat techatctl members list`. Add `-T` after
+  `exec` when piping input or output. To restore a backup, follow the
+  [restore steps](#restore-for-real) instead.
+- **Release outside Docker**: in the release folder, run
+  `bin/techatctl members list` as the server user. Use the same environment
+  as the server, including `TECHAT_DATA`. `invite` and `reset-link` print
+  a link made from the server's [address settings](CONFIG.md#the-address).
+  Without `PHX_HOST` the link says `localhost` and works only on that machine.
+  For `bin/techatctl backup -`, send the backup to a new file with `>`,
+  or into a pipe. Do not use `>>`: on Linux it replaces what the file holds.
+
+For other commands, replace `members list` with the words after
+`techatctl` in the table.
 
 | Command | What it does |
 |---|---|
@@ -424,12 +437,28 @@ request timeout above 25 seconds.
 
 ## 4. Update, and roll back
 
-Back up before every update. Updating runs the new version's database
-migrations, and an older version cannot read a database a newer one has
-changed, so the way back is the backup you took just before.
+### Keep the image you are running
+
+Before each update, give the running image a second name so you can
+[go back](#roll-back) without rebuilding it. This name and the backup file
+below are reused on the next update.
 
 ```bash
 cd techat
+docker tag "$(docker compose images -q techat)" techat:before-update
+docker run --rm --entrypoint cat techat:before-update /app/releases/start_erl.data
+```
+
+The second number is the techat version. Check that it is the version
+you want to keep. Docker lists the image at about 237 MB. In our tests,
+102 to 134 MB of that was its own. The rest was shared with other images.
+
+### Back up before updating
+
+Keep a backup even if you kept the image. The image holds the program.
+The backup holds your messages and files.
+
+```bash
 (
   umask 077 && mkdir -p backups &&
   docker compose exec -T techat techatctl backup - > backups/before-update.tar.gz
@@ -493,7 +522,9 @@ terminal.
 
 #### Start the update
 
-Run these commands in the updated folder:
+In the updated folder, edit `.env` if you use one. **Remove
+`TECHAT_IMAGE=techat:before-update` before building.** Otherwise the new
+build overwrites the image you kept. Then run:
 
 ```bash
 docker compose up -d --build
@@ -515,32 +546,103 @@ docker compose exec techat techatctl uploads thumbnails
 
 ### Roll back
 
-Go back to the old version and restore the backup taken before the update.
-The restore replaces everything written since that backup.
+If a restore was interrupted, finish or undo it with the version you run now before you go back.
 
-The old version will not start on the data the new one migrated, and
-neither will its `techatctl` commands, except `backup` and `restore`. Each
-stops with one sentence and exit status 1, having changed nothing:
+Whether you need a restore depends on whether the database changed
+between the two versions.
+
+- **Between 1.4.0, 1.5.0, 1.5.1, 1.5.2 and 1.5.3** it did not. Start the
+  old version without restoring. You keep messages and files added since
+  the update.
+- **1.1.0, 1.2.0, 1.3.0 and 1.4.0 each changed it.** To go back to a
+  version before one of these, restore.
+- **For releases after 1.5.3**, read the [release notes](changelog.md)
+  of every release after the version you want to return to, up to the one
+  you run now. Go back without a restore only if each says there is no
+  database migration.
+
+To restore, use the backup you made before updating. **This replaces
+everything written since that backup.** If you need to keep that, back up
+the current data first, under another file name. An older version that
+lacks those database changes refuses that copy (“it was made by a newer
+version of techat”). Only a version that knows all its database changes
+can restore it.
+
+If you start an older version (1.2.0 or later) on data a newer one has
+changed, it stops without changing anything and says:
 
 ```
 This data folder was last opened by a newer techat (its database is at 20261221180000, this techat knows up to 20261130113622). Install that version or newer, or restore a backup taken before the update; `techatctl backup` still works here, to keep a copy of this folder first.
 ```
 
-The numbers are the newest database migration each knows. So restore
-first, as below, or go forward again. The old version's `techatctl backup`
-copies the migrated folder as it is, so you can keep what was written
-since the update before the restore replaces it; only a techat at least
-as new as that data can restore that copy (the old one refuses it).
+The numbers are the newest database change each version knows. Restore
+the backup as below, or start the newer version again. To keep a copy of
+the current data first, run
+`docker compose run --rm -T techat techatctl backup - > backups/after-update.tar.gz`
+with the same `TECHAT_IMAGE` setting you started it with. 1.0.0 and 1.1.0
+do not check this, so never start them on data from a later version
+without restoring.
+
+Going back from 1.5.3 without a restore was tested with 1.5.2 and 1.4.0
+built from source, and with a kept 1.5.2 image. The 1.4.0 test used a
+newer build tool to build the image.
+
+#### Use the image you kept
+
+Run these commands from the folder with `compose.yml` and your
+`backups` folder. If you updated from a zip, use the old folder.
+Choose **one** of the following two paths.
+
+**Without a restore**, stop techat and start the kept image:
+
+```bash
+docker compose stop techat
+TECHAT_IMAGE=techat:before-update docker compose up -d --no-build
+```
+
+**With a restore**, stop the server first. The old version must do the
+restore. From 1.2.0 on, use `--keep-connections` on the original server
+to keep webhooks and push notifications working. Omit that flag on
+earlier versions.
+
+```bash
+docker compose stop techat
+TECHAT_IMAGE=techat:before-update docker compose run --rm -T techat techatctl restore - --force --keep-connections < backups/before-update.tar.gz &&
+  TECHAT_IMAGE=techat:before-update docker compose up -d --no-build
+```
+
+If the restore fails, leave the server stopped and read
+[Restore for real](#restore-for-real). After a successful start, wait
+for `healthy` in `docker compose ps` and check recent messages and files.
+
+**To stay on the old version**, edit `.env` beside `compose.yml`. Set
+`TECHAT_IMAGE=techat:before-update` on its own line, replacing any
+existing `TECHAT_IMAGE` line. The setting on the command line lasts for
+one command only. Without the file setting, a plain `docker compose up -d`
+can put the newer version back.
+
+Before the [next update](#start-the-update), remove that line so the build
+does not overwrite the kept image. Once you are running the new version
+and no longer need the old image, remove its name with
+`docker rmi techat:before-update`.
+
+#### Rebuild the old version if you did not keep an image
+
+This works for 1.5.0 and later. 1.4.0 no longer builds from source, and
+earlier versions use the same build tool. If you have no image of them,
+go back to 1.5.0 instead. It uses the same database as 1.4.0.
 
 For Git, run `git checkout "$(cat backups/before-update.commit)"`. For a zip,
 return to the old folder. If you are rebuilding 1.5.1 or 1.5.2 after an
 update with `umask 077` left on, first run
 `chmod -R a+rX assets config lib priv rel`.
 
-Run `docker compose build techat`. Keep this order: the old version must
-do the restore, and the server must be stopped. From 1.2.0 on, use
-`--keep-connections` so webhooks and push notifications keep working on
-the original server. Omit that flag on earlier versions.
+Remove any `TECHAT_IMAGE=techat:before-update` line from `.env`. Run
+`docker compose build techat` **before stopping the server**. If the
+build fails, stop here. The running server stays up.
+
+If the build succeeds and no restore is needed, run `docker compose up -d`.
+If you need to restore, use the old build with the server stopped:
 
 ```bash
 docker compose stop techat
@@ -548,7 +650,8 @@ docker compose run --rm -T techat techatctl restore - --force --keep-connections
   docker compose up -d
 ```
 
-Check the restored messages and files. See [Restore for real](#restore-for-real)
+If the restore fails, leave the server stopped. On success, check the
+restored messages and files. See [Restore for real](#restore-for-real)
 for where techat keeps the replaced data and when to remove it.
 
 ## 5. Back up on a schedule, and practise a restore

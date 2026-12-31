@@ -45,6 +45,7 @@ highlight behind it. The page then says "These are older messages." with
 thread** does the same in its thread.
 
 If you search too fast, techat asks you to wait a few seconds. Search is built
-into the same SQLite file as everything else; an operator who suspects the
-index has drifted can rebuild it with `techatctl search rebuild`, as
-[Deploying](../DEPLOY.md) shows.
+into the same SQLite file as everything else. If results are missing, the
+person running the server can rebuild the index with
+`docker compose exec techat techatctl search rebuild` in Docker or
+`bin/techatctl search rebuild` in the [release folder](../DEPLOY.md#techatctl).

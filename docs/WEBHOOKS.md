@@ -159,8 +159,8 @@ a redirect.
 
 A restored copy, such as a staging machine or a restore drill, must not
 send to the apps the original talks to, nor to people's phones: it has the
-same push keys and devices. So `techatctl restore` and `mix techat.restore`
-pause outbound webhooks and push notifications in the restored database.
+same push keys and devices. By default, [restoring a backup](DEPLOY.md#restore-for-real)
+pauses outbound webhooks and push notifications in the restored database.
 Until an owner resumes them, nothing is sent, and **Connections** says so:
 
 > Outbound webhooks and push notifications are paused because this copy
@@ -173,9 +173,12 @@ To turn them back on, press **Resume** there, or run:
 docker compose exec techat techatctl outbound resume
 ```
 
-`techatctl outbound status` prints the instance id and whether outbound
-webhooks and push notifications are paused. `techatctl outbound pause` pauses them by hand,
-as does **Pause sending** at the bottom of **Connections** while nothing is paused
+Outside Docker, run `bin/techatctl outbound resume` in the
+[release folder](DEPLOY.md#techatctl) as the server user with the server's settings.
+In either command, replace `resume` with `status` to print the instance id
+and see whether outbound webhooks and push notifications are paused.
+Replace it with `pause` to pause them, or choose **Pause sending** at
+the bottom of **Connections** while nothing is paused
 (connected apps have their own **Pause**, each). Restoring
 onto the machine that will replace the original? Pass `--keep-connections`
 to `restore` to leave webhooks as they were in the backup. An owner's token

@@ -126,12 +126,15 @@ another machine, set `GOOS` (`linux`, `darwin` or `windows`) and `GOARCH` (`amd6
    ```
 
    On a computer with no browser, whoever runs the techat server can make
-   the token for you instead, and it prints only the token:
-   `techatctl connector add --owner you@example.com --name laptop` (in
-   Docker, `docker compose exec techat techatctl connector add …`; from a
-   clone, `mix techat.connector add …`). `techatctl connector list --owner
-   EMAIL` and `techatctl connector revoke ID --owner EMAIL` do what the page
-   does.
+   the token for you instead. From the [release folder](DEPLOY.md#techatctl),
+   run `bin/techatctl connector add --owner you@example.com --name laptop`
+   as the server user with the server's settings. It prints only the token.
+   To list or revoke tokens, replace `add` and its arguments with
+   `list --owner EMAIL` or `revoke ID --owner EMAIL`.
+
+   In Docker, replace `bin/techatctl` with `docker compose exec -T techat techatctl`.
+   From a source checkout, replace `bin/techatctl connector` with
+   `mix techat.connector`.
 
    That is the folder `init` writes to on Linux. On macOS, or with
    `XDG_CONFIG_HOME` set, put the file in the folder step 2 names instead

@@ -65,7 +65,7 @@ container on that network is trusted with
 
 | Variable | Default | What it does |
 |---|---|---|
-| `TECHAT_DATA` | `/data` in the Docker image; required elsewhere | The folder that holds everything techat stores: the database `techat.db`, uploaded files in `uploads/`, files still uploading in `tmp/` (emptied at each start), the generated `secret_key_base` and the push keys `push_keys.json`. Back this folder up with `techatctl backup`, never by copying it while techat runs. |
+| `TECHAT_DATA` | `/data` in the Docker image; required elsewhere | The folder that holds everything techat stores: the database `techat.db`, uploaded files in `uploads/`, files still uploading in `tmp/` (emptied at each start), the generated `secret_key_base` and the push keys `push_keys.json`. Use the [backup command](DEPLOY.md#4-update-and-roll-back) instead of copying the folder while techat runs. |
 | `SECRET_KEY_BASE` | made on first start | The key that signs session cookies, at least 64 characters (`openssl rand -base64 48` makes one). Unset, techat makes one on its first start and keeps it in `secret_key_base` in the data folder, readable by its owner only, so a Docker install needs no secret pasted anywhere. Set, it is used as it is and nothing is written. Changing it signs everyone out. |
 | `POOL_SIZE` | `5` | Database connections, from 1 to 100. SQLite takes one writer at a time, so more rarely helps. |
 
@@ -113,7 +113,8 @@ JPEG or WebP keeps only its orientation); other files are stored as uploaded. HE
 HEIF photos are refused. Stripping reads a file into memory whole, so with
 `TECHAT_MAX_UPLOAD_MB` raised above 64, an image over 64 MB is stored as
 uploaded, metadata included. Files stored before stripping existed (or before
-it covered WebP) are stripped by `techatctl uploads strip`, which says how many
+it covered WebP) are stripped by [the release command](DEPLOY.md#techatctl)
+`bin/techatctl uploads strip`, which says how many
 it changed and also corrects the stored width and height of a photo turned a
 quarter by its orientation. A deactivated member's photo and files stay
 available to the members who could already see them.
@@ -133,7 +134,7 @@ system, the release's start script sets `MALLOC_MMAP_THRESHOLD_=131072` and
 `MALLOC_ARENA_MAX=2` (Linux) and `MallocLargeCache=0` (macOS). Set any of
 them yourself to override it.
 Images stored before thumbnails existed show their
-original until `techatctl uploads thumbnails` (or `mix
+original until [`bin/techatctl uploads thumbnails`](DEPLOY.md#techatctl) (or `mix
 techat.uploads.thumbnails`) makes theirs; it can run while the chat runs,
 and again, and says how many it made and, of the rest, how many were too
 large, not an image it makes a thumbnail of, missing their file, or
