@@ -191,7 +191,7 @@ For other commands, replace `members list` with the words after
 | `techatctl agent revoke ID` | Revokes an agent |
 | `techatctl search rebuild` | Rebuilds the search index |
 | `techatctl uploads strip` | Removes location, camera and other metadata from JPEG, PNG and WebP files stored before techat removed it on upload; says how many it changed |
-| `techatctl uploads thumbnails` | Makes thumbnails, one at a time, for images attached before techat made them and for images set aside after a crash: techat does not try those again by itself, and they show "No preview" until you run this. It works while techat runs; with techat stopped, it also makes those still waiting. Says how many it made and, of the rest, how many were too large, not an image it makes a thumbnail of, missing their file, or failed. Running it again makes only what is missing |
+| `techatctl uploads thumbnails` | Makes thumbnails, one at a time, for images attached before techat made them and for images set aside after a crash: techat does not try those again by itself, and they show "No preview" until you run this. It works while techat runs; with techat stopped, it also makes those still waiting. Says how many it made and, of the rest, how many were too large, not an image it makes a thumbnail of, missing their file, or failed. Running it again makes only what is missing. See [If the thumbnail command stops](#if-the-thumbnail-command-stops) |
 | `techatctl push-keys [--rotate]` | Prints the push public key; `--rotate` makes a new pair and removes every device, so each person turns notifications on again |
 | `techatctl backup FILE` | Backs up everything; `-` writes to standard output |
 | `techatctl restore FILE [--force] [--keep-connections] [--backup N]` | Restores a backup; `-` reads standard input. Stop techat first. `--backup` says which one, when the file holds several. Outbound webhooks and push notifications are paused afterwards unless `--keep-connections` |
@@ -546,6 +546,36 @@ them once the new version runs (it is safe while people use it):
 ```bash
 docker compose exec techat techatctl uploads thumbnails
 ```
+
+#### If the thumbnail command stops
+
+If the command stops without a message while making a preview, **run it
+again**. The previews it finished are still there. The next run makes the
+other missing previews first, even if you stopped the command yourself.
+
+Before trying the interrupted image again, the command prints its name
+and upload number on standard error. Here is one example.
+
+```text
+The others are done. Now "photo.png" (upload 2) again: an earlier run ended while it made this preview.
+```
+
+If it stops again, you get no summary. A completed run counts only the
+previews it made on that run. A missing file counts once under
+`File missing` and drops out of later counts.
+
+#### If techat names the install folder and stops
+
+If the message says “This install of techat is damaged”, install the
+same version again.
+
+Outside Docker, if the message says “This techat cannot use the database
+migrations”, look at the path it gives. If a folder name contains a
+backslash (`\`), move the installation to a path without one and start
+techat there. Brackets and braces are fine from 1.5.4.
+
+In either case, leave your data folder in place. If you use `TECHAT_DATA`,
+keep it pointing there.
 
 ### Roll back
 
