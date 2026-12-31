@@ -81,12 +81,15 @@ they see open rooms again, and can make rooms, add agents and make tokens.
 ## From the terminal
 
 For a release outside Docker, run these commands from the release folder
-as the server user, with `TECHAT_DATA` set to the server's data folder.
+as the server user, with `TECHAT_DATA` and the server's other settings,
+such as `PHX_HOST`, set as they are for the server. The invite link uses
+that address.
+
 With Docker, run them from the folder containing `compose.yml` and replace
 `bin/techatctl` with `docker compose exec techat techatctl`.
 
 ```bash
-bin/techatctl invite --guest --rooms client-acme,general   # a guest invite link for those rooms
+bin/techatctl invite --guest --rooms client-acme,general   # Both rooms must exist and neither can be archived, or no invite is made.
 bin/techatctl members guest --email cleo@example.com      # make a member a guest
 bin/techatctl members member --email cleo@example.com     # make a guest a member
 ```
