@@ -1,30 +1,31 @@
 name: Release
 
-# Runs when a maintainer pushes a version tag (v1.0.0), or by hand for a tag
-# that already exists. Never on a pull request, so no pull request ever
-# runs with the token that can publish. The first job checks the tag
-# (scripts/release-tag.sh): a version tag that exists and matches the
-# VERSION file, or nothing runs; `latest` moves only to the highest
-# release, never to an older one or a pre-release.
+# Publishes when a maintainer pushes a version tag (v1.0.0), and only then.
+# Never on a pull request, so no pull request ever runs with the token that
+# can publish. The first job checks the tag (scripts/release-tag.sh): a
+# version tag that exists and matches the VERSION file, or nothing runs; the
+# image's `latest` moves only to the highest release, never to an older one or
+# a pre-release.
+#
+# Which job may write: `publish` puts the connector's files on the release and
+# builds nothing, and `image` pushes the image. Every other job can only read.
+# A published file is never replaced (scripts/connector-publish.sh), and the
+# release is not marked Latest: a person does that (docs/PLAN.md).
+#
+# Started by hand it is a dry run, on whatever it is started: it tests, builds
+# and signs the connector, and then asks GitHub about the newest release what
+# `publish` would ask, and publishes nothing.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "An existing tag to build and publish, like v1.0.0"
-        required: true
-        type: string
 
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
   contents: read
-
-env:
-  TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
   tag:
@@ -34,22 +35,31 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
       latest: ${{ steps.check.outputs.latest }}
+      tag: v${{ steps.check.outputs.version }}
     steps:
       # The default branch's script and every tag, so a ref given by hand
-      # cannot bring its own checker.
+      # cannot bring its own checker. A dry run has no tag to check.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.event_name == 'push' && github.event.repository.default_branch || github.sha }}
 
       - id: check
-        run: bash scripts/release-tag.sh "$TAG" >> "$GITHUB_OUTPUT"
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT" = push ]; then
+            bash scripts/release-tag.sh "$TAG" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+          fi
 
   tests:
     needs: tag
     uses: ./.github/workflows/ci.yml
     with:
-      checkout_ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
+      checkout_ref: ${{ github.sha }}
 
   connector-windows:
     name: sign Windows connector (${{ matrix.arch }})
@@ -66,7 +76,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ env.TAG }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-go@v6
         with:
           go-version-file: connector/go.mod
@@ -76,7 +86,8 @@ jobs:
         env:
           GOARCH: ${{ matrix.arch }}
           CGO_ENABLED: "0"
-        run: go build -trimpath -ldflags "-s -w -X main.version=$env:TAG" -o ../dist/techat-connector.exe .
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=$env:TAG" -o ../dist/techat-connector.exe .
       - name: Log in to Azure
         run: az login --service-principal -u $env:AZURE_CLIENT_ID -p $env:AZURE_CLIENT_SECRET --tenant $env:AZURE_TENANT_ID --allow-no-subscriptions --output none
       - uses: azure/artifact-signing-action@v2
@@ -105,12 +116,16 @@ jobs:
     needs: [tag, connector-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    permissions:
-      contents: write # attach the files to the release
+    outputs:
+      artifact: ${{ steps.keep.outputs.artifact-id }}
+      sha: ${{ steps.commit.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ env.TAG }}
+          ref: ${{ github.sha }}
+
+      - id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # Go as mise.toml pins it, and nothing else.
       - uses: jdx/mise-action@v5
@@ -124,34 +139,74 @@ jobs:
           path: dist
 
       - name: Build for Linux and macOS, amd64 and arm64
-        working-directory: connector
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
         run: |
-          mkdir -p ../dist
-          for os in linux darwin; do
-            for arch in amd64 arm64; do
-              CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
-                -ldflags "-s -w -X main.version=$TAG" \
-                -o "../dist/techat-connector-$os-$arch" .
-            done
-          done
-          cd ../dist
-          test -f techat-connector-windows-amd64.zip
-          test -f techat-connector-windows-arm64.zip
+          bash scripts/connector-build.sh "$TAG" dist
+          cd dist
           sha256sum techat-connector-* > SHA256SUMS && cat SHA256SUMS
 
-      - name: Attach to the release
+      # What `publish` uploads, also when only that job is run again.
+      - id: keep
+        uses: actions/upload-artifact@v4
+        with:
+          name: connector-files
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: publish the connector
+    if: github.event_name == 'push'
+    needs: connector
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # make the release and upload; this job builds nothing
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.connector.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.connector.outputs.artifact }}
+          merge-multiple: true
+          path: files
+
+      - name: Upload what is missing, and replace nothing
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          flags=()
-          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
-          gh release view "$TAG" >/dev/null 2>&1 ||
-            gh release create "$TAG" --verify-tag "${flags[@]}" --title "$TAG" --notes "techat $TAG. See docs/DEPLOY.md to install or update." ||
-            gh release view "$TAG" >/dev/null 2>&1
-          gh release upload "$TAG" dist/* --clobber
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ needs.connector.outputs.sha }}
+        run: bash scripts/connector-publish.sh files
+
+  rehearse:
+    name: rehearse publishing
+    if: github.event_name == 'workflow_dispatch'
+    needs: connector
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.connector.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.connector.outputs.artifact }}
+          merge-multiple: true
+          path: files
+
+      - name: Ask what publishing asks, about the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/connector-rehearse.sh files
 
   image:
     name: Docker image
+    if: github.event_name == 'push'
     needs: [tag, tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -161,7 +216,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ env.TAG }}
+          ref: ${{ github.sha }}
 
       # arm64 is built under emulation on the amd64 runner.
       - uses: docker/setup-qemu-action@v4
@@ -178,7 +233,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/techat
           tags: |
-            type=raw,value=${{ env.TAG }}
+            type=raw,value=${{ github.ref_name }}
             type=raw,value=latest,enable=${{ needs.tag.outputs.latest == 'true' }}
           labels: |
             org.opencontainers.image.version=${{ needs.tag.outputs.version }}

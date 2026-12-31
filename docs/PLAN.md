@@ -1440,6 +1440,7 @@ Decided in M12 (2026-11-30):
     (run by `accept.sh`) checks it against a scratch repository. Before
     this, the image job had no check and always moved `latest`, so a
     branch name or an older tag started by hand replaced it.
+    Since #272 a run by hand publishes nothing.
 142. **Restore prints only its own lines.** A backup's database is a
     `VACUUM INTO` copy, in rollback-journal mode; the restore's pool of two
     connections both tried to switch it to WAL as they connected, and the
@@ -1712,3 +1713,26 @@ Nothing is open.
   included. A release without all four desktop files, or without
   `SHA256SUMS-desktop`, is not finished, and its page does not say so;
   `gh run rerun RUN --failed` adds what is missing.
+- **Marking it Latest.** Both release workflows make the release without the
+  Latest mark: until its desktop files are there it is not whole, and the
+  desktop app's update check and the install commands in `README.md` and
+  `docs/DEPLOY.md` go by that mark. When all twelve files are there (the
+  connector's six and `SHA256SUMS`, the four desktop files and
+  `SHA256SUMS-desktop`), open the desktop files, then run
+  `gh release edit vX.Y.Z --latest`. Never for a pre-release. Until then
+  everybody is led to the version before, which is whole.
+- **The image's `latest` tag does not wait for that.** It moves when the image
+  is pushed, and the image is whole by then. Look at this again on the day the
+  image is made public (#280): `latest` should then move only when a person
+  marks the release.
+- **Published files are never replaced.** `release.yml` builds the connector in
+  a job that can only read. Its `publish` job uploads what is missing, leaves
+  what is there and the same, and stops before any upload when a file differs
+  or the tag was moved (`scripts/connector-publish.sh`). When it failed, use
+  **Re-run failed jobs**: that takes the files that were built first. A
+  complete second run builds the same Linux and macOS files again, byte for
+  byte, but never the same Windows ones, which carry the time they were
+  signed, so it stops. The answer to a bad file is a new version.
+- **A dry run of `release.yml`**: `gh workflow run release.yml --ref BRANCH`. It
+  tests, builds and signs, and asks GitHub about the newest release what
+  `publish` would ask. It publishes nothing, whatever it is started on.

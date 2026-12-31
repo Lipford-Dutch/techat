@@ -11,6 +11,8 @@ on:
         required: false
         default: ""
 
+# A release is made without being marked Latest: a person does that once all of
+# its files are there and opened (docs/PLAN.md, "Cutting a release").
 permissions:
   contents: write
 
@@ -229,7 +231,7 @@ jobs:
               # A pre-release tag (v1.3.0-rc1) makes a pre-release, as release.yml does.
               PRE=()
               case "$TAG" in *-*) PRE=(--prerelease) ;; esac
-              gh release create "$TAG" "$OUT_DMG" -R "$GITHUB_REPOSITORY" --title "techat $TAG" --generate-notes ${PRE[@]+"${PRE[@]}"} ||
+              gh release create "$TAG" "$OUT_DMG" -R "$GITHUB_REPOSITORY" --title "techat $TAG" --latest=false --generate-notes ${PRE[@]+"${PRE[@]}"} ||
                 gh release upload "$TAG" "$OUT_DMG" -R "$GITHUB_REPOSITORY" --clobber
             fi
           fi
@@ -404,7 +406,7 @@ jobs:
               # A pre-release tag (v1.3.0-rc1) makes a pre-release, as release.yml does.
               $pre = @()
               if ($tag -like "*-*") { $pre = @("--prerelease") }
-              gh release create $tag "dist\$env:SETUP" -R $env:GITHUB_REPOSITORY --title "techat $tag" --generate-notes @pre
+              gh release create $tag "dist\$env:SETUP" -R $env:GITHUB_REPOSITORY --title "techat $tag" --latest=false --generate-notes @pre
               if ($LASTEXITCODE -ne 0) {
                 gh release upload $tag "dist\$env:SETUP" -R $env:GITHUB_REPOSITORY --clobber
               }
@@ -537,7 +539,7 @@ jobs:
               # A pre-release tag (v1.3.0-rc1) makes a pre-release, as release.yml does.
               PRE=()
               case "$TAG" in *-*) PRE=(--prerelease) ;; esac
-              gh release create "$TAG" "$IMAGE" "$DEB" -R "$GITHUB_REPOSITORY" --title "techat $TAG" --generate-notes ${PRE[@]+"${PRE[@]}"} ||
+              gh release create "$TAG" "$IMAGE" "$DEB" -R "$GITHUB_REPOSITORY" --title "techat $TAG" --latest=false --generate-notes ${PRE[@]+"${PRE[@]}"} ||
                 gh release upload "$TAG" "$IMAGE" "$DEB" -R "$GITHUB_REPOSITORY" --clobber
             fi
           fi
