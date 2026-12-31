@@ -34,7 +34,10 @@ curl -sS -H "Authorization: Bearer $TOKEN" "$TECHAT/api/rooms"
 
 Use **Add token** under **Tokens and access** or run these commands on the
 server. Use the agent ID from `mix techat.agent list` and its owner's email.
-In a release, use `techatctl agent` in place of `mix techat.agent`.
+The examples below use a source checkout. In Docker, replace
+`mix techat.agent` with `docker compose exec -T techat techatctl agent`.
+For a [release outside Docker](DEPLOY.md#techatctl), use
+`bin/techatctl agent` from the release folder with the server's settings.
 
 ```bash
 NEW_TOKEN=$(mix techat.agent token add 42 --owner sam@example.com --name macbook-air)
@@ -67,11 +70,14 @@ The token (`tcp_` and 43 characters) is shown once and only its digest is
 kept. It sees only what its person sees in the browser, and posts as
 them. Revoking it there, or the person being deactivated, ends
 it at once. **Rotate** gives a token a new value, keeping its name and
-scopes; the old value stops working at once. A person has at most 20. The
-same from the command line: `techatctl token add --owner EMAIL --name NAME
-[--scopes read,write,admin,start_agents]`, `token list`, `token rotate ID`
-and `token revoke ID` (each with `--owner EMAIL`); `add` and `rotate` print
-only the token.
+scopes; the old value stops working at once. A person has at most 20.
+
+From the [release folder](DEPLOY.md#techatctl), run
+`bin/techatctl token add --owner EMAIL --name NAME`. To choose scopes, add
+`--scopes` followed by a comma-separated list such as `read,write`.
+For other actions, replace `add` and its arguments with
+`list --owner EMAIL`, `rotate ID --owner EMAIL` or `revoke ID --owner EMAIL`.
+Both `add` and `rotate` print only the token.
 
 A token carries scopes, and a call outside them answers 403
 `insufficient_scope` with
@@ -251,7 +257,8 @@ image, while the thumbnail is still being made (a second or so after
 posting; ask for the file again), for an image over the server's pixel
 limit or one the server could not read, and for an image stored before
 thumbnails, or set aside because techat crashed or was killed before it was
-made, until the owner runs `techatctl uploads thumbnails`. The original is
+made, until the owner [runs the thumbnail command](DEPLOY.md#techatctl)
+(`bin/techatctl uploads thumbnails` in a release). The original is
 always at `url`.
 
 ```bash
