@@ -150,12 +150,12 @@ failed.
 These are read by `compose.yml`, not by techat itself, so Docker Compose,
 not techat, reports a bad value: a `TECHAT_PORT` that is not a port or a
 `TECHAT_SUBNET` that is not a range stops `docker compose up` with its own
-message, and a `TECHAT_IMAGE` that does not exist fails the pull.
+message.
 
 | Variable | Default | What it does |
 |---|---|---|
 | `TECHAT_PORT` | `4000` | The port techat listens on, published on the host's loopback (`127.0.0.1`) only. |
-| `TECHAT_IMAGE` | `ghcr.io/lipford-dutch/techat:latest` | The image to run. Pin a version (`ghcr.io/lipford-dutch/techat:v1.0.0`) to update deliberately. |
+| `TECHAT_IMAGE` | `ghcr.io/lipford-dutch/techat:latest` | The name Compose gives the image it builds locally. See [Deploying](DEPLOY.md#start-it). |
 | `TECHAT_SUBNET` | `10.47.53.0/24` | The range of the compose network. Change it only if it clashes with a network the host already uses, and change `TECHAT_TRUSTED_PROXIES` with it. |
 | `TUNNEL_TOKEN` | none | The Cloudflare Tunnel's token, for the `cloudflared` service. |
 

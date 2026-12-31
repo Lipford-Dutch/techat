@@ -85,24 +85,12 @@ cd techat
 
 ### Start it
 
-Choose one method. To build locally, run the commands below. The first
-build takes a few minutes.
+The first build takes a few minutes.
 
 ```bash
 docker compose up -d --build
 docker compose ps                   # wait for "healthy", about 30 seconds
 curl http://127.0.0.1:4000/healthz  # prints: ok
-```
-
-To use a published image instead, set `TECHAT_IMAGE` in `.env` to
-`ghcr.io/lipford-dutch/techat:<tag>`. Replace `<tag>` with the release
-name, including the leading `v`. Use one line for this setting. Then run:
-
-```bash
-docker compose pull techat
-docker compose up -d --no-build
-docker compose ps
-curl http://127.0.0.1:4000/healthz
 ```
 
 Wait for `healthy`. If the server was still starting, run the health check
@@ -448,7 +436,8 @@ cd techat
 )
 ```
 
-It prints what it saved, for example `Backed up 6 members, 4 rooms, 312
+Go on only if it says `Backed up`. A failed backup can still leave a file
+with that name. Look for a summary like `Backed up 6 members, 4 rooms, 312
 messages and 9 uploads to standard output.`
 
 Run this, and every `techatctl` command, as the user the server runs as: with
@@ -474,15 +463,16 @@ updated data.
 ```sh
 git fetch --tags
 release=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/Lipford-Dutch/techat/releases/latest | sed -n 's|^.*/releases/tag/\(v[0-9][0-9.]*\)$|\1|p') && printf '%s\n' "$release"
-git rev-list --count "refs/tags/$release..HEAD"
+git diff --name-only --diff-filter=D HEAD "$release" -- priv/repo/migrations
 ```
 
 The second line prints the release name. If it prints nothing, check your
 connection and try again. Stop if any command reports an error.
+Check the third line's output:
 
-- **0**: go ahead with the update.
-- **Any higher number**: your copy has changes the release does not include,
-  so wait for the next release.
+- **No output**: go ahead with the update.
+- **Any file name**: your copy has database changes the release does not
+  include, so wait for the next release.
 
 Continue in the same terminal so Git uses the release you just checked.
 
@@ -503,19 +493,10 @@ terminal.
 
 #### Start the update
 
-For a local build, run these commands in the updated folder:
+Run these commands in the updated folder:
 
 ```bash
 docker compose up -d --build
-docker compose ps
-```
-
-For a published image, record the old `TECHAT_IMAGE` value first.
-Change its tag in `.env` to the release you just chose, then run:
-
-```bash
-docker compose pull techat
-docker compose up -d --no-build
 docker compose ps
 ```
 
@@ -552,13 +533,18 @@ since the update before the restore replaces it; only a techat at least
 as new as that data can restore that copy (the old one refuses it).
 
 For Git, run `git checkout "$(cat backups/before-update.commit)"`. For a zip,
-return to the old folder. For a published image, restore the old
-`TECHAT_IMAGE` in `.env` and run `docker compose pull techat`.
-For a local build, run `docker compose build techat`. Then run:
+return to the old folder. If you are rebuilding 1.5.1 or 1.5.2 after an
+update with `umask 077` left on, first run
+`chmod -R a+rX assets config lib priv rel`.
+
+Run `docker compose build techat`. Keep this order: the old version must
+do the restore, and the server must be stopped. From 1.2.0 on, use
+`--keep-connections` so webhooks and push notifications keep working on
+the original server. Omit that flag on earlier versions.
 
 ```bash
 docker compose stop techat
-docker compose run --rm -T techat techatctl restore - --force < backups/before-update.tar.gz &&
+docker compose run --rm -T techat techatctl restore - --force --keep-connections < backups/before-update.tar.gz &&
   docker compose up -d
 ```
 
@@ -593,6 +579,10 @@ As the user who runs Docker, open the crontab with `crontab -e` and add
 ```
 15 3 * * * cd /home/you/techat && (umask 077 && mkdir -p backups && docker compose exec -T techat techatctl backup - > backups/techat-$(date +\%F).tar.gz 2>> backups/backup.log) && find backups -name 'techat-*.tar.gz' -mtime +14 -delete
 ```
+
+On a Mac, replace `docker` in the job with the full path printed by
+`command -v docker` so cron can find it. Look in `backups/backup.log`
+now and then for the `Backed up` summary.
 
 That keeps two weeks of nightly backups, readable by you only. Copy the
 `backups` folder to another machine as well (for example with `rsync` from
@@ -661,7 +651,7 @@ To remove just that copy, replace the example name below with the exact
 folder name from the restore output.
 
 ```bash
-docker compose exec techat rm -r /data/before-restore-20261210T000000Z-00000000
+docker compose exec techat sh -c 'rm -r /data/before-restore-20261210T000000Z-00000000'
 ```
 
 A restore pauses outbound webhooks and push notifications, so a restored
