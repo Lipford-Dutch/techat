@@ -81,13 +81,21 @@ defmodule Techat.ReleaseWorkflowsTest do
     [_, publish] = Enum.find(release_jobs, &(hd(&1) == "  publish:\n"))
 
     assert publish =~
-             ~r/^    concurrency:\n      group: release-publish-\$\{\{ github\.ref_name \}\}\n      cancel-in-progress: false\n/m
+             """
+                 concurrency:
+                   group: release-publish-${{ github.ref_name }}
+                   cancel-in-progress: false
+             """
 
     {desktop_jobs, _} = workflow("release-desktop.yml")
     [_, attach] = Enum.find(desktop_jobs, &(hd(&1) == "  attach:\n"))
 
     assert attach =~
-             ~r/^    concurrency:\n      group: release-publish-\$\{\{[^\n]+\}\}\n      cancel-in-progress: false\n/m
+             """
+                 concurrency:
+                   group: release-publish-${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || github.run_id }}
+                   cancel-in-progress: false
+             """
   end
 
   test "connector-rehearse.sh passes only at its last line" do
