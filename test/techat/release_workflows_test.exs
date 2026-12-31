@@ -4,19 +4,33 @@ defmodule Techat.ReleaseWorkflowsTest do
 
   @root Path.expand("../..", __DIR__)
 
-  test "whatever makes a release does not mark it Latest" do
-    made =
+  test "whatever makes or publishes a release does not mark it Latest" do
+    lines =
       for dir <- [".github/workflows/*.yml", "scripts/*.sh"],
           path <- Path.wildcard(Path.join(@root, dir), match_dot: true),
           line <- path |> File.read!() |> String.replace("\\\n", " ") |> String.split("\n"),
           not String.starts_with?(String.trim_leading(line), "#"),
-          line =~ ~r/\bgh release create\b|^\s*release create\b/,
           do: {Path.basename(path), line}
+
+    made =
+      for {name, line} <- lines,
+          line =~ ~r/\bgh release create\b|^\s*release create\b/,
+          do: {name, line}
 
     assert Enum.frequencies_by(made, &elem(&1, 0)) ==
              %{"connector-publish.sh" => 1, "desktop-attach.sh" => 1}
 
-    for {name, line} <- made, do: assert(line =~ " --latest=false ", "#{name}: #{line}")
+    for {name, line} <- made, do: assert(line =~ ~r/ --latest=false(\s|$)/, "#{name}: #{line}")
+
+    published =
+      for {name, line} <- lines,
+          line =~ ~r/(\bgh release edit\b|^\s*release edit\b).*--draft=false/,
+          do: {name, line}
+
+    assert Enum.frequencies_by(published, &elem(&1, 0)) == %{"connector-publish.sh" => 1}
+
+    for {name, line} <- published,
+        do: assert(line =~ ~r/ --latest=false(\s|$)/, "#{name}: #{line}")
   end
 
   test "only attach can write to the desktop release" do
@@ -60,6 +74,28 @@ defmodule Techat.ReleaseWorkflowsTest do
     assert publish =~ "if: github.event_name == 'push'\n"
     assert publish =~ "run: bash scripts/connector-publish.sh files\n"
     refute publish =~ ~r/go build|connector-build/
+  end
+
+  test "release.yml publish and release-desktop.yml attach share a per-tag concurrency group" do
+    {release_jobs, _} = workflow("release.yml")
+    [_, publish] = Enum.find(release_jobs, &(hd(&1) == "  publish:\n"))
+
+    assert publish =~
+             """
+                 concurrency:
+                   group: release-publish-${{ github.ref_name }}
+                   cancel-in-progress: false
+             """
+
+    {desktop_jobs, _} = workflow("release-desktop.yml")
+    [_, attach] = Enum.find(desktop_jobs, &(hd(&1) == "  attach:\n"))
+
+    assert attach =~
+             """
+                 concurrency:
+                   group: release-publish-${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || github.run_id }}
+                   cancel-in-progress: false
+             """
   end
 
   test "connector-rehearse.sh passes only at its last line" do

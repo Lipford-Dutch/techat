@@ -24,13 +24,14 @@ defmodule Techat.ConnectorPublishTest do
     "api --paginate")
       [ "$FAIL" != list ] || { echo "release false"; exit 1; }
       [ -d "$RELEASE" ] || exit 0
+      draft="$(cat "$RELEASE.draft" 2>/dev/null || echo "$DRAFT")"
       if [ -n "$LATE" ] && [ -f "$RELEASE/SHA256SUMS" ]; then
         case "$(cat "$ASKED.looks" 2>/dev/null)" in
           "") echo 1 >"$ASKED.looks"; echo "HTTP 502" >&2; exit 1 ;;
-          1) echo 2 >"$ASKED.looks"; echo "release $DRAFT"; exit 0 ;;
+          1) echo 2 >"$ASKED.looks"; echo "release $draft"; exit 0 ;;
         esac
       fi
-      echo "release $DRAFT"
+      echo "release $draft"
       [ "$TWICE" = "" ] || echo "release true"
       cd "$RELEASE"
       for file in *; do
@@ -43,7 +44,23 @@ defmodule Techat.ConnectorPublishTest do
     "release create")
       echo "$*" >>"$ASKED"
       mkdir "$RELEASE"
-      [ "$RACE$FAIL" = "" ] || exit 1
+      if [ -n "$RACE" ]; then
+        echo false >"$RELEASE.draft"
+        exit 1
+      fi
+      case " $* " in
+        *" --draft "*) echo true >"$RELEASE.draft" ;;
+        *) echo false >"$RELEASE.draft" ;;
+      esac
+      [ "$FAIL" = "" ] || exit 1
+      ;;
+    "release edit")
+      echo "$*" >>"$ASKED"
+      [ "$FAIL" != edit ] || exit 1
+      case " $* " in
+        *" --draft=false "*) echo false >"$RELEASE.draft" ;;
+        *" --draft=true "*) echo true >"$RELEASE.draft" ;;
+      esac
       ;;
     "release upload")
       shift 5
@@ -131,22 +148,40 @@ defmodule Techat.ConnectorPublishTest do
 
   defp uploads(files), do: Enum.map(files, &"upload #{&1}")
 
-  test "the release is made, not marked Latest, and gets every file, the list last", ctx do
-    assert {0, said, [create | uploaded]} = publish(ctx)
+  defp draft?(ctx) do
+    case File.read(ctx.release <> ".draft") do
+      {:ok, content} -> String.trim(content) == "true"
+      {:error, _} -> false
+    end
+  end
+
+  test "the release is made as a draft, gets every file, and is published not marked Latest",
+       ctx do
+    assert {0, said, [create | rest]} = publish(ctx)
+    {uploaded, [edit]} = Enum.split(rest, -1)
     assert create =~ "release create v1.0.0 "
+    assert create =~ "--draft"
     assert create =~ "--verify-tag --latest=false"
     refute create =~ "--prerelease"
     assert uploaded == uploads(@all)
+    assert edit == "release edit v1.0.0 -R someone/techat --draft=false --latest=false"
+    refute draft?(ctx)
     assert said =~ "ok, uploaded 7 of 7 files to v1.0.0"
   end
 
-  test "a tag of a pre-release makes a pre-release", ctx do
-    assert {0, _, [create | _]} = publish(ctx, %{"TAG" => "v1.0.0-rc1"})
+  test "a tag of a pre-release makes a pre-release draft and publishes without marking Latest",
+       ctx do
+    assert {0, _, [create | rest]} = publish(ctx, %{"TAG" => "v1.0.0-rc1"})
+    {uploaded, [edit]} = Enum.split(rest, -1)
+    assert create =~ "--draft"
     assert create =~ "--latest=false"
     assert create =~ "--prerelease"
+    assert uploaded == uploads(@all)
+    assert edit == "release edit v1.0.0-rc1 -R someone/techat --draft=false --latest=false"
+    refute draft?(ctx)
   end
 
-  test "the desktop's release is used, and its files are left alone", ctx do
+  test "the desktop's release is used, not edited, and its files are left alone", ctx do
     File.mkdir!(ctx.release)
     File.write!(Path.join(ctx.release, "Techat-v1.0.0-Linux-amd64.deb"), "desktop")
 
@@ -155,25 +190,34 @@ defmodule Techat.ConnectorPublishTest do
     assert File.read!(Path.join(ctx.release, "Techat-v1.0.0-Linux-amd64.deb")) == "desktop"
   end
 
-  test "a release that the desktop's run makes at the same moment is used", ctx do
+  test "a release that the desktop's run makes at the same moment is used and not edited", ctx do
     assert {0, _, [_create | uploaded]} = publish(ctx, %{"RACE" => "yes"})
     assert uploaded == uploads(@all)
+    refute draft?(ctx)
   end
 
-  test "a second run with the same files uploads nothing", ctx do
+  test "a second run with the same files uploads nothing and does not edit", ctx do
     assert {0, _, _} = publish(ctx)
     assert {0, said, []} = publish(ctx)
     assert said =~ "uploaded 0 of 7 files"
   end
 
-  test "only what is missing goes up, also after an upload that failed half way", ctx do
-    assert {1, said, _} = publish(ctx, %{"FAIL" => "techat-connector-linux-arm64"})
+  test "only what is missing goes up, and a mid-upload failure leaves the release a draft until retried",
+       ctx do
+    assert {1, said, asked} = publish(ctx, %{"FAIL" => "techat-connector-linux-arm64"})
     assert said =~ "it uploads only what is missing"
-    assert {0, _, uploaded} = publish(ctx)
+    assert draft?(ctx)
+    refute Enum.any?(asked, &(&1 =~ "release edit"))
+
+    assert {0, _, rest} = publish(ctx)
+    {uploaded, [edit]} = Enum.split(rest, -1)
 
     assert uploaded ==
              uploads(~w(techat-connector-linux-arm64 techat-connector-windows-amd64.zip
                         techat-connector-windows-arm64.zip SHA256SUMS))
+
+    assert edit == "release edit v1.0.0 -R someone/techat --draft=false --latest=false"
+    refute draft?(ctx)
   end
 
   test "one file that differs stops everything, and nothing is replaced", ctx do
@@ -204,16 +248,21 @@ defmodule Techat.ConnectorPublishTest do
 
   test "after uploading, asks again after an error and an incomplete list, without uploading twice",
        ctx do
-    assert {0, said, [_create | uploaded]} = publish(ctx, %{"LATE" => "yes"})
+    assert {0, said, [_create | rest]} = publish(ctx, %{"LATE" => "yes"})
+    {uploaded, [edit]} = Enum.split(rest, -1)
     assert said =~ "HTTP 502"
     assert said =~ "uploaded 7 of 7 files"
     assert uploaded == uploads(@all)
+    assert edit == "release edit v1.0.0 -R someone/techat --draft=false --latest=false"
+    refute draft?(ctx)
   end
 
-  test "the final check counts an unfinished upload even when its digest matches", ctx do
+  test "the final check counts an unfinished upload even when its digest matches, leaving the release a draft",
+       ctx do
     assert {1, said, [_create | uploaded]} = publish(ctx, %{"BROKEN" => "SHA256SUMS"})
     assert uploaded == uploads(@all)
     assert said =~ "does not have every file as it was built"
+    assert draft?(ctx)
   end
 
   test "an empty connector stops before creating a release, even with a matching checksum", ctx do
@@ -226,9 +275,11 @@ defmodule Techat.ConnectorPublishTest do
     refute File.exists?(ctx.release)
   end
 
-  test "a file that arrives different is said", ctx do
-    assert {1, said, _} = publish(ctx, %{"SPOIL" => "techat-connector-linux-amd64"})
+  test "a file that arrives different is said, and the release stays a draft", ctx do
+    assert {1, said, asked} = publish(ctx, %{"SPOIL" => "techat-connector-linux-amd64"})
     assert said =~ "does not have every file as it was built"
+    refute Enum.any?(asked, &(&1 =~ "release edit"))
+    assert draft?(ctx)
   end
 
   test "nothing changes for a moved tag, or when GitHub does not answer", ctx do
@@ -257,21 +308,50 @@ defmodule Techat.ConnectorPublishTest do
     assert said =~ "does not list the six files"
   end
 
-  test "a draft is said, as nobody else can see it", ctx do
+  test "a pre-existing draft is published once its files are read back", ctx do
     File.mkdir!(ctx.release)
-    assert {0, said, _} = publish(ctx, %{"DRAFT" => "true"})
-    assert said =~ "is a draft"
+    assert {0, said, rest} = publish(ctx, %{"DRAFT" => "true"})
+    {uploaded, [edit]} = Enum.split(rest, -1)
+    assert uploaded == uploads(@all)
+    assert edit == "release edit v1.0.0 -R someone/techat --draft=false --latest=false"
+    assert said =~ "ok, uploaded 7 of 7 files to v1.0.0"
+    refute draft?(ctx)
+  end
+
+  test "a failed publish exits non-zero, advises checking state, and a retry publishes it",
+       ctx do
+    assert {1, said, _} = publish(ctx, %{"FAIL" => "edit"})
+    assert said =~ "publishing the draft release could not be confirmed"
+    assert said =~ "Check the release state"
+    assert draft?(ctx)
+
+    assert {0, said, [edit]} = publish(ctx)
+    assert edit == "release edit v1.0.0 -R someone/techat --draft=false --latest=false"
+    assert said =~ "uploaded 0 of 7 files"
+    refute draft?(ctx)
   end
 
   test "a dry run says what it would do and changes nothing", ctx do
     assert {0, said, []} = publish(ctx, %{}, ["--dry-run"])
-    assert said =~ "would make the release v1.0.0, not marked Latest"
+
+    assert said =~
+             "would make the draft release v1.0.0, and publish it not marked Latest once its files are read back"
+
     assert said =~ "would upload 7 of 7 files"
     refute File.exists?(ctx.release)
+
+    File.mkdir!(ctx.release)
+    assert {0, said, []} = publish(ctx, %{"DRAFT" => "true"}, ["--dry-run"])
+
+    assert said =~
+             "would publish the draft release v1.0.0, not marked Latest, once its files are read back"
+
+    File.rm_rf!(ctx.release)
 
     assert {0, _, _} = publish(ctx)
     assert {0, said, []} = publish(ctx, %{}, ["--dry-run"])
     assert said =~ "would upload 0 of 7 files"
+    refute said =~ "would publish"
     build(ctx, "second ")
     assert {1, _, []} = publish(ctx, %{}, ["--dry-run"])
   end

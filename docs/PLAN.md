@@ -1740,11 +1740,14 @@ Nothing is open.
   image is made public (#280): `latest` should then move only when a person
   marks the release.
 - **Published files of the connector are never replaced.** `release.yml` builds
-  them in a job that can only read. Its `publish` job uploads what is missing,
-  leaves what is there and the same, and stops before any upload when a file
-  differs, when an earlier upload of one did not finish, or when the tag was
-  moved (`scripts/connector-publish.sh`). When it failed, use
-  **Re-run failed jobs**: that takes the files that were built first. A
+  them in a job that can only read. When no release exists for the tag yet, its
+  `publish` job creates it as a draft, uploads what is missing, reads all seven
+  files back by digest, and publishes the draft (still not marked Latest) only
+  once every file is verified (`scripts/connector-publish.sh`). It leaves files
+  that are there and the same, and stops before any upload when a file differs,
+  when an earlier upload of one did not finish, or when the tag was moved. When
+  it failed, use **Re-run failed jobs**: that takes the files that were built
+  first, uploads only what is missing, and publishes the draft once verified. A
   complete second run builds the same Linux and macOS files again, byte for
   byte, but never the same Windows ones, which carry the time they were
   signed, so it stops. The answer to a bad file is a new version.
