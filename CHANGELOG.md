@@ -14,6 +14,7 @@ What changed in each version of techat. The version is in `VERSION`.
 - TeChat does not start from a folder whose name has a backslash, and says to install it in another folder. (#238)
 - A `techatctl` command stopped on a Mac ends as a stop, also on a busy one.
 - `techatctl backup -` says so in a plain sentence when standard output cannot be opened. Before, it said "no match of right hand side value". (#241)
+- `techatctl uploads thumbnails` gets past an image that ends it: the next run makes the others first, then names that image and tries it again. Before, every run ended at the same image. (#229)
 
 ## 1.5.3
 

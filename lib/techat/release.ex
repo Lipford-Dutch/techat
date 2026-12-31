@@ -887,7 +887,18 @@ defmodule Techat.Release do
   """
   def thumbnail_uploads do
     start()
-    {:ok, counts} = Techat.Uploads.Thumbnails.backfill()
+
+    # On standard error at once: if this image ends the program again, nothing
+    # after it is said.
+    retrying = fn upload ->
+      IO.puts(
+        :stderr,
+        "The others are done. Now #{inspect(upload.original_name)} (upload #{upload.id}) again: " <>
+          "an earlier run ended while it made this preview."
+      )
+    end
+
+    {:ok, counts} = Techat.Uploads.Thumbnails.backfill(fn _ -> :ok end, retrying)
     {:ok, Techat.Uploads.Thumbnails.summary(counts)}
   end
 

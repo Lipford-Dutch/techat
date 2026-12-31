@@ -751,6 +751,29 @@ defmodule Techat.Uploads.ThumbnailsTest do
       assert {:ok, %{made: 3, failed: 0, not_image: 1, too_large: 1}} = Thumbnails.backfill()
     end
 
+    test "the release command names an image an earlier run ended with (#229)", ctx do
+      [first | _] =
+        Repo.all(from(u in Upload, where: u.message_id == ^ctx.message.id, order_by: u.id))
+
+      # A name may hold what a terminal would act on.
+      Repo.update_all(from(u in Upload, where: u.id == ^first.id),
+        set: [original_name: "a\e[2Jb.png"]
+      )
+
+      File.write!(Path.join(Techat.Data.dir!(), "thumbnails-tried"), "#{first.id}\nnonsense\n")
+
+      said =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          assert {:ok, "Made 4 thumbnails." <> _} = Techat.Release.thumbnail_uploads()
+        end)
+
+      assert said ==
+               "The others are done. Now \"a\\e[2Jb.png\" (upload #{first.id}) again: " <>
+                 "an earlier run ended while it made this preview.\n"
+
+      refute File.exists?(Path.join(Techat.Data.dir!(), "thumbnails-tried"))
+    end
+
     test "the release command says what it did" do
       assert {:ok, text} = Techat.Release.thumbnail_uploads()
 

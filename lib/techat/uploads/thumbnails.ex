@@ -177,29 +177,77 @@ defmodule Techat.Uploads.Thumbnails do
   `{:ok, %{made: n, skipped: n, failed: n, too_large: n, not_image: n,
   missing: n}}`: `skipped` is the three after it together (and rows gone
   or made meanwhile); `on_each` is called with each outcome.
+
+  An image may crash the decoder, and the whole VM with it (#229). So a file in
+  the data folder, `thumbnails-tried`, names the one being made, and one that is
+  still there at the start of a run is left for its end. `retrying` is called
+  with its row just before it is tried again: that may be the last there is to
+  say.
   """
-  def backfill(on_each \\ fn _ -> :ok end) do
+  def backfill(on_each \\ fn _ -> :ok end, retrying \\ fn _ -> :ok end) do
     last = last_id()
+    tried = tried()
 
-    Stream.unfold({0, false}, fn {after_id, server?} ->
-      # One seen running keeps its rows, even if it stops again.
-      server? = server? or Techat.ServingLock.held?(Techat.Data.dir!())
+    counts = %{made: 0, skipped: 0, failed: 0, too_large: 0, not_image: 0, missing: 0}
 
-      case next_unmade(after_id, last, server?) do
-        nil -> nil
-        id -> {id, {id, server?}}
-      end
-    end)
-    |> Enum.reduce(
-      %{made: 0, skipped: 0, failed: 0, too_large: 0, not_image: 0, missing: 0},
-      fn id, counts ->
-        outcome = Thumbnailer.run(id)
-        on_each.(outcome)
-        Enum.reduce(buckets(outcome), counts, &Map.update!(&2, &1, fn n -> n + 1 end))
-      end
-    )
-    |> then(&{:ok, &1})
+    {counts, server?} =
+      {0, false}
+      |> Stream.unfold(fn {after_id, server?} ->
+        server? = server? or server?()
+
+        with id when id != nil <- next_unmade(after_id, last, tried, server?),
+             do: {{id, server?}, {id, server?}}
+      end)
+      |> Enum.reduce({counts, false}, fn {id, server?}, {counts, _} ->
+        {make(id, tried, counts, on_each), server?}
+      end)
+
+    # The one tried longest ago first, so that each gets its turn when another
+    # ends every run.
+    {counts, _} =
+      Enum.reduce(tried, {counts, {tried, server?}}, fn id, {counts, {tried, server?}} ->
+        server? = server? or server?()
+        others = List.delete(tried, id)
+
+        if next_unmade(id - 1, min(id, last), [], server?) do
+          retrying.(Repo.get(Upload, id))
+          {make(id, others, counts, on_each), {others, server?}}
+        else
+          note_tried(others)
+          {counts, {others, server?}}
+        end
+      end)
+
+    {:ok, counts}
   end
+
+  # One seen running keeps its rows, even if it stops again.
+  defp server?, do: Techat.ServingLock.held?(Techat.Data.dir!())
+
+  # Makes one, with its id last in the file while that lasts.
+  defp make(id, others, counts, on_each) do
+    note_tried(others ++ [id])
+    outcome = Thumbnailer.run(id)
+    note_tried(others)
+    on_each.(outcome)
+    Enum.reduce(buckets(outcome), counts, &Map.update!(&2, &1, fn n -> n + 1 end))
+  end
+
+  defp tried_path, do: Path.join(Techat.Data.dir!(), "thumbnails-tried")
+
+  defp tried do
+    case File.read(tried_path()) do
+      {:ok, text} ->
+        for line <- String.split(text), {id, ""} <- [Integer.parse(line)], uniq: true, do: id
+
+      {:error, _} ->
+        []
+    end
+  end
+
+  # One that cannot be written (a full disk) is no reason to stop.
+  defp note_tried([]), do: File.rm(tried_path())
+  defp note_tried(ids), do: File.write(tried_path(), Enum.map(ids, &"#{&1}\n"))
 
   # A file libvips reads as another size than its header says is not the
   # image it claims to be: not one techat makes a thumbnail of, and never
@@ -225,16 +273,16 @@ defmodule Techat.Uploads.Thumbnails do
       "File missing: #{counts.missing}. Failed (could not be read, too slow or crashed): #{counts.failed}."
   end
 
-  # The next image attachment after `after_id`, up to `last`, with no
-  # thumbnail tried yet (and, with no `server?` running, one a server left
-  # queued).
-  defp next_unmade(after_id, last, server?) do
+  # The next image attachment after `after_id`, up to `last` and none of
+  # `except`, with no thumbnail tried yet (and, with no `server?` running, one a
+  # server left queued).
+  defp next_unmade(after_id, last, except, server?) do
     statuses = if server?, do: [], else: ["pending"]
     reasons = if server?, do: @retry_reasons -- ["queue_full"], else: @retry_reasons
 
     Repo.one(
       from(u in attachments(),
-        where: u.id > ^after_id and u.id <= ^last,
+        where: u.id > ^after_id and u.id <= ^last and u.id not in ^except,
         where:
           is_nil(u.thumbnail_status) or u.thumbnail_status in ^statuses or
             (u.thumbnail_status == "none" and u.thumbnail_reason in ^reasons),

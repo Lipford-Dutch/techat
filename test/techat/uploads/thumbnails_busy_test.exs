@@ -337,6 +337,61 @@ defmodule Techat.Uploads.ThumbnailsBusyTest do
     assert renders.() == [fresh_id]
   end
 
+  test "an image that ends the command is named and tried last by the next runs (#229)", ctx do
+    Process.flag(:trap_exit, true)
+    thumbnail_config(auto: false)
+    message = post(ctx, for(_ <- 1..5, do: image(:png, 64, 32)))
+    ids = [_, bad, _, worse, _] = Enum.map(rows(message), & &1.id)
+    Repo.update_all(Upload, set: [thumbnail_status: "none", thumbnail_reason: "interrupted"])
+    made = fn -> for u <- rows(message), u.thumbnail_status == "made", do: u.id end
+
+    # Stops at the first, as before.
+    assert crashing_command([bad, worse]) == []
+    assert made.() == Enum.take(ids, 1)
+
+    # Past it, up to the other one.
+    assert crashing_command([bad, worse]) == []
+    assert made.() == Enum.take(ids, 3) -- [bad]
+
+    # Everything else is made, then one of the two is tried, and next the other.
+    assert crashing_command([bad, worse]) == [bad]
+    assert made.() == ids -- [bad, worse]
+    assert crashing_command([bad, worse]) == [worse]
+
+    # One that was not to blame is made.
+    assert crashing_command([bad]) == [bad]
+    assert crashing_command([bad]) == [worse, bad]
+    assert made.() == ids -- [bad]
+    assert crashing_command([]) == [bad]
+    assert made.() == ids
+    refute File.exists?(Path.join(Techat.Data.dir!(), "thumbnails-tried"))
+  end
+
+  # A backfill in a VM of its own that ends when it renders one of `ids`, as when
+  # the decoder crashes. Returns the ids it said it tries again.
+  defp crashing_command(ids) do
+    command = start_command()
+    said = Path.join(Techat.Data.dir!(), "said")
+    File.write!(said, "")
+    on_exit(fn -> File.rm(said) end)
+
+    code = """
+    crash = fn _, _, %{upload_id: id}, _ -> if id in ids, do: :erlang.halt(139, flush: false) end
+    :telemetry.attach("crash", [:techat, :thumbnail, :render], crash, nil)
+    retrying = fn upload -> File.write!(said, "\#{upload.id}\n", [:append]) end
+    Techat.Uploads.Thumbnails.backfill(fn _ -> :ok end, retrying)
+    """
+
+    try do
+      :peer.call(command, Code, :eval_string, [code, [ids: ids, said: said]], 60_000)
+      :peer.stop(command)
+    catch
+      :exit, _ -> :ended
+    end
+
+    for line <- File.read!(said) |> String.split(), do: String.to_integer(line)
+  end
+
   # The backfill in the other VM, held as it renders its first image.
   defp held_backfill(command) do
     paused_command(command, """
