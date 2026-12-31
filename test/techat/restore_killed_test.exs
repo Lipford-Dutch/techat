@@ -610,11 +610,22 @@ defmodule Techat.RestoreKilledTest do
     assert Path.wildcard(Path.join(ctx.dir, ".backup-*"), match_dot: true) == []
   end
 
-  test "a backup into a pipe that does not wait for its reader is whole (#247)", ctx do
+  # What is right differs by system. Linux opens a pipe anew by its name, and
+  # that one waits, so the backup is whole. macOS gives the same one again, which
+  # does not wait: a write is refused with `eagain`, and the backup fails and
+  # says so. It did that in 1.5.3 too.
+  test "a backup into a pipe that does not wait for its reader is whole or fails (#247)", ctx do
     {ctl, _run} = backup_to(ctx)
     file = Path.join(ctx.root, "read.tar.gz")
-    assert python(ctx, "slow_pipe.py", [file, "/bin/sh", ctl, "backup", "-"]) == "status 0\n"
-    assert whole_backup?(file)
+    out = python(ctx, "slow_pipe.py", [file, "/bin/sh", ctl, "backup", "-"])
+
+    if :os.type() == {:unix, :darwin} do
+      assert out ==
+               "status 1\nNo backup was made: standard output could not be written (eagain).\n"
+    else
+      assert "status 0\nBacked up " <> _ = out
+      assert whole_backup?(file)
+    end
   end
 
   # At a real terminal, as `owner` waits for a password.
