@@ -728,6 +728,10 @@ defmodule Techat.RestoreKilledTest do
     end
   end
 
+  test "a session that is given the number of one that is over goes on", ctx do
+    assert python(ctx, "given_again.py", []) == "while it runs True\nonce it is over False\n"
+  end
+
   # Every process that runs, and the one that started it.
   defp processes do
     {all, 0} = System.cmd("ps", ~w(-A -o pid= -o ppid= -o stat=))

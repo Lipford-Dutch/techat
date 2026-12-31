@@ -11,12 +11,13 @@ touches `ready` in TECHAT_DATA.
 """
 
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 
-from leaves_nothing import end_session
+from leaves_nothing import end_session, running
 
 shell, ctl = sys.argv[1:]
 root = tempfile.mkdtemp()
@@ -42,16 +43,19 @@ def run(fds, ends="", stop=False):
         until = time.time() + 10
         while not os.path.exists(os.path.join(data, "ready")) and time.time() < until:
             time.sleep(0.01)
-        child.terminate()
-    try:
-        status = child.wait(20)
-    except subprocess.TimeoutExpired:
-        status = "did not end"
+        # `child.terminate()` would collect it, see leaves_nothing.py.
+        os.kill(child.pid, signal.SIGTERM)
+    until = time.time() + 20
+    while child.pid in running(child.pid) and time.time() < until:
+        time.sleep(0.02)
     # The script is the group's leader; what it started is in its group.
     listed = subprocess.run(["ps", "-A", "-o", "pgid=,args="], capture_output=True, text=True)
     lines = [line.split(None, 1) for line in listed.stdout.splitlines()]
     behind = any(len(l) == 2 and l[0] == str(child.pid) and "bin/techat " in l[1] for l in lines)
-    return status, behind
+    # What the script leaves for a moment is over too before it is collected.
+    while (left := running(child.pid)) and time.time() < until:
+        time.sleep(0.02)
+    return "did not end" if child.pid in left else child.wait(), behind
 
 
 for fds in (0,), (1,), (2,), (0, 1, 2):
