@@ -104,7 +104,8 @@ $found"
     AppImage)
       # shellcheck disable=SC2086
       get $desktop_libraries
-      program=/packages/techat.AppImage
+      install -m 755 /packages/techat.AppImage /usr/local/bin/techat.AppImage
+      program=techat.AppImage
       ;;
   esac
   get xauth xvfb
@@ -119,16 +120,14 @@ case "${1:-}" in
 esac
 
 [ $# -eq 2 ] || fail "give it the .deb and the AppImage."
-packages="$(mktemp -d)"
-trap 'rm -rf "$packages"' EXIT
-cp "$1" "$packages/techat.deb"
-cp "$2" "$packages/techat.AppImage"
-cp "$0" "$packages/check.sh"
-chmod 755 "$packages" "$packages/techat.AppImage"
-chmod 644 "$packages/techat.deb" "$packages/check.sh"
+[ -f "$1" ] && [ -f "$2" ] || fail "$1 or $2 is not there."
+deb="$(realpath "$1")"
+image="$(realpath "$2")"
+self="$(realpath "$0")"
 
 check() { # SYSTEM KIND
-  docker run --rm --init -v "$packages:/packages:ro" "$1" bash /packages/check.sh --inside "$1" "$2"
+  docker run --rm --init -v "$self:/check.sh:ro" -v "$deb:/packages/techat.deb:ro" \
+    -v "$image:/packages/techat.AppImage:ro" "$1" bash /check.sh --inside "$1" "$2"
 }
 check "$oldest" deb
 check "$newest" deb
