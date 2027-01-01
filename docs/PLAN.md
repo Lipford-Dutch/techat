@@ -356,7 +356,7 @@ Decided on 2026-11-28:
    repository.
 7. **Name: techat**, short for team chat.
 8. **First real host:** Docker on one always-on computer behind a Cloudflare Tunnel, at
-   `techat.kodade.com`.
+   `techat.example.com`.
 9. **The repo is public.**
 
 Decided on 2026-11-30:
